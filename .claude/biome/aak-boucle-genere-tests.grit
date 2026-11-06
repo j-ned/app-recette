@@ -1,0 +1,29 @@
+// AAK — Biome (GritQL) : boucle qui GÉNÈRE des tests.
+//
+// Pendant Biome de `noBoucleGenerantDesTests` du préréglage ESLint
+// (../eslint/aak-conventions.mjs), lui-même pendant `.ts` du check
+// `[tests-interdits]`. VENDORÉ dans .claude/biome/ par /aak-sync +
+// /aak-init-profile, RÉÉCRIT au re-sync.
+//
+// Un cas cassé doit être NOMMÉ au runner : `it.each`/`describe.each`, jamais un
+// `for`/`forEach` qui fabrique des tests anonymes.
+//
+// Comme côté ESLint, c'est ici que le lint bat franchement le script : la version
+// bash a dû compter les accolades pour décider de l'imbrication, après qu'une
+// heuristique de proximité eut produit 41 faux positifs sur un vrai dépôt (0.40.0).
+// `contains` lit l'arbre : la boucle doit CONTENIR l'appel. Une boucle écrite
+// *dans* un test — le faux positif d'origine — ne matche pas, par construction.
+//
+// `it.each(…)(…)` n'est pas visé : son callee est un accès membre, pas `it` nu.
+or {
+  JsForStatement(),
+  JsForOfStatement(),
+  JsForInStatement(),
+  `$arr.forEach($cb)`
+} as $loop where {
+  $loop <: contains or { `it($a)`, `it($a, $b)`, `test($a)`, `test($a, $b)` },
+  register_diagnostic(
+    span = $loop,
+    message = "Boucle générant des tests — passe à it.each/describe.each : un cas cassé doit être nommé au runner, pas noyé dans une itération anonyme. (Convention AAK qa § Tests.)"
+  )
+}

@@ -1,0 +1,91 @@
+# Gabarit à copier dans `.github/workflows/` du dépôt CLIENT.
+#
+# Ce qu'il achète : plus aucune session pour les mises à jour. Un job hebdomadaire
+# lance `aak sync` et ouvre une PR quand le vendoring a bougé — tu relis un diff au
+# lieu de visiter chaque repo. Le second job refuse une PR dont le vendoring a
+# divergé (fichier `.claude/` édité à la main, ou release restée non appliquée).
+#
+# Prérequis : un secret `AAK_TOKEN` — un PAT en lecture sur le dépôt privé
+# `AngularKit/aak-agents`. C'est lui qui porte la licence : pas d'accès au dépôt,
+# pas de CLI, pas de vendoring.
+#
+# Ce que le job NE fait pas : toucher à `eslint.config.js`, au profil-projet, ou
+# appliquer un câblage nouveau. Ces trois-là demandent du jugement — la PR les
+# **annonce** dans son corps (sortie de `aak sync`), et tu les traites en session.
+
+name: AAK — mise à jour des agents
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # lundi 06:00 UTC
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    name: Vendoring à jour ?
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Authentifier git sur le dépôt AAK privé
+        run: git config --global url."https://x-access-token:${{ secrets.AAK_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      # Advisory volontairement absent : ce check est BINAIRE (le vendoring est à
+      # jour ou il ne l'est pas). Le delta de conventions, lui, est advisory — la
+      # CLI l'imprime sans jamais faire échouer le job.
+      - run: npx --yes github:AngularKit/aak-agents sync --check
+
+  update:
+    name: Ouvrir la PR de mise à jour
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Authentifier git sur le dépôt AAK privé
+        run: git config --global url."https://x-access-token:${{ secrets.AAK_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
+      - name: Synchroniser
+        id: sync
+        run: |
+          npx --yes github:AngularKit/aak-agents sync | tee /tmp/aak-sync.log
+          echo "version=$(cat .claude/.aak-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Ouvrir la PR si quelque chose a bougé
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.sync.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain .claude)" ]; then
+            echo "Rien à mettre à jour — vendoring déjà en $VERSION."
+            exit 0
+          fi
+
+          branch="chore/aak-$VERSION"
+          git config user.name  "aak-bot"
+          git config user.email "aak-bot@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add .claude
+          git commit -m "chore: agents AAK $VERSION"
+          git push -u origin "$branch" --force-with-lease
+
+          if ! gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            {
+              echo "Vendoring AAK rafraîchi en **$VERSION** par le job planifié."
+              echo
+              echo '```'
+              cat /tmp/aak-sync.log
+              echo '```'
+            } > /tmp/aak-pr-body.md
+            gh pr create --title "chore: agents AAK $VERSION" --body-file /tmp/aak-pr-body.md --head "$branch"
+          fi

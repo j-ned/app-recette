@@ -1,0 +1,21 @@
+// AAK — Biome (GritQL) : export default réservé aux pages routées (*-page.ts).
+//
+// Pendant Biome de la 1re famille du préréglage ESLint
+// (../eslint/aak-conventions.mjs). VENDORÉ dans .claude/biome/ par /aak-sync +
+// /aak-init-profile, RÉÉCRIT au re-sync.
+//
+// L'exclusion des pages routées se fait par l'`includes` du plugin dans biome.json
+// (le scope de fichiers porte sur le fichier .grit ENTIER — d'où un fichier dédié) :
+//
+//   { "path": "./.claude/biome/aak-export-default.grit",
+//     "includes": ["**/*.ts", "!**/*-page.ts"] }
+//
+// Une page routée est un `export default class XxxPage` ; tout autre symbole
+// (composant non-page, service, store/facade, directive, pipe, InjectionToken,
+// const, type) est un export nommé, importé par son nom dans imports/providers.
+JsExportDefaultDeclarationClause() as $d where {
+  register_diagnostic(
+    span = $d,
+    message = "export default est réservé aux pages routées (*-page.ts) — il autorise la forme concise loadComponent: () => import('./xxx-page'). Tout autre symbole est un export nommé, importé par son nom dans imports/providers. (Convention AAK angular-expert.)"
+  )
+}

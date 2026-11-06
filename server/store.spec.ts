@@ -42,103 +42,101 @@ const harnesses: Record<string, () => Promise<StoreHarness>> = {
   'Postgres (Drizzle + migrations)': pgliteHarness,
 };
 
-for (const [name, makeHarness] of Object.entries(harnesses)) {
-  describe(`RecipeStore — ${name}`, () => {
-    let harness: StoreHarness;
-    let store: RecipeStore;
+describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarness) => {
+  let harness: StoreHarness;
+  let store: RecipeStore;
 
-    beforeEach(async () => {
-      harness = await makeHarness();
-      store = harness.store;
-    });
-
-    afterEach(async () => {
-      await harness.dispose();
-    });
-
-    it('retourne les recettes initiales', async () => {
-      const list = await store.getAll();
-
-      expect(list).toHaveLength(INITIAL_RECIPES.length);
-    });
-
-    it('récupère une recette par id, à l’identique', async () => {
-      const expected = INITIAL_RECIPES[0];
-      assert(expected);
-
-      const recipe = await store.getById(expected.id);
-
-      expect(recipe).toEqual(expected);
-    });
-
-    it('renvoie null pour un id inconnu', async () => {
-      expect(await store.getById('inconnu')).toBeNull();
-    });
-
-    it('crée une recette avec id, date et valeurs par défaut', async () => {
-      const created = await store.create(pizza);
-
-      expect(created).toMatchObject({ ...pizza, matchPercentage: 98, isFavorite: false });
-      expect(await store.getById(created.id)).toEqual(created);
-    });
-
-    it('donne des ids distincts à deux créations simultanées', async () => {
-      const [a, b] = await Promise.all([store.create(pizza), store.create(pizza)]);
-
-      expect(a.id).not.toBe(b.id);
-    });
-
-    it('liste les recettes les plus récentes d’abord', async () => {
-      const created = await store.create(pizza);
-
-      const [first] = await store.getAll();
-
-      expect(first?.id).toBe(created.id);
-    });
-
-    it('applique une mise à jour partielle sans toucher au reste', async () => {
-      const created = await store.create(pizza);
-
-      const updated = await store.update(created.id, { title: 'Pizza Marinara' });
-
-      expect(updated).toEqual({ ...created, title: 'Pizza Marinara' });
-      expect(await store.getById(created.id)).toEqual(updated);
-    });
-
-    it('ignore une tentative de réécrire l’id ou la date de création', async () => {
-      const created = await store.create(pizza);
-      const patch = UpdateRecipeSchema.parse({
-        id: 'id-pirate',
-        createdAt: '1970-01-01T00:00:00.000Z',
-        title: 'Titre modifié',
-      });
-
-      const updated = await store.update(created.id, patch);
-
-      expect(updated).toMatchObject({ id: created.id, createdAt: created.createdAt });
-      expect(await store.getById('id-pirate')).toBeNull();
-    });
-
-    it('renvoie null en mettant à jour une recette inconnue', async () => {
-      expect(await store.update('inconnu', { title: 'X' })).toBeNull();
-    });
-
-    it('bascule le statut favori', async () => {
-      const [initial] = await store.getAll();
-      assert(initial);
-
-      const toggled = await store.toggleFavorite(initial.id);
-
-      expect(toggled?.isFavorite).toBe(!initial.isFavorite);
-      expect((await store.getById(initial.id))?.isFavorite).toBe(!initial.isFavorite);
-    });
-
-    it('supprime une recette existante et signale une suppression inconnue', async () => {
-      const created = await store.create(pizza);
-
-      expect(await store.delete(created.id)).toBe(true);
-      expect(await store.getById(created.id)).toBeNull();
-      expect(await store.delete(created.id)).toBe(false);
-    });
+  beforeEach(async () => {
+    harness = await makeHarness();
+    store = harness.store;
   });
-}
+
+  afterEach(async () => {
+    await harness.dispose();
+  });
+
+  it('retourne les recettes initiales', async () => {
+    const list = await store.getAll();
+
+    expect(list).toHaveLength(INITIAL_RECIPES.length);
+  });
+
+  it('récupère une recette par id, à l’identique', async () => {
+    const expected = INITIAL_RECIPES[0];
+    assert(expected);
+
+    const recipe = await store.getById(expected.id);
+
+    expect(recipe).toEqual(expected);
+  });
+
+  it('renvoie null pour un id inconnu', async () => {
+    expect(await store.getById('inconnu')).toBeNull();
+  });
+
+  it('crée une recette avec id, date et valeurs par défaut', async () => {
+    const created = await store.create(pizza);
+
+    expect(created).toMatchObject({ ...pizza, matchPercentage: 98, isFavorite: false });
+    expect(await store.getById(created.id)).toEqual(created);
+  });
+
+  it('donne des ids distincts à deux créations simultanées', async () => {
+    const [a, b] = await Promise.all([store.create(pizza), store.create(pizza)]);
+
+    expect(a.id).not.toBe(b.id);
+  });
+
+  it('liste les recettes les plus récentes d’abord', async () => {
+    const created = await store.create(pizza);
+
+    const [first] = await store.getAll();
+
+    expect(first?.id).toBe(created.id);
+  });
+
+  it('applique une mise à jour partielle sans toucher au reste', async () => {
+    const created = await store.create(pizza);
+
+    const updated = await store.update(created.id, { title: 'Pizza Marinara' });
+
+    expect(updated).toEqual({ ...created, title: 'Pizza Marinara' });
+    expect(await store.getById(created.id)).toEqual(updated);
+  });
+
+  it('ignore une tentative de réécrire l’id ou la date de création', async () => {
+    const created = await store.create(pizza);
+    const patch = UpdateRecipeSchema.parse({
+      id: 'id-pirate',
+      createdAt: '1970-01-01T00:00:00.000Z',
+      title: 'Titre modifié',
+    });
+
+    const updated = await store.update(created.id, patch);
+
+    expect(updated).toMatchObject({ id: created.id, createdAt: created.createdAt });
+    expect(await store.getById('id-pirate')).toBeNull();
+  });
+
+  it('renvoie null en mettant à jour une recette inconnue', async () => {
+    expect(await store.update('inconnu', { title: 'X' })).toBeNull();
+  });
+
+  it('bascule le statut favori', async () => {
+    const [initial] = await store.getAll();
+    assert(initial);
+
+    const toggled = await store.toggleFavorite(initial.id);
+
+    expect(toggled?.isFavorite).toBe(!initial.isFavorite);
+    expect((await store.getById(initial.id))?.isFavorite).toBe(!initial.isFavorite);
+  });
+
+  it('supprime une recette existante et signale une suppression inconnue', async () => {
+    const created = await store.create(pizza);
+
+    expect(await store.delete(created.id)).toBe(true);
+    expect(await store.getById(created.id)).toBeNull();
+    expect(await store.delete(created.id)).toBe(false);
+  });
+});

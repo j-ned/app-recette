@@ -1,0 +1,19 @@
+// AAK — Biome (GritQL) : pas de couleur hex en dur dans un `styles:` inline.
+//
+// Pendant Biome de la règle CSS-in-TS du préréglage ESLint
+// (../eslint/aak-conventions.mjs). VENDORÉ dans .claude/biome/ par /aak-sync +
+// /aak-init-profile, RÉÉCRIT au re-sync. Câblage biome.json : voir ./README.md.
+//
+// Matche une propriété `styles:` (valeur directe `styles: \`…\`` OU tableau
+// `styles: [\`…\`]`) dont le texte CSS contient un hex (#RGB/#RGBA/#RRGGBB/#RRGGBBAA).
+// [\s\S]* (et non .*) car le `<:` regex est ANCRÉ et `.` ne traverse pas les
+// newlines d'un template multi-ligne. Scopé à `styles:` — un hex dans `template:`
+// ou ailleurs n'est pas concerné ; `var(--…)` passe. Couleurs NOMMÉES non couvertes
+// (faux positifs sur texte CSS brut) : restent au jugement, comme côté ESLint.
+`styles: $v` where {
+  $v <: r"[\s\S]*#[0-9a-fA-F]{3,8}[\s\S]*",
+  register_diagnostic(
+    span = $v,
+    message = "Couleur hexadécimale en dur interdite dans les styles inline — passe par un token du design system (var(--color-…)). (Convention AAK angular-expert § Style.)"
+  )
+}

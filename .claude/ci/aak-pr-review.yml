@@ -1,0 +1,70 @@
+# Gabarit à copier dans `.github/workflows/` du dépôt CLIENT.
+#
+# Ce qu'il achète : le second regard cesse de dépendre de quelqu'un qui y pense.
+# À chaque ouverture (et mise à jour) de PR, le contrat `pr-reviewer` tourne sur
+# le delta et publie **un** commentaire — mis à jour, jamais empilé.
+#
+# Ce qu'il ne fait PAS, et ne fera pas :
+# - il ne bloque **jamais** un merge : aucun verdict, aucune gate, le job sort
+#   toujours en succès. La gate du cycle, c'est `code-reviewer` ;
+# - il ne poste pas de commentaires inline, ni de review approve /
+#   request-changes ;
+# - il ne lit pas le Plan technique ni la Review code d'une spec AAK :
+#   l'indépendance de la lecture est ce qui fait la valeur du second regard.
+#
+# Prérequis : un secret `ANTHROPIC_API_KEY`. Les PR venant d'un FORK n'ont pas
+# accès aux secrets — le job y sort proprement sans rien publier.
+#
+# CE QUE ÇA COÛTE, à savoir avant d'activer : un appel de modèle par PR et par
+# push, sur le delta et les fichiers que l'agent décide d'ouvrir. Les trois
+# garde-fous ci-dessous (`MAX_FILES`, `MAX_DIFF_LINES`, `PATHS`) sont là pour
+# que ce coût reste borné et prévisible. Au-delà d'un plafond, le job renonce et
+# le **dit** : une PR trop grosse se relit en session, pas automatiquement.
+
+name: AAK — revue de PR indépendante
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: Second regard
+    runs-on: ubuntu-latest
+    # Un fork n'a pas les secrets : inutile de démarrer pour renoncer ensuite.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Le diff se calcule contre la base : l'historique tronqué ne suffit pas.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer le CLI Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Revue
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
+          # --- Garde-fous de coût — ajuste, ou retire pour les valeurs par défaut.
+          # Au-delà d'un plafond, le job renonce en l'annonçant dans ses logs.
+          AAK_PR_REVIEW_MAX_FILES: '50'
+          AAK_PR_REVIEW_MAX_DIFF_LINES: '2000'
+          # Restreindre aux chemins qui comptent (regex ERE, vide = tout le dépôt) :
+          # AAK_PR_REVIEW_PATHS: '^(src|libs)/'
+          # Label d'échappement posé sur une PR pour la sauter :
+          AAK_PR_REVIEW_SKIP_LABEL: 'aak-skip-review'
+        run: |
+          .claude/ci/aak-pr-review.sh \
+            --pr "${{ github.event.pull_request.number }}" \
+            --base "origin/${{ github.event.pull_request.base.ref }}"

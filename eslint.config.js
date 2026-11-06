@@ -3,9 +3,18 @@ import eslint from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 import angular from 'angular-eslint';
+import vitest from '@vitest/eslint-plugin';
+import aak, {
+  aakAngularRules,
+  aakAngularTemplateRules,
+  aakImmutabilityRules,
+  aakTemplateA11yRules,
+  aakTestRules,
+  aakZonelessRules,
+} from './.claude/eslint/aak-conventions.mjs';
 
 export default defineConfig(
-  { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/'] },
+  { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/', '.claude/'] },
   {
     files: ['**/*.ts'],
     extends: [
@@ -39,14 +48,35 @@ export default defineConfig(
         { ignorePrimitives: { string: true } },
       ],
       '@typescript-eslint/no-extraneous-class': 'off',
+      ...aakAngularRules,
+      ...aakImmutabilityRules,
+      ...aakZonelessRules,
     },
+  },
+  ...aak,
+  {
+    // Les outils (Vitest, drizzle-kit) imposent un export default dans leur fichier de config.
+    files: ['*.config.ts'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
   {
     files: ['src/**/*.ts'],
     rules: { 'no-console': ['error', { allow: ['error'] }] },
   },
   {
+    // Logs de démarrage et d'exploitation du serveur : canal assumé, pas un résidu.
+    files: ['server/**/*.ts'],
+    rules: { 'no-console': ['error', { allow: ['info', 'warn', 'error'] }] },
+  },
+  {
+    files: ['**/*.spec.ts'],
+    plugins: { vitest },
+    languageOptions: { globals: vitest.environments.env.globals },
+    rules: { ...aakTestRules },
+  },
+  {
     files: ['**/*.html'],
     extends: [angular.configs.templateRecommended, angular.configs.templateAccessibility],
+    rules: { ...aakTemplateA11yRules, ...aakAngularTemplateRules },
   },
 );

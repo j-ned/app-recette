@@ -1,0 +1,22 @@
+// AAK — Biome (GritQL) : alias de type nu vers un primitif.
+//
+// Pendant Biome de `noAliasNuVersPrimitif` du préréglage ESLint
+// (../eslint/aak-conventions.mjs), lui-même pendant `.ts` du check `[alias-nu]`.
+// VENDORÉ dans .claude/biome/ par /aak-sync + /aak-init-profile, RÉÉCRIT au re-sync.
+//
+// `type UserId = string` n'apporte AUCUNE type-safety : `UserId` reste assignable
+// depuis n'importe quel `string`. Soit un branded type
+// (`type UserId = string & { readonly __brand: 'UserId' }`), soit le primitif.
+//
+// Portée volontairement ÉTROITE, identique à celle du sélecteur ESLint : seul
+// l'alias DIRECT vers `string`/`number`/`boolean`. Un `number | null` ou une union
+// de littéraux sont légitimes et fréquents — les inclure produirait des faux
+// positifs. Le branded type est une intersection : il ne matche pas, par
+// construction.
+`type $name = $t` as $decl where {
+  $t <: or { `string`, `number`, `boolean` },
+  register_diagnostic(
+    span = $decl,
+    message = "Alias de type nu vers un primitif — aucune type-safety (il reste assignable depuis n'importe quelle valeur du primitif), juste du bruit. Soit un branded type (type X = string & { readonly __brand: 'X' }), soit le primitif directement. (Convention AAK code-reviewer § 2.)"
+  )
+}

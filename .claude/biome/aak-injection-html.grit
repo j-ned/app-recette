@@ -1,0 +1,42 @@
+// AAK — Biome (GritQL) : injection HTML et contournement du sanitizer.
+//
+// Pendant Biome de `noInjectionHtml` du préréglage ESLint
+// (../eslint/aak-conventions.mjs), lui-même pendant `.ts` du check `[securite]`
+// de `../checks/aak-checks.sh`. VENDORÉ dans .claude/biome/ par /aak-sync +
+// /aak-init-profile, RÉÉCRIT au re-sync. Câblage biome.json : voir ./README.md.
+//
+// Deux motifs dans un seul fichier : un `.grit` ne porte qu'UN pattern top-level,
+// d'où le `or { … }` (deux fichiers marcheraient aussi — un seul garde la
+// convention « une famille ESLint = un fichier Biome » lisible).
+//
+// Un usage légitime existe (rendu de contenu déjà assaini), mais il exige une
+// justification ADR : la levée est un acte explicite (suppression Biome + motif),
+// pas un silence.
+//
+// ⚠️ MESURÉ (Biome 2.5.6), et contre-intuitif : `$obj.innerHTML` ne matche que la
+// LECTURE. En écriture (`el.innerHTML = brut`), la cible d'assignation est un nœud
+// distinct dans la grammaire Biome — il faut donc les DEUX alternatives. Le
+// sélecteur ESLint équivalent (`MemberExpression[property.name="innerHTML"]`)
+// couvre les deux positions d'un coup ; transposer sans mesurer donnait un pendant
+// aveugle à la forme dangereuse — précisément celle qui injecte.
+or {
+  `$obj.innerHTML = $v` as $n where {
+    register_diagnostic(
+      span = $n,
+      message = "innerHTML interdit — passe par l'interpolation Angular ou un rendu assaini. Usage légitime uniquement avec justification ADR explicite. (Convention AAK § Sécurité.)"
+    )
+  },
+  `$obj.innerHTML` as $n where {
+    register_diagnostic(
+      span = $n,
+      message = "innerHTML interdit — passe par l'interpolation Angular ou un rendu assaini. Usage légitime uniquement avec justification ADR explicite. (Convention AAK § Sécurité.)"
+    )
+  },
+  `$obj.$method($args)` as $n where {
+    $method <: r"bypassSecurityTrust[A-Za-z]*",
+    register_diagnostic(
+      span = $n,
+      message = "bypassSecurityTrust* contourne le sanitizer Angular — exige une justification ADR explicite (source de la donnée, garantie d'assainissement). (Convention AAK § Sécurité.)"
+    )
+  }
+}

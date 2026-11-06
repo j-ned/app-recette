@@ -1,0 +1,19 @@
+// AAK — Biome (GritQL) : effect() nu dans le constructeur → propriété nommée.
+//
+// Pendant Biome de la 4e famille du préréglage ESLint (../eslint/aak-conventions.mjs).
+// VENDORÉ dans .claude/biome/ par /aak-sync + /aak-init-profile, RÉÉCRIT au re-sync.
+// Câblage biome.json : voir ./README.md (plugin sur tous les .ts, pages incluses).
+//
+// Interdit un appel `effect()` NU (instruction non affectée) dans le corps du
+// constructeur. Un effect doit être une propriété nommée
+// (`private readonly xxxEffect = effect(() => …)`) : découvrable, porteur de
+// l'EffectRef. On matche l'expression-statement dont l'expression EST `effect(…)` —
+// donc `this.e = effect(…)` (assignation) et `e = effect(…)` (champ) ne matchent
+// pas : zéro faux positif. Couvre les formes 1-arg et 2-arg (effect(fn, opts)).
+JsExpressionStatement(expression = or { `effect($cb)`, `effect($cb, $opts)` }) as $stmt where {
+  $stmt <: within JsConstructorClassMember(),
+  register_diagnostic(
+    span = $stmt,
+    message = "effect() nu dans le constructeur interdit — affecte-le à une propriété nommée (private readonly xxxEffect = effect(() => …)) : découvrable, porteuse de l'EffectRef. (Convention AAK angular-expert § Réactivité.)"
+  )
+}

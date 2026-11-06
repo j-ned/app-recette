@@ -1,5 +1,10 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
-import { Recipe, RecipeSchema } from '../src/app/core/models/recipe.model';
+import {
+  type CreateRecipeInput,
+  type Recipe,
+  RecipeSchema,
+  type UpdateRecipeInput,
+} from '../src/app/core/models/recipe.model';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
 import * as dotenv from 'dotenv';
 
@@ -8,56 +13,60 @@ dotenv.config();
 export interface RecipeStore {
   getAll(): Promise<Recipe[]>;
   getById(id: string): Promise<Recipe | null>;
-  create(data: Omit<Recipe, 'id' | 'createdAt'>): Promise<Recipe>;
-  update(id: string, data: Partial<Recipe>): Promise<Recipe | null>;
+  create(data: CreateRecipeInput): Promise<Recipe>;
+  update(id: string, data: UpdateRecipeInput): Promise<Recipe | null>;
   delete(id: string): Promise<boolean>;
   toggleFavorite(id: string): Promise<Recipe | null>;
 }
 
+/** Applique un patch validé ; le résultat est revalidé pour garantir une recette complète. */
+function applyPatch(current: Recipe, patch: UpdateRecipeInput): Recipe {
+  return RecipeSchema.parse({ ...current, ...patch });
+}
+
 class InMemoryStore implements RecipeStore {
-  private recipes: Recipe[] = [...INITIAL_RECIPES];
+  private recipes: Recipe[] = INITIAL_RECIPES.map((r) => ({ ...r }));
 
-  async getAll(): Promise<Recipe[]> {
-    return [...this.recipes];
+  getAll(): Promise<Recipe[]> {
+    return Promise.resolve([...this.recipes]);
   }
 
-  async getById(id: string): Promise<Recipe | null> {
+  getById(id: string): Promise<Recipe | null> {
     const found = this.recipes.find((r) => r.id === id);
-    return found ? { ...found } : null;
+    return Promise.resolve(found ? { ...found } : null);
   }
 
-  async create(data: Omit<Recipe, 'id' | 'createdAt'>): Promise<Recipe> {
-    const newRecipe: Recipe = {
+  create(data: CreateRecipeInput): Promise<Recipe> {
+    const newRecipe = RecipeSchema.parse({
       ...data,
       id: `recette-${Date.now()}`,
       createdAt: new Date().toISOString(),
-      matchPercentage: data.matchPercentage ?? 98,
-      isFavorite: data.isFavorite ?? false,
-    };
-    this.recipes.unshift(newRecipe);
-    return newRecipe;
+    });
+    this.recipes = [newRecipe, ...this.recipes];
+    return Promise.resolve(newRecipe);
   }
 
-  async update(id: string, data: Partial<Recipe>): Promise<Recipe | null> {
-    const index = this.recipes.findIndex((r) => r.id === id);
-    if (index === -1) return null;
-    this.recipes[index] = { ...this.recipes[index], ...data };
-    return this.recipes[index];
+  update(id: string, data: UpdateRecipeInput): Promise<Recipe | null> {
+    return Promise.resolve(this.replace(id, (current) => applyPatch(current, data)));
   }
 
-  async delete(id: string): Promise<boolean> {
-    const index = this.recipes.findIndex((r) => r.id === id);
-    if (index === -1) return false;
-    this.recipes.splice(index, 1);
-    return true;
+  delete(id: string): Promise<boolean> {
+    const before = this.recipes.length;
+    this.recipes = this.recipes.filter((r) => r.id !== id);
+    return Promise.resolve(this.recipes.length < before);
   }
 
-  async toggleFavorite(id: string): Promise<Recipe | null> {
-    const index = this.recipes.findIndex((r) => r.id === id);
-    if (index === -1) return null;
-    const current = this.recipes[index];
-    const updated = { ...current, isFavorite: !current.isFavorite };
-    this.recipes[index] = updated;
+  toggleFavorite(id: string): Promise<Recipe | null> {
+    return Promise.resolve(
+      this.replace(id, (current) => ({ ...current, isFavorite: !current.isFavorite })),
+    );
+  }
+
+  private replace(id: string, change: (current: Recipe) => Recipe): Recipe | null {
+    const current = this.recipes.find((r) => r.id === id);
+    if (!current) return null;
+    const updated = change(current);
+    this.recipes = this.recipes.map((r) => (r.id === id ? updated : r));
     return updated;
   }
 }
@@ -109,7 +118,7 @@ class NeonStore implements RecipeStore {
             ${recipe.imageUrl}, ${recipe.bannerUrl ?? null}, ${recipe.prepTimeMinutes},
             ${recipe.cookTimeMinutes}, ${recipe.servings}, ${recipe.difficulty},
             ${recipe.matchPercentage}, ${JSON.stringify(recipe.tags)},
-            ${recipe.caloriesPerServing ?? null}, ${recipe.isFavorite ?? false},
+            ${recipe.caloriesPerServing ?? null}, ${recipe.isFavorite},
             ${JSON.stringify(recipe.ingredients)}, ${JSON.stringify(recipe.steps)},
             ${recipe.createdAt}
           )
@@ -156,7 +165,7 @@ class NeonStore implements RecipeStore {
     return this.mapRow(rows[0] as Record<string, unknown>);
   }
 
-  async create(data: Omit<Recipe, 'id' | 'createdAt'>): Promise<Recipe> {
+  async create(data: CreateRecipeInput): Promise<Recipe> {
     const id = `recette-${Date.now()}`;
     const createdAt = new Date().toISOString();
     const matchPercentage = data.matchPercentage ?? 98;
@@ -172,7 +181,7 @@ class NeonStore implements RecipeStore {
         ${id}, ${data.title}, ${data.synopsis}, ${data.category},
         ${data.imageUrl}, ${data.bannerUrl ?? null}, ${data.prepTimeMinutes},
         ${data.cookTimeMinutes}, ${data.servings}, ${data.difficulty},
-        ${matchPercentage}, ${JSON.stringify(data.tags ?? [])},
+        ${matchPercentage}, ${JSON.stringify(data.tags)},
         ${data.caloriesPerServing ?? null}, ${isFavorite},
         ${JSON.stringify(data.ingredients)}, ${JSON.stringify(data.steps)},
         ${createdAt}
@@ -188,11 +197,11 @@ class NeonStore implements RecipeStore {
     };
   }
 
-  async update(id: string, data: Partial<Recipe>): Promise<Recipe | null> {
+  async update(id: string, data: UpdateRecipeInput): Promise<Recipe | null> {
     const current = await this.getById(id);
     if (!current) return null;
 
-    const merged = { ...current, ...data };
+    const merged = applyPatch(current, data);
     await this.sql`
       UPDATE recipes SET
         title = ${merged.title},
@@ -229,18 +238,18 @@ class NeonStore implements RecipeStore {
   }
 }
 
-export function createStore(): RecipeStore {
-  const dbUrl = process.env['DATABASE_URL'];
-  if (dbUrl && dbUrl.trim().length > 0) {
-    console.log('⚡ Utilisation de la base PostgreSQL Neon');
+/**
+ * Sans DATABASE_URL : store mémoire (dev/tests). Avec : Neon, et un échec d'initialisation
+ * fait échouer le démarrage plutôt que de servir une API branchée sur une base absente.
+ */
+export async function createStore(): Promise<RecipeStore> {
+  const dbUrl = process.env['DATABASE_URL']?.trim();
+  if (dbUrl) {
     const store = new NeonStore(dbUrl);
-    store.init().catch((err) => {
-      console.error('Erreur initialisation Neon, fallback in-memory:', err);
-    });
+    await store.init();
+    console.info('Store : PostgreSQL Neon');
     return store;
   }
-  console.log(
-    'ℹ️ Aucune variable DATABASE_URL trouvée. Utilisation du store mémoire prêt à l’emploi.',
-  );
+  console.info('Store : mémoire (aucune DATABASE_URL)');
   return new InMemoryStore();
 }

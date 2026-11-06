@@ -4,11 +4,11 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { z } from 'zod';
 import { createStore } from './db';
-import { CreateRecipeSchema, RecipeSchema } from '../src/app/core/models/recipe.model';
+import { CreateRecipeSchema, UpdateRecipeSchema } from '../src/app/core/models/recipe.model';
 import { importRecipeFromUrl } from './importer';
 
 const app = new Hono();
-const store = createStore();
+const store = await createStore();
 
 app.use('*', logger());
 app.use(
@@ -25,7 +25,7 @@ app.get('/api/health', (c) => {
 });
 
 const ImportUrlSchema = z.object({
-  url: z.string().url('URL invalide'),
+  url: z.url('URL invalide'),
 });
 
 app.post('/api/recipes/import-url', async (c) => {
@@ -114,7 +114,7 @@ app.put('/api/recipes/:id', async (c) => {
   try {
     const id = c.req.param('id');
     const rawBody: unknown = await c.req.json();
-    const parsed = RecipeSchema.partial().safeParse(rawBody);
+    const parsed = UpdateRecipeSchema.safeParse(rawBody);
 
     if (!parsed.success) {
       return c.json({ error: 'Validation failed', details: parsed.error.issues }, 400);

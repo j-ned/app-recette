@@ -9,12 +9,13 @@ import { Recipe } from '../../core/models/recipe.model';
       <!-- Backdrop sombre Netflix -->
       <div
         class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
+        tabindex="-1"
         (click)="onBackdropClick($event)"
+        (keydown.escape)="onBackdropClick($event)"
       >
         <!-- Modal Card -->
         <div
           class="relative w-full max-w-4xl bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl my-6 sm:my-10 text-white animate-scaleUp"
-          (click)="$event.stopPropagation()"
         >
           <!-- Bouton Fermer Netflix rond en haut à droite -->
           <button
@@ -301,7 +302,11 @@ import { Recipe } from '../../core/models/recipe.model';
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   @for (sim of similarRecipes(); track sim.id) {
                     <div
+                      role="button"
+                      tabindex="0"
                       (click)="recipeService.openRecipeDetail(sim)"
+                      (keydown.enter)="recipeService.openRecipeDetail(sim)"
+                      (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(sim)"
                       class="group relative rounded-lg overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer transition-all hover:scale-105"
                     >
                       <div class="aspect-16/10 w-full overflow-hidden">
@@ -403,7 +408,9 @@ export class RecipeDetailModalComponent {
     }
   }
 
-  protected onBackdropClick(event: MouseEvent): void {
+  /** Ferme sur clic du fond lui-même (pas du contenu) ou sur Échap remonté du contenu. */
+  protected onBackdropClick(event: Event): void {
+    if (event instanceof MouseEvent && event.target !== event.currentTarget) return;
     this.recipeService.closeRecipeDetail();
   }
 }

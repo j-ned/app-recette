@@ -1,4 +1,4 @@
-import { Component, HostListener, inject, signal } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { UserProfile } from '../../core/models/profile.model';

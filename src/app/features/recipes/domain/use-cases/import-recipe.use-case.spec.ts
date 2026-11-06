@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { assert, describe, it, expect, vi } from 'vitest';
 import { of } from 'rxjs';
 import { ImportRecipeUseCase } from './import-recipe.use-case';
 import { RecipeGateway } from '../gateways/recipe.gateway';
@@ -19,13 +19,14 @@ describe('ImportRecipeUseCase', () => {
     steps: [{ order: 1, title: 'Four', instruction: 'Préchauffer à 210°C.' }],
   };
 
+  const importFromUrl = vi.fn().mockReturnValue(of(mockRecipe));
   const mockGateway: RecipeGateway = {
     getAll: vi.fn(),
     getById: vi.fn(),
     create: vi.fn(),
     delete: vi.fn(),
     toggleFavorite: vi.fn(),
-    importFromUrl: vi.fn().mockReturnValue(of(mockRecipe)),
+    importFromUrl,
   };
 
   const useCase = new ImportRecipeUseCase(mockGateway);
@@ -36,8 +37,9 @@ describe('ImportRecipeUseCase', () => {
       next: () => {
         expect.fail('Ne devrait pas émettre de valeur');
       },
-      error: (err) => {
+      error: (err: unknown) => {
         errorCaught = true;
+        assert(err instanceof Error);
         expect(err.message).toContain('URL invalide');
       },
     });
@@ -47,9 +49,7 @@ describe('ImportRecipeUseCase', () => {
   it('devrait appeler le gateway si l’URL est valide', () => {
     useCase.execute('https://www.marmiton.org/recettes/test.aspx').subscribe((res) => {
       expect(res.title).toBe('Tarte aux poireaux et aux lardons');
-      expect(mockGateway.importFromUrl).toHaveBeenCalledWith(
-        'https://www.marmiton.org/recettes/test.aspx',
-      );
+      expect(importFromUrl).toHaveBeenCalledWith('https://www.marmiton.org/recettes/test.aspx');
     });
   });
 });

@@ -77,17 +77,17 @@ describe('RecipeService', () => {
     ).toBe(true);
   });
 
-  it('devrait basculer le statut favori d’une recette', async () => {
+  it('devrait basculer le statut favori d’une recette', () => {
     const firstRecipe = service.recipes().at(0);
     assert(firstRecipe, 'le catalogue de démonstration doit être chargé');
     const initialFav = firstRecipe.isFavorite;
 
-    await service.toggleFavorite(firstRecipe.id);
+    service.toggleFavorite(firstRecipe.id);
     const updated = service.recipes().find((r) => r.id === firstRecipe.id);
     expect(updated?.isFavorite).toBe(!initialFav);
   });
 
-  it('devrait créer une nouvelle recette et l’ajouter au signal', async () => {
+  it('devrait créer une nouvelle recette et l’ajouter au signal', () => {
     const countBefore = service.recipes().length;
     const input: CreateRecipeInput = {
       title: 'Crêpes Bretonnes au Beurre Salé',
@@ -107,7 +107,7 @@ describe('RecipeService', () => {
       steps: [{ order: 1, title: 'Pâte', instruction: 'Mélangez le tout au fouet sans grumeaux.' }],
     };
 
-    const created = await service.createRecipe(input);
+    const created = service.createRecipe(input);
     expect(created.id).toBeDefined();
     expect(service.recipes().length).toBe(countBefore + 1);
     expect(service.recipes().at(0)?.title).toBe('Crêpes Bretonnes au Beurre Salé');

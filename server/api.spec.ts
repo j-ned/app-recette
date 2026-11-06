@@ -1,9 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { createStore } from './db';
-import { CreateRecipeInput } from '../src/app/core/models/recipe.model';
+import { assert, beforeEach, describe, it, expect } from 'vitest';
+import { createStore, type RecipeStore } from './db';
+import { CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model';
 
 describe('Backend Recipe Store & Validation', () => {
-  const store = createStore();
+  let store: RecipeStore;
+
+  beforeEach(async () => {
+    store = await createStore();
+  });
 
   it('devrait retourner les recettes initiales', async () => {
     const list = await store.getAll();
@@ -11,10 +15,10 @@ describe('Backend Recipe Store & Validation', () => {
   });
 
   it('devrait récupérer une recette par id', async () => {
-    const list = await store.getAll();
-    const recipe = await store.getById(list[0].id);
-    expect(recipe).not.toBeNull();
-    expect(recipe?.title).toBe(list[0].title);
+    const [first] = await store.getAll();
+    assert(first, 'le store doit contenir les recettes initiales');
+    const recipe = await store.getById(first.id);
+    expect(recipe?.title).toBe(first.title);
   });
 
   it('devrait créer une nouvelle recette persistée', async () => {
@@ -41,9 +45,28 @@ describe('Backend Recipe Store & Validation', () => {
   });
 
   it('devrait basculer le statut favori', async () => {
-    const list = await store.getAll();
-    const initial = list[0];
+    const [initial] = await store.getAll();
+    assert(initial, 'le store doit contenir les recettes initiales');
     const toggled = await store.toggleFavorite(initial.id);
     expect(toggled?.isFavorite).toBe(!initial.isFavorite);
+  });
+
+  it('ignore une tentative de réécrire l’id ou la date de création via une mise à jour', async () => {
+    const [initial] = await store.getAll();
+    assert(initial, 'le store doit contenir les recettes initiales');
+    const patch = UpdateRecipeSchema.parse({
+      id: 'id-pirate',
+      createdAt: '1970-01-01T00:00:00.000Z',
+      title: 'Titre modifié',
+    });
+
+    const updated = await store.update(initial.id, patch);
+
+    expect(updated).toMatchObject({
+      id: initial.id,
+      createdAt: initial.createdAt,
+      title: 'Titre modifié',
+    });
+    expect(await store.getById('id-pirate')).toBeNull();
   });
 });

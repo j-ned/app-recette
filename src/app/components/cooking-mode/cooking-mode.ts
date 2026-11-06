@@ -1,6 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { RecipeService } from '../../core/services/recipe.service';
-import { SoundService } from '../../core/services/sound.service';
 import { RecipeStep } from '../../core/models/recipe.model';
 
 @Component({

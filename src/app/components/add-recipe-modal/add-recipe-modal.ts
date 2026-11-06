@@ -2,7 +2,6 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RecipeService } from '../../core/services/recipe.service';
 import {
-  CreateRecipeInput,
   CreateRecipeSchema,
   RecipeCategory,
   RecipeDifficulty,
@@ -15,11 +14,12 @@ import {
     @if (recipeService.isAddModalOpen()) {
       <div
         class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
+        tabindex="-1"
         (click)="onBackdropClick($event)"
+        (keydown.escape)="onBackdropClick($event)"
       >
         <div
           class="relative w-full max-w-3xl bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl my-6 text-white animate-scaleUp"
-          (click)="$event.stopPropagation()"
         >
           <!-- Header Modal -->
           <div
@@ -122,12 +122,16 @@ import {
               </h3>
 
               <div>
-                <label class="block text-xs font-semibold text-zinc-400 mb-1">
+                <label
+                  for="add-recipe-title"
+                  class="block text-xs font-semibold text-zinc-400 mb-1"
+                >
                   Titre de la recette *
                 </label>
                 <input
                   type="text"
                   [(ngModel)]="title"
+                  id="add-recipe-title"
                   name="title"
                   placeholder="Ex: Tarte aux poireaux et aux lardons"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
@@ -136,11 +140,15 @@ import {
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-zinc-400 mb-1">
+                <label
+                  for="add-recipe-synopsis"
+                  class="block text-xs font-semibold text-zinc-400 mb-1"
+                >
                   Synopsis accrocheur (description) *
                 </label>
                 <textarea
                   [(ngModel)]="synopsis"
+                  id="add-recipe-synopsis"
                   name="synopsis"
                   rows="2"
                   placeholder="Racontez votre plat en quelques lignes savoureuses..."
@@ -151,12 +159,16 @@ import {
 
               <!-- Image URL & Presets rapides -->
               <div>
-                <label class="block text-xs font-semibold text-zinc-400 mb-1">
+                <label
+                  for="add-recipe-imageUrl"
+                  class="block text-xs font-semibold text-zinc-400 mb-1"
+                >
                   URL de l'image (haute résolution) *
                 </label>
                 <input
                   type="url"
                   [(ngModel)]="imageUrl"
+                  id="add-recipe-imageUrl"
                   name="imageUrl"
                   placeholder="https://..."
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
@@ -200,9 +212,14 @@ import {
 
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1">Catégorie *</label>
+                  <label
+                    for="add-recipe-category"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
+                    >Catégorie *</label
+                  >
                   <select
                     [(ngModel)]="category"
+                    id="add-recipe-category"
                     name="category"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                   >
@@ -213,9 +230,14 @@ import {
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1">Difficulté *</label>
+                  <label
+                    for="add-recipe-difficulty"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
+                    >Difficulté *</label
+                  >
                   <select
                     [(ngModel)]="difficulty"
+                    id="add-recipe-difficulty"
                     name="difficulty"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                   >
@@ -226,12 +248,15 @@ import {
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1"
+                  <label
+                    for="add-recipe-prepTimeMinutes"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
                     >Préparation (min)</label
                   >
                   <input
                     type="number"
                     [(ngModel)]="prepTimeMinutes"
+                    id="add-recipe-prepTimeMinutes"
                     name="prepTimeMinutes"
                     min="0"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
@@ -239,12 +264,15 @@ import {
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1"
+                  <label
+                    for="add-recipe-cookTimeMinutes"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
                     >Cuisson (min)</label
                   >
                   <input
                     type="number"
                     [(ngModel)]="cookTimeMinutes"
+                    id="add-recipe-cookTimeMinutes"
                     name="cookTimeMinutes"
                     min="0"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
@@ -254,12 +282,15 @@ import {
 
               <div class="grid grid-cols-2 gap-4">
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1"
+                  <label
+                    for="add-recipe-servings"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
                     >Convives (parts)</label
                   >
                   <input
                     type="number"
                     [(ngModel)]="servings"
+                    id="add-recipe-servings"
                     name="servings"
                     min="1"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
@@ -267,12 +298,15 @@ import {
                 </div>
 
                 <div>
-                  <label class="block text-xs font-semibold text-zinc-400 mb-1"
+                  <label
+                    for="add-recipe-tagsString"
+                    class="block text-xs font-semibold text-zinc-400 mb-1"
                     >Tags (séparés par virgule)</label
                   >
                   <input
                     type="text"
                     [(ngModel)]="tagsString"
+                    id="add-recipe-tagsString"
                     name="tagsString"
                     placeholder="Ex: Épicé, Tarte, Familial"
                     class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500 text-sm"
@@ -426,17 +460,18 @@ export class AddRecipeModalComponent {
     'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
   protected category: RecipeCategory = 'Tendances';
   protected difficulty: RecipeDifficulty = 'Facile';
-  protected prepTimeMinutes = 15;
-  protected cookTimeMinutes = 20;
-  protected servings = 4;
+  // `null` quand le champ number est vidé (NumberValueAccessor) : Zod le rejette à la soumission.
+  protected prepTimeMinutes: number | null = 15;
+  protected cookTimeMinutes: number | null = 20;
+  protected servings: number | null = 4;
   protected tagsString = 'Maison, Gourmand';
 
-  protected ingredients: Array<{ name: string; amount: string }> = [
+  protected ingredients: { name: string; amount: string }[] = [
     { name: '', amount: '' },
     { name: '', amount: '' },
   ];
 
-  protected steps: Array<{ title: string; instruction: string; tip: string }> = [
+  protected steps: { title: string; instruction: string; tip: string }[] = [
     { title: 'Préparation', instruction: '', tip: '' },
   ];
 
@@ -469,7 +504,7 @@ export class AddRecipeModalComponent {
   protected loadMarmitonSample(): void {
     this.importUrl =
       'https://www.marmiton.org/recettes/recette_tarte-aux-poireaux-et-aux-lardons_12850.aspx';
-    this.importFromUrl();
+    void this.importFromUrl();
   }
 
   protected async importFromUrl(): Promise<void> {
@@ -541,7 +576,7 @@ export class AddRecipeModalComponent {
     }
   }
 
-  protected async submitRecipe(): Promise<void> {
+  protected submitRecipe(): void {
     this.errorMessage.set(null);
 
     const validIngredients = this.ingredients
@@ -562,14 +597,14 @@ export class AddRecipeModalComponent {
       .map((t) => t.trim())
       .filter((t) => t.length > 0);
 
-    const inputData: CreateRecipeInput = {
+    const inputData = {
       title: this.title.trim(),
       synopsis: this.synopsis.trim(),
       category: this.category,
       imageUrl: this.imageUrl.trim(),
-      prepTimeMinutes: Number(this.prepTimeMinutes),
-      cookTimeMinutes: Number(this.cookTimeMinutes),
-      servings: Number(this.servings),
+      prepTimeMinutes: this.prepTimeMinutes,
+      cookTimeMinutes: this.cookTimeMinutes,
+      servings: this.servings,
       difficulty: this.difficulty,
       tags,
       ingredients: validIngredients,
@@ -587,7 +622,7 @@ export class AddRecipeModalComponent {
 
     try {
       this.isSubmitting.set(true);
-      await this.recipeService.createRecipe(parsed.data);
+      this.recipeService.createRecipe(parsed.data);
       this.isSubmitting.set(false);
       this.recipeService.closeAddModal();
       this.resetForm();
@@ -610,7 +645,9 @@ export class AddRecipeModalComponent {
     this.steps = [{ title: 'Préparation', instruction: '', tip: '' }];
   }
 
-  protected onBackdropClick(event: MouseEvent): void {
+  /** Ferme sur clic du fond lui-même (pas du contenu) ou sur Échap remonté du contenu. */
+  protected onBackdropClick(event: Event): void {
+    if (event instanceof MouseEvent && event.target !== event.currentTarget) return;
     this.recipeService.closeAddModal();
   }
 }

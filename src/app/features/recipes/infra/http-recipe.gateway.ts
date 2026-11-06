@@ -1,9 +1,10 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable, catchError, defer, map, of } from 'rxjs';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Observable, catchError, map, of } from 'rxjs';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
 import { CreateRecipeInput, Recipe } from '../domain/models/recipe.model';
 import { INITIAL_RECIPES } from '../../../core/data/initial-recipes';
+import { RecipeSchema } from '../../../core/models/recipe.model';
 
 const STORAGE_KEY = 'recetteflix_custom_recipes_v1';
 const FAVORITES_KEY = 'recetteflix_favorites_v1';
@@ -50,8 +51,8 @@ export class HttpRecipeGateway implements RecipeGateway {
   }
 
   delete(id: string): Observable<void> {
-    return this.http.delete<void>(`/api/recipes/${id}`).pipe(
-      catchError(() => of(void 0)),
+    return this.http.delete(`/api/recipes/${id}`).pipe(
+      catchError(() => of(null)),
       map(() => {
         this.removeLocalCustom(id);
       }),
@@ -73,7 +74,7 @@ export class HttpRecipeGateway implements RecipeGateway {
 
   importFromUrl(url: string): Observable<CreateRecipeInput> {
     return this.http.post<CreateRecipeInput>('/api/recipes/import-url', { url }).pipe(
-      catchError((err) => {
+      catchError((err: unknown) => {
         // Fallback démo si Marmiton poireaux
         if (url.includes('marmiton.org') && url.includes('poireaux')) {
           const sample: CreateRecipeInput = {
@@ -137,17 +138,18 @@ export class HttpRecipeGateway implements RecipeGateway {
           };
           return of(sample);
         }
-        throw new Error(err?.error?.message || 'Impossible d’extraire la recette depuis ce lien.');
+        throw new Error(
+          serverErrorMessage(err) ?? 'Impossible d’extraire la recette depuis ce lien.',
+          { cause: err },
+        );
       }),
     );
   }
 
   private loadLocalRecipes(): Recipe[] {
     try {
-      const customRaw = localStorage.getItem(STORAGE_KEY);
-      const custom: Recipe[] = customRaw ? JSON.parse(customRaw) : [];
-      const favsRaw = localStorage.getItem(FAVORITES_KEY);
-      const favSet = new Set<string>(favsRaw ? JSON.parse(favsRaw) : []);
+      const custom = readStoredRecipes();
+      const favSet = readStoredIds(FAVORITES_KEY);
 
       return [...custom, ...INITIAL_RECIPES].map((r) => ({
         ...r,
@@ -160,8 +162,7 @@ export class HttpRecipeGateway implements RecipeGateway {
 
   private saveLocalCustom(recipe: Recipe): void {
     try {
-      const customRaw = localStorage.getItem(STORAGE_KEY);
-      const existing: Recipe[] = customRaw ? JSON.parse(customRaw) : [];
+      const existing = readStoredRecipes();
       localStorage.setItem(STORAGE_KEY, JSON.stringify([recipe, ...existing]));
     } catch {
       // ignore
@@ -170,8 +171,7 @@ export class HttpRecipeGateway implements RecipeGateway {
 
   private removeLocalCustom(id: string): void {
     try {
-      const customRaw = localStorage.getItem(STORAGE_KEY);
-      const existing: Recipe[] = customRaw ? JSON.parse(customRaw) : [];
+      const existing = readStoredRecipes();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(existing.filter((r) => r.id !== id)));
     } catch {
       // ignore
@@ -180,8 +180,7 @@ export class HttpRecipeGateway implements RecipeGateway {
 
   private toggleLocalFavorite(id: string): void {
     try {
-      const favsRaw = localStorage.getItem(FAVORITES_KEY);
-      const set = new Set<string>(favsRaw ? JSON.parse(favsRaw) : []);
+      const set = readStoredIds(FAVORITES_KEY);
       if (set.has(id)) {
         set.delete(id);
       } else {
@@ -192,4 +191,30 @@ export class HttpRecipeGateway implements RecipeGateway {
       // ignore
     }
   }
+}
+
+function serverErrorMessage(err: unknown): string | undefined {
+  if (!(err instanceof HttpErrorResponse)) return undefined;
+  const body: unknown = err.error;
+  if (typeof body === 'object' && body !== null && 'message' in body) {
+    return typeof body.message === 'string' && body.message ? body.message : undefined;
+  }
+  return undefined;
+}
+
+/** Le localStorage est une frontière non fiable : tout est revalidé à la lecture. */
+function readStoredArray(key: string): unknown[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+function readStoredIds(key: string): Set<string> {
+  return new Set(readStoredArray(key).filter((v): v is string => typeof v === 'string'));
+}
+
+function readStoredRecipes(): Recipe[] {
+  const result = RecipeSchema.array().safeParse(readStoredArray(STORAGE_KEY));
+  return result.success ? result.data : [];
 }

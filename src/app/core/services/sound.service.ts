@@ -7,17 +7,15 @@ export class SoundService {
   private audioCtx: AudioContext | null = null;
 
   private getContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
     if (!this.audioCtx) {
-      const AudioCtxClass =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtxClass = resolveAudioContextClass();
       if (AudioCtxClass) {
         this.audioCtx = new AudioCtxClass();
       }
     }
-    if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume();
+    if (this.audioCtx?.state === 'suspended') {
+      // Son décoratif : un refus de reprise (pas de geste utilisateur) laisse juste l'app muette.
+      this.audioCtx.resume().catch(() => undefined); // guardrail-allow: son décoratif, échec sans impact métier
     }
     return this.audioCtx;
   }
@@ -132,4 +130,11 @@ export class SoundService {
       // Ignorer
     }
   }
+}
+
+/** `undefined` hors navigateur (SSR, tests) ou sur un navigateur sans Web Audio. */
+function resolveAudioContextClass(): typeof AudioContext | undefined {
+  const scope: { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext } =
+    globalThis;
+  return scope.AudioContext ?? scope.webkitAudioContext;
 }

@@ -29,8 +29,8 @@ export const RecipeSchema = z.object({
   title: z.string().min(2, 'Le titre doit comporter au moins 2 caractères'),
   synopsis: z.string().min(5, 'Le synopsis doit comporter au moins 5 caractères'),
   category: RecipeCategorySchema,
-  imageUrl: z.string().url('URL de photo invalide'),
-  bannerUrl: z.string().url('URL de bannière invalide').optional(),
+  imageUrl: z.url('URL de photo invalide'),
+  bannerUrl: z.url('URL de bannière invalide').optional(),
   prepTimeMinutes: z.number().int().nonnegative(),
   cookTimeMinutes: z.number().int().nonnegative(),
   servings: z.number().int().positive(),
@@ -41,7 +41,7 @@ export const RecipeSchema = z.object({
   isFavorite: z.boolean().default(false),
   ingredients: z.array(RecipeIngredientSchema).min(1, 'Au moins un ingrédient requis'),
   steps: z.array(RecipeStepSchema).min(1, 'Au moins une étape requise'),
-  createdAt: z.string().datetime().or(z.string()),
+  createdAt: z.iso.datetime().or(z.string()),
 });
 
 export const CreateRecipeSchema = RecipeSchema.omit({
@@ -54,9 +54,13 @@ export const CreateRecipeSchema = RecipeSchema.omit({
   isFavorite: z.boolean().optional(),
 });
 
+/** Mise à jour partielle : l'identité (`id`, `createdAt`) n'est jamais modifiable par le client. */
+export const UpdateRecipeSchema = RecipeSchema.omit({ id: true, createdAt: true }).partial();
+
 export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
 export type RecipeStep = z.infer<typeof RecipeStepSchema>;
 export type RecipeCategory = z.infer<typeof RecipeCategorySchema>;
 export type RecipeDifficulty = z.infer<typeof RecipeDifficultySchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
 export type CreateRecipeInput = z.infer<typeof CreateRecipeSchema>;
+export type UpdateRecipeInput = z.infer<typeof UpdateRecipeSchema>;

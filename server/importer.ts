@@ -8,9 +8,10 @@ interface JsonLdRecipe {
   '@type'?: string | string[];
   name?: string;
   description?: string;
-  image?: string | string[] | { url?: string } | Array<{ url?: string }>;
+  image?: string | string[] | { url?: string } | { url?: string }[];
   recipeIngredient?: string[];
-  recipeInstructions?: Array<string | { '@type'?: string; text?: string; name?: string }>;
+  /** Forme libre côté sites : chaque entrée est narrowée à l'usage. */
+  recipeInstructions?: unknown[];
   prepTime?: string;
   cookTime?: string;
   totalTime?: string;
@@ -24,7 +25,7 @@ interface JsonLdRecipe {
  */
 export function parseIsoDurationToMinutes(duration?: string): number {
   if (!duration || typeof duration !== 'string') return 0;
-  const match = duration.match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const match = /P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(duration);
   if (!match) return 0;
   const days = parseInt(match[1] || '0', 10);
   const hours = parseInt(match[2] || '0', 10);
@@ -41,11 +42,12 @@ export function parseIngredientLine(line: string): { amount: string; name: strin
 
   // Motif quantité + unité + ingrédient
   // Ex: "250 g de farine", "2 cuillères à soupe d'huile", "1 pincée de sel", "4 œufs"
-  const match = clean.match(
-    /^(\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*(?:g|kg|ml|cl|l|c\.?\s*à\s*s\.?|c\.?\s*à\s*c\.?|cuillères?\s+à\s+(?:soupe|café)|pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?)?)\s*(?:d['’]|de\s+|du\s+|des\s+)?(.+)$/i,
-  );
+  const match =
+    /^(\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*(?:g|kg|ml|cl|l|c\.?\s*à\s*s\.?|c\.?\s*à\s*c\.?|cuillères?\s+à\s+(?:soupe|café)|pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?)?)\s*(?:d['’]|de\s+|du\s+|des\s+)?(.+)$/i.exec(
+      clean,
+    );
 
-  if (match && match[1] && match[2]) {
+  if (match?.[1] && match[2]) {
     const rawName = match[2].trim();
     const capitalized = rawName.charAt(0).toUpperCase() + rawName.slice(1);
     return {
@@ -191,7 +193,7 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
 
   while ((match = scriptRegex.exec(html)) !== null) {
     try {
-      const parsed: unknown = JSON.parse(match[1]);
+      const parsed: unknown = JSON.parse(match[1] ?? '');
       const items: unknown[] = Array.isArray(parsed)
         ? parsed
         : typeof parsed === 'object' &&
@@ -239,22 +241,22 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
     let servings = 4;
     if (recipeLd.recipeYield) {
       const yieldStr = Array.isArray(recipeLd.recipeYield)
-        ? recipeLd.recipeYield[0]
+        ? (recipeLd.recipeYield[0] ?? '')
         : String(recipeLd.recipeYield);
-      const numMatch = yieldStr.match(/\d+/);
+      const numMatch = /\d+/.exec(yieldStr);
       if (numMatch) {
         servings = parseInt(numMatch[0], 10);
       }
     }
 
     // Ingrédients
-    const ingredients = (recipeLd.recipeIngredient || []).map((line) => parseIngredientLine(line));
+    const ingredients = (recipeLd.recipeIngredient ?? []).map((line) => parseIngredientLine(line));
     if (ingredients.length === 0) {
       ingredients.push({ name: 'Ingrédients selon la recette originale', amount: '1' });
     }
 
     // Étapes
-    const steps: Array<{ order: number; title?: string; instruction: string; tip?: string }> = [];
+    const steps: { order: number; title?: string; instruction: string; tip?: string }[] = [];
     if (Array.isArray(recipeLd.recipeInstructions)) {
       let order = 1;
       for (const inst of recipeLd.recipeInstructions) {
@@ -264,9 +266,11 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
         if (typeof inst === 'string') {
           text = inst.trim();
         } else if (typeof inst === 'object' && inst !== null) {
-          text = inst.text?.trim() || inst.name?.trim() || '';
-          if (inst.name && inst.text && inst.name !== inst.text) {
-            stepTitle = inst.name.trim();
+          const rawText = 'text' in inst && typeof inst.text === 'string' ? inst.text : '';
+          const rawName = 'name' in inst && typeof inst.name === 'string' ? inst.name : '';
+          text = rawText.trim() || rawName.trim();
+          if (rawName && rawText && rawName !== rawText) {
+            stepTitle = rawName.trim();
           }
         }
 
@@ -293,7 +297,7 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
     const rawKeywords =
       typeof recipeLd.keywords === 'string'
         ? recipeLd.keywords.split(',')
-        : recipeLd.keywords || [];
+        : (recipeLd.keywords ?? []);
     const tags = rawKeywords
       .map((k) => k.trim())
       .filter((k) => k.length > 0 && k.length < 30)
@@ -322,17 +326,15 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
   }
 
   // Fallback si pas de Schema.org JSON-LD : extraction basique OpenGraph
-  const ogTitleMatch = html.match(/<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i);
-  const ogDescMatch = html.match(
-    /<meta\s+property=["']og:description["']\s+content=["'](.*?)["']/i,
-  );
-  const ogImageMatch = html.match(/<meta\s+property=["']og:image["']\s+content=["'](.*?)["']/i);
+  const ogTitleMatch = /<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i.exec(html);
+  const ogDescMatch = /<meta\s+property=["']og:description["']\s+content=["'](.*?)["']/i.exec(html);
+  const ogImageMatch = /<meta\s+property=["']og:image["']\s+content=["'](.*?)["']/i.exec(html);
 
-  const fallbackTitle = ogTitleMatch ? ogTitleMatch[1].trim() : 'Recette importée';
-  const fallbackDesc = ogDescMatch ? ogDescMatch[1].trim() : 'Recette ajoutée depuis le web.';
-  const fallbackImage = ogImageMatch
-    ? ogImageMatch[1].trim()
-    : 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
+  const fallbackTitle = ogTitleMatch?.[1]?.trim() ?? 'Recette importée';
+  const fallbackDesc = ogDescMatch?.[1]?.trim() ?? 'Recette ajoutée depuis le web.';
+  const fallbackImage =
+    ogImageMatch?.[1]?.trim() ??
+    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
 
   return {
     title: fallbackTitle,

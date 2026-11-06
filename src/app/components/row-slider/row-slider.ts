@@ -55,7 +55,11 @@ import { RecipeService } from '../../core/services/recipe.service';
               <div
                 class="flex-shrink-0 group/card relative rounded-md overflow-hidden bg-zinc-900 border border-zinc-800/80 transition-all duration-300 hover:scale-105 hover:z-30 hover:shadow-2xl hover:shadow-black/80 hover:border-zinc-600 flex flex-col cursor-pointer"
                 [class]="isTop10() ? 'w-56 sm:w-64 md:w-72' : 'w-48 sm:w-56 md:w-64'"
+                role="button"
+                tabindex="0"
                 (click)="recipeService.openRecipeDetail(recipe)"
+                (keydown.enter)="recipeService.openRecipeDetail(recipe)"
+                (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(recipe)"
               >
                 <!-- Numéro Top 10 géant si activé -->
                 @if (isTop10()) {

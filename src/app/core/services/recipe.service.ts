@@ -1,4 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { CreateRecipeInput, Recipe, RecipeCategory } from '../models/recipe.model';
 import { SoundService } from './sound.service';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
@@ -122,7 +123,7 @@ export class RecipeService {
     this.cookingModeRecipeSignal.set(null);
   }
 
-  async toggleFavorite(recipeId: string): Promise<void> {
+  toggleFavorite(recipeId: string): void {
     this.sound.playPop();
 
     // Optimistic UI update
@@ -131,7 +132,7 @@ export class RecipeService {
     );
 
     const currentSelected = this.selectedRecipeSignal();
-    if (currentSelected && currentSelected.id === recipeId) {
+    if (currentSelected?.id === recipeId) {
       this.selectedRecipeSignal.set({
         ...currentSelected,
         isFavorite: !currentSelected.isFavorite,
@@ -143,7 +144,7 @@ export class RecipeService {
     this.gateway.toggleFavorite(recipeId).subscribe();
   }
 
-  async createRecipe(input: CreateRecipeInput): Promise<Recipe> {
+  createRecipe(input: CreateRecipeInput): Recipe {
     const newRecipe: Recipe = {
       ...input,
       id: `recette-${Date.now()}`,
@@ -156,18 +157,16 @@ export class RecipeService {
 
     this.gateway.create(input).subscribe({
       next: (saved) => {
-        if (saved && saved.id) {
-          this.recipesSignal.update((current) =>
-            current.map((r) => (r.id === newRecipe.id ? saved : r)),
-          );
-        }
+        this.recipesSignal.update((current) =>
+          current.map((r) => (r.id === newRecipe.id ? saved : r)),
+        );
       },
     });
 
     return newRecipe;
   }
 
-  async deleteRecipe(id: string): Promise<void> {
+  deleteRecipe(id: string): void {
     this.recipesSignal.update((current) => current.filter((r) => r.id !== id));
     if (this.selectedRecipeSignal()?.id === id) {
       this.selectedRecipeSignal.set(null);
@@ -176,17 +175,16 @@ export class RecipeService {
   }
 
   async importRecipeFromUrl(url: string): Promise<CreateRecipeInput> {
-    return new Promise((resolve, reject) => {
-      this.gateway.importFromUrl(url).subscribe({
-        next: (imported) => {
-          this.sound.playPop();
-          resolve(imported);
-        },
-        error: (err) => {
-          reject(new Error(err?.message || 'Impossible d’extraire la recette depuis ce lien.'));
-        },
+    try {
+      const imported = await firstValueFrom(this.gateway.importFromUrl(url));
+      this.sound.playPop();
+      return imported;
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message ? err.message : undefined;
+      throw new Error(message ?? 'Impossible d’extraire la recette depuis ce lien.', {
+        cause: err,
       });
-    });
+    }
   }
 
   private initRecipes(): void {
@@ -211,7 +209,10 @@ export class RecipeService {
   private getLocalFavoriteIds(): Set<string> {
     try {
       const data = localStorage.getItem(FAVORITES_KEY);
-      return new Set(data ? (JSON.parse(data) as string[]) : []);
+      const parsed: unknown = data ? JSON.parse(data) : [];
+      return new Set(
+        Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [],
+      );
     } catch {
       return new Set();
     }

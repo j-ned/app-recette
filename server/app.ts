@@ -13,6 +13,7 @@ import {
   type CreateRecipeInput,
   type Recipe,
 } from '../src/app/core/models/recipe.model';
+import type { AuthService } from './auth/auth-service';
 import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
@@ -25,6 +26,7 @@ export interface AppDeps {
   readonly rateLimiter: RateLimiter;
   readonly clock: Clock;
   readonly clientIp: (c: Context) => string;
+  readonly auth: AuthService;
 }
 
 const MINUTE_MS = 60_000;
@@ -113,6 +115,8 @@ export function createApp(deps: AppDeps) {
   );
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => deps.auth.handler(c.req.raw));
 
   app.post(
     '/api/recipes/import-url',

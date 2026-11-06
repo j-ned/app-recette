@@ -1,9 +1,11 @@
 import { assert, describe, expect, it } from 'vitest';
 import { createApp, type AppDeps } from './app';
+import { createAuth } from './auth/auth';
 import { createInMemoryStore } from './store';
 import { ImportFailure } from './importer';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit';
 import type { CreateRecipeInput } from '../src/app/core/models/recipe.model';
+import { RecordingEmailSender } from './testing/recording-email-sender';
 
 const validRecipe = {
   title: 'Pizza Margherita Napolitaine',
@@ -27,6 +29,14 @@ const buildApp = (overrides: Partial<AppDeps> = {}) =>
     rateLimiter: createInMemoryRateLimiter(),
     clock: systemClock,
     clientIp: forwardedClientIp,
+    auth: createAuth({
+      database: { kind: 'memory' },
+      secret: 'test-secret-9f8e7d6c5b4a39281706f5e4d3c2b1a0',
+      baseURL: 'https://recette.example',
+      trustedOrigins: ['https://recette.example'],
+      stage: 'local',
+      emailSender: new RecordingEmailSender(),
+    }),
     ...overrides,
   });
 

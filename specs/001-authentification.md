@@ -604,3 +604,147 @@ Bearer` + payload attendu ; réponse non-2xx → `EmailDeliveryError` (sans la c
 5. **Recettes créées localement par des visiteurs** (`recetteflix_custom_recipes_v1`) : elles ne
    sont plus lues après T11 (la création exige un compte). Proposition : clé laissée en place, non
    migrée (pas d'import automatique vers un compte — contenu non validé, auteur inconnu).
+
+## Plan de test
+
+### Tranche 1 — un visiteur crée un compte email + mot de passe et obtient une session
+
+Harnais : `createApp(deps)` + `app.request()`, Better Auth réel via `createAuth`, sur deux bases
+(`describe.each`) : `memoryAdapter` et PGlite migré depuis zéro. Seule doublure : `EmailSender`
+(`server/testing/recording-email-sender.ts`, frontière email). Cookies rejoués par
+`server/testing/cookies.ts` (`CookieJar`, `setCookies`).
+
+**`server/auth/auth.spec.ts`** (15 tests × 2 bases + 3)
+
+- `inscrit un visiteur sans ouvrir de session et lui envoie un lien de vérification` — 200,
+  `user: { email, emailVerified: false }`, champ `token` absent ou nul, aucun cookie
+  `*.session_token`, un email à l'adresse.
+- `pointe le lien de vérification sur l'origine publique du front, retour vers /` — lien extrait du
+  `text` : origine = `baseURL`, chemin `/api/auth/verify-email`, `callbackURL=/`.
+- `répond comme à une inscription neuve quand l'email est déjà inscrit` — même statut, mêmes clés
+  de premier niveau, `token: null`, aucun cookie.
+- `ne remplace pas le mot de passe du compte existant lors d'une inscription en double` — après
+  vérification, le mot de passe du doublon est refusé (401, sans cookie), celui du titulaire ouvre
+  une session (200 + cookie).
+- `refuse 400 un mot de passe de moins de 12 caractères, sans envoyer d'email` — code
+  `PASSWORD_TOO_SHORT`, aucun email.
+- `refuse 403 EMAIL_NOT_VERIFIED la connexion avant vérification, sans cookie`.
+- `ouvre une session par le lien de vérification : 302 vers / et cookie HttpOnly SameSite=Lax` —
+  `Location: /`, cookie `rf.session_token` avec `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Secure`
+  en local.
+- `renvoie avec le cookie une session conforme au schéma partagé avec le front` —
+  `GetSessionResponseSchema.parse` réussit ; `user` = `{ name, email, emailVerified: true }`.
+- `n'expose pas le jeton de session dans le corps de get-session` — la valeur du jeton (partie du
+  cookie `rf.session_token` avant le point de signature) n'apparaît nulle part dans le corps brut ;
+  pas de `session.token` ; la session reste reconnue (`user.email`).
+- `n'expose pas le jeton de session dans le corps de la connexion par mot de passe` — après
+  vérification, 200 + cookie ; jeton absent du corps brut, champ `token` absent ou nul.
+- `renvoie null à get-session sans cookie` — 200, corps `null`.
+- `ferme la session à la déconnexion : get-session renvoie ensuite null` — à la fois avec le jar
+  mis à jour et avec l'ancien cookie rejoué (session révoquée côté serveur).
+- `refuse 403 INVALID_ORIGIN une déconnexion avec cookie venue d'une origine étrangère` — et la
+  session reste valide.
+- `identifie le lecteur à partir du cookie de session` — `getViewer` → `{ kind: 'user', id }`, id =
+  `user.id` de get-session.
+- `identifie un lecteur anonyme sans cookie ou avec un cookie inconnu` — `{ kind: 'anonymous' }`.
+- (Postgres seul) `renvoie un utilisateur de même forme que pour une inscription neuve` — mêmes
+  clés `user` pour le doublon.
+- (schéma partagé) `ne transmet pas de jeton au front même si la réponse en contient un` —
+  `GetSessionResponseSchema.parse` d'un corps réel enrichi de `session.token` : sortie sans
+  `session.token`, utilisateur intact (le schéma ne déclare pas `token` et l'élimine).
+- (production) `pose un cookie Secure préfixé __Secure-` — `__Secure-rf.session_token` avec
+  `Secure`, `HttpOnly`, `SameSite=Lax` ; lien vers l'origine de production.
+
+**`server/auth/email-templates.spec.ts`** (3 tests)
+
+- `échappe l'URL dans le HTML pour qu'elle ne puisse pas sortir de l'attribut` — `&amp;`, `&quot;`,
+  `&lt;script&gt;` présents ; ni `<script>` ni `"><` bruts.
+- `échappe le nom saisi à l'inscription, qui est contrôlé par l'inscrivant` — pas de `<a href=…>`
+  injecté.
+- `porte le lien tel quel dans la version texte`.
+
+**`server/env.spec.ts`** (8 nouveaux tests + golden adapté)
+
+- golden `applique des valeurs par défaut sûres en développement` : ajout de `stage: 'local'`,
+  `betterAuthSecret: undefined`, `betterAuthUrl: 'http://localhost:4200'` (champs nouveaux du
+  contrat `ServerEnv`, aucune valeur existante modifiée).
+- `dérive l'étage local | production | preview` (`it.each`).
+- `transmet le secret et l'URL publique d'auth fournis`.
+- `en production | en preview` × `exige BETTER_AUTH_SECRET | BETTER_AUTH_URL` — message cite le nom.
+- `refuse un secret de moins de 32 caractères sans le citer`.
+- `refuse une URL d'auth invalide`.
+
+**`server/db/migrations.spec.ts`** (2 nouveaux tests)
+
+- `créent les tables d'authentification et leurs index depuis zéro` — `users`, `sessions`,
+  `accounts`, `verifications` ; index `sessions_user_id_idx`, `accounts_user_id_idx`,
+  `verifications_identifier_idx`.
+- `s'appliquent sur le schéma déployé (0000 + 0001) sans toucher aux données` — journal tronqué à
+  `0001_rate_limits`, recette + ligne `rate_limits` insérées, puis migration complète : données
+  identiques, tables d'auth présentes.
+
+Sweep : `buildApp` de `server/app.spec.ts` n'est **pas** adapté dans ce RED (l'importer vers
+`createAuth` aujourd'hui casserait 21 tests verts à l'import). Si `AppDeps.auth` devient requis,
+c'est une adaptation mécanique (construction d'entrée seule) à faire au GREEN.
+
+Scaffold dû au GREEN (seuls échecs du typecheck, tous symboles applicatifs) :
+`src/app/core/models/session.model.ts` (`GetSessionResponseSchema`), `server/auth/auth.ts`
+(`createAuth`, `CreateAuthOptions`), `server/auth/email.ts` (`EmailMessage`, `EmailSender`),
+`server/auth/email-templates.ts` (`verificationEmail`), `AppDeps.auth` (`server/app.ts`),
+`ServerEnv.stage | betterAuthSecret | betterAuthUrl` (`server/env.ts`). Contrat ajouté par la
+session principale : aucune réponse `/api/auth/*` ne porte la valeur du jeton de session dans son
+corps (Better Auth 1.7.18 la renvoie par défaut dans `get-session` et `sign-in/email`).
+
+RED confirmé via la commande test du profil le 2026-11-06 21:42 : `pnpm test` front 13/13 verts ;
+`DATABASE_URL= pnpm test:server` → **13 failed / 105 total** (92 passed = baseline 93 moins le
+golden adapté), tous des `AssertionError` (env, migrations), plus 2 fichiers en échec d'import
+(module absent : `auth.spec.ts`, `email-templates.spec.ts`, 36 tests). Ces 36 tests ont été
+contrôlés sur une implémentation jetable (supprimée ensuite) : avec jeton retiré des corps, 35
+passent (le cas Postgres-seul tombe sur la mémoire, comme prévu) ; sans retrait du jeton, les 4
+tests « n'expose pas le jeton » tombent ; retirer `disableOriginCheck: false` ou
+`useSecureCookies` fait tomber les tests visés. Format vert ; lint vert une fois les modules
+présents.
+
+## Implémentation
+
+### Tranche 1
+
+- Écarts au plan : montage `/api/auth/*` posé directement dans `app.ts` (une ligne) — `auth/auth-routes.ts`
+  naîtra en T2 avec les limiteurs ; `auth/session.ts` (`loadSession`) non créé (aucun test T1 ne
+  l'exerce, consommé à partir de T2) ; `advanced.ipAddress` non posé (aucun test, Better Auth
+  ne sert l'IP qu'au suivi de session tant que son limiteur est coupé).
+- Retrait du jeton : appliqué à **toute** réponse JSON 2xx de `/api/auth/*` (`token` de premier
+  niveau et `session.token`), pas seulement `get-session` / `sign-in/email`. Non couvert :
+  `list-sessions` (tableau de sessions avec jetons), à traiter quand le front l'utilisera.
+- Exigences d'env par **étage** (`stage !== 'local'`), plus seulement `NODE_ENV=production`.
+- `index.ts` refuse de démarrer hors étage `local` tant que l'envoi réel d'emails (T6) n'existe
+  pas : `DevLogEmailSender` écrirait des liens porteurs de jetons dans les journaux d'un étage
+  déployé. Conséquence : l'API ne peut pas être déployée à partir de T1 avant T6.
+
+## Journal des tranches
+
+- **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
+
+## Verify
+
+Tranche 1 — API seule (aucune surface front touchée). Verdict : **PASS**.
+
+Steps (API locale, store mémoire, étage `local`) : `DATABASE_URL= PORT=3999 pnpm exec tsx server/index.ts`, puis curl :
+
+| Étape | Requête                                                            | Observé                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `POST /api/auth/sign-up/email` (Ana, 21 car., `callbackURL: '/'`)  | 200, `user.emailVerified: false`, aucun `token` dans le corps, aucun `Set-Cookie` ; email « Confirmez votre adresse email » écrit sur la sortie serveur |
+| 2     | `POST /api/auth/sign-in/email` avant vérification                  | `{"code":"EMAIL_NOT_VERIFIED"}`                                                                                                                         |
+| 3     | `GET` du lien journalisé                                           | 302 `location: /`, `set-cookie: rf.session_token=…; Path=/; HttpOnly; SameSite=Lax` (sans `Secure` en local)                                            |
+| 4     | `GET /api/auth/get-session` avec cookie                            | 200, `user` + `session.expiresAt`, **aucun** `session.token`                                                                                            |
+| 5     | `GET /api/auth/get-session` sans cookie                            | `null`                                                                                                                                                  |
+| 6     | `POST /api/auth/sign-out` cookie + `Origin: https://evil.example`  | `{"code":"INVALID_ORIGIN"}`                                                                                                                             |
+| 7     | `POST /api/auth/sign-out` cookie + `Origin: http://localhost:4200` | `{"success":true}` ; `get-session` ensuite → `null`                                                                                                     |
+| 8     | `GET /api/recipes`                                                 | 200 (catalogue inchangé)                                                                                                                                |
+| 9     | démarrage en `NODE_ENV=production` (env complète)                  | refus : `Envoi d'emails non configuré pour l'étage production`                                                                                          |
+
+Capture (sortie serveur) : `Store : mémoire` · `Auth : secret éphémère (aucun BETTER_AUTH_SECRET)…` ·
+`API démarrée sur http://localhost:3999` · email de vérification journalisé · une ligne
+`ERROR [Better Auth]: Invalid origin: https://evil.example`, attendue à l'étape 6. Console propre
+sinon : aucune erreur non gérée, aucun 500. Pas de capture navigateur : aucune surface
+front n'est atteignable dans cette tranche.

@@ -1,8 +1,50 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import * as schema from './schema';
+
+const MIGRATIONS = 'server/db/migrations';
+const AUTH_TABLES = ['accounts', 'sessions', 'users', 'verifications'];
+const AUTH_INDEXES = [
+  'accounts_user_id_idx',
+  'sessions_user_id_idx',
+  'verifications_identifier_idx',
+];
+
+const JournalSchema = z.looseObject({ entries: z.array(z.looseObject({ tag: z.string() })) });
+
+/** Reconstitue le dossier de migrations tel qu'il était à un tag donné (schéma déjà déployé). */
+async function migrationsUpTo(lastTag: string): Promise<string> {
+  const folder = await mkdtemp(join(tmpdir(), 'migrations-'));
+  await cp(MIGRATIONS, folder, { recursive: true });
+  const journalPath = join(folder, 'meta', '_journal.json');
+  const journal = JournalSchema.parse(JSON.parse(await readFile(journalPath, 'utf8')));
+  const lastIndex = journal.entries.findIndex((entry) => entry.tag === lastTag);
+  if (lastIndex < 0) throw new Error(`migration ${lastTag} absente du journal`);
+  const entries = journal.entries.slice(0, lastIndex + 1);
+  await writeFile(journalPath, JSON.stringify({ ...journal, entries }));
+  return folder;
+}
+
+async function publicTables(client: PGlite): Promise<readonly string[]> {
+  const { rows } = await client.query<{ table_name: string }>(
+    `SELECT table_name FROM information_schema.tables
+     WHERE table_schema = 'public' ORDER BY table_name`,
+  );
+  return rows.map((row) => row.table_name);
+}
+
+async function publicIndexes(client: PGlite): Promise<readonly string[]> {
+  const { rows } = await client.query<{ indexname: string }>(
+    `SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexname`,
+  );
+  return rows.map((row) => row.indexname);
+}
 
 /** DDL exécutée au démarrage par l'ancien serveur, avant les migrations versionnées. */
 const LEGACY_DDL = `
@@ -46,5 +88,40 @@ describe('migrations', () => {
 
     const rows = await db.select({ id: schema.recipes.id }).from(schema.recipes);
     expect(rows).toEqual([{ id: 'ancienne' }]);
+  });
+
+  it('créent les tables d’authentification et leurs index depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await publicTables(client)).toEqual(expect.arrayContaining(AUTH_TABLES));
+    expect(await publicIndexes(client)).toEqual(expect.arrayContaining(AUTH_INDEXES));
+  });
+
+  it('s’appliquent sur le schéma déployé (0000 + 0001) sans toucher aux données', async () => {
+    client = new PGlite();
+    const db = drizzle({ client, schema });
+    const deployed = await migrationsUpTo('0001_rate_limits');
+    try {
+      await migrate(db, { migrationsFolder: deployed });
+    } finally {
+      await rm(deployed, { recursive: true, force: true });
+    }
+    await client.exec(`
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty)
+      VALUES ('deployee', 'Recette en production', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/y.jpg', 10, 15, 4, 'Moyen');
+      INSERT INTO rate_limits (key, window_start, count) VALUES ('write:203.0.113.7', 0, 3);
+    `);
+
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+
+    const recipes = await client.query(`SELECT id, title, servings FROM recipes ORDER BY id`);
+    const limits = await client.query(`SELECT key, count FROM rate_limits`);
+    expect(recipes.rows).toEqual([{ id: 'deployee', title: 'Recette en production', servings: 4 }]);
+    expect(limits.rows).toEqual([{ key: 'write:203.0.113.7', count: 3 }]);
+    expect(await publicTables(client)).toEqual(expect.arrayContaining(AUTH_TABLES));
   });
 });

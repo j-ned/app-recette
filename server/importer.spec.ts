@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { parseIsoDurationToMinutes, parseIngredientLine, inferCategory } from './importer';
+import { UnsafeUrlError } from './errors';
+import {
+  importRecipeFromUrl,
+  inferCategory,
+  parseIngredientLine,
+  parseIsoDurationToMinutes,
+} from './importer';
 
 describe('Recipe Importer Utils', () => {
   it('devrait convertir les durées ISO 8601 en minutes', () => {
@@ -33,5 +39,43 @@ describe('Recipe Importer Utils', () => {
     expect(inferCategory('Moelleux au chocolat noir fondant')).toBe('Desserts & Douceurs');
     expect(inferCategory('Ramen tonkotsu japonais')).toBe('Saveurs du Monde');
     expect(inferCategory('Salade rapide express', [], 15)).toBe('Express (<20m)');
+  });
+});
+
+describe('importRecipeFromUrl', () => {
+  const jsonLdPage = `<html><head><script type="application/ld+json">${JSON.stringify({
+    '@type': 'Recipe',
+    name: 'Tarte aux poireaux',
+    description: 'Une tarte fondante et rapide.',
+    image: 'https://assets.afcdn.com/recipe/tarte.jpg',
+    recipeIngredient: ['250 g de farine', '3 poireaux'],
+    recipeInstructions: [{ '@type': 'HowToStep', text: 'Préchauffer le four.' }],
+    prepTime: 'PT20M',
+    cookTime: 'PT30M',
+    recipeYield: '6 personnes',
+  })}</script></head></html>`;
+
+  it('extrait la recette du JSON-LD de la page récupérée', async () => {
+    const recipe = await importRecipeFromUrl('https://www.marmiton.org/x', () =>
+      Promise.resolve(jsonLdPage),
+    );
+
+    expect(recipe).toMatchObject({
+      title: 'Tarte aux poireaux',
+      prepTimeMinutes: 20,
+      cookTimeMinutes: 30,
+      servings: 6,
+      ingredients: [
+        { amount: '250 g', name: 'Farine' },
+        { amount: '3', name: 'Poireaux' },
+      ],
+      steps: [{ order: 1, instruction: 'Préchauffer le four.' }],
+    });
+  });
+
+  it('refuse par défaut une URL pointant vers le réseau interne', async () => {
+    await expect(
+      importRecipeFromUrl('http://169.254.169.254/latest/meta-data/'),
+    ).rejects.toBeInstanceOf(UnsafeUrlError);
   });
 });

@@ -3,11 +3,9 @@ import {
   RecipeCategory,
   RecipeDifficulty,
 } from '../src/app/core/models/recipe.model';
+import { fetchPublicHtml } from './safe-fetch';
 
-/** Échec attendu de l'import (site injoignable, page sans recette) : message montrable à l'utilisateur. */
-export class ImportFailure extends Error {
-  override readonly name = 'ImportFailure';
-}
+export { ImportFailure } from './errors';
 
 interface JsonLdRecipe {
   '@type'?: string | string[];
@@ -172,25 +170,16 @@ function extractCleanImage(imageField: JsonLdRecipe['image']): string {
   );
 }
 
-/**
- * Récupère le HTML et extrait les données de la recette via JSON-LD
- */
-export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInput> {
-  const response = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'fr-FR,fr;q=0.9,en;q=0.8',
-    },
-  });
+/** Récupère une page publique (anti-SSRF) et en extrait la recette. */
+export async function importRecipeFromUrl(
+  url: string,
+  fetchHtml: (url: string) => Promise<string> = fetchPublicHtml,
+): Promise<CreateRecipeInput> {
+  return parseRecipeHtml(await fetchHtml(url));
+}
 
-  if (!response.ok) {
-    throw new ImportFailure(`Impossible d'accéder au site (${response.status})`);
-  }
-
-  const html = await response.text();
-
+/** Extraction pure : Schema.org JSON-LD d'abord, OpenGraph en repli. */
+export function parseRecipeHtml(html: string): CreateRecipeInput {
   // 1. Chercher les blocs Schema.org JSON-LD
   let recipeLd: JsonLdRecipe | null = null;
   const scriptRegex = /<script\s+type=["']application\/ld\+json["']>([\s\S]*?)<\/script>/gi;

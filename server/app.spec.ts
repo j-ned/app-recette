@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from 'vitest';
 import { createApp, type AppDeps } from './app';
 import { createInMemoryStore } from './store';
 import { ImportFailure } from './importer';
+import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit';
 import type { CreateRecipeInput } from '../src/app/core/models/recipe.model';
 
 const validRecipe = {
@@ -23,6 +24,9 @@ const buildApp = (overrides: Partial<AppDeps> = {}) =>
     store: createInMemoryStore(),
     importRecipe: () => Promise.resolve(validRecipe),
     allowedOrigins: ['https://recette.example'],
+    rateLimiter: createInMemoryRateLimiter(),
+    clock: systemClock,
+    clientIp: forwardedClientIp,
     ...overrides,
   });
 
@@ -181,5 +185,36 @@ describe('Durcissement HTTP', () => {
     const res = await buildApp().request('/api/recipes', jsonRequest('POST', huge));
 
     expect(res.status).toBe(413);
+  });
+});
+
+describe('Limitation de débit', () => {
+  const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
+
+  it('répond 429 avec Retry-After au-delà de 10 imports par minute et par IP', async () => {
+    const app = buildApp({ clock: fixedClock });
+    const importFrom = (ip: string) =>
+      app.request('/api/recipes/import-url', {
+        ...jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      });
+
+    for (let i = 0; i < 10; i++) expect((await importFrom('203.0.113.7')).status).toBe(200);
+    const blocked = await importFrom('203.0.113.7');
+    const otherIp = await importFrom('198.51.100.9');
+
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('retry-after')).toBe('30');
+    expect(await blocked.json()).toMatchObject({ status: 429 });
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('ne limite pas les lectures', async () => {
+    const app = buildApp({ clock: fixedClock });
+
+    const statuses = [];
+    for (let i = 0; i < 80; i++) statuses.push((await app.request('/api/recipes')).status);
+
+    expect(new Set(statuses)).toEqual(new Set([200]));
   });
 });

@@ -16,12 +16,21 @@ import {
 import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
+import { rateLimit, type Clock, type RateLimiter } from './rate-limit';
 
 export interface AppDeps {
   readonly store: RecipeStore;
   readonly importRecipe: (url: string) => Promise<CreateRecipeInput>;
   readonly allowedOrigins: readonly string[];
+  readonly rateLimiter: RateLimiter;
+  readonly clock: Clock;
+  readonly clientIp: (c: Context) => string;
 }
+
+const MINUTE_MS = 60_000;
+/** L'import déclenche une requête sortante : budget serré. */
+const IMPORT_PER_MINUTE = 10;
+const WRITES_PER_MINUTE = 60;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -72,8 +81,18 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
-export function createApp({ store, importRecipe, allowedOrigins }: AppDeps) {
+export function createApp(deps: AppDeps) {
+  const { store, importRecipe, allowedOrigins } = deps;
   const app = new Hono();
+  const limit = (bucket: string, perMinute: number) =>
+    rateLimit({
+      ...deps,
+      limiter: deps.rateLimiter,
+      bucket,
+      limit: perMinute,
+      windowMs: MINUTE_MS,
+    });
+  const writeLimit = limit('write', WRITES_PER_MINUTE);
 
   app.use('*', logger());
   app.use('*', secureHeaders());
@@ -95,16 +114,21 @@ export function createApp({ store, importRecipe, allowedOrigins }: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.post('/api/recipes/import-url', validate('json', ImportUrlSchema), async (c) => {
-    try {
-      return c.json(await importRecipe(c.req.valid('json').url));
-    } catch (error) {
-      if (error instanceof ImportFailure) {
-        return problem(c, { title: 'Import impossible', status: 422, detail: error.message });
+  app.post(
+    '/api/recipes/import-url',
+    limit('import', IMPORT_PER_MINUTE),
+    validate('json', ImportUrlSchema),
+    async (c) => {
+      try {
+        return c.json(await importRecipe(c.req.valid('json').url));
+      } catch (error) {
+        if (error instanceof ImportFailure) {
+          return problem(c, { title: 'Import impossible', status: 422, detail: error.message });
+        }
+        throw error;
       }
-      throw error;
-    }
-  });
+    },
+  );
 
   app.get('/api/recipes', validate('query', ListQuerySchema), async (c) => {
     const query = c.req.valid('query');
@@ -116,12 +140,13 @@ export function createApp({ store, importRecipe, allowedOrigins }: AppDeps) {
     return recipe ? c.json(recipe) : notFound(c);
   });
 
-  app.post('/api/recipes', validate('json', CreateRecipeSchema), async (c) =>
+  app.post('/api/recipes', writeLimit, validate('json', CreateRecipeSchema), async (c) =>
     c.json(await store.create(c.req.valid('json')), 201),
   );
 
   app.put(
     '/api/recipes/:id',
+    writeLimit,
     validate('param', IdParamSchema),
     validate('json', UpdateRecipeSchema),
     async (c) => {
@@ -130,15 +155,20 @@ export function createApp({ store, importRecipe, allowedOrigins }: AppDeps) {
     },
   );
 
-  app.delete('/api/recipes/:id', validate('param', IdParamSchema), async (c) => {
+  app.delete('/api/recipes/:id', writeLimit, validate('param', IdParamSchema), async (c) => {
     const { id } = c.req.valid('param');
     return (await store.delete(id)) ? c.json({ id }) : notFound(c);
   });
 
-  app.patch('/api/recipes/:id/favorite', validate('param', IdParamSchema), async (c) => {
-    const updated = await store.toggleFavorite(c.req.valid('param').id);
-    return updated ? c.json(updated) : notFound(c);
-  });
+  app.patch(
+    '/api/recipes/:id/favorite',
+    writeLimit,
+    validate('param', IdParamSchema),
+    async (c) => {
+      const updated = await store.toggleFavorite(c.req.valid('param').id);
+      return updated ? c.json(updated) : notFound(c);
+    },
+  );
 
   app.notFound(notFound);
 

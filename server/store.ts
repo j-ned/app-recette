@@ -1,5 +1,3 @@
-import { neon } from '@neondatabase/serverless';
-import { drizzle } from 'drizzle-orm/neon-http';
 import {
   type CreateRecipeInput,
   type Recipe,
@@ -7,8 +5,6 @@ import {
   type UpdateRecipeInput,
 } from '../src/app/core/models/recipe.model';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
-import { createDrizzleStore } from './db/drizzle-store';
-import * as schema from './db/schema';
 
 export interface RecipeStore {
   getAll(): Promise<Recipe[]>;
@@ -71,19 +67,7 @@ class InMemoryStore implements RecipeStore {
   }
 }
 
-/**
- * Sans DATABASE_URL : store mémoire (dev/tests). Avec : Neon via Drizzle. Le schéma n'est
- * plus créé au démarrage : il est appliqué par `pnpm db:migrate` avant le déploiement.
- */
-export function createStore(dbUrl: string | undefined): RecipeStore {
-  if (dbUrl) {
-    console.info('Store : PostgreSQL Neon (Drizzle)');
-    return createDrizzleStore(drizzle({ client: neon(dbUrl), schema }));
-  }
-  console.info('Store : mémoire (aucune DATABASE_URL)');
-  return createInMemoryStore();
-}
-
+/** Store de développement et de test ; la prod utilise le store Drizzle. */
 export function createInMemoryStore(): RecipeStore {
   return new InMemoryStore();
 }

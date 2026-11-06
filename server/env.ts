@@ -10,6 +10,9 @@ const RawEnvSchema = z
       .transform((v) => v || undefined)
       .pipe(z.url({ protocol: /^postgres(ql)?$/ }).optional())
       .optional(),
+    // Vercel pose VERCEL=1 et écrase X-Forwarded-For : l'en-tête y est fiable.
+    VERCEL: z.string().optional(),
+    TRUST_PROXY: z.enum(['true', 'false']).optional(),
     ALLOWED_ORIGINS: z
       .string()
       .transform((v) =>
@@ -36,6 +39,8 @@ export interface ServerEnv {
   readonly port: number;
   readonly databaseUrl: string | undefined;
   readonly allowedOrigins: readonly string[];
+  /** Faire confiance à X-Forwarded-For pour l'IP client (derrière un proxy de confiance). */
+  readonly trustProxy: boolean;
 }
 
 /** Valide l'environnement au démarrage ; le message ne cite que les noms de variables. */
@@ -51,5 +56,6 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,
     allowedOrigins: env.ALLOWED_ORIGINS ?? ['http://localhost:4200'],
+    trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === 'true' : env.VERCEL === '1',
   };
 }

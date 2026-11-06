@@ -8,6 +8,7 @@ describe('parseEnv', () => {
       port: 3000,
       databaseUrl: undefined,
       allowedOrigins: ['http://localhost:4200'],
+      trustProxy: false,
     });
   });
 
@@ -37,5 +38,11 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ DATABASE_URL: 'pas-une-url-secret', PORT: 'abc' })).not.toThrow(
       /secret/,
     );
+  });
+
+  it('fait confiance au proxy sur Vercel, sauf désactivation explicite', () => {
+    expect(parseEnv({ VERCEL: '1' }).trustProxy).toBe(true);
+    expect(parseEnv({ VERCEL: '1', TRUST_PROXY: 'false' }).trustProxy).toBe(false);
+    expect(parseEnv({ TRUST_PROXY: 'true' }).trustProxy).toBe(true);
   });
 });

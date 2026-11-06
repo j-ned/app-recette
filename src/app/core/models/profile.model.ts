@@ -6,7 +6,7 @@ export interface UserProfile {
   role: string;
 }
 
-export const DEFAULT_PROFILES: UserProfile[] = [
+export const DEFAULT_PROFILES = [
   {
     id: 'chef-family',
     name: 'Chef de Famille',
@@ -35,4 +35,4 @@ export const DEFAULT_PROFILES: UserProfile[] = [
     avatarBg: 'from-sky-500 to-indigo-600',
     role: 'Recettes fun & faciles',
   },
-];
+] as const satisfies readonly UserProfile[];

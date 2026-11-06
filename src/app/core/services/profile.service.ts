@@ -25,15 +25,30 @@ export class ProfileService {
     }
   }
 
+  /** Le localStorage est une frontière non fiable : seul un id de profil connu est accepté. */
   private getStoredProfile(): UserProfile {
-    try {
-      const data = localStorage.getItem(ACTIVE_PROFILE_KEY);
-      if (data) {
-        return JSON.parse(data) as UserProfile;
-      }
-    } catch {
-      // ignore
+    const storedId = readStoredProfileId();
+    return this.profiles.find((p) => p.id === storedId) ?? DEFAULT_PROFILES[0];
+  }
+}
+
+function readStoredProfileId(): string | null {
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(ACTIVE_PROFILE_KEY);
+  } catch {
+    // Stockage indisponible (navigation privée, quota) : on retombe sur le profil par défaut.
+    return null;
+  }
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && 'id' in parsed) {
+      return typeof parsed.id === 'string' ? parsed.id : null;
     }
-    return DEFAULT_PROFILES[0];
+    return null;
+  } catch {
+    // JSON corrompu : traité comme absence de profil persisté.
+    return null;
   }
 }

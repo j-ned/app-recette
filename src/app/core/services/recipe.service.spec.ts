@@ -1,3 +1,4 @@
+import { assert } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of } from 'rxjs';
 import { RecipeService } from './recipe.service';
@@ -77,7 +78,8 @@ describe('RecipeService', () => {
   });
 
   it('devrait basculer le statut favori d’une recette', async () => {
-    const firstRecipe = service.recipes()[0];
+    const firstRecipe = service.recipes().at(0);
+    assert(firstRecipe, 'le catalogue de démonstration doit être chargé');
     const initialFav = firstRecipe.isFavorite;
 
     await service.toggleFavorite(firstRecipe.id);
@@ -108,6 +110,6 @@ describe('RecipeService', () => {
     const created = await service.createRecipe(input);
     expect(created.id).toBeDefined();
     expect(service.recipes().length).toBe(countBefore + 1);
-    expect(service.recipes()[0].title).toBe('Crêpes Bretonnes au Beurre Salé');
+    expect(service.recipes().at(0)?.title).toBe('Crêpes Bretonnes au Beurre Salé');
   });
 });

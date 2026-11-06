@@ -579,7 +579,9 @@ export class AddRecipeModalComponent {
     const parsed = CreateRecipeSchema.safeParse(inputData);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
-      this.errorMessage.set(`${issue.path.join('.')}: ${issue.message}`);
+      this.errorMessage.set(
+        issue ? `${issue.path.join('.')}: ${issue.message}` : 'Formulaire invalide',
+      );
       return;
     }
 

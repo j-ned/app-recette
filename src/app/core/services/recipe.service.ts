@@ -43,8 +43,7 @@ export class RecipeService {
   // Computed: Hero Banner recipe
   readonly heroRecipe = computed<Recipe | null>(() => {
     const list = this.recipesSignal();
-    if (list.length === 0) return null;
-    return list.find((r) => r.isFavorite && r.bannerUrl) ?? list[0];
+    return list.find((r) => r.isFavorite && r.bannerUrl) ?? list.at(0) ?? null;
   });
 
   // Computed: Filtered list by search and/or category tab

@@ -56,7 +56,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Retournez les steaks, déposez immédiatement le cheddar et laissez fondre 1 minute. Assemblez sur les buns avec sauce, pickles et oignons.',
       },
     ],
-    createdAt: '2026-11-01T12:00:00Z',
+    createdAt: '2026-11-01T12:00:00.000Z',
   },
   {
     id: 'recette-2',
@@ -117,7 +117,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Faites dorer les champignons et oignons grelots à part dans un peu de beurre, puis incorporez-les dans la cocotte 20 minutes avant de servir.',
       },
     ],
-    createdAt: '2026-11-02T14:30:00Z',
+    createdAt: '2026-11-02T14:30:00.000Z',
   },
   {
     id: 'recette-3',
@@ -166,7 +166,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Répartissez le bouillon bouillant dans les bols, déposez les nouilles en vague, puis disposez le chashu tiédi, l’œuf coupé en deux, la cébette et le nori.',
       },
     ],
-    createdAt: '2026-11-03T18:00:00Z',
+    createdAt: '2026-11-03T18:00:00.000Z',
   },
   {
     id: 'recette-4',
@@ -223,7 +223,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Transférez les pâtes dans la poêle avec le poivre, hors du feu ajoutez la crème de pecorino et émulsionnez vigoureusement.',
       },
     ],
-    createdAt: '2026-11-04T19:15:00Z',
+    createdAt: '2026-11-04T19:15:00.000Z',
   },
   {
     id: 'recette-5',
@@ -278,7 +278,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Laissez reposer au réfrigérateur au moins 6 heures (idéalement une nuit). Saupoudrez généreusement de cacao amer juste avant de servir.',
       },
     ],
-    createdAt: '2026-11-05T09:00:00Z',
+    createdAt: '2026-11-05T09:00:00.000Z',
   },
   {
     id: 'recette-6',
@@ -333,7 +333,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Ajoutez le basilic thaï et un filet de jus de citron vert. Servez bien chaud avec le riz jasmin.',
       },
     ],
-    createdAt: '2026-11-05T15:20:00Z',
+    createdAt: '2026-11-05T15:20:00.000Z',
   },
   {
     id: 'recette-7',
@@ -381,7 +381,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Chauffez les tortillas, garnissez généreusement de carnitas, arrosez de salsa verde, parsemez d’oignon blanc et de coriandre.',
       },
     ],
-    createdAt: '2026-11-06T10:00:00Z',
+    createdAt: '2026-11-06T10:00:00.000Z',
   },
   {
     id: 'recette-8',
@@ -428,7 +428,7 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Beurrez des ramequins, versez la pâte et enfournez à 200°C pendant exactement 11 à 12 minutes. Le pourtour doit être cuit et le centre tremblotant.',
       },
     ],
-    createdAt: '2026-11-06T11:00:00Z',
+    createdAt: '2026-11-06T11:00:00.000Z',
   },
   {
     id: 'recette-9',
@@ -494,6 +494,6 @@ export const INITIAL_RECIPES: Recipe[] = [
           'Déposer les poireaux et les lardons sur le fond de tarte, verser l’appareil et enfourner 25 à 30 minutes jusqu’à belle coloration dorée.',
       },
     ],
-    createdAt: '2026-11-06T12:00:00Z',
+    createdAt: '2026-11-06T12:00:00.000Z',
   },
 ];

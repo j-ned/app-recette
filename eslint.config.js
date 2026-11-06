@@ -34,7 +34,10 @@ export default defineConfig(
       // Les nombres s'interpolent sans ambiguïté ; seuls objets/unions douteux sont refusés.
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
       // `str || 'défaut'` traite volontairement la chaîne vide comme absente.
-      '@typescript-eslint/prefer-nullish-coalescing': ['error', { ignorePrimitives: { string: true } }],
+      '@typescript-eslint/prefer-nullish-coalescing': [
+        'error',
+        { ignorePrimitives: { string: true } },
+      ],
       '@typescript-eslint/no-extraneous-class': 'off',
     },
   },

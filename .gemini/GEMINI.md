@@ -30,6 +30,7 @@
 ## 3. Definition of Done (DoD) & Preuves requises
 
 Avant de déclarer une tâche terminée, tu dois fournir les preuves des éléments suivants :
+
 1. Typecheck strict vert (`tsc --noEmit`).
 2. Lint vert, zéro nouveau warning.
 3. Tests verts (TDD ou test de régression reproduisant le bug avant correctif).

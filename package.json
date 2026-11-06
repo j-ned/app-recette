@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.spec.json && tsc --noEmit -p tsconfig.server.json",
     "test:server": "vitest run --config vitest.server.config.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:server && pnpm build"
+    "check": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm test:server && pnpm build",
+    "format:check": "prettier --check ."
   },
   "private": true,
   "packageManager": "pnpm@12.3.4",
@@ -48,5 +49,8 @@
     "typescript-eslint": "^8.72.1",
     "vitest": "^5.0.0"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+  }
 }

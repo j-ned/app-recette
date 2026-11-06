@@ -1,10 +1,15 @@
 import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { routes } from './app.routes';
+import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway';
+import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideRouter(routes)
-  ]
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(),
+    { provide: RecipeGateway, useClass: HttpRecipeGateway },
+  ],
 };

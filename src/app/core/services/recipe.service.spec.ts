@@ -1,21 +1,57 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { Observable, of } from 'rxjs';
 import { RecipeService } from './recipe.service';
-import { CreateRecipeInput } from '../models/recipe.model';
+import { CreateRecipeInput, Recipe } from '../models/recipe.model';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
-import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
+import { INITIAL_RECIPES } from '../data/initial-recipes';
+
+/** Gateway en mémoire : le service charge ses recettes via le gateway, pas via HTTP. */
+class InMemoryRecipeGateway extends RecipeGateway {
+  private recipes: Recipe[] = INITIAL_RECIPES.map((r) => ({ ...r }));
+
+  getAll(): Observable<Recipe[]> {
+    return of(this.recipes);
+  }
+
+  getById(id: string): Observable<Recipe> {
+    const found = this.recipes.find((r) => r.id === id);
+    if (!found) throw new Error(`Recette ${id} introuvable`);
+    return of(found);
+  }
+
+  create(input: CreateRecipeInput): Observable<Recipe> {
+    const saved: Recipe = {
+      ...input,
+      id: `saved-${this.recipes.length + 1}`,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      matchPercentage: input.matchPercentage ?? 98,
+      isFavorite: input.isFavorite ?? false,
+    };
+    this.recipes = [saved, ...this.recipes];
+    return of(saved);
+  }
+
+  delete(id: string): Observable<void> {
+    this.recipes = this.recipes.filter((r) => r.id !== id);
+    return of(undefined);
+  }
+
+  toggleFavorite(id: string): Observable<Recipe> {
+    return this.getById(id);
+  }
+
+  importFromUrl(): Observable<CreateRecipeInput> {
+    throw new Error('Non utilisé dans ces tests');
+  }
+}
 
 describe('RecipeService', () => {
   let service: RecipeService;
 
   beforeEach(() => {
+    localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: RecipeGateway, useClass: HttpRecipeGateway },
-      ],
+      providers: [{ provide: RecipeGateway, useClass: InMemoryRecipeGateway }],
     });
     service = TestBed.inject(RecipeService);
   });

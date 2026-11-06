@@ -4,6 +4,11 @@ import {
   RecipeDifficulty,
 } from '../src/app/core/models/recipe.model';
 
+/** Échec attendu de l'import (site injoignable, page sans recette) : message montrable à l'utilisateur. */
+export class ImportFailure extends Error {
+  override readonly name = 'ImportFailure';
+}
+
 interface JsonLdRecipe {
   '@type'?: string | string[];
   name?: string;
@@ -181,7 +186,7 @@ export async function importRecipeFromUrl(url: string): Promise<CreateRecipeInpu
   });
 
   if (!response.ok) {
-    throw new Error(`Impossible d'accéder au site (${response.status} ${response.statusText})`);
+    throw new ImportFailure(`Impossible d'accéder au site (${response.status})`);
   }
 
   const html = await response.text();

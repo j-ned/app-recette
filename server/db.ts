@@ -6,9 +6,6 @@ import {
   type UpdateRecipeInput,
 } from '../src/app/core/models/recipe.model';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
-import * as dotenv from 'dotenv';
-
-dotenv.config();
 
 export interface RecipeStore {
   getAll(): Promise<Recipe[]>;
@@ -242,8 +239,7 @@ class NeonStore implements RecipeStore {
  * Sans DATABASE_URL : store mémoire (dev/tests). Avec : Neon, et un échec d'initialisation
  * fait échouer le démarrage plutôt que de servir une API branchée sur une base absente.
  */
-export async function createStore(): Promise<RecipeStore> {
-  const dbUrl = process.env['DATABASE_URL']?.trim();
+export async function createStore(dbUrl: string | undefined): Promise<RecipeStore> {
   if (dbUrl) {
     const store = new NeonStore(dbUrl);
     await store.init();
@@ -251,5 +247,9 @@ export async function createStore(): Promise<RecipeStore> {
     return store;
   }
   console.info('Store : mémoire (aucune DATABASE_URL)');
+  return createInMemoryStore();
+}
+
+export function createInMemoryStore(): RecipeStore {
   return new InMemoryStore();
 }

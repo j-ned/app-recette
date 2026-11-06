@@ -6,7 +6,7 @@ describe('Backend Recipe Store & Validation', () => {
   let store: RecipeStore;
 
   beforeEach(async () => {
-    store = await createStore();
+    store = await createStore(undefined);
   });
 
   it('devrait retourner les recettes initiales', async () => {

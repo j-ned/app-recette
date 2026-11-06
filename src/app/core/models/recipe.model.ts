@@ -1,0 +1,62 @@
+import { z } from 'zod';
+
+export const RecipeIngredientSchema = z.object({
+  name: z.string().min(1, "Le nom de l'ingrédient est requis"),
+  amount: z.string().min(1, 'La quantité est requise'),
+  category: z.string().optional(),
+});
+
+export const RecipeStepSchema = z.object({
+  order: z.number().int().positive(),
+  title: z.string().optional(),
+  instruction: z.string().min(1, "L'instruction est requise"),
+  tip: z.string().optional(),
+});
+
+export const RecipeCategorySchema = z.enum([
+  'Tendances',
+  'Express (<20m)',
+  'Classiques & Terroir',
+  'Saveurs du Monde',
+  'Desserts & Douceurs',
+  'Végétarien',
+]);
+
+export const RecipeDifficultySchema = z.enum(['Facile', 'Moyen', 'Difficile']);
+
+export const RecipeSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(2, 'Le titre doit comporter au moins 2 caractères'),
+  synopsis: z.string().min(5, 'Le synopsis doit comporter au moins 5 caractères'),
+  category: RecipeCategorySchema,
+  imageUrl: z.string().url('URL de photo invalide'),
+  bannerUrl: z.string().url('URL de bannière invalide').optional(),
+  prepTimeMinutes: z.number().int().nonnegative(),
+  cookTimeMinutes: z.number().int().nonnegative(),
+  servings: z.number().int().positive(),
+  difficulty: RecipeDifficultySchema,
+  matchPercentage: z.number().int().min(50).max(100).default(98),
+  tags: z.array(z.string()).default([]),
+  caloriesPerServing: z.number().int().positive().optional(),
+  isFavorite: z.boolean().default(false),
+  ingredients: z.array(RecipeIngredientSchema).min(1, 'Au moins un ingrédient requis'),
+  steps: z.array(RecipeStepSchema).min(1, 'Au moins une étape requise'),
+  createdAt: z.string().datetime().or(z.string()),
+});
+
+export const CreateRecipeSchema = RecipeSchema.omit({
+  id: true,
+  createdAt: true,
+  matchPercentage: true,
+  isFavorite: true,
+}).extend({
+  matchPercentage: z.number().int().min(50).max(100).optional(),
+  isFavorite: z.boolean().optional(),
+});
+
+export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
+export type RecipeStep = z.infer<typeof RecipeStepSchema>;
+export type RecipeCategory = z.infer<typeof RecipeCategorySchema>;
+export type RecipeDifficulty = z.infer<typeof RecipeDifficultySchema>;
+export type Recipe = z.infer<typeof RecipeSchema>;
+export type CreateRecipeInput = z.infer<typeof CreateRecipeSchema>;

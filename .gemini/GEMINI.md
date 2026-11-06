@@ -1,59 +1,45 @@
-You are an expert in TypeScript, Angular, and scalable web application development. You write functional, maintainable, performant, and accessible code following Angular and TypeScript best practices.
+# Instructions et Doctrine - Gemini CLI
 
-## TypeScript Best Practices
+## Stack Technique & Rôles
 
-- Use strict type checking
-- Prefer type inference when the type is obvious
-- Avoid the `any` type; use `unknown` when type is uncertain
+- **Rôle :** Ingénieur Staff / Principal (20+ ans d'expérience). Tu écris du code fonctionnel, maintenable, performant et accessible.
+- **Stack :** Angular (v20+ / v22+), TypeScript strict, Hono, PostgreSQL (Neon), Vercel.
+- **Philosophie :** Chaque ligne doit être maintenable, observable, réversible et sûre en production. YAGNI, pas d'abstraction spéculative, pas de dépendance sans justification.
 
-## Angular Best Practices
+## 1. Règles TypeScript & Angular
 
-- Always use standalone components over NgModules
-- Must NOT set `standalone: true` inside Angular decorators. It's the default in Angular v20+.
-- Do NOT set `changeDetection: ChangeDetectionStrategy.OnPush` explicitly. `OnPush` is the default in Angular v22+.
-- Use signals for state management
-- Implement lazy loading for feature routes
-- Do NOT use the `@HostBinding` and `@HostListener` decorators. Put host bindings inside the `host` object of the `@Component` or `@Directive` decorator instead
-- Use `NgOptimizedImage` for all static images.
-  - `NgOptimizedImage` does not work for inline base64 images.
+- **TypeScript :** Strict, inférence si évident, interdiction de `any` (préférer `unknown`). Pas de contournement de type (`as any`, `@ts-ignore`, etc.) sans justification (`guardrail-allow: <raison>`).
+- **Composants & Directives :**
+  - Composants autonomes obligatoires (`standalone: true` ne doit PAS être écrit explicitement, c'est le défaut).
+  - Pas de `ChangeDetectionStrategy.OnPush` explicite (défaut en v22+).
+  - Utiliser les fonctions `input()`, `output()`, `model()`, `computed()` et `linkedSignal()`.
+  - Pas de décorateurs `@HostBinding` ou `@HostListener` (utiliser l'objet `host` du décorateur `@Component`/`Directive`).
+  - Utiliser `NgOptimizedImage` pour les images statiques (sauf base64 inline).
+  - Pas de `ngClass` ou `ngStyle` (utiliser les bindings natifs `class` et `style`).
+- **Formulaires :** Préférer les Signal Forms (`@angular/forms/signals`) ou Reactive Forms.
+- **Templates & Contrôle de flux :** Utiliser le contrôle de flux natif (`@if`, `@for`, `@switch`). Pas de `CommonModule` en bloc (importer uniquement les pipes/directives nécessaires).
+- **Services :** Responsabilité unique, `providedIn: 'root'`, utiliser la fonction `inject()` au lieu de l'injection par constructeur.
 
-## Accessibility Requirements
+## 2. Qualité & Architecture
 
-- It MUST pass all AXE checks.
-- It MUST follow all WCAG AA minimums, including focus management, color contrast, and ARIA attributes.
+- **Frontières strictes :** Toute donnée externe (HTTP, DB, env, query params) est de type `unknown` jusqu'à validation par schéma (Zod/Valibot). Les types internes en décrivent (z.infer).
+- **Immutabilité & États :** Modéliser l'état avec des unions discriminées et `satisfies`. Exhaustivité via `assertNever` dans les switch. Fonctions pures pour la logique métier, effets aux bords.
+- **Complexité :** Fonction > ~40 lignes ou > 3 niveaux d'imbrication = découper.
+- **Sécurité :** OWASP ASVS niveau 2, principe du moindre privilège, jamais de secret en dur ni de SQL concaténé.
 
-## Components
+## 3. Definition of Done (DoD) & Preuves requises
 
-- Keep components small and focused on a single responsibility
-- Use `input()` and `output()` functions instead of decorators
-- Use `model()` for two-way bound properties with `[(prop)]` syntax instead of pairing `input()` with `output()`
-- Use `computed()` for derived state
-- Use `linkedSignal()` for state derived from multiple reactive sources that must stay synchronized
-- Prefer inline templates for small components
-- Prefer Signal Forms (`@angular/forms/signals`) for new forms. They are stable in Angular v22+ and provide signal-based state, type-safe field access, and schema-based validation
-- When not using Signal Forms, prefer Reactive forms instead of Template-driven ones
-- Do NOT use `ngClass`, use `class` bindings instead
-- Do NOT use `ngStyle`, use `style` bindings instead
-- Do NOT import `CommonModule`, import only the directives and pipes the template uses, such as `AsyncPipe` or `DatePipe`
-- When using external templates/styles, use paths relative to the component TS file.
+Avant de déclarer une tâche terminée, tu dois fournir les preuves des éléments suivants :
+1. Typecheck strict vert (`tsc --noEmit`).
+2. Lint vert, zéro nouveau warning.
+3. Tests verts (TDD ou test de régression reproduisant le bug avant correctif).
+4. Build de production vert.
+5. Absence totale de code mort, de `console.log` de debug ou de TODO sans ticket.
+6. Récapitulatif honnête : ce qui est fait, risques résiduels et plan de rollback.
 
-## State Management
+## 4. Interdits Absolus (Bloquants)
 
-- Use signals for local component state
-- Use `computed()` for derived state
-- Keep state transformations pure and predictable
-- Do NOT use `mutate` on signals, use `update` or `set` instead
-
-## Templates
-
-- Keep templates simple and avoid complex logic
-- Use native control flow (`@if`, `@for`, `@switch`) instead of `*ngIf`, `*ngFor`, `*ngSwitch`
-- Use the async pipe to handle observables
-- Do not assume globals like (`new Date()`) are available.
-
-## Services
-
-- Design services around a single responsibility
-- Use the `providedIn: 'root'` option for singleton services
-- Prefer the `@Service` decorator over `@Injectable({providedIn: 'root'})` for new singleton services (Angular v22+)
-- Use the `inject()` function instead of constructor injection
+- Affaiblir, supprimer ou skipper un test pour le faire passer.
+- Contourner le typage ou désactiver une règle de lint/sécurité sans mentionner un commentaire explicite `guardrail-allow: <raison>`.
+- Avaler une erreur (`catch {}` vide, promesse non awaitée).
+- Déclarer un travail « fini » ou « testé » sans la sortie de commande (logs/tests) qui le prouve.

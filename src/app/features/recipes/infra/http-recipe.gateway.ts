@@ -196,8 +196,9 @@ export class HttpRecipeGateway implements RecipeGateway {
 function serverErrorMessage(err: unknown): string | undefined {
   if (!(err instanceof HttpErrorResponse)) return undefined;
   const body: unknown = err.error;
-  if (typeof body === 'object' && body !== null && 'message' in body) {
-    return typeof body.message === 'string' && body.message ? body.message : undefined;
+  // Réponse d'erreur RFC 9457 de l'API : le message montrable est dans `detail`.
+  if (typeof body === 'object' && body !== null && 'detail' in body) {
+    return typeof body.detail === 'string' && body.detail ? body.detail : undefined;
   }
   return undefined;
 }

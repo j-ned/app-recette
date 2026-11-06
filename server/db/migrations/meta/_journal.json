@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1793992520315,
+      "tag": "0000_init_recipes",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1793992807064,
+      "tag": "0001_rate_limits",
+      "breakpoints": true
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import {
   type CreateRecipeInput,
   type Recipe,
 } from '../src/app/core/models/recipe.model';
-import type { RecipeStore } from './db';
+import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
 

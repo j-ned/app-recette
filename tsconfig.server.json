@@ -4,5 +4,5 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["server/**/*.ts", "vitest.server.config.ts"]
+  "include": ["server/**/*.ts", "vitest.server.config.ts", "drizzle.config.ts"]
 }

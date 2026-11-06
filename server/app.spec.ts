@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from 'vitest';
 import { createApp, type AppDeps } from './app';
-import { createInMemoryStore } from './db';
+import { createInMemoryStore } from './store';
 import { ImportFailure } from './importer';
 import type { CreateRecipeInput } from '../src/app/core/models/recipe.model';
 

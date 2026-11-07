@@ -1,0 +1,142 @@
+import { betterAuth } from 'better-auth';
+import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { memoryAdapter } from 'better-auth/adapters/memory';
+import { magicLink } from 'better-auth/plugins/magic-link';
+import { createHash } from 'node:crypto';
+import type { AppDatabase } from '../db/drizzle-store';
+import { accounts, sessions, users, verifications } from '../db/schema';
+import type { ServerEnv, Stage } from '../env';
+import type { Clock, RateLimiter } from '../rate-limit';
+import { UserIdSchema, type AuthService, type Viewer } from './auth-service';
+import type { EmailSender } from './email';
+import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates';
+
+export interface CreateAuthOptions {
+  readonly database:
+    { readonly kind: 'memory' } | { readonly kind: 'drizzle'; readonly db: AppDatabase };
+  readonly secret: string;
+  /** Origine publique du front : les liens envoyés par email pointent dessus. */
+  readonly baseURL: string;
+  readonly trustedOrigins: readonly string[];
+  readonly stage: Stage;
+  readonly emailSender: EmailSender;
+  /** Absent : la connexion Google répond « fournisseur introuvable ». */
+  readonly google?: ServerEnv['google'];
+  readonly rateLimiter: RateLimiter;
+  readonly clock: Clock;
+}
+
+function adapterFor(database: CreateAuthOptions['database']) {
+  return database.kind === 'drizzle'
+    ? drizzleAdapter(database.db, {
+        provider: 'pg',
+        schema: { user: users, session: sessions, account: accounts, verification: verifications },
+      })
+    : memoryAdapter({ user: [], session: [], account: [], verification: [] });
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const withoutToken = (record: Readonly<Record<string, unknown>>) =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => key !== 'token'));
+
+/** Le jeton de session ne vit que dans le cookie HttpOnly : un script de page ne doit pas le lire. */
+function withoutSessionToken(body: unknown): unknown {
+  // `list-sessions` renvoie un tableau de sessions, chacune avec son jeton.
+  if (Array.isArray(body)) return body.map(withoutSessionToken);
+  if (!isRecord(body)) return body;
+  const top = withoutToken(body);
+  return isRecord(body['session']) ? { ...top, session: withoutToken(body['session']) } : top;
+}
+
+async function stripSessionToken(response: Response): Promise<Response> {
+  const isJson = response.headers.get('content-type')?.includes('application/json') ?? false;
+  if (!response.ok || !isJson) return response;
+  const raw = await response.text();
+  const body = raw === '' ? raw : JSON.stringify(withoutSessionToken(JSON.parse(raw)));
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
+
+const EMAILS_PER_ADDRESS_PER_HOUR = 3;
+const HOUR_MS = 60 * 60_000;
+
+/** Empreinte de l'adresse normalisée : le compteur ne garde jamais l'email en clair. */
+function addressKey(email: string): string {
+  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+  return `auth-email:${digest}`;
+}
+
+/**
+ * Au-delà du budget, l'email ne part pas mais la réponse HTTP reste celle du cas nominal :
+ * un refus visible dirait à un tiers que l'adresse a un compte.
+ */
+function limitedPerAddress(
+  sender: EmailSender,
+  { rateLimiter, clock }: Pick<CreateAuthOptions, 'rateLimiter' | 'clock'>,
+): EmailSender {
+  return {
+    async send(message) {
+      const { allowed } = await rateLimiter.hit({
+        key: addressKey(message.to),
+        limit: EMAILS_PER_ADDRESS_PER_HOUR,
+        windowMs: HOUR_MS,
+        now: clock.now(),
+      });
+      if (allowed) await sender.send(message);
+    },
+  };
+}
+
+export function createAuth(options: CreateAuthOptions): AuthService {
+  const emailSender = limitedPerAddress(options.emailSender, options);
+  const auth = betterAuth({
+    database: adapterFor(options.database),
+    secret: options.secret,
+    baseURL: options.baseURL,
+    trustedOrigins: [...options.trustedOrigins],
+    telemetry: { enabled: false },
+    rateLimit: { enabled: false },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      minPasswordLength: 12,
+      sendResetPassword: ({ user, url }) =>
+        emailSender.send({ to: user.email, ...passwordResetEmail({ url }) }),
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: ({ user, url }) =>
+        emailSender.send({ to: user.email, ...verificationEmail({ url }) }),
+    },
+    socialProviders: options.google ? { google: options.google } : {},
+    plugins: [
+      magicLink({
+        storeToken: 'hashed',
+        expiresIn: 600,
+        sendMagicLink: ({ email, url }) =>
+          emailSender.send({ to: email, ...magicLinkEmail({ url }) }),
+      }),
+    ],
+    advanced: {
+      useSecureCookies: options.stage !== 'local',
+      cookiePrefix: 'rf',
+      // Better Auth saute ce contrôle quand NODE_ENV=test : le figer garde la protection testée.
+      disableOriginCheck: false,
+    },
+  });
+
+  return {
+    handler: async (request) => stripSessionToken(await auth.handler(request)),
+    async getViewer(headers): Promise<Viewer> {
+      const session = await auth.api.getSession({ headers });
+      return session
+        ? { kind: 'user', id: UserIdSchema.parse(session.user.id) }
+        : { kind: 'anonymous' };
+    },
+  };
+}

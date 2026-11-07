@@ -1,9 +1,11 @@
 import { Component, ElementRef, inject, input, viewChild } from '@angular/core';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
+import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 
 @Component({
   selector: 'app-row-slider',
+  imports: [FavoriteToggle],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -55,11 +57,6 @@ import { RecipeService } from '../../core/services/recipe.service';
               <div
                 class="flex-shrink-0 group/card relative rounded-md overflow-hidden bg-zinc-900 border border-zinc-800/80 transition-all duration-300 hover:scale-105 hover:z-30 hover:shadow-2xl hover:shadow-black/80 hover:border-zinc-600 flex flex-col cursor-pointer"
                 [class]="isTop10() ? 'w-56 sm:w-64 md:w-72' : 'w-48 sm:w-56 md:w-64'"
-                role="button"
-                tabindex="0"
-                (click)="recipeService.openRecipeDetail(recipe)"
-                (keydown.enter)="recipeService.openRecipeDetail(recipe)"
-                (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(recipe)"
               >
                 <!-- Numéro Top 10 géant si activé -->
                 @if (isTop10()) {
@@ -98,11 +95,11 @@ import { RecipeService } from '../../core/services/recipe.service';
                   <!-- Bouton Favori rapide -->
                   <button
                     type="button"
-                    (click)="onFavoriteClick($event, recipe.id)"
+                    [appFavoriteToggle]="recipe"
+                    #favorite="favoriteToggle"
                     class="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-transform hover:scale-110 active:scale-95"
-                    [attr.aria-label]="recipe.isFavorite ? 'Retirer' : 'Favori'"
                   >
-                    @if (recipe.isFavorite) {
+                    @if (favorite.pressed()) {
                       <svg class="w-4 h-4 text-red-500 fill-current" viewBox="0 0 24 24">
                         <path
                           d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
@@ -131,9 +128,15 @@ import { RecipeService } from '../../core/services/recipe.service';
                 >
                   <div>
                     <h3
-                      class="text-sm font-bold text-white line-clamp-1 group-hover/card:text-red-400 transition-colors"
+                      class="text-sm font-bold text-white group-hover/card:text-red-400 transition-colors"
                     >
-                      {{ recipe.title }}
+                      <button
+                        type="button"
+                        (click)="recipeService.openRecipeDetail(recipe)"
+                        class="w-full text-left line-clamp-1 cursor-pointer after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-white"
+                      >
+                        {{ recipe.title }}
+                      </button>
                     </h3>
                     <p class="text-xs text-zinc-400 line-clamp-1 mt-0.5">
                       {{ recipe.synopsis }}
@@ -156,8 +159,8 @@ import { RecipeService } from '../../core/services/recipe.service';
                     <!-- Bouton Cuisiner express -->
                     <button
                       type="button"
-                      (click)="onCookClick($event, recipe)"
-                      class="flex items-center gap-1 bg-white hover:bg-zinc-200 text-black font-bold px-2 py-1 rounded text-[10px] transition-colors"
+                      (click)="recipeService.startCookingMode(recipe)"
+                      class="relative z-10 flex items-center gap-1 bg-white hover:bg-zinc-200 text-black font-bold px-2 py-1 rounded text-[10px] transition-colors"
                     >
                       <svg class="w-3 h-3 fill-current" viewBox="0 0 24 24">
                         <path d="M8 5v14l11-7z" />
@@ -212,15 +215,5 @@ export class RowSliderComponent {
     if (el) {
       el.scrollBy({ left: el.clientWidth * 0.75, behavior: 'smooth' });
     }
-  }
-
-  protected onFavoriteClick(event: MouseEvent, recipeId: string): void {
-    event.stopPropagation();
-    this.recipeService.toggleFavorite(recipeId);
-  }
-
-  protected onCookClick(event: MouseEvent, recipe: Recipe): void {
-    event.stopPropagation();
-    this.recipeService.startCookingMode(recipe);
   }
 }

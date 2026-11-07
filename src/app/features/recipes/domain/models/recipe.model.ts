@@ -2,6 +2,7 @@
 export type {
   CreateRecipeInput,
   Recipe,
+  RecipeContent,
   RecipeCategory,
   RecipeDifficulty,
   RecipeIngredient,

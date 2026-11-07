@@ -1,48 +1,56 @@
+import { z } from 'zod';
 import {
   type CreateRecipeInput,
-  type Recipe,
-  RecipeSchema,
+  RecipeContentSchema,
   type UpdateRecipeInput,
 } from '../src/app/core/models/recipe.model';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
+import { type UserId, UserIdSchema } from './auth/auth-service';
+
+/** Recette telle que stockée : jamais servie telle quelle, l'auteur ne sort pas du serveur. */
+export const StoredRecipeSchema = RecipeContentSchema.extend({
+  ownerId: UserIdSchema.nullable(),
+});
+
+export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 
 export interface RecipeStore {
-  getAll(): Promise<Recipe[]>;
-  getById(id: string): Promise<Recipe | null>;
-  create(data: CreateRecipeInput): Promise<Recipe>;
-  update(id: string, data: UpdateRecipeInput): Promise<Recipe | null>;
+  getAll(): Promise<StoredRecipe[]>;
+  getById(id: string): Promise<StoredRecipe | null>;
+  create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
+  update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
-  toggleFavorite(id: string): Promise<Recipe | null>;
 }
 
 /** Applique un patch validé ; le résultat est revalidé pour garantir une recette complète. */
-function applyPatch(current: Recipe, patch: UpdateRecipeInput): Recipe {
-  return RecipeSchema.parse({ ...current, ...patch });
+function applyPatch(current: StoredRecipe, patch: UpdateRecipeInput): StoredRecipe {
+  return StoredRecipeSchema.parse({ ...current, ...patch });
 }
 
 class InMemoryStore implements RecipeStore {
-  private recipes: Recipe[] = INITIAL_RECIPES.map((r) => ({ ...r }));
+  private recipes: StoredRecipe[] = INITIAL_RECIPES.map((r) => ({ ...r, ownerId: null }));
 
-  getAll(): Promise<Recipe[]> {
+  getAll(): Promise<StoredRecipe[]> {
     return Promise.resolve([...this.recipes]);
   }
 
-  getById(id: string): Promise<Recipe | null> {
+  getById(id: string): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
     return Promise.resolve(found ? { ...found } : null);
   }
 
-  create(data: CreateRecipeInput): Promise<Recipe> {
-    const newRecipe = RecipeSchema.parse({
+  create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe> {
+    const newRecipe = StoredRecipeSchema.parse({
       ...data,
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
+      ownerId,
     });
     this.recipes = [newRecipe, ...this.recipes];
     return Promise.resolve(newRecipe);
   }
 
-  update(id: string, data: UpdateRecipeInput): Promise<Recipe | null> {
+  update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null> {
     return Promise.resolve(this.replace(id, (current) => applyPatch(current, data)));
   }
 
@@ -52,13 +60,10 @@ class InMemoryStore implements RecipeStore {
     return Promise.resolve(this.recipes.length < before);
   }
 
-  toggleFavorite(id: string): Promise<Recipe | null> {
-    return Promise.resolve(
-      this.replace(id, (current) => ({ ...current, isFavorite: !current.isFavorite })),
-    );
-  }
-
-  private replace(id: string, change: (current: Recipe) => Recipe): Recipe | null {
+  private replace(
+    id: string,
+    change: (current: StoredRecipe) => StoredRecipe,
+  ): StoredRecipe | null {
     const current = this.recipes.find((r) => r.id === id);
     if (!current) return null;
     const updated = change(current);

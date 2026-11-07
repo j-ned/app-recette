@@ -1,7 +1,8 @@
 import { zValidator } from '@hono/zod-validator';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
@@ -11,8 +12,15 @@ import {
   RecipeCategorySchema,
   UpdateRecipeSchema,
   type CreateRecipeInput,
-  type Recipe,
+  type RecipeContent,
 } from '../src/app/core/models/recipe.model';
+import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model';
+import { authRoutes } from './auth/auth-routes';
+import type { AuthService, Viewer } from './auth/auth-service';
+import { loadViewer, requireUser } from './auth/session';
+import type { FavoriteStore } from './favorites/favorite-store';
+import { decideWrite } from './recipes/authorization';
+import { toRecipeView } from './recipes/recipe-view';
 import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
@@ -25,6 +33,8 @@ export interface AppDeps {
   readonly rateLimiter: RateLimiter;
   readonly clock: Clock;
   readonly clientIp: (c: Context) => string;
+  readonly auth: AuthService;
+  readonly favorites: FavoriteStore;
 }
 
 const MINUTE_MS = 60_000;
@@ -46,7 +56,7 @@ const ListQuerySchema = z.object({
 
 type ListQuery = z.infer<typeof ListQuerySchema>;
 
-function matchesQuery(recipe: Recipe, { q, category }: ListQuery): boolean {
+function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolean {
   if (category && recipe.category !== category) return false;
   if (!q) return true;
   return (
@@ -81,8 +91,26 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
+/** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
+async function writeAsAuthor(
+  c: Context,
+  store: RecipeStore,
+  { id, viewer }: { readonly id: string; readonly viewer: Viewer },
+  write: () => Promise<Response>,
+): Promise<Response> {
+  const decision = decideWrite(await store.getById(id), viewer);
+  switch (decision.kind) {
+    case 'not-found':
+      return notFound(c);
+    case 'forbidden':
+      return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
+    case 'allowed':
+      return write();
+  }
+}
+
 export function createApp(deps: AppDeps) {
-  const { store, importRecipe, allowedOrigins } = deps;
+  const { store, favorites, importRecipe, allowedOrigins } = deps;
   const app = new Hono();
   const limit = (bucket: string, perMinute: number) =>
     rateLimit({
@@ -93,17 +121,23 @@ export function createApp(deps: AppDeps) {
       windowMs: MINUTE_MS,
     });
   const writeLimit = limit('write', WRITES_PER_MINUTE);
+  const signedIn = requireUser(deps.auth);
+  const withViewer = loadViewer(deps.auth);
+  const origins = [...allowedOrigins];
+  const corsWithCredentials = cors({
+    origin: origins,
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type'],
+    credentials: true,
+  });
+  // Le cors de Hono émet Allow-Credentials même pour une origine qu'il refuse.
+  const corsForAllowedOrigins: MiddlewareHandler = (c, next) =>
+    origins.includes(c.req.header('origin') ?? '') ? corsWithCredentials(c, next) : next();
 
   app.use('*', logger());
   app.use('*', secureHeaders());
-  app.use(
-    '*',
-    cors({
-      origin: (origin) => (allowedOrigins.includes(origin) ? origin : null),
-      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowHeaders: ['Content-Type'],
-    }),
-  );
+  app.use('*', corsForAllowedOrigins);
+  app.use('/api/*', csrf({ origin: origins }));
   app.use(
     '/api/*',
     bodyLimit({
@@ -114,9 +148,12 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
+  app.route('/api/auth', authRoutes(deps.auth, limit));
+
   app.post(
     '/api/recipes/import-url',
     limit('import', IMPORT_PER_MINUTE),
+    signedIn,
     validate('json', ImportUrlSchema),
     async (c) => {
       try {
@@ -130,44 +167,97 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.get('/api/recipes', validate('query', ListQuerySchema), async (c) => {
+  app.get('/api/recipes', withViewer, validate('query', ListQuerySchema), async (c) => {
     const query = c.req.valid('query');
-    return c.json((await store.getAll()).filter((r) => matchesQuery(r, query)));
+    const { viewer } = c.var;
+    return c.json(
+      (await store.getAll())
+        .filter((r) => matchesQuery(r, query))
+        .map((r) => toRecipeView(r, viewer)),
+    );
   });
 
-  app.get('/api/recipes/:id', validate('param', IdParamSchema), async (c) => {
+  app.get('/api/recipes/:id', withViewer, validate('param', IdParamSchema), async (c) => {
     const recipe = await store.getById(c.req.valid('param').id);
-    return recipe ? c.json(recipe) : notFound(c);
+    return recipe ? c.json(toRecipeView(recipe, c.var.viewer)) : notFound(c);
   });
 
-  app.post('/api/recipes', writeLimit, validate('json', CreateRecipeSchema), async (c) =>
-    c.json(await store.create(c.req.valid('json')), 201),
+  app.post(
+    '/api/recipes',
+    writeLimit,
+    signedIn,
+    validate('json', CreateRecipeSchema),
+    async (c) => {
+      const { viewer } = c.var;
+      const created = await store.create(c.req.valid('json'), viewer.id);
+      return c.json(toRecipeView(created, viewer), 201);
+    },
   );
 
   app.put(
     '/api/recipes/:id',
     writeLimit,
+    signedIn,
     validate('param', IdParamSchema),
     validate('json', UpdateRecipeSchema),
     async (c) => {
-      const updated = await store.update(c.req.valid('param').id, c.req.valid('json'));
-      return updated ? c.json(updated) : notFound(c);
+      const { id } = c.req.valid('param');
+      const { viewer } = c.var;
+      return writeAsAuthor(c, store, { id, viewer }, async () => {
+        const updated = await store.update(id, c.req.valid('json'));
+        return updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+      });
     },
   );
 
-  app.delete('/api/recipes/:id', writeLimit, validate('param', IdParamSchema), async (c) => {
-    const { id } = c.req.valid('param');
-    return (await store.delete(id)) ? c.json({ id }) : notFound(c);
-  });
-
-  app.patch(
-    '/api/recipes/:id/favorite',
+  app.delete(
+    '/api/recipes/:id',
     writeLimit,
+    signedIn,
     validate('param', IdParamSchema),
     async (c) => {
-      const updated = await store.toggleFavorite(c.req.valid('param').id);
-      return updated ? c.json(updated) : notFound(c);
+      const { id } = c.req.valid('param');
+      return writeAsAuthor(c, store, { id, viewer: c.var.viewer }, async () =>
+        (await store.delete(id)) ? c.json({ id }) : notFound(c),
+      );
     },
+  );
+
+  app.get('/api/me/favorites', signedIn, async (c) =>
+    c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),
+  );
+
+  app.put(
+    '/api/me/favorites/:id',
+    writeLimit,
+    signedIn,
+    validate('param', IdParamSchema),
+    async (c) =>
+      (await favorites.add(c.var.viewer.id, c.req.valid('param').id))
+        ? c.body(null, 204)
+        : notFound(c),
+  );
+
+  app.delete(
+    '/api/me/favorites/:id',
+    writeLimit,
+    signedIn,
+    validate('param', IdParamSchema),
+    async (c) => {
+      await favorites.remove(c.var.viewer.id, c.req.valid('param').id);
+      return c.body(null, 204);
+    },
+  );
+
+  app.post(
+    '/api/me/favorites/merge',
+    writeLimit,
+    signedIn,
+    validate('json', MergeFavoritesSchema),
+    async (c) =>
+      c.json({
+        recipeIds: await favorites.merge(c.var.viewer.id, c.req.valid('json').recipeIds),
+      }),
   );
 
   app.notFound(notFound);

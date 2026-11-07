@@ -1,0 +1,342 @@
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { migrate } from 'drizzle-orm/pglite/migrator';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter';
+import * as schema from '../db/schema';
+import { browserRequest } from '../testing/session';
+import { buildTestApp } from '../testing/test-app';
+
+const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
+
+const ATTACKER_IP = '203.0.113.7';
+const OTHER_IP = '198.51.100.9';
+
+type TestApp = ReturnType<typeof buildTestApp>['app'];
+
+const postFrom = (app: TestApp, path: string, ip: string, body: unknown) =>
+  app.request(
+    path,
+    browserRequest({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify(body),
+    }),
+  );
+
+const signInFrom = (app: TestApp, ip: string) =>
+  postFrom(app, '/api/auth/sign-in/email', ip, {
+    email: 'inconnu@famille.example',
+    password: 'mauvais-mot-de-passe',
+  });
+
+const signUpFrom = (app: TestApp, ip: string, n: number) =>
+  postFrom(app, '/api/auth/sign-up/email', ip, {
+    name: `Membre ${String(n)}`,
+    email: `membre-${String(n)}@famille.example`,
+    password: 'correct-horse-battery',
+    callbackURL: '/',
+  });
+
+const sendVerificationFrom = (app: TestApp, ip: string) =>
+  postFrom(app, '/api/auth/send-verification-email', ip, {
+    email: 'inconnu@famille.example',
+    callbackURL: '/',
+  });
+
+async function statusesOf(
+  requests: readonly (() => Response | Promise<Response>)[],
+): Promise<number[]> {
+  const statuses: number[] = [];
+  for (const request of requests) statuses.push((await request()).status);
+  return statuses;
+}
+
+async function expectRateLimited(res: Response): Promise<void> {
+  expect(res.status).toBe(429);
+  expect(res.headers.get('retry-after')).toBe('30');
+  expect(res.headers.get('content-type')).toContain('application/problem+json');
+  expect(await res.json()).toMatchObject({ type: 'about:blank', status: 429 });
+}
+
+const times = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+const ipNumber = (n: number) => `192.0.2.${String(n + 1)}`;
+
+const magicLinkFrom = (app: TestApp, ip: string, email: string) =>
+  postFrom(app, '/api/auth/sign-in/magic-link', ip, { email, callbackURL: '/' });
+
+const passwordResetRequestFrom = (app: TestApp, ip: string, email: string) =>
+  postFrom(app, '/api/auth/request-password-reset', ip, {
+    email,
+    redirectTo: '/reinitialiser-mot-de-passe',
+  });
+
+const resetPasswordFrom = (app: TestApp, ip: string) =>
+  postFrom(app, '/api/auth/reset-password', ip, {
+    token: 'jeton-invente',
+    newPassword: 'nouveau-mot-de-passe-solide',
+  });
+
+const memberEmail = (n: number) => `membre-${String(n)}@famille.example`;
+
+const googleSignInFrom = (app: TestApp, ip: string) =>
+  postFrom(app, '/api/auth/sign-in/social', ip, { provider: 'google', callbackURL: '/' });
+
+describe('Limitation de débit des routes d’authentification', () => {
+  it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const blocked = await signInFrom(app, ATTACKER_IP);
+    const otherIp = await signInFrom(app, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(401);
+  });
+
+  it('répond 429 à la 11ᵉ inscription de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(times(10).map((n) => () => signUpFrom(app, ATTACKER_IP, n)));
+    const blocked = await signUpFrom(app, ATTACKER_IP, 10);
+    const otherIp = await signUpFrom(app, OTHER_IP, 11);
+
+    expect(allowed).toEqual(times(10).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('partage un seul budget de 10 par minute entre connexion et inscription', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const signIns = await statusesOf(times(5).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const signUps = await statusesOf(times(5).map((n) => () => signUpFrom(app, ATTACKER_IP, n)));
+    const blocked = await signInFrom(app, ATTACKER_IP);
+
+    expect([...signIns, ...signUps]).toEqual([
+      ...times(5).map(() => 401),
+      ...times(5).map(() => 200),
+    ]);
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 au 6ᵉ renvoi d’email de vérification de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(
+      times(5).map(() => () => sendVerificationFrom(app, ATTACKER_IP)),
+    );
+    const blocked = await sendVerificationFrom(app, ATTACKER_IP);
+    const otherIp = await sendVerificationFrom(app, OTHER_IP);
+
+    expect(allowed).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('répond 429 à la 6ᵉ demande de lien magique de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(
+      times(5).map((n) => () => magicLinkFrom(app, ATTACKER_IP, memberEmail(n))),
+    );
+    const blocked = await magicLinkFrom(app, ATTACKER_IP, memberEmail(5));
+    const otherIp = await magicLinkFrom(app, OTHER_IP, memberEmail(6));
+
+    expect(allowed).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('répond 429 à la 6ᵉ demande de réinitialisation de mot de passe de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(
+      times(5).map((n) => () => passwordResetRequestFrom(app, ATTACKER_IP, memberEmail(n))),
+    );
+    const blocked = await passwordResetRequestFrom(app, ATTACKER_IP, memberEmail(5));
+    const otherIp = await passwordResetRequestFrom(app, OTHER_IP, memberEmail(6));
+
+    expect(allowed).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('partage un seul budget de 5 par minute entre les routes qui envoient un email', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const sends = await statusesOf([
+      () => magicLinkFrom(app, ATTACKER_IP, memberEmail(0)),
+      () => magicLinkFrom(app, ATTACKER_IP, memberEmail(1)),
+      () => passwordResetRequestFrom(app, ATTACKER_IP, memberEmail(2)),
+      () => passwordResetRequestFrom(app, ATTACKER_IP, memberEmail(3)),
+      () => sendVerificationFrom(app, ATTACKER_IP),
+    ]);
+    const blocked = await magicLinkFrom(app, ATTACKER_IP, memberEmail(4));
+
+    expect(sends).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 11ᵉ réinitialisation de mot de passe de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(
+      times(10).map(() => () => resetPasswordFrom(app, ATTACKER_IP)),
+    );
+    const blocked = await resetPasswordFrom(app, ATTACKER_IP);
+    const otherIp = await resetPasswordFrom(app, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 400));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(400);
+  });
+
+  it('compte la réinitialisation de mot de passe dans le budget de connexion', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const signIns = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const blocked = await resetPasswordFrom(app, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 11ᵉ connexion Google de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(times(10).map(() => () => googleSignInFrom(app, ATTACKER_IP)));
+    const blocked = await googleSignInFrom(app, ATTACKER_IP);
+    const otherIp = await googleSignInFrom(app, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 404));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(404);
+  });
+
+  it('compte la connexion Google dans le budget de connexion', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const signIns = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const blocked = await googleSignInFrom(app, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
+
+  it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+    await statusesOf(times(11).map(() => () => signInFrom(app, ATTACKER_IP)));
+
+    const statuses = await statusesOf(
+      times(30).map(
+        () => () =>
+          app.request('/api/auth/get-session', { headers: { 'x-forwarded-for': ATTACKER_IP } }),
+      ),
+    );
+
+    expect(statuses).toEqual(times(30).map(() => 200));
+  });
+});
+
+const VICTIM = 'victime@famille.example';
+
+/** Ce qu’un attaquant observe d’une réponse : statut, type et corps bruts. */
+async function observed(
+  res: Response,
+): Promise<{ status: number; type: string | null; body: string }> {
+  return { status: res.status, type: res.headers.get('content-type'), body: await res.text() };
+}
+
+describe('Limite d’envois d’emails par adresse cible', () => {
+  it('n’envoie pas de 4ᵉ lien magique dans l’heure à une adresse, même depuis 4 IP, et répond pareil', async () => {
+    const { app, emails } = buildTestApp({ clock: fixedClock });
+
+    const responses = [];
+    for (const n of times(4))
+      responses.push(await observed(await magicLinkFrom(app, ipNumber(n), VICTIM)));
+
+    expect(emails.sent.map((email) => email.to)).toEqual([VICTIM, VICTIM, VICTIM]);
+    expect(responses[3]).toEqual(responses[0]);
+    expect(responses[0]).toMatchObject({ status: 200, body: '{"status":true}' });
+  });
+
+  it('partage le budget de l’adresse entre vérification, réinitialisation et lien magique', async () => {
+    const { app, emails } = buildTestApp({ clock: fixedClock });
+    await postFrom(app, '/api/auth/sign-up/email', ipNumber(0), {
+      name: 'Victime',
+      email: VICTIM,
+      password: 'correct-horse-battery',
+      callbackURL: '/',
+    });
+    await passwordResetRequestFrom(app, ipNumber(1), VICTIM);
+    await magicLinkFrom(app, ipNumber(2), VICTIM);
+
+    const fourth = await postFrom(app, '/api/auth/send-verification-email', ipNumber(3), {
+      email: VICTIM,
+      callbackURL: '/',
+    });
+
+    expect(emails.sent).toHaveLength(3);
+    expect(await observed(fourth)).toMatchObject({ status: 200, body: '{"status":true}' });
+  });
+
+  it('compte une adresse écrite avec une autre casse dans le même budget', async () => {
+    const { app, emails } = buildTestApp({ clock: fixedClock });
+    const spellings = [
+      'victime@famille.example',
+      'Victime@Famille.example',
+      'VICTIME@FAMILLE.EXAMPLE',
+      'victime@FAMILLE.example',
+    ];
+
+    for (const [n, spelling] of spellings.entries())
+      await magicLinkFrom(app, ipNumber(n), spelling);
+
+    expect(emails.sent).toHaveLength(3);
+  });
+
+  it('rouvre le budget de l’adresse à l’heure suivante, pas avant', async () => {
+    let now = Date.UTC(2026, 10, 6, 12, 0, 30);
+    const { app, emails } = buildTestApp({ clock: { now: () => now } });
+    for (const n of times(3)) await magicLinkFrom(app, ipNumber(n), VICTIM);
+
+    now += 59 * 60_000;
+    await magicLinkFrom(app, ipNumber(3), VICTIM);
+    const sentBeforeTheHour = emails.sent.length;
+    now += 60_000;
+    await magicLinkFrom(app, ipNumber(4), VICTIM);
+
+    expect(sentBeforeTheHour).toBe(3);
+    expect(emails.sent).toHaveLength(4);
+  });
+});
+
+describe('Limite d’envois par adresse — compteur Postgres', () => {
+  const client = new PGlite();
+  const db = drizzle({ client, schema });
+
+  beforeEach(async () => {
+    await migrate(db, { migrationsFolder: 'server/db/migrations' });
+  });
+
+  afterEach(async () => {
+    await client.close();
+  });
+
+  it('compte l’adresse normalisée sous une empreinte, jamais en clair', async () => {
+    const { app } = buildTestApp({ clock: fixedClock, rateLimiter: createDrizzleRateLimiter(db) });
+    await magicLinkFrom(app, ATTACKER_IP, 'Victime@Famille.example');
+    await magicLinkFrom(app, ATTACKER_IP, 'victime@famille.example');
+
+    const rows = await db.select().from(schema.rateLimits);
+
+    const addressRows = rows.filter((row) => row.key !== `auth-email:${ATTACKER_IP}`);
+    expect(addressRows).toHaveLength(1);
+    expect(addressRows[0]?.key).toMatch(/^auth-email:(?:[0-9a-f]{64}|[A-Za-z0-9_-]{43})$/);
+    expect(addressRows[0]?.count).toBe(2);
+    expect(JSON.stringify(rows).toLowerCase()).not.toContain('victime');
+  });
+});

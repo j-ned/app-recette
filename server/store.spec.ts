@@ -4,10 +4,12 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { type CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
+import { UserIdSchema, type UserId } from './auth/auth-service';
 import { createDrizzleStore } from './db/drizzle-store';
 import * as schema from './db/schema';
 import { seedRecipes } from './db/seed-data';
 import { createInMemoryStore, type RecipeStore } from './store';
+import { aCreateRecipeInput } from './testing/recipe-builder';
 
 const pizza = {
   title: 'Pizza Margherita Napolitaine',
@@ -23,6 +25,8 @@ const pizza = {
   steps: [{ order: 1, title: 'Empâtement', instruction: 'Pétrissez et laissez lever 24h.' }],
 } satisfies CreateRecipeInput;
 
+const owner: UserId = UserIdSchema.parse('user-ana');
+
 interface StoreHarness {
   readonly store: RecipeStore;
   readonly dispose: () => Promise<void>;
@@ -33,6 +37,7 @@ async function pgliteHarness(): Promise<StoreHarness> {
   const db = drizzle({ client, schema });
   await migrate(db, { migrationsFolder: 'server/db/migrations' });
   await seedRecipes(db, INITIAL_RECIPES);
+  await db.insert(schema.users).values({ id: owner, name: 'Ana', email: 'ana@famille.example' });
   return { store: createDrizzleStore(db), dispose: () => client.close() };
 }
 
@@ -67,7 +72,21 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
 
     const recipe = await store.getById(expected.id);
 
-    expect(recipe).toEqual(expected);
+    expect(recipe).toEqual({ ...expected, ownerId: null });
+  });
+
+  it('sert les recettes initiales sans auteur', async () => {
+    const list = await store.getAll();
+
+    expect(list.map((recipe) => recipe.ownerId)).toEqual(INITIAL_RECIPES.map(() => null));
+  });
+
+  it('conserve l’auteur d’une recette créée', async () => {
+    const created = await store.create(aCreateRecipeInput(), owner);
+
+    expect(created.ownerId).toBe(owner);
+    expect((await store.getById(created.id))?.ownerId).toBe(owner);
+    expect((await store.getAll()).find((recipe) => recipe.id === created.id)?.ownerId).toBe(owner);
   });
 
   it('renvoie null pour un id inconnu', async () => {
@@ -75,20 +94,20 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   });
 
   it('crée une recette avec id, date et valeurs par défaut', async () => {
-    const created = await store.create(pizza);
+    const created = await store.create(pizza, owner);
 
-    expect(created).toMatchObject({ ...pizza, matchPercentage: 98, isFavorite: false });
+    expect(created).toMatchObject({ ...pizza, matchPercentage: 98 });
     expect(await store.getById(created.id)).toEqual(created);
   });
 
   it('donne des ids distincts à deux créations simultanées', async () => {
-    const [a, b] = await Promise.all([store.create(pizza), store.create(pizza)]);
+    const [a, b] = await Promise.all([store.create(pizza, owner), store.create(pizza, owner)]);
 
     expect(a.id).not.toBe(b.id);
   });
 
   it('liste les recettes les plus récentes d’abord', async () => {
-    const created = await store.create(pizza);
+    const created = await store.create(pizza, owner);
 
     const [first] = await store.getAll();
 
@@ -96,7 +115,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   });
 
   it('applique une mise à jour partielle sans toucher au reste', async () => {
-    const created = await store.create(pizza);
+    const created = await store.create(pizza, owner);
 
     const updated = await store.update(created.id, { title: 'Pizza Marinara' });
 
@@ -105,7 +124,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   });
 
   it('ignore une tentative de réécrire l’id ou la date de création', async () => {
-    const created = await store.create(pizza);
+    const created = await store.create(pizza, owner);
     const patch = UpdateRecipeSchema.parse({
       id: 'id-pirate',
       createdAt: '1970-01-01T00:00:00.000Z',
@@ -122,18 +141,18 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(await store.update('inconnu', { title: 'X' })).toBeNull();
   });
 
-  it('bascule le statut favori', async () => {
-    const [initial] = await store.getAll();
-    assert(initial);
+  it('ne porte aucun favori sur les recettes lues : le favori appartient au compte', async () => {
+    const created = await store.create(pizza, owner);
 
-    const toggled = await store.toggleFavorite(initial.id);
+    const all = await store.getAll();
+    const byId = await store.getById(created.id);
 
-    expect(toggled?.isFavorite).toBe(!initial.isFavorite);
-    expect((await store.getById(initial.id))?.isFavorite).toBe(!initial.isFavorite);
+    expect(all.filter((recipe) => 'isFavorite' in recipe).map((recipe) => recipe.id)).toEqual([]);
+    expect(byId).not.toHaveProperty('isFavorite');
   });
 
   it('supprime une recette existante et signale une suppression inconnue', async () => {
-    const created = await store.create(pizza);
+    const created = await store.create(pizza, owner);
 
     expect(await store.delete(created.id)).toBe(true);
     expect(await store.getById(created.id)).toBeNull();

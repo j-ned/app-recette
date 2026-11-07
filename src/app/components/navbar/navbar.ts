@@ -1,13 +1,24 @@
-import { Component, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { UserProfile } from '../../core/models/profile.model';
+import { SessionStore } from '../../features/auth/session.store';
 
 @Component({
   selector: 'app-navbar',
+  imports: [RouterLink],
   template: `
     <header
-      class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
+      class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
       [class]="
         isScrolled()
           ? 'bg-zinc-950/95 backdrop-blur-md shadow-2xl'
@@ -15,12 +26,12 @@ import { UserProfile } from '../../core/models/profile.model';
       "
     >
       <!-- Logo et Liens -->
-      <div class="flex items-center gap-6 lg:gap-10">
+      <div class="flex min-w-0 items-center gap-6 lg:gap-10">
         <!-- Logo Netflix-style RecetteFlix -->
         <button
           type="button"
           (click)="selectCategory('Tous')"
-          class="flex items-center gap-2 group text-left cursor-pointer transition-transform duration-300 hover:scale-105"
+          class="flex shrink-0 items-center gap-2 group text-left cursor-pointer transition-transform duration-300 hover:scale-105"
         >
           <div
             class="w-8 h-8 md:w-9 md:h-9 bg-red-600 rounded flex items-center justify-center font-black text-xl text-white shadow-lg shadow-red-600/40 tracking-tighter"
@@ -35,12 +46,14 @@ import { UserProfile } from '../../core/models/profile.model';
         </button>
 
         <!-- Navigation Menu -->
-        <nav class="hidden md:flex items-center gap-5 text-sm font-medium">
+        <nav
+          class="hidden md:flex min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-5 text-sm font-medium"
+        >
           @for (tab of navTabs; track tab.name) {
             <button
               type="button"
               (click)="selectCategory(tab.filter)"
-              class="transition-colors duration-200 cursor-pointer"
+              class="shrink-0 whitespace-nowrap transition-colors duration-200 cursor-pointer"
               [class]="
                 recipeService.activeCategory() === tab.filter && !recipeService.searchQuery()
                   ? 'text-white font-bold'
@@ -54,7 +67,7 @@ import { UserProfile } from '../../core/models/profile.model';
       </div>
 
       <!-- Actions Droite : Recherche, Bouton Ajouter, Profil -->
-      <div class="flex items-center gap-3 md:gap-5">
+      <div class="flex items-center gap-2 sm:gap-3 md:gap-5">
         <!-- Barre de recherche dépliable -->
         <div class="relative flex items-center">
           <div
@@ -108,14 +121,13 @@ import { UserProfile } from '../../core/models/profile.model';
           </div>
         </div>
 
-        <!-- Bouton Ajouter Recette -->
-        <button
-          type="button"
-          (click)="recipeService.openAddModal()"
-          class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+        <a
+          routerLink="/recettes/nouvelle"
+          class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <svg
             class="w-4 h-4"
+            aria-hidden="true"
             fill="none"
             stroke="currentColor"
             stroke-width="2.5"
@@ -123,8 +135,57 @@ import { UserProfile } from '../../core/models/profile.model';
           >
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
-          <span class="hidden sm:inline">Créer Recette</span>
-        </button>
+          <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Créer Recette</span>
+        </a>
+
+        @if (session.user(); as user) {
+          <span class="hidden xl:inline max-w-32 truncate text-sm text-zinc-200">{{
+            user.name
+          }}</span>
+          <button
+            type="button"
+            (click)="signOut()"
+            class="flex items-center whitespace-nowrap p-1 text-sm font-medium text-zinc-300 hover:text-white cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            <svg
+              class="w-5 h-5 sm:hidden"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9"
+              />
+            </svg>
+            <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Se déconnecter</span>
+          </button>
+        } @else if (session.state().status === 'anonymous') {
+          <a
+            #signInLink
+            routerLink="/connexion"
+            class="flex items-center whitespace-nowrap p-1 text-sm font-semibold text-white hover:text-zinc-300 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            <svg
+              class="w-5 h-5 sm:hidden"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
+              />
+            </svg>
+            <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Se connecter</span>
+          </a>
+        }
 
         <!-- Profil Netflix avec Dropdown interactif -->
         <div class="relative group">
@@ -140,7 +201,7 @@ import { UserProfile } from '../../core/models/profile.model';
               {{ profileService.activeProfile().avatarEmoji }}
             </div>
             <svg
-              class="w-3 h-3 text-zinc-400 group-hover:text-white transition-transform duration-200"
+              class="hidden sm:block w-3 h-3 text-zinc-400 group-hover:text-white transition-transform duration-200"
               [class.rotate-180]="isProfileMenuOpen()"
               fill="none"
               stroke="currentColor"
@@ -194,15 +255,27 @@ import { UserProfile } from '../../core/models/profile.model';
           }
         </div>
       </div>
+
+      @if (session.error() === 'sign-out-failed') {
+        <p
+          role="alert"
+          class="absolute right-4 md:right-12 top-full mt-2 rounded-md bg-red-700 px-3 py-2 text-sm text-white shadow-lg"
+        >
+          La déconnexion a échoué. Réessayez.
+        </p>
+      }
     </header>
   `,
 })
 export class NavbarComponent {
   protected readonly recipeService = inject(RecipeService);
   protected readonly profileService = inject(ProfileService);
+  protected readonly session = inject(SessionStore);
   protected readonly isScrolled = signal<boolean>(false);
   protected readonly isSearchOpen = signal<boolean>(false);
   protected readonly isProfileMenuOpen = signal<boolean>(false);
+  private readonly injector = inject(Injector);
+  private readonly signInLink = viewChild<ElementRef<HTMLAnchorElement>>('signInLink');
 
   protected readonly navTabs = [
     { name: 'Accueil', filter: 'Tous' },
@@ -220,6 +293,17 @@ export class NavbarComponent {
         this.isScrolled.set(window.scrollY > 40);
       });
     }
+  }
+
+  protected async signOut(): Promise<void> {
+    await this.session.signOut();
+    if (this.session.isAuthenticated()) return;
+    afterNextRender(
+      () => {
+        this.signInLink()?.nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected toggleSearch(): void {

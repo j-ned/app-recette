@@ -27,7 +27,7 @@ export class SessionStore {
   readonly viewerKey = computed(() => this.user()?.id ?? 'anon');
 
   constructor() {
-    void this.load();
+    void this.refresh();
   }
 
   async signOut(): Promise<void> {
@@ -40,12 +40,13 @@ export class SessionStore {
     }
   }
 
-  private async load(): Promise<void> {
+  async refresh(): Promise<void> {
     try {
       const body = await firstValueFrom(this.gateway.getSession());
       this.current.set(
         body === null ? { status: 'anonymous' } : { status: 'authenticated', user: body.user },
       );
+      this.lastError.set(null);
     } catch (cause) {
       this.current.set({ status: 'anonymous' });
       this.lastError.set(cause instanceof ZodError ? 'invalid-response' : 'unavailable');

@@ -15,6 +15,10 @@ export function aSessionUser(overrides: Partial<SessionBodyUser> = {}): SessionB
   };
 }
 
+export function aSignInResponse(user: Partial<SessionBodyUser> = {}) {
+  return { redirect: false, token: null, user: aSessionUser(user) };
+}
+
 export function aSessionBody(user: Partial<SessionBodyUser> = {}): SessionBody {
   return {
     user: aSessionUser(user),

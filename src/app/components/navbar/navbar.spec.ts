@@ -89,6 +89,18 @@ describe('NavbarComponent — session', () => {
     expect(view.queryByRole('button', { name: 'Se déconnecter' })).toBeNull();
   });
 
+  it('rend le focus au lien « Se connecter » après une déconnexion réussie', async () => {
+    const { view, answerSession, httpMock, fixture } = await renderNavbar();
+    await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
+
+    await userEvent.click(view.getByRole('button', { name: 'Se déconnecter' }));
+    httpMock.expectOne(SIGN_OUT).flush({ success: true });
+    const link = await view.findByRole('link', { name: 'Se connecter' });
+    await fixture.whenStable();
+
+    expect(document.activeElement).toBe(link);
+  });
+
   it.each<[string, Reply]>([
     [
       'une erreur serveur',

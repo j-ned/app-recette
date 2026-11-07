@@ -1,4 +1,12 @@
-import { Component, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
@@ -137,7 +145,7 @@ import { SessionStore } from '../../features/auth/session.store';
           }}</span>
           <button
             type="button"
-            (click)="session.signOut()"
+            (click)="signOut()"
             class="flex items-center whitespace-nowrap p-1 text-sm font-medium text-zinc-300 hover:text-white cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             <svg
@@ -158,6 +166,7 @@ import { SessionStore } from '../../features/auth/session.store';
           </button>
         } @else if (session.state().status === 'anonymous') {
           <a
+            #signInLink
             routerLink="/connexion"
             class="flex items-center whitespace-nowrap p-1 text-sm font-semibold text-white hover:text-zinc-300 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
@@ -266,6 +275,8 @@ export class NavbarComponent {
   protected readonly isScrolled = signal<boolean>(false);
   protected readonly isSearchOpen = signal<boolean>(false);
   protected readonly isProfileMenuOpen = signal<boolean>(false);
+  private readonly injector = inject(Injector);
+  private readonly signInLink = viewChild<ElementRef<HTMLAnchorElement>>('signInLink');
 
   protected readonly navTabs = [
     { name: 'Accueil', filter: 'Tous' },
@@ -283,6 +294,17 @@ export class NavbarComponent {
         this.isScrolled.set(window.scrollY > 40);
       });
     }
+  }
+
+  protected async signOut(): Promise<void> {
+    await this.session.signOut();
+    if (this.session.isAuthenticated()) return;
+    afterNextRender(
+      () => {
+        this.signInLink()?.nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected toggleSearch(): void {

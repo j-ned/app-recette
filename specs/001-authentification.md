@@ -1437,6 +1437,155 @@ inchangée ; les 25 échecs sont des assertions comportementales, en tête `Http
 attendue n'est pas émise) — aucune erreur de harnais. `pnpm lint` : 95 erreurs `no-unsafe-*` sur les specs,
 toutes issues des modules manquants (0 avec l'implémentation jetable).
 
+### Tranche 8 — un visiteur se connecte par email et revient à son intention
+
+Harnais : seule frontière doublée, le HTTP (`HttpTestingController`) ; vrais `HttpAuthGateway`,
+`SessionStore`, `Router` avec les **vraies** `routes` (`app.routes.ts`). Page : `RouterTestingHarness`
+sur `[{ path: 'recettes/nouvelle', children: [] }, ...routes]` (cible de retour existante avant T12) ;
+shell : `TestBed.createComponent(App)` + `router.navigateByUrl`. Zoneless : `whenStable()`, `findByRole`,
+et `vi.waitFor` sur `Router.url` (la navigation post-connexion part dans la continuation de deux
+promesses) ; aucun timer. Une navigation qui échoue est **capturée et assertée**
+(`expect(navigation).toBe('arrivé')`), pas laissée en rejet. Données : builders `aSessionBody`,
+`aSessionUser`, **`aSignInResponse`** (ajouté à `features/auth/testing/session-body.builder.ts`) ;
+catalogue du shell = `INITIAL_RECIPES` (comme `recipe.service.spec.ts`).
+
+**Dépendance de test ajoutée** : `axe-core` **4.14.0** exacte (devDependency, version lue dans
+`node_modules/axe-core/package.json`). Moteur de Deque, licence MPL-2.0, aucune dépendance,
+types fournis (`axe.d.ts`), publié le 2026-10-05 (> 2 semaines). Appel direct
+`axe.run(racine, { runOnly: tags WCAG 2.2 AA })` + `expect(violations).toEqual([])` : un adaptateur
+n'apporterait qu'un matcher. Écartés : `@axe-core/vitest` (inexistant sur npm, 404), `vitest-axe`
+0.1.0 (non maintenu depuis 2025-01), `jest-axe` (matchers Jest). En jsdom, la règle `color-contrast`
+ne peut pas calculer (journal « HTMLCanvasElement getContext not implemented », sans échec) : le
+contraste reste à vérifier au navigateur.
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `features/auth/domain/return-url.ts` : `safeReturnUrl(raw: unknown): AppPath`, `AppPath = string &
+{ readonly __brand: 'AppPath' }` ; rend le chemin tel quel s'il est interne, sinon `'/'`.
+- `core/http/http-problem.ts` : `toAppError(err: unknown): AppError` ; union attendue
+  `{ kind: 'unauthenticated'; code? } | { kind: 'forbidden'; code? } | { kind: 'rate-limited';
+retryAfterSeconds: number | null } | { kind: 'invalid'; errors: readonly { path; message }[] } |
+{ kind: 'not-found' } | { kind: 'network' } | { kind: 'server' }` (`code` = code Better Auth s'il
+  est une chaîne ; `detail` non exigé dans cette tranche).
+- `app.routes.ts` : `''` → `component` importé statiquement (eager), `'connexion'` →
+  `loadComponent`, `'**'` → `''`. Sous `/` : catalogue (h1 = titre du héros) ; sous `/connexion` :
+  page de connexion, un seul `h1` « Connexion » dans `main`.
+- Page : `h1` « Connexion » qui reçoit le focus à l'arrivée ; champs étiquetés « Email »
+  (`type="email"`) et « Mot de passe » (`type="password"`) ; bouton « Se connecter » ; aucun envoi si
+  un champ est vide ; corps `POST /api/auth/sign-in/email` = `{ email, password }` exactement ; succès
+  ⇒ **relecture** `GET /api/auth/get-session` (le store reste alimenté par le seul schéma
+  `GetSessionResponseSchema`, le corps de `sign-in/email` n'est pas lu) puis navigation vers
+  `safeReturnUrl(query returnUrl)`.
+- Messages exacts, dans `role="alert"` (texte seul, sans le bouton) : 401 « Email ou mot de passe
+  incorrect. » ; 403 `EMAIL_NOT_VERIFIED` « Confirmez votre adresse email avant de vous connecter. » ;
+  429 « Trop de tentatives. Réessayez dans 30 secondes. » (`Retry-After: 30`) ; 5xx / réseau « La
+  connexion a échoué. Réessayez plus tard. ».
+- « Renvoyer l'email » (nom `/renvoyer l[’']email/i`) : `POST /api/auth/send-verification-email`
+  `{ email, callbackURL: safeReturnUrl(returnUrl) }`, puis `role="status"` « Email de vérification
+  renvoyé. Consultez votre boîte de réception. ».
+- Navbar : après une déconnexion **réussie**, focus sur le lien « Se connecter ».
+
+**`src/app/features/auth/domain/return-url.spec.ts`** (nouveau, 24 tests, carve-out domaine pur)
+
+- `garde %s` (`it.each`, 4) : `/`, `/recettes/nouvelle`, avec `?source=navbar`, avec `#etape-2` →
+  identique.
+- `ramène à / pour %s` (`it.each`, 15) : `//evil.example`, `//evil.example/recettes`, `/\evil.example`,
+  `\\evil.example`, `https://evil.example`, `https:evil.example`, `javascript:alert(1)`,
+  `%2Fjavascript:alert(1)`, `%2F%2Fevil.example`, `%5C%5Cevil.example`, `/\t/evil.example` et
+  `/\r\n/evil.example` (caractères que le navigateur retire d'une URL : `//` reconstitué), ` //evil.example`,
+  chemin relatif, chaîne vide.
+- `ramène à / pour une valeur non textuelle : %s` (`it.each`, 5) : `undefined`, `null`, nombre,
+  tableau, objet.
+
+**`src/app/core/http/http-problem.spec.ts`** (nouveau, 19 tests)
+
+- `%s` (`it.each`, 16, `toEqual` exact) : 401 Better Auth → `unauthenticated` + code ; 401
+  problem+json → `unauthenticated` ; 403 `EMAIL_NOT_VERIFIED` → `forbidden` + code ; 403 problem →
+  `forbidden` ; code non textuel ignoré ; 429 `Retry-After: 30` → `30` ; 429 sans en-tête, illisible
+  (`demain`), négatif → `null` ; 400 problem → `errors` conservées ; 400 aux erreurs malformées et
+  sans corps → `errors: []` ; 404 → `not-found` ; statut 0 → `network` ; 500, 503 texte → `server`.
+- `traite %s comme une erreur serveur` (`it.each`, 3) : `Error`, chaîne, `undefined`.
+
+**`src/app/features/auth/ui/sign-in-page.spec.ts`** (nouveau, 17 tests)
+
+- `déplace le focus sur le titre de la page à l'arrivée` (`document.activeElement` = h1) ; `associe
+un libellé à chaque champ du formulaire` (types `email`/`password`) ; `n'appelle pas le serveur tant
+que l'email et le mot de passe ne sont pas saisis`.
+- Succès : `envoie l'email et le mot de passe, ouvre la session puis revient à l'intention initiale`
+  (corps exact, relecture de session, `state` authentifié, `Router.url = /recettes/nouvelle`) ;
+  `revient au catalogue %s` (`it.each`, 4 : sans `returnUrl`, `https://evil.example`,
+  `//evil.example`, `/\evil.example` → `/`).
+- Refus : `annonce des identifiants incorrects sans ouvrir de session ni quitter la page` (alerte
+  exacte, aucun `get-session`, `anonymous`, URL inchangée) ; `annonce le délai d'attente quand les
+tentatives sont limitées` ; `annonce un échec générique après %s` (500, réseau).
+- Adresse non vérifiée : `le dit et propose de renvoyer l'email de vérification` ; `renvoie l'email
+vers l'intention initiale validée et confirme l'envoi` (corps exact, `role="status"`, URL inchangée) ;
+  `ne transmet jamais un returnUrl externe comme destination du lien de vérification`
+  (`//evil.example` → `callbackURL: '/'`).
+- Pendant l'envoi : `n'envoie qu'une requête malgré une seconde soumission` ; `permet une nouvelle
+tentative une fois la réponse reçue`.
+
+**`src/app/app.spec.ts`** (8 tests ajoutés, `describe('App — shell routé')`)
+
+- `expose une seule région main, banner et contentinfo sur %s` (`/`, `/connexion` ; comptage scopé
+  `within(fixture.nativeElement)`) ; `affiche le catalogue dans la région principale sur /` ;
+  `affiche la page de connexion à la place du catalogue sur /connexion` (seul h1 de `main` =
+  « Connexion ») ; `ramène une adresse inconnue au catalogue` ; `charge le catalogue sans import
+différé et la connexion à la demande` (config de routes : `component` sans `loadComponent` sur `''`,
+  `loadComponent` sur `connexion`) ; `ne présente aucune violation WCAG 2.2 AA détectable par axe sur
+%s` (`/`, `/connexion`).
+
+**`src/app/components/navbar/navbar.spec.ts`** (1 test ajouté) : `rend le focus au lien « Se
+connecter » après une déconnexion réussie` (point ouvert de T7).
+
+**Sweep / adaptations** : `src/**/*.spec.ts` balayés pour `app.html`, `<main`, `App`, `routes`,
+`provideRouter`, `serverErrorMessage`, `detail`, `get-session`, `sign-in`. `app.spec.ts` : le
+`describe('App')` existant est inchangé (rend toujours le shell sous `provideRouter([])`, qui reste
+valide avec un `<router-outlet>`) ; `navbar.spec.ts`, `session.store.spec.ts`,
+`http-auth.gateway.spec.ts`, `recipe.service.spec.ts`, `import-recipe.use-case.spec.ts` : aucun site
+cassé (aucun ne touche le shell, les routes ni le décodage d'erreurs ; `serverErrorMessage` n'est
+asserté nulle part côté front). Aucune adaptation mécanique. Serveur non concerné.
+
+**Points pour le GREEN** :
+
+- `axe` sur `/` remonte **une violation préexistante** : `nested-interactive` sur les cartes de
+  `app-row-slider` (`div role="button" tabindex="0"` contenant le bouton favori). « Axe sans
+  violation sur `/` » impose de la corriger (fichier hors de la liste du plan pour T8 :
+  `row-slider.ts`).
+- **Gardes plutôt que pilotes** (verts sur le squelette ou par construction, tombent sur un mutant) :
+  les 15 + 5 rejets de `safeReturnUrl` et les 5 cas `server` de `toAppError` (squelette constant) ;
+  le comptage de landmarks et le catalogue sur `/` (déjà vrais aujourd'hui, tombent si `main` est
+  dupliqué dans `CatalogPage`). Les 4 retours au catalogue de la page ne détectent **pas** une
+  navigation sur le `returnUrl` brut (`navigateByUrl` reste interne, `**` ramène à `/`, mutant
+  vérifié vivant) : le risque d'open redirect réel est sur `callbackURL`, tenu par le test du renvoi
+  d'email (mutant tué).
+
+Contrôle sur implémentation jetable (puis supprimée, originaux restaurés par `git checkout`) :
+`return-url`, `http-problem`, `CatalogPage` (contenu de `<main>` déplacé), shell `<router-outlet>`,
+routes, `SignInPage` Signal Forms (`[formRoot]`, `submitting()`), `SessionStore.signIn` + relecture,
+focus navbar par `afterNextRender`, carte du row-slider sans `role="button"` → **112 passed / 112**.
+
+RED confirmé via la commande test du profil le 2026-11-07 12:16 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.server.json` verts ;
+`tsc -p tsconfig.spec.json` rouge sur le seul scaffold (2 `TS2307` : `./http-problem`,
+`./return-url`), qui empêche tout run de `pnpm test` (builder unitaire : 0 test exécuté) ;
+`DATABASE_URL= pnpm test:server` → 341 / 341 verts. **Preuve comportementale** sur un squelette de
+types seul (`safeReturnUrl` → `'/'` constant, `toAppError` → `{ kind: 'server' }` constant, aucune
+route ni page), retiré ensuite : **41 failed / 112 total** — 71 passed = 43 de base inchangés + 28
+gardes ; les 41 échecs sont tous des `AssertionError` : 21 navigations refusées (17 page + 4 shell,
+`expected Error: NG04002: Cannot match any routes … to be 'arrivé'`), 14 `expected { kind: 'server'
+} to deeply equal …`, 3 `expected '/' to be '/recettes/nouvelle…'`, 1 config de route (`expected undefined to
+be defined`), 1 axe sur `/` (`nested-interactive`), 1 focus navbar (`expected <body> to be <a
+routerlink="/connexion">`) — aucune erreur de harnais. `eslint` sur les specs touchées : vert avec le
+squelette.
+
+**Compléments après GREEN (revue de la session principale)** — trois comportements livrés sans
+test par l'implémenteur, couverts ensuite dans `sign-in-page.spec.ts` et prouvés par mutation
+(chaque mutant tue au moins un test) : échec du renvoi d'email (500 et réseau) → message d'échec
+exact ; 429 sans `Retry-After` → « Réessayez dans quelques instants » ; connexion acceptée mais
+`get-session` vide → message générique, aucune navigation, session `anonymous`. `AppError`
+déplacé dans `core/http/app-error.ts` pour que le domaine ne dépende pas d'Angular, même en type.
+
 ## Implémentation
 
 ### Tranche 1
@@ -1565,6 +1714,27 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - À arbitrer (design) : la barre est saturée sur tablette (catégories tronquées et défilantes entre 768 et ~1 200 px). Le plan prévoit un « menu compte » ; les tests de la tranche exigent le bouton « Se déconnecter » directement dans la barre. Un menu compte regroupant nom, déconnexion et profil libérerait la place.
 - Non couvert, non ajouté : après une déconnexion réussie, le bouton disparaît et le focus clavier retombe sur `body` (aucun test ne fixe sa destination ; candidat : le lien « Se connecter »).
 
+### Tranche 8
+
+- Décision (session principale) : après `sign-in/email`, la session est relue par `GET /api/auth/get-session` (`SessionStore.refresh()`) ; le corps de `sign-in` n'est pas lu.
+- Décision (session principale) : le `callbackURL` du renvoi d'email est le `returnUrl` passé par `safeReturnUrl`.
+- Décision (session principale) : libellés exacts du plan de test.
+- Décision (session principale) : `row-slider.ts` corrigé hors liste de fichiers (violation axe `nested-interactive`).
+- Carte du row-slider : plus de `div role="button"`. Le contrôle principal est un `<button>` portant le titre (nom accessible = titre visible), étendu à toute la carte par un `::after` absolu ; favori et « Cuisiner » sont des boutons frères au-dessus (`z-10`). Clic, Entrée et Espace ouvrent le détail nativement ; les `stopPropagation` (et les méthodes `onFavoriteClick`/`onCookClick` qui ne servaient qu'à eux) sont retirés : plus aucun ancêtre cliquable.
+- Erreur d'authentification dans un signal local `failure` plutôt que comme erreur de soumission Signal Forms : une erreur de soumission rend le formulaire invalide jusqu'à la prochaine saisie (`submissionErrors` lié à la valeur) et bloquerait la nouvelle tentative sans modification exigée par le test « permet une nouvelle tentative ». Le refus n'est d'ailleurs rattaché à aucun champ.
+- Double soumission : garde native de `submit()` (refuse tant que `submitting()`). Le bouton n'est pas désactivé (un bouton focalisé qui devient `disabled` perd le focus) ; `aria-busy` pendant l'envoi.
+- `role="status"` du renvoi rendu seulement quand il a un contenu (le test lit la première région trouvée) ; un échec du renvoi l'annonce aussi (« L’email n’a pas pu être renvoyé. Réessayez plus tard. », non couvert par un test).
+- Connexion acceptée mais relecture de session sans utilisateur : message générique, pas de navigation (non couvert par un test).
+- 429 sans `Retry-After` : « Trop de tentatives. Réessayez dans quelques instants. » (non couvert par un test).
+- `auth-card.ts` non créé : un seul écran d'auth à ce stade, la page porte sa propre carte (à extraire en T9 au 2ᵉ écran).
+- `serverErrorMessage` de `http-recipe.gateway.ts` non repris par `toAppError` : `detail` non exigé dans cette tranche.
+- `toAppError` : code Better Auth et erreurs de champ lus par Zod (`safeParse`) ; `Retry-After` accepté seulement en entier positif (format date HTTP → `null`).
+- `AuthGateway` : `signInWithEmail`, `sendVerificationEmail` (corps reconstruits champ par champ, aucune clé en trop transmise). `EmailCredentials`/`VerificationEmailRequest` en `interface` : le lint (`consistent-type-definitions`) l'impose malgré la forme `type` du profil.
+- `domain/auth-error-message.ts` importe `AppError` en `import type` depuis `core/http` : aucune dépendance Angular à l'exécution, mais le type vit dans un fichier qui importe `@angular/common/http`.
+- Navbar : focus sur « Se connecter » après une déconnexion réussie par `afterNextRender` (le lien n'existe qu'au rendu suivant).
+- Shell : `App` réduit à navbar, `<main><router-outlet/></main>`, modales, footer ; le contenu de `<main>` déplacé dans `CatalogPage` (`export default`, import statique), commentaires HTML descriptifs retirés au passage.
+- À arbitrer (non couvert, hors tranche) : sur `/connexion`, les onglets de catégorie et le logo de la navbar changent le filtre du catalogue sans naviguer vers `/` : ils ne font rien de visible. Une soumission vide ne déplace pas le focus vers le premier champ en erreur (erreurs reliées par `aria-describedby`, `aria-invalid`).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -1574,6 +1744,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 5 — lien magique et mot de passe oublié** : GREEN 284 passed / 284 total (serveur) + 18 / 18 (front) · refactor : constante de budget `SIGN_IN_OR_UP_PER_MINUTE` renommée `PASSWORD_ATTEMPTS_PER_MINUTE` (couvre la réinitialisation) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 6 — Google et envoi réel des emails** : GREEN 339 passed / 339 total (serveur) + 18 / 18 (front) · refactor : constante de budget `PASSWORD_ATTEMPTS_PER_MINUTE` renommée `AUTH_ATTEMPTS_PER_MINUTE` (couvre désormais la connexion Google) ; contrôle des paires d'env factorisé en `requirePair` (Google et Resend) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 7 — l'application connaît la session et la navbar l'affiche** : GREEN 43 passed / 43 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle sur le diff (`simplify` non lancé en sous-agent), rien retenu ; ajustements de mise en page de la navbar faits sous vert pendant la vérification (aucun test modifié)
+- **Tranche 8 — un visiteur se connecte par email et revient à son intention** : GREEN 112 passed / 112 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — dérivations de la page en `computed` (`canResendVerification`, `emailInvalid`, `passwordInvalid`) au lieu de méthodes appelées du template, erreurs de champ par champ touché plutôt que par formulaire touché, action de soumission en `Promise<void>` ; titre de carte du row-slider ramené sur une ligne (`line-clamp-1` déplacé sur le bouton) après constat au navigateur ; aucun test modifié
 
 ## Verify
 
@@ -1746,3 +1917,29 @@ navigateur propre : seulement les journaux de développement Vite/Angular (`[vit
 `error` ni 500. Le navigateur intégré contenait au départ deux clés `localStorage` étrangères à ce
 dépôt (`auth:session`, `auth_user`, laissées par une autre application servie sur la même
 origine) : aucune occurrence dans `src/` ni `server/`, effacées avant l'étape 4.
+
+Tranche 8 — surfaces restructurées et atteignables : shell (`/`), cartes du row-slider, navbar ; nouvelle
+page `/connexion`. Verdict : **PASS**.
+
+Steps (`DATABASE_URL= pnpm server` + `pnpm start`, navigateur intégré sur `http://localhost:4200`) :
+deux comptes de test créés par `POST /api/auth/sign-up/email` (`verifie@example.test` vérifié par le
+lien journalisé, `nonverifie@example.test` laissé non vérifié).
+
+| Étape | Action                                                  | Observé                                                                                                                                                                                                     |
+| ----- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | ouvrir `/connexion?returnUrl=%2F%3Fsource%3Dverify`     | `document.activeElement` = `h1#sign-in-title` « Connexion » ; 1 `main`, 1 `header`, 1 `footer` ; seul `h1` : « Connexion »                                                                                  |
+| 2     | soumission vide                                         | aucun appel réseau ; `aria-invalid="true"` sur les deux champs, messages reliés par `aria-describedby` ; `form` en `novalidate`                                                                             |
+| 3     | `verifie@…` + mauvais mot de passe, Entrée              | `POST sign-in/email` 401 ; alerte « Email ou mot de passe incorrect. » ; URL inchangée                                                                                                                      |
+| 4     | `nonverifie@…` + bon mot de passe                       | 403 ; alerte « Confirmez votre adresse email avant de vous connecter. » + bouton « Renvoyer l’email de vérification »                                                                                       |
+| 5     | clic « Renvoyer l’email… »                              | `POST send-verification-email` 200 ; statut « Email de vérification renvoyé… » ; lien journalisé avec `callbackURL=%2F%3Fsource%3Dverify`                                                                   |
+| 6     | `verifie@…` + bon mot de passe                          | `sign-in/email` 200 puis `get-session` 200 ; URL `/?source=verify` ; navbar « Se déconnecter » ; h1 = titre du héros                                                                                        |
+| 7     | carte du row-slider : focus sur le bouton-titre, Espace | détail ouvert ; clic sur l'image → détail ouvert ; clic cœur → favori basculé (« Retirer »), détail fermé ; clic « Cuisiner » → mode cuisine, pas de détail ; plus aucun `[role=button]` dans le row-slider |
+| 8     | Entrée sur « Se déconnecter »                           | `sign-out` 200 ; focus sur le lien « Se connecter », anneau blanc visible                                                                                                                                   |
+| 9     | `/connexion` à 375 × 812 puis 1 024 × 768               | aucun débordement (`scrollWidth` 375) ; carte centrée, champs pleine largeur                                                                                                                                |
+
+Captures (navigateur intégré) : alerte 401 (800 px), alerte 403 + bouton de renvoi + statut,
+`/connexion` à 375 px et 1 024 px, détail ouvert depuis une carte, focus sur « Se connecter » après
+déconnexion. Contraste vérifié à l'œil (jsdom ne le calcule pas) : textes blancs/zinc-200 sur fond
+zinc-950, alerte red-100 sur red-950, statut green-300 sur zinc-950, bouton blanc sur red-600 —
+aucun texte pâle sur fond moyen. Console navigateur : aucune erreur ni warning hors les deux réponses 401 et 403 provoquées aux étapes 3 et 4 (« Failed to load resource », attendues) ; aucune exception Angular.
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 112/112 front, 341/341 serveur, build).

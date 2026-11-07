@@ -9,6 +9,12 @@ import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gat
 import { SessionStore } from '../../features/auth/session.store';
 import { FavoritesStore } from '../../features/favorites/favorites.store';
 
+type CatalogueState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'unavailable' }
+  | { readonly status: 'empty' }
+  | { readonly status: 'ready' };
+
 @Injectable({
   providedIn: 'root',
 })
@@ -47,6 +53,11 @@ export class RecipeService {
   readonly catalogueRetrying = computed(
     () => this.catalogueUnavailable() && this.catalogue.isLoading(),
   );
+  readonly catalogueState = computed<CatalogueState>(() => {
+    if (this.catalogueUnavailable()) return { status: 'unavailable' };
+    if (this.catalogue.isLoading() || !this.catalogue.hasValue()) return { status: 'loading' };
+    return this.catalogue.value().length === 0 ? { status: 'empty' } : { status: 'ready' };
+  });
   readonly searchQuery = this.searchSignal.asReadonly();
   readonly activeCategory = this.activeCategorySignal.asReadonly();
   readonly selectedRecipe = this.selectedRecipeSignal.asReadonly();

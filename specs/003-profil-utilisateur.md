@@ -1,0 +1,600 @@
+# 003 — Espace personnel : profil, sécurité, mes recettes, mes favoris
+
+## Description
+
+### Contexte
+
+RecetteFlix est en production avec l'authentification de la spec 001 (Better Auth : email + mot de
+passe vérifié, lien magique, Google ; session en cookie `HttpOnly`), la propriété des recettes
+(`owner_id`, `canEdit`) et les favoris par compte (`/api/me/favorites`). Un utilisateur connecté n'a
+aujourd'hui **aucun endroit** pour gérer son compte : il ne peut ni changer son mot de passe, ni voir
+ses sessions, ni retrouver d'un coup d'œil les recettes qu'il a publiées, ni supprimer son compte.
+
+### Décisions de l'utilisateur (2026-11-07)
+
+- Un **espace personnel** par utilisateur connecté, avec : ses informations, la **sécurité complète**,
+  **ses recettes** publiées et **ses favoris**.
+- Sécurité : **mot de passe et sessions**, **comptes liés**, **changement d'email et suppression du
+  compte (RGPD)**, **double authentification TOTP** (avec codes de secours).
+- Trois specs séparées : 003 (ce document), 004 (admin), 005 (analytics). Rien ici ne concerne
+  l'administration ni les statistiques.
+
+### Parcours utilisateur
+
+1. Connecté, il ouvre son espace depuis la navbar (son nom / avatar).
+2. Il voit ses informations (nom, email, date d'inscription) et peut modifier son nom.
+3. Onglet **Sécurité** : il change son mot de passe, voit ses sessions (appareil, dernière activité,
+   session courante signalée) et déconnecte les autres, lie ou délie Google, change son email,
+   active ou désactive la double authentification, supprime son compte.
+4. Onglet **Mes recettes** : la liste de ce qu'il a publié, avec accès au détail, à la modification
+   et à la suppression.
+5. Onglet **Mes favoris** : « Ma Liste », avec retrait direct.
+6. Un visiteur qui ouvre l'espace est envoyé vers la connexion, puis revient à son espace.
+
+### Critères d'acceptation
+
+- **CA1** — Route d'espace personnel réservée aux sessions (garde existante `requireSession`,
+  `returnUrl` conservé) ; lien depuis la navbar.
+- **CA2** — Informations : nom modifiable (mêmes règles que l'inscription : 1–60 caractères, sans
+  caractère de contrôle ni URL, validées au serveur), email et date d'inscription en lecture.
+- **CA3** — Mot de passe : changement exigeant le mot de passe actuel, nouveau ≥ 12 caractères ;
+  option de déconnecter les autres sessions ; un compte créé uniquement par Google ou lien magique
+  peut **définir** un mot de passe (pas le changer sans en avoir un).
+- **CA4** — Sessions : liste des sessions actives du compte (type d'appareil/navigateur, dernière
+  activité, session courante marquée) ; révoquer une session précise ou toutes les autres ; **jamais**
+  d'exposition du jeton de session (contrat de la spec 001).
+- **CA5** — Comptes liés : voir les méthodes de connexion (mot de passe, Google) ; lier Google ;
+  délier une méthode **refusé s'il n'en reste aucune autre** (pas de compte inaccessible).
+- **CA6** — Changement d'email : la nouvelle adresse doit être vérifiée par un lien envoyé à la
+  **nouvelle** adresse ; l'ancienne reçoit une notification ; tant que ce n'est pas vérifié,
+  l'ancienne reste active ; pas d'oracle d'existence de compte ; limites d'envoi existantes appliquées.
+- **CA7** — Double authentification (TOTP) : activation par scan/clé + saisie d'un code valide,
+  affichage **une seule fois** des codes de secours, connexion qui demande le second facteur, usage
+  d'un code de secours (à usage unique), désactivation exigeant une ré-authentification ; limites de
+  débit sur la vérification des codes.
+- **CA8** — Suppression du compte : confirmation explicite (ré-authentification ou lien par email),
+  effacement des données personnelles (compte, sessions, comptes liés, favoris) ; sort des **recettes
+  publiées** décidé explicitement (voir points ouverts) ; déconnexion immédiate ; action
+  irréversible annoncée comme telle.
+- **CA9** — Mes recettes : uniquement les recettes dont l'utilisateur est l'auteur, paginées ou
+  bornées ; liens modifier/supprimer conformes à `canEdit` ; état vide avec action « Créer ma
+  première recette ».
+- **CA10** — Mes favoris : la liste du compte (`FavoritesStore`), retrait direct, état vide.
+- **CA11** — Toute action sensible (mot de passe, email, 2FA, suppression, révocation de sessions) :
+  CSRF/origine, limite de débit, journalisation serveur sans donnée personnelle, messages d'erreur
+  accessibles ; aucune donnée d'un autre utilisateur n'est lisible (autorisation par ressource).
+- **CA12** — Accessibilité WCAG 2.2 AA (onglets accessibles, focus géré, `autocomplete` corrects,
+  axe sans violation), 375 et 1024 px.
+
+### Hors périmètre
+
+- Administration des comptes et statistiques (specs 004 et 005).
+- Photo de profil téléversée (pas de stockage de fichiers à ce jour).
+- Clés d'accès (passkeys / WebAuthn).
+
+### Points ouverts (l'architecte propose, l'utilisateur tranche)
+
+- **Recettes d'un compte supprimé** : la clé `recipes.owner_id` est aujourd'hui en
+  `ON DELETE CASCADE` (supprimer un compte supprime ses recettes). Garder ce comportement, ou
+  conserver les recettes en les rendant « sans auteur » (lecture seule, comme les démos) ?
+- **Ré-authentification** pour les actions sensibles : mot de passe actuel, code 2FA, ou lien par
+  email (comptes sans mot de passe) — quelle règle ?
+- **Emplacement** : une route `/profil` avec sous-routes par onglet, ou une page unique à onglets ?
+
+## Plan technique
+
+> Décisions structurantes : cf. ADR-0007 (ré-authentification des actions sensibles), ADR-0008
+> (double authentification TOTP), ADR-0009 (suppression de compte et sort des recettes). Les
+> ADR-0001 à 0006 s'appliquent sans changement, sauf ADR-0002 (liste des chemins limités étendue,
+> § 5) et, si l'utilisateur retient la variante « recettes conservées », la décision 5 d'ADR-0004
+> (remplacée par ADR-0009).
+> Traces : pas de `CLAUDE.md` à la racine du dépôt (doctrine globale + profil appliqués seuls).
+> Chaque décision marquée **[à valider]** est une proposition de l'architecte ; le plan est écrit
+> pour la proposition, la variante est chiffrée à côté.
+
+### 0. Ce qui a été vérifié (et où)
+
+Lu dans `node_modules/better-auth` **1.7.18** (version épinglée du dépôt). Chemins relatifs à
+`node_modules/better-auth/dist/` sauf mention.
+
+| Point                       | Constat                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Source                                                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update-user`               | `POST /update-user`, `sessionMiddleware`, corps `z.record(string, any)` ; refuse `email` (400 `EMAIL_CAN_NOT_BE_UPDATED`) ; accepte `name` **et `image` sans aucune validation** (+ champs additionnels) ; réécrit le cookie de session                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `api/routes/update-user.mjs` l. 13-73                                                                                                        |
+| `change-password`           | `POST /change-password { newPassword, currentPassword, revokeOtherSessions? }`, `sensitiveSessionMiddleware` ; longueur min/max contrôlée ; sans compte `credential` à mot de passe → 400 `CREDENTIAL_ACCOUNT_NOT_FOUND` ; mauvais mot de passe → 400 `INVALID_PASSWORD` ; `revokeOtherSessions` supprime **toutes** les sessions puis en recrée une (cookie reposé) et renvoie `{ token, user }`                                                                                                                                                                                                                                                                                                      | `update-user.mjs` l. 74-200                                                                                                                  |
+| `set-password`              | **`createAuthEndpoint.serverOnly`** : **aucune route HTTP**, appelable seulement par `auth.api.setPassword({ headers, body: { newPassword } })` ; `sensitiveSessionMiddleware` (pas de contrôle de fraîcheur) ; crée le compte `credential` s'il manque ; 400 `PASSWORD_ALREADY_SET` si un mot de passe existe                                                                                                                                                                                                                                                                                                                                                                                         | `update-user.mjs` l. 201-224                                                                                                                 |
+| `list-sessions`             | `GET /list-sessions`, **`freshSessionMiddleware`** (403 `SESSION_NOT_FRESH` si la session a plus de `freshAge`) ; renvoie les sessions actives **avec leur `token`** (déjà retiré par `stripSessionToken`, spec 001)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `api/routes/session.mjs` l. 331-368                                                                                                          |
+| `revoke-session`            | `POST /revoke-session { token }` : exige le **jeton** de la session visée (que le front n'a jamais, par contrat) ; supprime seulement si elle appartient à l'appelant, renvoie `{ status: true }` dans tous les cas                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `session.mjs` l. 372-400                                                                                                                     |
+| `revoke-other-sessions`     | `POST /revoke-other-sessions`, sans corps, `sensitiveSessionMiddleware`, garde la session courante                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `session.mjs` l. 445-478                                                                                                                     |
+| `freshAge`                  | `session.freshAge` (s), défaut **86 400** ; « fraîche » = `now − session.createdAt < freshAge` (la création, pas la dernière activité) ; `0` désactive le contrôle. Consommé par `list-sessions`, `unlink-account` (403 `SESSION_NOT_FRESH`) et `delete-user` sans mot de passe (400 `SESSION_EXPIRED`) — nulle part ailleurs                                                                                                                                                                                                                                                                                                                                                                          | `context/create-context.mjs` l. 149 ; `session.mjs` l. 331-343 ; `update-user.mjs` (delete-user)                                             |
+| `list-accounts`             | `GET /list-accounts`, `sessionMiddleware` → `[{ id, providerId, accountId, userId, scopes, createdAt, updatedAt }]` ; un compte `credential` porte le mot de passe ; **un compte créé par lien magique n'a aucune ligne `account`**                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | `api/routes/account.mjs` l. 24-77 ; `plugins/magic-link/index.mjs` l. 174-185                                                                |
+| `link-social`               | `POST /link-social { provider, callbackURL?, errorCallbackURL?, disableRedirect? }`, `sensitiveSessionMiddleware`, renvoie `{ url, redirect }` ; au retour (`/callback/:id`), refus si l'email Google ≠ email du compte (`email_does_not_match`, sauf `allowDifferentEmails`) ou si le compte Google est lié ailleurs (`account_already_linked_to_different_user`) ; erreurs renvoyées en `?error=` sur `errorCallbackURL`                                                                                                                                                                                                                                                                             | `account.mjs` l. 78-267 ; `api/routes/callback.mjs` l. 116-124 ; `oauth2/link-account.mjs` l. 69-73 ; `oauth2/errors.mjs`                    |
+| `unlink-account`            | `POST /unlink-account { accountId }` (id de **ligne** `account`), **`freshSessionMiddleware`** ; refus 400 `FAILED_TO_UNLINK_LAST_ACCOUNT` **seulement si le compte n'a qu'une ligne `account`** (sauf `allowUnlinkingAll`) ; id inconnu ou d'un autre utilisateur → 400 `ACCOUNT_NOT_FOUND`                                                                                                                                                                                                                                                                                                                                                                                                           | `account.mjs` l. 268-283                                                                                                                     |
+| `change-email`              | `POST /change-email { newEmail, callbackURL? }`, `sensitiveSessionMiddleware`, désactivé par défaut (`user.changeEmail.enabled`) ; adresse déjà prise → **200 `{ status: true }` sans envoi** (pas d'oracle) ; même adresse → 400. Utilisateur vérifié **avec** `sendChangeEmailConfirmation` : lien de **confirmation à l'ancienne adresse** (`requestType: change-email-confirmation`), dont l'ouverture envoie la **vérification à la nouvelle** (`sendVerificationEmail`), dont l'ouverture change l'email (`emailVerified` conservé). **Sans** ce callback : vérification directe à la nouvelle adresse, l'ancienne n'est **jamais** prévenue. L'email ne change qu'à l'ouverture du dernier lien | `update-user.mjs` l. 378-520 ; `api/routes/email-verification.mjs` l. 183-238 ; `@better-auth/core/dist/types/init-options.d.mts` l. 887-909 |
+| `delete-user`               | `POST /delete-user { password?, token?, callbackURL? }`, `sensitiveSessionMiddleware`, désactivé par défaut (404) ; `password` fourni → vérifié (400 `INVALID_PASSWORD` / `CREDENTIAL_ACCOUNT_NOT_FOUND`) ; **si `sendDeleteAccountVerification` est configuré, un email est envoyé dans tous les cas** (même mot de passe fourni) et la suppression se fait sur `GET /delete-user/callback`, **qui exige une session du même utilisateur dans le navigateur qui ouvre le lien** ; sinon, sans mot de passe → contrôle `freshAge` (400 `SESSION_EXPIRED`) ; puis `beforeDelete(user)` → `internalAdapter.deleteUser` (sessions, **comptes liés**, utilisateur) → cookie effacé → `afterDelete`         | `update-user.mjs` l. 225-376 ; `db/internal-adapter.mjs` l. 257-270                                                                          |
+| Plugin `twoFactor`          | `better-auth/plugins/two-factor` ; schéma : `user.twoFactorEnabled` (boolean, défaut `false`) + table `twoFactor { secret, backupCodes, userId → user, verified (défaut true), failedVerificationCount (défaut 0), lockedUntil }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `plugins/two-factor/schema.mjs`                                                                                                              |
+| 2FA — activation            | `POST /two-factor/enable { password, issuer? }` (mot de passe **obligatoire** sauf `allowPasswordless`) → `{ totpURI, backupCodes }` **avant** vérification, ligne `verified: false` ; `POST /two-factor/verify-totp { code }` avec session → passe `verified`, `twoFactorEnabled: true`, **remplace la session** (nouveau cookie) ; secret et codes de secours **chiffrés** (`storeBackupCodes: 'encrypted'` par défaut)                                                                                                                                                                                                                                                                              | `two-factor/index.mjs` l. 104-224 ; `totp/index.mjs` l. 137-192                                                                              |
+| 2FA — désactivation / codes | `POST /two-factor/disable { password }` (`sensitiveSessionMiddleware`) → efface la ligne, remplace la session, révoque l'appareil de confiance ; `POST /two-factor/generate-backup-codes { password }` → nouveaux codes ; `view-backup-codes` et `totp/generate` sont **serverOnly**                                                                                                                                                                                                                                                                                                                                                                                                                   | `two-factor/index.mjs` l. 226-286 ; `backup-codes/index.mjs` l. 256-347                                                                      |
+| 2FA — connexion             | hook _after_ du plugin **limité à `/sign-in/email`** (et username / phone-number, absents ici) : session supprimée, cookie signé `two_factor` (10 min) posé, réponse 200 `{ twoFactorRedirect: true, twoFactorMethods: ['totp'] }`. **`/magic-link/verify`, `/callback/:id`, `/sign-in/social` (jeton d'identité) et `/verify-email` créent une session sans second facteur**                                                                                                                                                                                                                                                                                                                          | `two-factor/index.mjs` l. 21, 99-104, 290-357                                                                                                |
+| 2FA — vérification          | `POST /two-factor/verify-totp { code, trustDevice? }` et `/verify-backup-code { code, trustDevice? }` : 5 essais par défi (puis défi brûlé, 400 `TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE`), verrouillage du compte après **10 échecs consécutifs pendant 15 min** (429 `ACCOUNT_TEMPORARILY_LOCKED`, atomique via `incrementOne`) ; code de secours consommé atomiquement (usage unique) ; succès → session + réponse `{ token, user }` (jeton retiré par `stripSessionToken`) ; `trustDevice` pose un cookie de 30 jours **lu uniquement sur `/sign-in/email`**                                                                                                                                            | `two-factor/verify-two-factor.mjs` ; `totp/index.mjs` ; `backup-codes/index.mjs` l. 193-247                                                  |
+| 2FA — limiteur intégré      | règle `/two-factor/*` 3 / 10 s, **inactive** chez nous (`rateLimit.enabled: false`, ADR-0002)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `two-factor/index.mjs` l. 382-389                                                                                                            |
+| Hooks                       | `hooks.after` de la config s'exécute **aussi quand l'endpoint lève** (redirection comprise) ; `ctx.context.newSession` est posé par tout `setSessionCookie` (connexion **et** simple réécriture de cookie : `update-user`, `change-password`…)                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `api/dispatch.mjs` l. 116-171, 237-249 ; `cookies/index.mjs` l. 182                                                                          |
+| Exports utiles              | `createAuthMiddleware`, `APIError` (`better-auth/api`) ; `deleteSessionCookie` (`better-auth/cookies`) ; `auth.$context` (contexte avec `internalAdapter.listSessions`, `deleteSession`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `api/index.mjs` l. 226 ; `cookies/index.mjs` l. 355 ; `auth/base.mjs` l. 55-60                                                               |
+| Codes d'erreur cœur         | `INVALID_PASSWORD`, `CREDENTIAL_ACCOUNT_NOT_FOUND`, `SESSION_EXPIRED`, `SESSION_NOT_FRESH`, `FAILED_TO_UNLINK_LAST_ACCOUNT`, `PASSWORD_ALREADY_SET`, `EMAIL_CAN_NOT_BE_UPDATED`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `@better-auth/core/dist/error/codes.mjs`                                                                                                     |
+| QR code                     | `uqr@0.1.3` (MIT, **zéro dépendance**, ESM, `sideEffects: false`) : `encode(text, { ecc?, border? })` → `{ size, data: boolean[][] }` — rendu fait par nous en SVG Angular, sans `innerHTML`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | tarball `uqr@0.1.3`, `dist/index.d.mts` l. 60-83, 127                                                                                        |
+| Signal Forms                | `validateStandardSchema` exporté par `@angular/forms/signals` (Zod 4 est un Standard Schema) → le même schéma Zod valide le nom côté front et côté API                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `@angular/forms/types/_structure-chunk.d.ts`                                                                                                 |
+
+**Non vérifié** (premiers tests rouges de `qa`, tranche indiquée) : valeur exacte de `ctx.path`
+pour le callback OAuth dans un hook (`/callback/:id` attendu, T8) ; acceptation par le contrôle
+de schéma de l'adaptateur Drizzle d'une colonne `NOT NULL DEFAULT` pour un champ
+`required: false` (T8) ; support de `incrementOne` par `memoryAdapter` (T8) ; `user.createdAt`
+présent dans `GET /get-session` (T1).
+
+### 1. Architecture
+
+```mermaid
+flowchart LR
+  subgraph Front
+    NAV[navbar : lien Mon compte] --> AP["/compte (AccountPage, requireSession)"]
+    AP --> INF["informations"] & SEC["securite"] & MR["recettes"] & MF["favoris"]
+    SEC --> FAC[AccountSecurityFacade] --> SG[SecurityGateway] & TG[TwoFactorGateway]
+    INF & SEC & MR --> AG[AccountGateway]
+    MF --> FS[FavoritesStore] & RS[RecipeService]
+    SFP["/connexion/second-facteur"] --> AUG[AuthGateway]
+  end
+  subgraph API
+    AR["/api/auth/* (authRoutes : limites, validation, gardes, journal)"] --> BA[Better Auth + twoFactor + hook secondFactorPolicy]
+    ME["/api/me/sessions · /api/me/password · /api/me/recipes"] --> PORT[AuthService · RecipeStore]
+  end
+  AG & SG & TG & AUG --> AR
+  AG & SG --> ME
+  BA -- beforeDelete --> ER[eraseAccountData : RecipeStore · FavoriteStore]
+```
+
+- **Serveur — Better Auth là où il suffit, routes maison là où son contrat ne tient pas.**
+  Restent des routes Better Auth (montées par `authRoutes`, protégées en amont) : `update-user`,
+  `change-password`, `revoke-other-sessions`, `list-accounts`, `link-social`, `unlink-account`,
+  `change-email`, `delete-user`, `two-factor/*`. Deviennent des routes maison sous `/api/me`
+  (`server/account/account-routes.ts`) : **sessions** (Better Auth exige le jeton pour révoquer
+  une session précise et une session « fraîche » pour lister — incompatible avec CA4),
+  **définition du mot de passe** (`set-password` n'est pas exposé en HTTP) et **mes recettes**.
+  Toutes passent par le port `AuthService` étendu (aucun import `better-auth` hors
+  `server/auth/**`).
+- **Politique du second facteur** (ADR-0008) : un hook `hooks.after` maison
+  (`server/auth/second-factor-policy.ts`) refuse toute session ouverte **sans mot de passe**
+  (`/magic-link/verify`, `/callback/:id`, `/sign-in/social`, `/verify-email`) pour un compte dont
+  la 2FA est active : session supprimée, cookie effacé, redirection
+  `/connexion?error=second_factor_required` (JSON 403 pour `/sign-in/social`). Seul
+  `/sign-in/email` ouvre alors une session, et le plugin y impose le TOTP.
+- **Gardes en amont de Better Auth** (`auth-routes.ts`, même style que `validSignUpName`) :
+  `/update-user` n'admet que `application/json` strict `{ name }` (schéma partagé) ;
+  `/unlink-account` refuse de délier le compte `credential` tant que la 2FA est active (sinon
+  2FA indésactivable) ; journal de sécurité sur les chemins sensibles (§ 5).
+- **Suppression** (ADR-0009) : `user.deleteUser.beforeDelete` appelle `eraseAccountData(userId)`
+  (ports `RecipeStore` + `FavoriteStore`), puis Better Auth supprime sessions, comptes liés,
+  utilisateur ; les clés étrangères `ON DELETE CASCADE` restent la défense en profondeur en
+  Postgres.
+- **Front — `features/account/**`** (nom distinct du `ProfileService` décoratif existant).
+  `AccountPage` (route `/compte`, garde `requireSession`) porte `h1` + navigation par liens
+  (`<nav aria-label="Rubriques du compte">`, `aria-current="page"`) + `<router-outlet>` ; une
+  sous-route par rubrique (point ouvert 3).
+- **Landmarks (ownership unique, inchangé)** : le shell `App` possède `banner`/`main`/
+  `contentinfo`. `AccountPage` : racine `<section aria-labelledby>` + `h1` + `<nav>` ; pages
+  enfants : `<section aria-labelledby>` + `h2`, **aucun** `<main>`/`<header>`/`<footer>`.
+- **Frontière presenter / view-model et décomposition (écran Sécurité, view-heavy)** : la page
+  `SecurityPage` ne fait qu'assembler des **sous-composants** listés au § 2 (`PasswordSection`,
+  `SessionsSection`, `LinkedAccountsSection`, `EmailSection`, `TwoFactorSection` +
+  `TwoFactorWizard` / `TotpQrCode` / `BackupCodes`, `DeleteAccountSection`, `ReauthPanel`). Toute
+  dérivation non triviale sort en **fonctions pures** de `features/account/domain/**` (pattern
+  établi en 001 : `sign-in-failure.ts`, `return-url.ts`) : libellé d'appareil, ordre des
+  sessions, méthodes de connexion et droit de délier, machine d'états d'activation 2FA, matrice
+  QR, correspondance erreur → message/ré-auth, format de date. Pas de presenter de classe : chaque
+  section n'a qu'une dérivation, consommée en `computed`.
+
+### 2. Fichiers à créer / modifier
+
+**Partagé (`src/app/core/models`)**
+
+| Fichier                        | Rôle                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user-name.model.ts` (nouveau) | `UserNameSchema` (1–60, trim, sans `\p{Cc}`, sans URL) — **déplacé** depuis `SignUpNameSchema` de `server/auth/auth-routes.ts` ; consommé par l'inscription, `update-user` et le formulaire Informations                                                                                                                                                                                                                                                                                                        |
+| `account.model.ts` (nouveau)   | `UpdateUserSchema = z.strictObject({ name: UserNameSchema })` ; `SetPasswordSchema` (`newPassword` 12–128) ; `DeviceSessionSchema` (`id`, `current`, `userAgent` nullable, `createdAt`, `updatedAt`, `expiresAt`) + liste ; `LinkedAccountSchema` (`id`, `providerId`, `createdAt` — clés BA en trop éliminées) ; `MyRecipesResponseSchema` (`{ recipes: RecipeSchema[], hasMore }`) ; `TwoFactorEnableResponseSchema` (`totpURI` préfixé `otpauth://totp/`, `backupCodes` 1..20) ; `BackupCodesResponseSchema` |
+| `session.model.ts` (mod.)      | `SessionUserSchema` + `createdAt` (ISO), `twoFactorEnabled` (boolean) ; `SignInResponseSchema` = union `{ twoFactorRedirect: true }` \| réponse de connexion                                                                                                                                                                                                                                                                                                                                                    |
+
+**Serveur**
+
+| Fichier                                                                            | Rôle                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/auth/auth-service.ts` (mod.)                                               | port étendu : `listSessions(headers)`, `revokeSession(headers, sessionId)` → `'revoked' \| 'not-found' \| 'current'`, `setPassword(headers, newPassword)` → `'set' \| 'already-set' \| 'reauth-required'`, `credentialGuard(headers)` → `{ twoFactorEnabled, credentialAccountId }` ; types `DeviceSession`                                                                            |
+| `server/auth/auth.ts` (mod.)                                                       | `session.freshAge: 600` ; `user.changeEmail { enabled, sendChangeEmailConfirmation }` ; `user.deleteUser { enabled, beforeDelete }` ; plugin `twoFactor({ issuer, allowPasswordless: false })` ; `hooks.after: secondFactorPolicy` ; schéma Drizzle/mémoire + `twoFactor` ; option `eraseAccountData` ; implémentation des nouvelles méthodes du port via `auth.api` / `auth.$context` |
+| `server/auth/second-factor-policy.ts` (nouveau)                                    | hook `after` (ADR-0008) + liste exportée des chemins couverts                                                                                                                                                                                                                                                                                                                          |
+| `server/auth/auth-routes.ts` (mod.)                                                | `validSignUpName` généralisé en `jsonBodyMatching(schema)` (415/400) réutilisé par `/sign-up/email` et `/update-user` ; nouvelles limites (§ 5) ; garde `/unlink-account` ; journal                                                                                                                                                                                                    |
+| `server/auth/email-templates.ts` (mod.)                                            | `emailChangeConfirmationEmail({ url })` (ancienne adresse, **sans** la nouvelle adresse en clair — texte choisi par un tiers potentiel) ; `verificationEmail` reformulé neutre (sert aussi à la nouvelle adresse)                                                                                                                                                                      |
+| `server/account/account-routes.ts` (nouveau)                                       | `GET /api/me/sessions`, `DELETE /api/me/sessions/:id` (204 / 404 / 409 `CURRENT_SESSION`), `POST /api/me/password` (204 / 400 `PASSWORD_ALREADY_SET` / 403 `REAUTH_REQUIRED`), `GET /api/me/recipes`                                                                                                                                                                                   |
+| `server/account/account-erasure.ts` (nouveau)                                      | `eraseAccountData({ recipes, favorites })` → `(userId) => Promise<void>` (idempotent)                                                                                                                                                                                                                                                                                                  |
+| `server/security-log.ts` (nouveau)                                                 | port `SecurityLog { record(event) }`, `SecurityEvent` (union : `action`, `outcome`, `userId?`) ; impl `console.info` JSON ; impl enregistreur pour les tests                                                                                                                                                                                                                           |
+| `server/problem.ts` (mod.)                                                         | `Problem.code?` (lu par `toAppError`, déjà prévu côté front)                                                                                                                                                                                                                                                                                                                           |
+| `server/store.ts`, `server/db/drizzle-store.ts` (mod.)                             | `listOwnedBy(ownerId: UserId, limit)` (tri `created_at desc`, borne +1 pour `hasMore`) ; `deleteAllOwnedBy(ownerId)` (ou `releaseAllOwnedBy` — variante ADR-0009)                                                                                                                                                                                                                      |
+| `server/favorites/favorite-store.ts`, `server/db/drizzle-favorite-store.ts` (mod.) | `clear(userId)`                                                                                                                                                                                                                                                                                                                                                                        |
+| `server/db/schema.ts` (mod.)                                                       | `users.twoFactorEnabled` ; table `twoFactors`                                                                                                                                                                                                                                                                                                                                          |
+| `server/db/migrations/0005_two_factor.sql` (généré, relu)                          | expand pur (§ 3)                                                                                                                                                                                                                                                                                                                                                                       |
+| `server/app.ts`, `server/compose.ts` (mod.)                                        | `AppDeps.securityLog` ; montage `app.route('/api/me', accountRoutes(...))` ; `createAuth({ eraseAccountData })`                                                                                                                                                                                                                                                                        |
+| `server/testing/totp.ts` (nouveau, tests)                                          | code TOTP RFC 6238 par `node:crypto` (base32 + HMAC-SHA1) — oracle **indépendant** de Better Auth, validé sur les vecteurs de la RFC                                                                                                                                                                                                                                                   |
+| specs                                                                              | `auth.spec.ts`, `auth-routes.spec.ts`, `app.spec.ts`, `store.spec.ts`, `favorite-store.spec.ts`, `migrations.spec.ts`, `email-templates.spec.ts` (mod.) ; `account/*.spec.ts`, `second-factor-policy.spec.ts`, `security-log.spec.ts` (nouveaux)                                                                                                                                       |
+
+**Front**
+
+| Fichier                                                                                                                                                                                                                                                   | Rôle                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/app.routes.ts` (mod.)                                                                                                                                                                                                                            | `compte` (lazy, `requireSession`, enfants lazy `informations` / `securite` / `recettes` / `favoris`, `''` → `informations`) ; `connexion/second-facteur` (lazy, `requireAnonymous`)                        |
+| `src/app/components/navbar/navbar.ts` (mod.)                                                                                                                                                                                                              | le nom affiché devient un lien `routerLink="/compte"` (nom accessible « Mon compte, <nom> »)                                                                                                               |
+| `features/account/domain/account.gateway.ts`                                                                                                                                                                                                              | port `AccountGateway` : `updateName`, `changeEmail`, `deleteAccount`, `myRecipes`                                                                                                                          |
+| `features/account/domain/security.gateway.ts`                                                                                                                                                                                                             | port `SecurityGateway` : `changePassword`, `setPassword`, `linkedAccounts`, `googleLinkUrl`, `unlink`, `deviceSessions`, `revokeSession`, `revokeOtherSessions`                                            |
+| `features/account/domain/two-factor.gateway.ts`                                                                                                                                                                                                           | port `TwoFactorGateway` : `enable(password)`, `confirm(code)`, `disable(password)`, `regenerateBackupCodes(password)`                                                                                      |
+| `features/account/infra/http-account.gateway.ts`, `http-security.gateway.ts`, `http-two-factor.gateway.ts`                                                                                                                                                | implémentations `HttpClient` + Zod en sortie                                                                                                                                                               |
+| `features/account/domain/security-failure.ts`                                                                                                                                                                                                             | `securityFailure(AppError, action)` → `{ message, needsReauth }` (codes du § 0 + `REAUTH_REQUIRED`, `CURRENT_SESSION`, `TWO_FACTOR_REQUIRES_PASSWORD`, `?error=` de liaison Google)                        |
+| `features/account/domain/device-label.ts`                                                                                                                                                                                                                 | `describeDevice(userAgent \| null)` → `{ device: 'mobile' \| 'tablette' \| 'ordinateur' \| 'inconnu', browser, os }`                                                                                       |
+| `features/account/domain/device-sessions.ts`                                                                                                                                                                                                              | `orderSessions(sessions)` : courante d'abord puis `updatedAt` décroissant                                                                                                                                  |
+| `features/account/domain/login-methods.ts`                                                                                                                                                                                                                | `loginMethods(accounts, { twoFactorEnabled })` → lignes (mot de passe, Google, lien magique toujours présent) avec `canUnlink` + raison                                                                    |
+| `features/account/domain/two-factor-setup.ts`                                                                                                                                                                                                             | machine d'états d'activation (union discriminée `idle → awaiting-password → scanning(uri, codes) → confirming → showing-codes(codes) → done`) + transitions pures                                          |
+| `features/account/domain/totp-uri.ts`                                                                                                                                                                                                                     | `manualKeyOf(totpURI)` (paramètre `secret`, groupé par 4) ; `qrModules(totpURI)` (via `uqr.encode`, `ecc: 'M'`)                                                                                            |
+| `features/account/domain/format-date.ts`                                                                                                                                                                                                                  | `formatLongDate(iso)` (`Intl.DateTimeFormat('fr-FR', { dateStyle: 'long', timeZone: 'Europe/Paris' })`) — aucun précédent de formatage de date dans le dépôt                                               |
+| `features/account/account-security.facade.ts`                                                                                                                                                                                                             | `AccountSecurityFacade` (§ 5)                                                                                                                                                                              |
+| `features/account/ui/account-page.ts`                                                                                                                                                                                                                     | `/compte` : `h1`, navigation, outlet, sortie si la session devient anonyme                                                                                                                                 |
+| `features/account/ui/profile-info-page.ts`                                                                                                                                                                                                                | `/compte/informations` : nom (Signal Forms + `validateStandardSchema(UserNameSchema)`), email, date d'inscription                                                                                          |
+| `features/account/ui/security-page.ts`                                                                                                                                                                                                                    | `/compte/securite` : assemble les sections, fournit la facade                                                                                                                                              |
+| `features/account/ui/password-section.ts`, `sessions-section.ts`, `linked-accounts-section.ts`, `email-section.ts`, `two-factor-section.ts`, `two-factor-wizard.ts`, `totp-qr-code.ts`, `backup-codes.ts`, `delete-account-section.ts`, `reauth-panel.ts` | sous-composants (un par rubrique ; `totp-qr-code` et `backup-codes` purement présentationnels)                                                                                                             |
+| `features/account/ui/my-recipes-page.ts`                                                                                                                                                                                                                  | `/compte/recettes`                                                                                                                                                                                         |
+| `features/account/ui/my-favorites-page.ts`                                                                                                                                                                                                                | `/compte/favoris`                                                                                                                                                                                          |
+| `features/auth/domain/auth.gateway.ts`, `infra/http-auth.gateway.ts` (mod.)                                                                                                                                                                               | `signInWithEmail` → `Observable<SignInOutcome>` (`signed-in` \| `second-factor`) ; `verifyTotp(code)`, `verifyBackupCode(code)` ; `GoogleAuthorizationSchema` exporté (réutilisé par `googleLinkUrl`)      |
+| `features/auth/ui/sign-in-page.ts` (mod.)                                                                                                                                                                                                                 | issue `second-factor` → `/connexion/second-facteur?returnUrl=…`                                                                                                                                            |
+| `features/auth/ui/second-factor-page.ts` (nouveau)                                                                                                                                                                                                        | saisie TOTP / code de secours, sur `AuthCard`                                                                                                                                                              |
+| `features/auth/domain/sign-in-failure.ts` (mod.)                                                                                                                                                                                                          | code de retour `second_factor_required`                                                                                                                                                                    |
+| `features/auth/testing/session-body.builder.ts` (mod.)                                                                                                                                                                                                    | `createdAt`, `twoFactorEnabled`                                                                                                                                                                            |
+| `src/app/core/http/app-error.ts`, `http-problem.ts` (mod.)                                                                                                                                                                                                | `AppError` + `{ kind: 'conflict'; code? }`, 409 mappé (aujourd'hui `server`) ; les `switch` exhaustifs existants (`authErrorMessage`, `failure-message.ts`) cassent au compilateur et reçoivent la branche |
+| `src/app/core/services/recipe.service.ts`                                                                                                                                                                                                                 | **inchangé** : `favoriteRecipes`, `deleteRecipe`, `openRecipeDetail` réutilisés                                                                                                                            |
+| `package.json`                                                                                                                                                                                                                                            | `uqr` **0.1.3** exacte (dépendance)                                                                                                                                                                        |
+
+### 3. Modèles de données
+
+**Migration `0005_two_factor`** (expand pur, aucune réécriture de ligne) :
+
+- `ALTER TABLE users ADD COLUMN two_factor_enabled boolean NOT NULL DEFAULT false` (défaut
+  constant : métadonnée seule en Postgres ≥ 11, pas de réécriture). Repli `NULL`-able si le
+  contrôle de schéma de l'adaptateur le refuse (tracé).
+- `CREATE TABLE two_factors (id text pk, secret text NOT NULL, backup_codes text NOT NULL,
+user_id text NOT NULL → users(id) ON DELETE CASCADE, verified boolean NOT NULL DEFAULT true,
+failed_verification_count integer NOT NULL DEFAULT 0, locked_until timestamptz)` + index
+  **unique** `two_factors_user_id_idx` (le plugin lit/écrit par `userId`, une ligne par compte).
+  Pas d'index sur `secret` (déclaré `index: true` par le plugin, mais jamais lu par cette
+  colonne : secret chiffré aléatoire).
+- `schema.ts` : `users.twoFactorEnabled`, `twoFactors` ; `drizzleAdapter(..., { schema: { …,
+twoFactor: twoFactors } })` ; `memoryAdapter({ …, twoFactor: [] })`.
+- Compatibilité : l'ancien code ignore colonne et table → la migration part **avant** le code de
+  T8 (workflow manuel), testée sur une branche Neon jetable. Aucune phase _contract_.
+- Numérotation : `drizzle-kit` numérote à la génération ; la tranche 14 de la spec 001
+  (`DROP COLUMN is_favorite`, encore non livrée) prendra le numéro suivant celui-ci.
+- Variante ADR-0009 « recettes conservées » seulement : `000N_recipes_owner_set_null` — `DROP
+CONSTRAINT recipes_owner_id_users_id_fk` puis `ADD CONSTRAINT … ON DELETE SET NULL` (compatible
+  avec l'ancien code, qui ne supprime jamais d'utilisateur).
+- Tests de migration (`migrations.spec.ts`, PGlite) : depuis zéro ; depuis `0004_favorites`
+  avec un utilisateur, une session, une recette possédée et un favori → `two_factor_enabled =
+false`, données intactes ; suppression de l'utilisateur → lignes `two_factors` et `favorites`
+  disparues (cascade).
+
+**Modèles partagés (Zod source unique, `type` + `z.infer`, immuables)** : cf. § 2. `UpdateUserSchema`
+est **strict** (`image`, `email`, toute autre clé → 400) : Better Auth accepterait une `image`
+arbitraire affichable plus tard. `DeviceSession` n'expose **ni** jeton **ni** IP (minimisation ;
+CA4 ne demande que l'appareil et l'activité).
+
+**Serveur (types)** : `SetPasswordOutcome`, `RevokeOutcome` en unions littérales consommées par
+`switch` exhaustif (`assertNever`) ; `SecurityEvent = { action: SecurityAction; outcome:
+'succeeded' | 'refused'; userId?: UserId }` avec `SecurityAction` union fermée (aucun champ libre
+→ aucune donnée personnelle loggable par construction : contrainte structurelle encodée dans le
+type, pas filtrée au runtime). `eraseAccountData` ne reçoit qu'un `UserId` brandé (issu de
+l'utilisateur de session que Better Auth passe à `beforeDelete`, reparsé par `UserIdSchema`).
+
+**Front** : `SignInOutcome = { kind: 'signed-in' } | { kind: 'second-factor' }` ;
+`TwoFactorSetupState` (union, § 2) ; `LoginMethod = { kind: 'password' | 'google' |
+'magic-link'; accountId: string | null; canUnlink: boolean; reason?: … }`. Les codes de secours
+ne vivent que dans l'état du composant d'activation : jamais en `localStorage`, jamais dans un
+store, effacés au passage à `done`.
+
+**Immutabilité (`strict`)** : champs `readonly`, `readonly T[]`, transitions de la machine 2FA
+renvoient un nouvel état ; seule mutation : `set`/`update` de signals privés. La facade expose
+des `Signal<T>` (`computed` / `.asReadonly()`), jamais de `WritableSignal`.
+
+### 4. Réactivité
+
+- `AccountPage` : `effect` unique — session passée `anonymous` (déconnexion ailleurs, 401
+  intercepté, suppression) → navigation `/connexion?returnUrl=/compte`.
+- Pages : `rxResource` paramétrés par `SessionStore.viewerKey()` (`myRecipes`, `deviceSessions`,
+  `linkedAccounts`) ; rechargement explicite après commande (`reload()`), pas d'optimisme (même
+  choix pessimiste que T11 de la spec 001).
+- Formulaires : Signal Forms, `[formRoot]` + action async ; erreurs serveur rattachées au champ
+  (mot de passe actuel, code TOTP) ; `autocomplete` : `name`, `email` (nouvelle adresse),
+  `current-password`, `new-password`, `one-time-code` (+ `inputmode="numeric"`,
+  `pattern="[0-9]*"` pour le TOTP ; le code de secours reste texte).
+- Après `update-user`, `verify-totp`, `two-factor/disable`, `change-password` : `SessionStore.refresh()`
+  (nom, `twoFactorEnabled`, nouveau cookie).
+- Focus : arrivée sur une sous-route → `h2` de la rubrique (même mécanisme que `AuthCard`) ;
+  fin d'activation 2FA → titre de la liste des codes ; erreurs en `role="alert"`, succès via
+  `NotificationStore` (région live existante).
+
+### 5. État partagé & coordination
+
+| Construction                                                                    | Type                                                     | Justification                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SessionStore`, `FavoritesStore`, `NotificationStore`                           | **Store** (existants, réutilisés)                        | rien de neuf ; `SessionStore` reste la source du nom, de l'email et de `twoFactorEnabled`                                                                                                                                                                                                                                                                                                              |
+| `AccountSecurityFacade`                                                         | **Facade**, fournie par `SecurityPage` (instance-scopée) | ré-expose la ressource `linkedAccounts` (`hasPassword`, `loginMethods`), lue par 4 sections sœurs (mot de passe : changer vs définir ; 2FA : exige un mot de passe ; suppression : mot de passe vs ré-auth ; comptes liés) ; tient le statut transitoire `reauthRequired` ; commandes qui rendent leur résultat à l'appelant → ni store (ne possède pas d'état partagé hors écran), ni suffixe `Store` |
+| `AccountGateway`, `SecurityGateway`, `TwoFactorGateway` (+ `Http…`)             | **Gateway**                                              | traversées HTTP, Zod au bord, aucun état                                                                                                                                                                                                                                                                                                                                                               |
+| Sections, pages                                                                 | signals locaux                                           | état de formulaire et de soumission propre à l'écran                                                                                                                                                                                                                                                                                                                                                   |
+| Serveur : `AuthService` (étendu), `RecipeStore`, `FavoriteStore`, `SecurityLog` | ports injectés (`createApp(deps)` / `createAuth`)        | pattern serveur du profil ; `SecurityLog` doublable par un enregistreur                                                                                                                                                                                                                                                                                                                                |
+
+**Limites de débit (extension d'ADR-0002, même limiteur Postgres, même `clientIp`)** :
+
+| Bucket          | Budget                                                                                                                                                                    | Chemins ajoutés                                                                                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth`          | 10/min/IP (existant)                                                                                                                                                      | `/change-password`, `/delete-user`, `/unlink-account`, `/link-social`, `/two-factor/enable`, `/two-factor/disable`, `/two-factor/generate-backup-codes`, `/two-factor/get-totp-uri`, `POST /api/me/password` |
+| `second-factor` | **10/min/IP** (nouveau)                                                                                                                                                   | `/two-factor/verify-totp`, `/two-factor/verify-backup-code`, `/two-factor/verify-otp`, `/two-factor/send-otp` — s'ajoute aux 5 essais par défi et au verrouillage 10 échecs / 15 min du plugin               |
+| `auth-email`    | 5/min/IP (existant) + 3/h par adresse (`limitedPerAddress`, inchangé, couvre ancienne **et** nouvelle adresse puisque tous les envois passent par l'`EmailSender` limité) | `/change-email`                                                                                                                                                                                              |
+| `write`         | 60/min/IP (existant)                                                                                                                                                      | `/update-user`, `/revoke-other-sessions`, `/revoke-session`, `/revoke-sessions`, `DELETE /api/me/sessions/:id`                                                                                               |
+
+`GET /get-session`, `/list-accounts`, `GET /api/me/*` : non limités (lectures). Le test qui
+énumère les chemins limités (ADR-0002) est étendu.
+
+**CSRF / origine** : rien de neuf à construire — routes Better Auth sous `originCheckMiddleware`
+(forcé, `disableOriginCheck: false`), `/api/me/*` sous `csrf()` Hono ; `/update-user` passe en
+JSON strict (415 sinon) pour que la validation du nom ne soit pas contournable par un formulaire
+(même faille qu'en 001, même correctif). Tests : `Origin` étrangère → 403 sur chaque nouvelle
+route d'écriture.
+
+**Journal** : middleware `audit(action)` sur les chemins sensibles (mot de passe, email, 2FA,
+suppression, révocations, liaison) → `SecurityLog.record({ action, outcome, userId })` après la
+réponse ; `userId` lu par `getViewer` **avant** l'appel (le compte supprimé reste identifiable).
+Jamais d'email, d'IP, d'user-agent, de nom ni de corps.
+
+### 6. Cross-platform
+
+Aucune cible native. Redirection Google (liaison) et lien de ré-auth : `BrowserLocation`
+existant (frontière navigateur).
+
+### 7. Bibliothèques
+
+- **`uqr` 0.1.3 exacte** (front, chunk lazy de `/compte` uniquement) : seul ajout. Zéro dépendance,
+  MIT, ~79 Ko non compressé dont seul `encode` est importé (`sideEffects: false`). Rendu SVG par
+  le template Angular (`@for` sur la matrice) : pas d'`innerHTML`, pas de
+  `bypassSecurityTrust*`. Alternative rejetée : `qrcode` 1.5.4 (3 dépendances dont `yargs`,
+  `pngjs`). Sans QR, CA7 (« scan ») n'est pas tenu ; la clé manuelle est affichée en plus.
+- Better Auth : plugin `two-factor` déjà dans le paquet épinglé (aucune dépendance).
+- **Aucune** lib de parsing d'user-agent : `describeDevice` couvre les familles utiles (≈ 10
+  motifs) ; un libellé « Appareil inconnu » est un résultat acceptable.
+- Tests serveur : TOTP calculé par `node:crypto` (pas d'import de `@better-auth/utils`,
+  dépendance transitive non déclarée, et l'oracle doit rester indépendant du code testé).
+
+### 8. Risques & inconnues
+
+- **Couplage au cœur de Better Auth** : la politique du second facteur repose sur
+  `ctx.context.newSession`, `ctx.path` et `deleteSessionCookie` ; une montée de version peut la
+  rendre inopérante **en silence** (contournement de la 2FA). Garde : un test par méthode de
+  connexion (lien magique, Google simulé, jeton d'identité, `verify-email`) qui doit voir **aucun**
+  cookie de session ; version toujours épinglée exacte. Rollback du code sous T8 après activation
+  de 2FA par des utilisateurs = 2FA plus appliquée (avertir avant tout rollback).
+- **Calibrations parient sur des hypothèses domaine** : `freshAge` 10 min (suppose qu'un
+  passage par le lien magique ou Google en moins de 10 min est acceptable pour délier un compte
+  ou supprimer un compte sans mot de passe — s'applique à **tous** les comptes pour `unlink`) ;
+  bucket `second-factor` 10/min/IP (suppose les mêmes foyers derrière une IP qu'ADR-0002) ;
+  « Mes recettes » bornée à 100 (suppose qu'un auteur familial n'en publie pas plus — au-delà,
+  `hasMore` affiche « 100 plus récentes » et la pagination devient une spec) ; « dernière
+  activité » = `sessions.updated_at`, rafraîchi par Better Auth au mieux toutes les 24 h
+  (`updateAge`) : granularité au jour, à libeller comme telle.
+- **Perte du second facteur sans recours** : authenticator **et** codes de secours perdus → compte
+  inaccessible tant que l'administration (spec 004) n'existe pas ; la réinitialisation du mot de
+  passe ne lève pas la 2FA (voulu). À annoncer dans l'écran d'activation.
+
+### Tranches
+
+> Tranches **verticales par capacité** (serveur + front). Toutes sont déployables dans l'ordre :
+> aucune ne laisse la production dans un état incohérent. Seule contrainte : migration
+> `0005_two_factor` appliquée (branche Neon jetable puis prod) **avant** le déploiement du code
+> de T8. Chaque tranche ajoute `axe` sans violation sur les écrans touchés (jsdom,
+> `color-contrast` désactivée comme en 001 ; contraste et 375 / 1024 px vérifiés au navigateur
+> dans `## Verify`).
+
+- **Tranche 1 — l'espace personnel existe ; je vois mes informations et je change mon nom.**
+  Fichiers : `user-name.model.ts`, `account.model.ts` (`UpdateUserSchema`), `session.model.ts`
+  (`createdAt`), `auth-routes.ts` (`jsonBodyMatching`, `/update-user`, bucket `write`),
+  `app.routes.ts`, `navbar.ts`, `account-page.ts`, `profile-info-page.ts`, `account.gateway.ts`
+  (`updateName`), `http-account.gateway.ts`, `format-date.ts`, `session-body.builder.ts`.
+  Tests serveur : nom valide → 200 puis `get-session` le renvoie ; nom vide / > 60 / avec `\n` /
+  avec `https://` → 400 problem+json, nom inchangé ; clé `image` ou `email` → 400 ; content-type
+  formulaire → 415 ; sans cookie → 401 ; `Origin` étrangère → 403 ; `get-session` conforme au
+  schéma partagé (avec `createdAt`) ; inscription toujours validée par le même schéma (non-
+  régression). Tests front : visiteur sur `/compte/securite` → `/connexion?returnUrl=%2Fcompte%2Fsecurite`
+  puis retour après connexion ; `/compte` → `/compte/informations` ; navbar : lien « Mon compte »
+  vers `/compte` ; nom, email, date d'inscription affichés ; validation au bord (mêmes messages
+  que l'API) sans appel HTTP ; succès → nom de la navbar mis à jour ; erreur 400 → message dans
+  `role="alert"` ; nav : `aria-current="page"` sur la rubrique active ; un seul `main` / `banner` /
+  `contentinfo` ; focus sur le `h2` à chaque rubrique ; déconnexion depuis la navbar → sortie de
+  `/compte`.
+- **Tranche 2 — je retrouve les recettes que j'ai publiées.** Fichiers : `store.ts`,
+  `drizzle-store.ts` (`listOwnedBy`), `account-routes.ts` (`GET /api/me/recipes`), `app.ts`,
+  `account.model.ts` (`MyRecipesResponseSchema`), `account.gateway.ts` (`myRecipes`),
+  `my-recipes-page.ts`. Tests : contrat `RecipeStore` (mémoire + PGlite) — seulement les recettes
+  de l'auteur, ordre récent d'abord, borne respectée, recettes de démo exclues ; route : 401 sans
+  session, `hasMore` vrai à 101 recettes, réponse sans `ownerId`, B ne voit pas les recettes de A ;
+  page : liste, ouverture du détail (`openRecipeDetail`), « Supprimer » présent si `canEdit`,
+  suppression confirmée → disparaît de la liste (rechargement) ; état vide avec lien « Créer ma
+  première recette » vers `/recettes/nouvelle` ; erreur de chargement → message + réessayer.
+- **Tranche 3 — je retrouve et je retire mes favoris.** Fichiers : `my-favorites-page.ts`
+  (réutilise `RecipeService.favoriteRecipes` et la directive `FavoriteToggle`). Tests : liste =
+  favoris du compte ; retrait → disparaît sans rechargement de page, `DELETE
+/api/me/favorites/:id` émis ; échec → favori rétabli + message (comportement existant du store) ;
+  état vide avec lien vers le catalogue.
+- **Tranche 4 — je change ou je définis mon mot de passe.** Fichiers : `auth.ts`
+  (`freshAge: 600`), `auth-service.ts` / `auth.ts` (`setPassword`), `account-routes.ts`
+  (`POST /api/me/password`), `problem.ts` (`code`), `auth-routes.ts` (limites `auth`),
+  `security.gateway.ts` (`changePassword`, `setPassword`, `linkedAccounts`), `http-security.gateway.ts`,
+  `account-security.facade.ts`, `security-page.ts`, `password-section.ts`, `reauth-panel.ts`,
+  `login-methods.ts` (`hasPassword`), `security-failure.ts`, `app-error.ts` / `http-problem.ts`
+  (409 → `conflict`, utilisé dès T5). Tests serveur : `change-password` bon
+  mot de passe → ancien refusé à la connexion, nouveau accepté ; mauvais actuel → 400
+  `INVALID_PASSWORD` ; nouveau < 12 → 400 ; `revokeOtherSessions` → une autre session (second
+  cookie) devient anonyme, la courante reste valide, **aucun `token`** dans la réponse ; compte
+  lien magique : `POST /api/me/password` session fraîche → 204 puis connexion email + mot de passe
+  possible ; session de plus de 10 min (`Date` simulée, ADR-0001) → 403 `REAUTH_REQUIRED` ; compte
+  qui a déjà un mot de passe → 400 `PASSWORD_ALREADY_SET` ; 11ᵉ tentative / min → 429. Tests front :
+  compte à mot de passe → formulaire « changer » (`current-password`, `new-password`, case
+  « déconnecter mes autres appareils ») ; compte sans mot de passe → formulaire « définir » ;
+  `REAUTH_REQUIRED` → `ReauthPanel` (lien magique vers son propre email avec `callbackURL` =
+  `/compte/securite`, ou Google si lié) ; erreurs rattachées au champ.
+- **Tranche 5 — je vois mes sessions et je déconnecte les autres.** Fichiers : `auth-service.ts` /
+  `auth.ts` (`listSessions`, `revokeSession`), `account-routes.ts` (`GET`/`DELETE
+/api/me/sessions`), `device-label.ts`, `device-sessions.ts`, `sessions-section.ts`,
+  `security.gateway.ts` (`deviceSessions`, `revokeSession`, `revokeOtherSessions`). Tests
+  serveur : deux connexions → deux sessions, la courante `current: true`, `userAgent` restitué,
+  **aucune valeur de jeton** (comparée au `Set-Cookie`) ni IP dans le corps, même pour une session
+  vieille de plus de `freshAge` ; `DELETE` d'une autre de mes sessions → 204 et cookie
+  correspondant anonyme ; `DELETE` de la session d'un autre utilisateur → 404 et sa session
+  intacte ; `DELETE` de la courante → 409 `CURRENT_SESSION` ; `revoke-other-sessions` → seule la
+  courante survit ; 401 sans session ; `/list-sessions` Better Auth toujours sans jeton
+  (non-régression). Tests front : `describeDevice` (iPhone Safari, Android Chrome, Windows Edge,
+  macOS Firefox, Linux, `null`, chaîne inconnue) ; liste ordonnée, courante signalée en texte (pas
+  seulement par la couleur), sans bouton de révocation ; révocation → retrait après réponse ;
+  « Déconnecter tous les autres appareils » → liste réduite à la courante.
+- **Tranche 6 — je lie ou délie Google sans jamais perdre l'accès.** Fichiers : `auth-routes.ts`
+  (limites), `security.gateway.ts` (`googleLinkUrl`, `unlink`), `http-auth.gateway.ts`
+  (`GoogleAuthorizationSchema` exporté), `linked-accounts-section.ts`, `login-methods.ts`,
+  `security-failure.ts` (codes `?error=`). Tests serveur (Google configuré, aucun appel réseau) :
+  `link-social` → 200 `{ url }` vers `accounts.google.com` ; `list-accounts` d'un compte mot de
+  passe → une ligne `credential` ; `unlink-account` de la dernière ligne → 400
+  `FAILED_TO_UNLINK_LAST_ACCOUNT` ; id d'un compte d'un autre utilisateur → 400 `ACCOUNT_NOT_FOUND`
+  et rien supprimé ; session non fraîche → 403 `SESSION_NOT_FRESH`. Tests front : méthodes listées
+  (mot de passe, Google, lien magique — ce dernier toujours présent, jamais déliable) ; « Lier
+  Google » → `BrowserLocation.assign(url)` avec `callbackURL` / `errorCallbackURL` internes ;
+  retour `?error=email_does_not_match` → message explicite ; « Délier » absent sur la dernière
+  méthode déliable ; `SESSION_NOT_FRESH` → `ReauthPanel`.
+- **Tranche 7 — je change mon adresse email.** Fichiers : `auth.ts` (`changeEmail`,
+  `sendChangeEmailConfirmation`), `email-templates.ts`, `auth-routes.ts` (`/change-email` en
+  `auth-email`), `account.gateway.ts` (`changeEmail`), `email-section.ts`. Tests serveur : demande →
+  **un** email à l'**ancienne** adresse, aucun à la nouvelle, email du compte inchangé ; ouverture
+  du lien → email de vérification à la **nouvelle**, email toujours inchangé ; ouverture → email
+  changé, connexion par la nouvelle adresse, l'ancienne n'ouvre plus de session ; nouvelle adresse
+  déjà prise → **même** réponse 200, aucun email ; 4ᵉ demande en une heure → aucun 4ᵉ email,
+  réponse identique ; gabarit : URL échappée, nouvelle adresse **absente** du message à
+  l'ancienne. Tests front : `autocomplete="email"`, validation au bord ; succès → message « un lien
+  de confirmation a été envoyé à votre adresse actuelle » (`role="status"`), adresse affichée
+  inchangée ; retour sur `/compte/securite` → `SessionStore.refresh()`.
+- **Tranche 8 — un compte protégé par la 2FA ne se connecte qu'avec son second facteur.**
+  Fichiers : `schema.ts`, migration `0005_two_factor`, `migrations.spec.ts`, `auth.ts` (plugin,
+  schéma, `hooks.after`), `second-factor-policy.ts`, `auth-routes.ts` (bucket `second-factor`),
+  `server/testing/totp.ts`, `session.model.ts` (`twoFactorEnabled`, `SignInResponseSchema`),
+  `auth.gateway.ts` / `http-auth.gateway.ts` (`SignInOutcome`, `verifyTotp`, `verifyBackupCode`),
+  `sign-in-page.ts`, `second-factor-page.ts`, `sign-in-failure.ts`, `app.routes.ts`. La 2FA des
+  tests est activée par l'API (enable + verify-totp avec le code calculé). Tests serveur :
+  `sign-in/email` → 200 `{ twoFactorRedirect }`, **aucun** cookie de session, cookie `two_factor`
+  posé ; bon TOTP → session ; code de secours → session, **réutilisé** → refusé ; 5 mauvais codes
+  → défi brûlé ; 10 échecs → 429 `ACCOUNT_TEMPORARILY_LOCKED` ; 11ᵉ vérification / min / IP → 429
+  problem+json ; réponses de vérification sans `token` ; **lien magique, callback Google simulé,
+  `sign-in/social` à jeton d'identité, `verify-email`** pour ce compte → aucune session, redirection
+  `/connexion?error=second_factor_required` (403 JSON pour `sign-in/social`) ; mêmes parcours pour
+  un compte **sans** 2FA → inchangés ; `update-user` / `change-password` d'un compte 2FA connecté
+  → **non** bloqués (le hook ne vise que les ouvertures de session) ; migration depuis zéro et
+  depuis `0004`. Tests front : réponse `twoFactorRedirect` → navigation
+  `/connexion/second-facteur?returnUrl=<validé>` (jamais la valeur brute) ; saisie TOTP
+  (`one-time-code`) → `SessionStore` authentifié + retour à l'intention ; bascule « code de
+  secours » ; `INVALID_CODE` → message sur le champ ; défi expiré / brûlé → lien « recommencer la
+  connexion » ; `?error=second_factor_required` sur `/connexion` → message « connectez-vous avec
+  votre mot de passe ».
+- **Tranche 9 — j'active et je désactive la 2FA depuis mon espace.** Fichiers : `two-factor.gateway.ts`,
+  `http-two-factor.gateway.ts`, `two-factor-setup.ts` (domaine), `totp-uri.ts`, `two-factor-section.ts`, `two-factor-wizard.ts`,
+  `totp-qr-code.ts`, `backup-codes.ts`, `auth-routes.ts` (garde
+  `/unlink-account`, `credentialGuard`), `package.json` (`uqr`). Tests serveur : `enable` sans
+  mot de passe ou mauvais → 400 `INVALID_PASSWORD` ; compte sans mot de passe → 400 (le front
+  propose d'abord d'en définir un) ; `disable` exige le mot de passe ; `generate-backup-codes` →
+  anciens codes invalides ; délier le compte `credential` d'un compte 2FA → 409
+  `TWO_FACTOR_REQUIRES_PASSWORD`, rien supprimé. Tests front : machine d'états (transitions pures,
+  états impossibles non représentables) ; `manualKeyOf` / `qrModules` (matrice carrée non vide pour
+  une URI réelle) ; parcours : mot de passe → QR (SVG `role="img"` + nom accessible) + clé manuelle
+  → code valide → codes de secours affichés **une fois** → « J'ai noté mes codes » → ils ne sont
+  plus dans le DOM et aucune écriture `localStorage` ; code invalide → reste sur l'étape, message ;
+  abandon avant confirmation → 2FA toujours inactive ; désactivation → mot de passe demandé, puis
+  `twoFactorEnabled` faux ; compte sans mot de passe → bouton remplacé par « Définissez d'abord un
+  mot de passe ».
+- **Tranche 10 — je supprime mon compte.** Fichiers : `auth.ts` (`deleteUser`, `beforeDelete`),
+  `account-erasure.ts`, `store.ts` / `drizzle-store.ts` (`deleteAllOwnedBy`), `favorite-store.ts`
+  / `drizzle-favorite-store.ts` (`clear`), `compose.ts`, `account.gateway.ts` (`deleteAccount`),
+  `delete-account-section.ts`. Tests serveur : contrats `RecipeStore.deleteAllOwnedBy` et
+  `FavoriteStore.clear` (mémoire + PGlite, idempotents, n'affectent pas un autre utilisateur) ;
+  mot de passe correct → 200, cookie effacé, `get-session` → `null`, utilisateur / sessions /
+  comptes liés / `two_factors` / favoris / recettes de l'auteur disparus (PGlite **et** mémoire),
+  favoris d'un tiers sur ces recettes disparus, recettes de démo et d'autrui intactes ; mauvais mot
+  de passe → 400, rien supprimé ; compte sans mot de passe, session fraîche → 200 ; session non
+  fraîche → 400 `SESSION_EXPIRED`, rien supprimé ; ré-inscription avec la même adresse possible
+  ensuite. Tests front : action irréversible annoncée (texte + nombre de recettes qui seront
+  supprimées), confirmation explicite (saisie du mot de passe ou case « je comprends » + session
+  fraîche) ; succès → `SessionStore` anonyme, navigation `/`, message ; favoris locaux non
+  recréés ; `SESSION_EXPIRED` → `ReauthPanel`. _(Variante ADR-0009 retenue : migration
+  `SET NULL`, `releaseAllOwnedBy`, recettes conservées sans auteur et `canEdit: false` pour tous.)_
+- **Tranche 11 — chaque action sensible laisse une trace sans donnée personnelle.** Fichiers :
+  `security-log.ts`, `auth-routes.ts`, `account-routes.ts`, `app.ts`, `compose.ts`. Tests :
+  chaque action (changement / définition de mot de passe, demande de changement d'email,
+  activation / désactivation 2FA, échec de second facteur, révocations, liaison / déliaison,
+  suppression) produit **un** événement `{ action, outcome, userId? }` ; refus (400/403/429) →
+  `outcome: 'refused'` ; aucun événement ne contient l'email, le nom, l'IP, l'user-agent ou un
+  corps (sérialisation inspectée) ; le journal d'un compte supprimé garde son `userId` opaque.
+
+### Décisions de l'utilisateur sur les points ouverts (2026-11-07)
+
+1. **Recettes d'un compte supprimé : supprimées avec le compte** (`ON DELETE CASCADE` conservé,
+   aucune migration de FK) — ADR-0009.
+2. **Ré-authentification** : mot de passe actuel si le compte en a un, sinon connexion de moins de
+   10 minutes (`freshAge = 600`) — ADR-0007.
+3. **2FA** : un compte avec la double authentification active ne se connecte que par email et mot de
+   passe (lien magique et Google refusés) ; activer la 2FA exige d'avoir un mot de passe — ADR-0008.
+4. **Changement d'email en deux étapes** : confirmation depuis l'ancienne adresse, puis vérification
+   de la nouvelle.
+5. Acceptés tels que proposés : espace sous `/compte` avec une sous-route par section (liens avec
+   `aria-current`, pas d'onglets ARIA) ; écran « Modifier » d'une recette hors périmètre (spec à
+   venir) ; journal de sécurité avec l'identifiant opaque du compte.
+
+### Points ouverts — propositions de l'architecte
+
+1. **Recettes d'un compte supprimé — proposition : garder `ON DELETE CASCADE` (les recettes
+   partent avec le compte).** [à valider] Raisons : effacement complet sans tri (une recette est
+   un texte libre qui peut contenir des données personnelles ; RGPD art. 17 sans exception à
+   argumenter), aucune migration, cohérent avec ADR-0004 (pas de contenu orphelin que personne ne
+   peut plus modifier ni retirer, l'administration n'existant pas avant la spec 004). Coût :
+   les favoris d'autres membres sur ces recettes disparaissent ; l'écran annonce le nombre de
+   recettes supprimées. Variante « sans auteur » : chiffrée (migration `SET NULL`, port
+   `releaseAllOwnedBy`, mention au moment de la suppression) — à préférer si le catalogue
+   familial doit survivre au départ d'un membre. Cf. ADR-0009.
+2. **Ré-authentification — proposition : mot de passe actuel si le compte en a un ; sinon
+   session fraîche (ouverte depuis moins de 10 min) obtenue en se reconnectant par lien magique
+   ou Google ; la 2FA exige un mot de passe ; le changement d'email est confirmé par l'ancienne
+   adresse.** [à valider] Le code TOTP n'est pas retenu comme preuve : aucun endpoint Better Auth
+   sensible ne l'accepte, il faudrait réécrire leurs gardes. Le lien de suppression par email
+   n'est pas retenu : Better Auth exige d'ouvrir le lien dans le navigateur de la session, et
+   l'envoi devient systématique dès qu'il est configuré. Cf. ADR-0007.
+3. **Emplacement — proposition : route `/compte` avec une sous-route par rubrique**
+   (`/compte/informations`, `/securite`, `/recettes`, `/favoris`). [à valider] Raisons : liens
+   profonds nécessaires (retours d'email, de Google et de ré-auth arrivent sur
+   `/compte/securite`), historique navigateur, chargement paresseux par rubrique, et une
+   navigation par liens (`aria-current`) au lieu d'un widget d'onglets ARIA (`@angular/aria`
+   n'est pas installé ; des onglets qui changent d'URL ne sont pas des `tablist`). `/compte` plutôt
+   que `/profil` : « profil » désigne déjà le profil décoratif (`ProfileService`, avatar emoji).
+
+Propositions supplémentaires nées du plan, **[à valider]** :
+
+4. **2FA ⇒ connexion par mot de passe uniquement** (lien magique et Google refusés pour un compte
+   2FA). Alternative : rejouer le défi TOTP après lien magique / Google — rejetée pour son
+   couplage plus profond aux internes du plugin (cookie signé `two_factor`, enregistrements de
+   tentatives). Cf. ADR-0008.
+5. **Changement d'email en deux temps** (confirmation par l'ancienne adresse, puis vérification de
+   la nouvelle) plutôt qu'une simple notification : bloque la chaîne classique session volée →
+   changement d'email → réinitialisation du mot de passe. Coût : un utilisateur qui a perdu
+   l'accès à son ancienne adresse ne peut pas en changer (recours : spec 004).
+6. **« Modifier » une recette depuis « Mes recettes » : reporté à une spec dédiée.** Aucun écran
+   d'édition n'existe aujourd'hui (le `PUT` serveur existe, aucun consommateur front) ; le créer
+   doublerait le périmètre. CA9 est tenu ici par « voir » et « supprimer ».
+7. **Journal de sécurité avec l'identifiant opaque du compte** (ni email, ni IP) : nécessaire pour
+   instruire un incident ; c'est une donnée pseudonyme, à mentionner dans le registre RGPD.

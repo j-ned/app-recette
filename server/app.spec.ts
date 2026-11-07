@@ -247,6 +247,24 @@ describe('Écritures réservées aux sessions', () => {
     });
   });
 
+  it('conserve les champs absents d’une mise à jour partielle', async () => {
+    const { app, session } = await buildSignedInApp();
+    const created = await session.request(
+      '/api/recipes',
+      jsonRequest('POST', aCreateRecipeInput({ tags: ['Italien', 'Four'], matchPercentage: 87 })),
+    );
+    const { id } = CreatedRecipeSchema.parse(await created.json());
+
+    const res = await session.request(`/api/recipes/${id}`, jsonRequest('PUT', { title: 'Revue' }));
+
+    expect(res.status).toBe(200);
+    expect(await (await app.request(`/api/recipes/${id}`)).json()).toMatchObject({
+      title: 'Revue',
+      tags: ['Italien', 'Four'],
+      matchPercentage: 87,
+    });
+  });
+
   it('supprime une recette avec une session valide', async () => {
     const { app, session } = await buildSignedInApp();
     const id = await createOwnRecipe(session);

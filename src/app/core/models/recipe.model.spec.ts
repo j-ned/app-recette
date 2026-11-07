@@ -33,6 +33,10 @@ describe('Le favori n’appartient pas à la recette', () => {
     );
   });
 
+  it('ne complète pas une mise à jour partielle avec les valeurs par défaut', () => {
+    expect(UpdateRecipeSchema.parse({ title: 'Revue' })).toEqual({ title: 'Revue' });
+  });
+
   it('écarte un favori envoyé dans une mise à jour', () => {
     expect(UpdateRecipeSchema.parse({ title: 'Revue', isFavorite: true })).not.toHaveProperty(
       'isFavorite',

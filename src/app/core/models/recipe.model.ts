@@ -24,7 +24,11 @@ export const RecipeCategorySchema = z.enum([
 
 export const RecipeDifficultySchema = z.enum(['Facile', 'Moyen', 'Difficile']);
 
-export const RecipeContentSchema = z.object({
+const MatchPercentageSchema = z.number().int().min(50).max(100);
+const TagsSchema = z.array(z.string());
+
+/** Champs sans valeur par défaut : une mise à jour partielle ne doit rien compléter. */
+const RecipeFieldsSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(2, 'Le titre doit comporter au moins 2 caractères'),
   synopsis: z.string().min(5, 'Le synopsis doit comporter au moins 5 caractères'),
@@ -35,12 +39,17 @@ export const RecipeContentSchema = z.object({
   cookTimeMinutes: z.number().int().nonnegative(),
   servings: z.number().int().positive(),
   difficulty: RecipeDifficultySchema,
-  matchPercentage: z.number().int().min(50).max(100).default(98),
-  tags: z.array(z.string()).default([]),
+  matchPercentage: MatchPercentageSchema,
+  tags: TagsSchema,
   caloriesPerServing: z.number().int().positive().optional(),
   ingredients: z.array(RecipeIngredientSchema).min(1, 'Au moins un ingrédient requis'),
   steps: z.array(RecipeStepSchema).min(1, 'Au moins une étape requise'),
   createdAt: z.iso.datetime().or(z.string()),
+});
+
+export const RecipeContentSchema = RecipeFieldsSchema.extend({
+  matchPercentage: MatchPercentageSchema.default(98),
+  tags: TagsSchema.default([]),
 });
 
 /** Vue servie par l'API : le contenu et ce que le lecteur a le droit d'en faire. */
@@ -51,11 +60,11 @@ export const CreateRecipeSchema = RecipeContentSchema.omit({
   createdAt: true,
   matchPercentage: true,
 }).extend({
-  matchPercentage: z.number().int().min(50).max(100).optional(),
+  matchPercentage: MatchPercentageSchema.optional(),
 });
 
 /** Mise à jour partielle : l'identité (`id`, `createdAt`) n'est jamais modifiable par le client. */
-export const UpdateRecipeSchema = RecipeContentSchema.omit({ id: true, createdAt: true }).partial();
+export const UpdateRecipeSchema = RecipeFieldsSchema.omit({ id: true, createdAt: true }).partial();
 
 export type RecipeIngredient = z.infer<typeof RecipeIngredientSchema>;
 export type RecipeStep = z.infer<typeof RecipeStepSchema>;

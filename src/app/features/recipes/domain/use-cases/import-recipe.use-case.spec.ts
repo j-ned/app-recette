@@ -25,7 +25,6 @@ describe('ImportRecipeUseCase', () => {
     getById: vi.fn(),
     create: vi.fn(),
     delete: vi.fn(),
-    toggleFavorite: vi.fn(),
     importFromUrl,
   };
 

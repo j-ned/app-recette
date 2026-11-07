@@ -404,7 +404,7 @@ export class RecipeDetailModalComponent {
 
   protected confirmDelete(id: string): void {
     if (confirm('Êtes-vous sûr de vouloir supprimer cette recette de votre catalogue ?')) {
-      this.recipeService.deleteRecipe(id);
+      void this.recipeService.deleteRecipe(id);
     }
   }
 

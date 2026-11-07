@@ -13,6 +13,7 @@ import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 
 const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
+const LIST = { method: 'GET', url: '/api/recipes' };
 
 type Reply = (req: ReturnType<HttpTestingController['expectOne']>) => void;
 
@@ -28,6 +29,8 @@ const renderNavbar = async () => {
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
+  TestBed.tick();
+  httpMock.expectOne(LIST).flush([]);
   const view = within(result.fixture.nativeElement as HTMLElement);
   const answerSession = async (body: object | null): Promise<void> => {
     httpMock.expectOne(GET_SESSION).flush(body);

@@ -30,6 +30,10 @@ export class SessionStore {
     void this.refresh();
   }
 
+  markSignedOut(): void {
+    this.current.set({ status: 'anonymous' });
+  }
+
   async signOut(): Promise<void> {
     try {
       await firstValueFrom(this.gateway.signOut(), { defaultValue: undefined });

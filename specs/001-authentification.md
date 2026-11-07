@@ -1835,6 +1835,247 @@ le module se recharge (`vi.resetModules` + import dynamique) avec `window` indé
 (accepté) : bouton Google bloqué après lancement de la navigation ; verrous de double clic indépendants
 entre actions.
 
+### Tranche 11 — plus aucune écriture silencieuse en local ; les refus sont montrés
+
+Harnais : `TestBed` + `provideHttpClient()` + `provideHttpClientTesting()` ; frontières doublées :
+HTTP (`HttpTestingController`) et stockage navigateur (espions `Storage.prototype.getItem/setItem/
+removeItem` + instantané `localStorage`/`sessionStorage`). Vrais `HttpRecipeGateway`, `RecipeService`,
+`SessionStore`/`HttpAuthGateway`, `NotificationStore`. Zoneless : `TestBed.tick()` pour déclencher les
+effets (chargement `rxResource`) **avant** de répondre aux requêtes, `whenStable()` seulement une fois
+toutes les requêtes de chargement répondues (un `resource` en cours tient une tâche en attente : un
+`whenStable()` avant la réponse ne rendrait jamais la main). Données : nouveau builder
+`features/recipes/testing/recipe.builder.ts` (`aRecipe` validé par `RecipeSchema`, `aCreateRecipeInput`) ;
+réponses d'échec partagées `features/recipes/testing/write-failures.ts` (`WRITE_FAILURES` : libellé,
+réponse, statut, message attendu ; s'appuie sur `refuse`/`networkFailure` de `auth-page.harness.ts`) ;
+`features/recipes/testing/browser-storage.ts` (clé historique, instantané).
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `core/notifications/notification-store.ts` : `NotificationStore` (`providedIn: 'root'`) —
+  `current: Signal<{ kind: 'info' | 'error'; text: string } | null>`, `notify(kind, text)` (remplace),
+  `dismiss()`.
+- `features/auth/infra/session-expired.interceptor.ts` : `sessionExpiredInterceptor: HttpInterceptorFn` — 401 sur
+  `/api/**` hors `/api/auth/**` → `SessionStore.markSignedOut()` (état `anonymous`, **aucune** requête
+  émise), l'erreur est repropagée ; branché dans `app.config.ts` (`withInterceptors`).
+- `RecipeGateway` : `toggleFavorite` retiré. `HttpRecipeGateway` : réponses validées par Zod
+  (`RecipeSchema` / `.array()` / `CreateRecipeSchema`, clés inconnues éliminées, rejet `ZodError`) ;
+  erreurs HTTP propagées telles quelles (`HttpErrorResponse`) ; plus aucun accès au stockage.
+- `RecipeService` : `createRecipe(input): Promise<Recipe | null>` (recette du serveur, `null` en échec),
+  `deleteRecipe(id): Promise<boolean>`, `importRecipeFromUrl(url): Promise<CreateRecipeInput | null>` ;
+  ne rejettent jamais : l'échec part dans `NotificationStore.notify('error', …)`.
+- Messages exacts (écritures et import, indépendants de l'action) : 401 « Votre session a expiré.
+  Connectez-vous pour continuer. » ; 403 « Cette action ne vous est pas autorisée. » ; 429 + `Retry-After:
+30` « Trop de requêtes. Réessayez dans 30 secondes. » ; 429 sans en-tête « Trop de requêtes. Réessayez
+  dans quelques instants. » ; 5xx « Le service est indisponible. Réessayez plus tard. » ; réseau
+  « Connexion au serveur impossible. Vérifiez votre réseau. » ; 422 d'import → son `detail`.
+- Régions live (décision session principale, 2026-11-07) : dans le shell (`app-live-region` dans
+  `app.html`), **deux** régions présentes et vides au repos, `aria-atomic="true"` — une `role="status"`
+  (`aria-live="polite"`) pour `info`, une `role="alert"` (`aria-live="assertive"`) pour `error` ; une
+  seule de chaque, aucun autre `[aria-live]` sur `/` ; une erreur n'apparaît que dans l'alerte, une info
+  que dans le statut (pas de bascule de politesse sur un même nœud, mal restituée par les lecteurs
+  d'écran).
+- Catalogue en échec (5xx, réseau, réponse non conforme) : `h1` « Catalogue indisponible », texte « Les
+  recettes n’ont pas pu être chargées. Réessayez dans quelques instants. », bouton « Réessayer » qui
+  relance `GET /api/recipes`.
+- Fenêtre d'ajout : se ferme seulement après le 201 ; en échec elle reste ouverte avec la saisie.
+
+**Validé par la session principale** : messages ci-dessus ; bouton « Réessayer » ; promesses qui
+résolvent en échec (motif de `SessionStore.signOut`) ; suppression testée au niveau service.
+
+**`src/app/features/recipes/infra/http-recipe.gateway.spec.ts`** (nouveau, 32 tests)
+
+- Lecture : `renvoie les recettes du serveur validées, sans champ inconnu` (`ownerId` éliminé) ;
+  `rejette un catalogue dont une recette ne respecte pas le schéma` (`ZodError`) ; `propage l’échec
+($label) sans lire ni substituer de catalogue local` (500, réseau : `HttpErrorResponse` au bon statut,
+  `getItem` jamais appelé alors que `recetteflix_custom_recipes_v1` est peuplée, stockage inchangé) ;
+  `propage l’échec de lecture d’une recette sans repli local` ; `renvoie une recette du serveur validée`.
+- Création : `envoie la saisie et renvoie la recette créée par le serveur` (garde) ; `propage le refus
+($label) sans rien écrire dans le stockage du navigateur` (×7 : 401, 403, 429 ±`Retry-After`, 500, 503,
+  réseau — statut, ni `setItem` ni `removeItem`, instantané identique).
+- Suppression : `supprime la recette côté serveur` (garde) ; même `it.each` ×7.
+- Import : `envoie le lien et renvoie la saisie extraite, validée` ; `rejette une extraction qui ne
+respecte pas le schéma` ; `propage le refus ($label) sans substituer l’échantillon Marmiton` (×7, URL
+  Marmiton poireaux) ; `propage une extraction refusée par le serveur avec son détail` (422).
+
+**`src/app/core/services/recipe.service.spec.ts`** (réécrit, 28 tests dont 25 nouveaux)
+
+- 3 tests existants conservés, assertions inchangées (catalogue de démo, hero, filtre « Burger ») ; seul
+  le harnais change (voir adaptations).
+- Création : `n’ajoute la recette qu’après la réponse 201, avec l’identifiant du serveur` (catalogue
+  inchangé pendant la requête, corps = saisie, `[saved, ...avant]` après, résout `saved`) ; `laisse le
+catalogue et le stockage intacts et annonce le refus ($label)` (×7 : liste `toEqual` avant, instantané
+  identique, `current()` = `{ kind: 'error', text }` exact, résout `null`).
+- Suppression : `ne retire la recette qu’après la réponse 200 et ferme son détail` ; `garde la recette,
+son détail et le stockage et annonce le refus ($label)` (×7, résout `false`).
+- Import : `renvoie la saisie extraite par le serveur` (garde) ; `n’invente aucune recette et annonce le
+refus ($label)` (×7, résout `null`) ; `annonce le motif d’une extraction refusée par le serveur` (422 →
+  `detail`).
+
+**`src/app/features/auth/infra/session-expired.interceptor.spec.ts`** (nouveau, 11 tests)
+
+- `repasse la session en anonyme quand %s %s répond 401, sans autre requête` (×4 : `POST /api/recipes`,
+  `DELETE /api/recipes/r-1`, `POST /api/recipes/import-url`, `PUT /api/me/favorites/r-1` — erreur 401
+  repropagée, `anonymous`, `viewerKey = 'anon'`, `httpMock.verify()`) ; `est branché sur le client HTTP
+de l’application` (`appConfig.providers` + backend de test).
+- Gardes anti-boucle / portée (vertes avant GREEN, tombent si l'intercepteur déborde) : `garde la session
+quand une écriture répond %i` (403, 429, 500) ; `garde la session quand une route d’authentification
+répond 401` (`POST /api/auth/sign-out` 401 → toujours connecté, `sign-out-failed`) ; `ne relance pas la
+lecture de session quand elle répond 401` (une seule `get-session`, `verify()`) ; `ignore une 401 hors
+de l’API`.
+
+**`src/app/core/notifications/notification-store.spec.ts`** (nouveau, 5 tests) : aucun message au
+démarrage ; message `info` / `error` exposé ; le plus récent remplace ; `dismiss()` vide.
+
+**`src/app/features/recipes/ui/catalog-page.spec.ts`** (nouveau, 5 tests) : `affiche l’état d’erreur
+sans catalogue de démonstration après $label` (500, 503, réseau : `h1` et texte exacts, aucun titre de
+`INITIAL_RECIPES` ni la recette de la clé historique) ; `affiche l’état d’erreur, sans données
+partielles, pour une réponse non conforme` ; `recharge le catalogue quand le visiteur clique
+« Réessayer »` (nouvelle `GET`, `h1` = recette servie, état d'erreur parti).
+
+**`src/app/app.spec.ts`** (+7 tests)
+
+- `App — régions live partagées` : `expose une région de statut et une région d’alerte, vides, dans le
+shell sur /` (une `status` `polite`, une `alert` `assertive`, `aria-atomic="true"` sur les deux,
+  exactement 2 `[aria-live]`) ; `annonce une erreur dans la seule région d’alerte, sans toucher au
+statut` et `annonce une information dans la seule région de statut, sans toucher à l’alerte` (mêmes
+  nœuds avant/après, texte exact dans la cible, l'autre vide) ; `ne présente aucune violation axe sur /
+avec un message affiché` (garde).
+- `App — écritures refusées depuis la fenêtre d’ajout` : `annonce le refus d’un import et ne remplit pas
+le formulaire avec un échantillon` (bouton « Tarte aux poireaux & lardons (Marmiton) », 401 → message
+  dans l'alerte, « Titre de la recette * » vide) ; `garde la fenêtre ouverte et la saisie quand la
+publication est refusée` (import réussi puis « Publier sur RecetteFlix » → 429 : message avec 30 s,
+  « RECETTEFLIX STUDIO » toujours là, titre conservé, catalogue inchangé) ; `ferme la fenêtre et montre
+la recette une fois créée par le serveur` (fenêtre ouverte pendant la requête, fermée après 201,
+  `r-serveur-7` en tête).
+
+**Adaptations de tests existants (même RED)** :
+
+- `src/app/core/services/recipe.service.spec.ts` : `InMemoryRecipeGateway` (doublure hors frontière,
+  avec `toggleFavorite`) remplacé par le vrai `HttpRecipeGateway` + `HttpTestingController` ; le test
+  `devrait créer une nouvelle recette et l’ajouter au signal` est **retiré** : il épinglait l'ajout
+  optimiste synchrone (`created.id` défini, `+1` immédiat), comportement supprimé par CA11 — remplacé par
+  le test « n’ajoute la recette qu’après la réponse 201 ». Les 3 autres : assertions inchangées.
+- `src/app/features/recipes/domain/use-cases/import-recipe.use-case.spec.ts` : ligne `toggleFavorite:
+vi.fn()` retirée du double (méthode retirée du port) — adaptation mécanique, aucune assertion touchée.
+- `src/app/app.spec.ts` (`startAppAt`) : le `whenStable()` avant les réponses `get-session` /
+  `GET /api/recipes` devient `TestBed.tick()` (un `rxResource` en cours bloquerait `whenStable()`) ; le
+  harnais renvoie aussi `fixture` et `httpMock`. Aucune valeur attendue modifiée.
+
+Adaptation mécanique : `import-recipe.use-case.spec.ts`, `app.spec.ts` — 2 sites repointés, aucune
+valeur attendue modifiée.
+
+Sweep (`recetteflix_custom_recipes_v1`, `toggleFavorite`, `createRecipe`, `deleteRecipe`,
+`importRecipeFromUrl`, `RecipeGateway`, `HttpRecipeGateway`, `/api/recipes`, `localStorage`,
+`isLoading` dans `src/**/*.spec.ts`) : seuls les fichiers ci-dessus encodaient l'ancien contrat ;
+`navbar.spec.ts` et `auth-page.harness.ts` fournissent `HttpRecipeGateway` sans exercer de recette —
+**risque GREEN** : la navbar injecte `RecipeService` ; avec `rxResource`, la `GET /api/recipes` jamais
+répondue de `navbar.spec.ts` tiendra une tâche en attente et ses `whenStable()` ne rendront plus la main
+(et une session authentifiée relance le chargement). Si c'est observé, l'adaptation du harnais revient à
+`qa` (répondre aux `GET /api/recipes` avant `whenStable()`), pas au specialist. Serveur : non concerné
+(341 / 341 verts).
+
+**Emplacement de l'intercepteur** (décision session principale) : `features/auth/infra/` et non
+`core/http/` (frontière du profil « `src/app/core/**` ne dépend pas de `src/app/features/**` ») ; même
+export, câblage par `appConfig` inchangé.
+
+RED confirmé via la commande test du profil le 2026-11-07 14:40 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.server.json` verts ;
+`tsc -p tsconfig.spec.json` rouge sur le seul scaffold dû au GREEN (`TS2307` sur
+`core/notifications/notification-store` ×3 et `features/auth/infra/session-expired.interceptor` ×1, `TS2571`/
+`TS18046` qui en découlent, `TS2741` `toggleFavorite` encore requis par `RecipeGateway` dans
+`import-recipe.use-case.spec.ts`) ; `DATABASE_URL= pnpm test:server` → 341 / 341 verts. Le builder
+compile tous les specs ensemble : preuve comportementale sur un squelette jetable (notification store
+inerte, intercepteur passe-plat, ligne `abstract toggleFavorite` ôtée), retiré ensuite (`git status` : specs
+et `testing/` seulement) : `pnpm typecheck` vert, **73 failed / 360 total** — 287 passed = 275 de base
+inchangés (276 − le test optimiste retiré) + 12 gardes ; les 73 échecs sont tous des assertions
+comportementales (`AssertionError` : promesse résolue au lieu de rejetée par les replis, `toEqual` sur la
+liste/le stockage/la notification/l'état de session ; `toEqual` `[]` au lieu de `['']` sur les régions
+`status`/`alert` absentes ; `TestingLibraryElementError` : « Catalogue indisponible », « Réessayer »,
+« RECETTEFLIX STUDIO » introuvables) — aucune erreur de harnais, aucun
+timeout. `pnpm lint` (squelette en place) : 2 `no-confusing-void-expression` sur `deleteRecipe` (retour
+`void` actuel, levés par le `Promise<boolean>` du GREEN).
+
+#### Reprise après GREEN partiel — harnais, deux défauts, couverture des comportements livrés
+
+Décision session principale : `rxResource` conservé.
+
+**A. Correctif de harnais (adaptation mécanique)** — une ressource en chargement tient une tâche en
+attente, `whenStable()` ne rend pas la main tant que `GET /api/recipes` n'a pas répondu :
+
+- `src/app/components/navbar/navbar.spec.ts` (`renderNavbar`) : après le `render`, `TestBed.tick()`
+  puis `expectOne(GET /api/recipes).flush([])` (constante locale `LIST`). Débloque les 7 tests
+  « NavbarComponent — session ».
+- `src/app/app.spec.ts` (« devrait contenir le logo ou marque RECETTEFLIX ») : après
+  `detectChanges()`, `TestBed.tick()` puis `expectOne(GET /api/recipes).flush([])` avant `whenStable()`.
+- Sweep des consommateurs de `RecipeService` (`navbar`, `catalog-page`, `hero-banner`, `row-slider`,
+  `cooking-mode`, `add-recipe-modal`, `recipe-detail-modal`) côté specs : seuls `navbar.spec.ts` et le
+  test du logo montaient un consommateur sans répondre au catalogue ; `startAppAt` (app.spec),
+  `openCatalog` (catalog-page.spec) et `startService` (recipe.service.spec) y répondent déjà ;
+  `openAuthPage` (`auth-page.harness.ts`) ne monte que les écrans d'authentification, aucun n'injecte
+  `RecipeService`.
+
+Adaptation mécanique : `navbar.spec.ts`, `app.spec.ts` — 2 sites repointés, aucune valeur attendue
+modifiée.
+
+**B. Défauts passés en RED**
+
+`src/app/core/services/recipe.service.spec.ts` — `motif annoncé d’un refus` :
+
+- `accorde le délai d’attente au nombre de secondes (Retry-After: $retryAfter)` (×2) : création
+  refusée 429 ; `Retry-After: 1` → `current()` = « Trop de requêtes. Réessayez dans 1 seconde. »
+  (**RED**) ; `Retry-After: 2` → « … 2 secondes. » (garde du pluriel ; `30` déjà couvert par
+  `WRITE_FAILURES`). Résout `null`.
+
+`src/app/features/recipes/ui/catalog-page.spec.ts` (+3, tous **RED**) :
+
+- `garde le focus sur « Réessayer », occupé et sans double requête, pendant le rechargement` : deux
+  clics puis `TestBed.tick()` ; le même nœud bouton est toujours présent, `aria-busy="true"`,
+  `document.activeElement` = ce bouton ; une seule `GET /api/recipes` (le `expectOne` de la réponse
+  échoue s'il y en a deux).
+- `affiche le catalogue quand le rechargement réussit après « Réessayer »` : bouton présent pendant
+  le chargement ; après 200, `h1` = recette servie, plus de bouton « Réessayer ».
+- `reste sur l’état d’erreur avec le focus sur « Réessayer » quand le rechargement échoue` : `h1`
+  « Catalogue indisponible », focus sur le bouton, `aria-busy` différent de `true`, pas de
+  `disabled`.
+
+**C. Comportements livrés couverts (verts d'emblée, prouvés par mutation)**
+
+`recipe.service.spec.ts` :
+
+- `annonce un refus générique quand un $status ne donne aucun détail` (400 problem+json sans
+  `detail`, 422 corps vide) → « La demande a été refusée par le serveur. », résout `null`.
+- `annonce une recette introuvable quand la suppression répond 404` → « La recette demandée est
+  introuvable. », résout `false`.
+- `écriture réussie sans catalogue chargé` (×4, harnais `startWithoutCatalogue`) : création /
+  suppression réussie pendant le chargement → résout la recette / `true`, aucune notification, et le
+  catalogue servi ensuite est exactement celui du serveur ; même chose catalogue en erreur → aucune
+  notification, `catalogueUnavailable()` toujours vrai (et `recipes()` = `[]` pour la création).
+
+`src/app/features/auth/session.store.spec.ts` : `markSignedOut — repasse en anonyme sans aucune
+requête` (depuis une session authentifiée : `state()` = `{ status: 'anonymous' }`, `user()` nul,
+`viewerKey()` = `anon`, `expectNone` get-session et sign-out, `verify()` du `afterEach`).
+
+Mutants (runner ciblé `recipe.service.spec.ts` + `session.store.spec.ts`, restauration par copie
+`command cp -f`, md5 d'origine `recipe.service.ts` = `60825cbb5620ff4a9c810394a0e1fc74`,
+`session.store.ts` = `cb8709dfdffcb92904cfbe7838a6ed47`, identiques après chaque mutant ; l'échec
+`Retry-After: 1` est le RED de B, présent dans chaque run) :
+
+| Mutant | Fichier             | Mutation                                                    | Tués par                                                        | md5 après restauration             |
+| ------ | ------------------- | ----------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------- |
+| M1     | `recipe.service.ts` | repli `invalid` → message 5xx                               | 400 et 422 sans détail                                          | `60825cbb5620ff4a9c810394a0e1fc74` |
+| M2     | `recipe.service.ts` | `not-found` → message 5xx                                   | 404 suppression                                                 | `60825cbb5620ff4a9c810394a0e1fc74` |
+| M3     | `recipe.service.ts` | garde `hasValue()` de la création ôtée (`current ?? []`)    | création pendant chargement, création catalogue en erreur       | `60825cbb5620ff4a9c810394a0e1fc74` |
+| M4     | `recipe.service.ts` | garde `hasValue()` de la suppression ôtée (`current ?? []`) | suppression pendant chargement, suppression catalogue en erreur | `60825cbb5620ff4a9c810394a0e1fc74` |
+| M5     | `session.store.ts`  | `markSignedOut` relance `refresh()`                         | `markSignedOut`                                                 | `cb8709dfdffcb92904cfbe7838a6ed47` |
+| M6     | `session.store.ts`  | `markSignedOut` vide                                        | `markSignedOut`                                                 | `cb8709dfdffcb92904cfbe7838a6ed47` |
+
+RED confirmé via la commande test du profil le 2026-11-07 14:28 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `pnpm typecheck` vert ; `pnpm lint` vert ; `pnpm test` → **4 failed / 373
+total** (369 passed : les 352 d'avant + les 8 timeouts résolus par A + 9 tests de C) ;
+`DATABASE_URL= pnpm test:server` → 341 / 341. Les 4 échecs sont des assertions comportementales de B
+(`AssertionError` : texte « 1 secondes » au lieu de « 1 seconde » ; `null` au lieu du bouton
+« Réessayer » ×2 ; focus sur `<body>` au lieu du bouton) — aucun timeout, aucune erreur de harnais.
+
 ## Implémentation
 
 ### Tranche 1
@@ -2020,6 +2261,26 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
   - Fabrique par défaut de `BrowserLocation` (vérifiée au navigateur seulement).
 - À arbitrer (UX, constaté au navigateur) : à 800 × 600, après un clic sur « Continuer avec Google », la page reste défilée sur le bouton et l'alerte en haut de carte est hors champ visuel (annoncée par `role="alert"`, mais un voyant ne la voit pas sans remonter).
 
+### Tranche 11
+
+- Décision (session principale) : messages exacts du plan de test (401, 403, 429 ±`Retry-After`, 5xx, réseau, 422 → `detail`), indépendants de l'action.
+- Décision (session principale) : bouton « Réessayer » sur l'état « Catalogue indisponible ».
+- Décision (session principale) : `createRecipe` / `deleteRecipe` / `importRecipeFromUrl` résolvent en échec (`null` / `false`) et notifient l'erreur ; jamais de rejet.
+- Décision (session principale) : deux régions live persistantes, vides au repos, dans `app-live-region` (`role="status"` polite pour `info`, `role="alert"` assertive pour `error`, `aria-atomic="true"`).
+- Décision (session principale) : intercepteur dans `features/auth/infra/` (frontière `core` → `features`), câblé par `withInterceptors` dans `app.config.ts`.
+- Écarts au plan : `RecipeService` charge par `rxResource({ stream })` **sans** `params: viewerKey` (rechargement sur la session prévu en T12). `isLoading` retiré (aucun consommateur) ; exposés : `recipes` (vide hors valeur), `catalogueUnavailable`, `catalogueRetrying`, `reloadCatalogue()`. `SessionStore.markSignedOut()` ajouté (état `anonymous`, `error` inchangé).
+- Rechargement après échec : `linkedSignal` sur le statut de la ressource qui retient la dernière issue (`failed` / `loaded`) ; l'état d'erreur reste affiché pendant le rechargement, le même bouton « Réessayer » porte `aria-busy` (jamais `disabled`) et garde le focus. Le double clic ne relance rien : `reload()` est sans effet pendant un chargement.
+- Effets d'écriture appliqués dans le flux (`tap`) au moment de la réponse, avant la reprise de l'appelant : la notification et la mise à jour du catalogue planifient le rendu avant que l'appelant n'attende la stabilité.
+- Intercepteur : les URL hors `/api/` ou sous `/api/auth/` passent sans injecter `SessionStore` (évite le cycle DI : `SessionStore` émet `get-session` depuis son constructeur).
+- Correspondance erreur → message : fonction privée de `recipe.service.ts` (un seul site), lecture du `detail` RFC 9457 par Zod ; « seconde » au singulier pour `Retry-After` ≤ 1.
+- `HttpRecipeGateway` : plus aucun accès au stockage, plus d'échantillon Marmiton, plus de `catchError` ; `RecipeSchema` / `.array()` / `CreateRecipeSchema` au bord. `RecipeGateway.toggleFavorite` retiré. Favori local à l'appareil (T4) inchangé.
+- Fenêtre d'ajout : fermeture et remise à zéro seulement si `createRecipe` renvoie la recette ; import refusé → aucun champ rempli. Son message d'erreur local ne reprend plus les refus serveur (portés par la région d'alerte).
+- Non couvert (comportements livrés sans test) :
+  - Aspect visuel des messages (bas d'écran, fond rouge / gris) ; aucun bouton pour fermer : un message reste jusqu'au suivant (`dismiss()` sans appelant UI).
+  - `Retry-After: 0` → « 0 seconde ».
+  - Intercepteur limité aux URL relatives commençant par `/api/`.
+- À arbitrer (UX, constaté au navigateur) : à 375 px, le message d'alerte en bas d'écran recouvre le bas de la fenêtre d'ajout ouverte (champs sous-jacents masqués) et ne peut pas être fermé.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -2032,6 +2293,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 8 — un visiteur se connecte par email et revient à son intention** : GREEN 112 passed / 112 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — dérivations de la page en `computed` (`canResendVerification`, `emailInvalid`, `passwordInvalid`) au lieu de méthodes appelées du template, erreurs de champ par champ touché plutôt que par formulaire touché, action de soumission en `Promise<void>` ; titre de carte du row-slider ramené sur une ligne (`line-clamp-1` déplacé sur le bouton) après constat au navigateur ; aucun test modifié
 - **Tranche 9 — inscription, vérification et réinitialisation côté écran** : GREEN 181 passed / 181 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `SignInPage` réécrite sur `AuthCard`/`AuthField` (carte, champs et messages communs aux 4 écrans), lecture du jeton ramenée à `token || null` (le test de `?error=` était redondant : Better Auth n'envoie jamais les deux) ; aucun test modifié
 - **Tranche 10 — lien magique et Google depuis l’écran de connexion** : GREEN 246 passed / 246 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — correspondance échec → message sortie de la page vers `domain/sign-in-failure.ts` (fonction pure ; page ramenée de 275 à 255 lignes) ; aucun test modifié
+- **Tranche 11 — plus aucune écriture silencieuse en local ; les refus sont montrés** : GREEN 373 passed / 373 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — écritures du service ramenées sur un seul chemin `send` (effet au succès, notification à l'échec), source du `linkedSignal` typée `ResourceStatus` ; aucun test modifié
 
 ## Verify
 
@@ -2285,3 +2547,29 @@ plus valide », alerte « Google indisponible », `/connexion?error=INVALID_TOKE
 Console navigateur : aucune exception Angular ; seules erreurs, « Failed to load resource » 404 (étape 4,
 provoquée) et 400 émis par la page d'erreur de `accounts.google.com` (étape 5, client factice). Sortie
 serveur : seule ligne d'erreur, « Provider not found » de Better Auth à l'étape 4 (attendue).
+
+Tranche 11 — surfaces déjà atteignables modifiées : catalogue `/`, fenêtre d'ajout, suppression, shell
+(régions live), client HTTP (intercepteur). Verdict : **PASS**.
+
+Steps (`pnpm exec ng serve --port 4300 --proxy-config <proxy vers 3999>`, navigateur intégré,
+`localStorage`/`sessionStorage` vidés au départ ; API `DATABASE_URL= PORT=3999
+ALLOWED_ORIGINS=http://localhost:4300 BETTER_AUTH_URL=http://localhost:4300 pnpm exec tsx server/index.ts`
+quand elle est démarrée ; compte de test `verif-t11@example.test`, créé et vérifié par curl) :
+
+| Étape | Action                                                                                                                                 | Observé                                                                                                                                                                        |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1     | API arrêtée, `/`                                                                                                                       | `h1` « Catalogue indisponible », texte et bouton « Réessayer » ; aucune recette de démonstration                                                                               |
+| 2     | API toujours arrêtée, focus puis clic sur « Réessayer »                                                                                | pendant la requête : même bouton, `aria-busy="true"`, focus conservé ; après le 502 : même bouton, focus conservé, `aria-busy="false"`, pas de `disabled`, état d'erreur gardé |
+| 3     | API démarrée, clic sur « Réessayer »                                                                                                   | catalogue affiché (`h1` « Smash Burger Signature & Frites Maison »), bouton parti                                                                                              |
+| 4     | connexion par `/connexion`, « Créer Recette », « Tarte aux poireaux & lardons (Marmiton) »                                             | `import-url` 200 (extraction serveur réelle), champs remplis                                                                                                                   |
+| 5     | « Publier sur RecetteFlix »                                                                                                            | `POST /api/recipes` 201 ; fenêtre fermée ; « Tarte aux poireaux et aux lardons » en tête du catalogue                                                                          |
+| 6     | API relancée (store mémoire : la session du cookie n'existe plus), page non rechargée ; fenêtre d'ajout remplie à la main, « Publier » | `POST /api/recipes` 401 ; alerte « Votre session a expiré. Connectez-vous pour continuer. » ; fenêtre ouverte, titre conservé ; navbar passée en visiteur (« Se connecter »)   |
+| 7     | « Tarte aux poireaux & lardons (Marmiton) » en visiteur                                                                                | `import-url` 401 ; même alerte ; aucun champ remplacé, pas de message « extraite avec succès » ; 2 `[aria-live]` sur la page                                                   |
+| 8     | après chaque étape                                                                                                                     | `Object.keys(localStorage)` et `Object.keys(sessionStorage)` vides : aucune clé `recetteflix_*`                                                                                |
+| 9     | 375 × 812 puis 1 024 × 768 (fenêtre d'ajout + alerte ; « Catalogue indisponible » à 375)                                               | aucun débordement (`scrollWidth` 375) ; alerte entre 16 et 359 px à 375 px, en bas à droite à 1 024 px ; voir « À arbitrer » en Implémentation T11                             |
+
+Captures (navigateur intégré) : « Catalogue indisponible » à 800 px et 375 px, catalogue rechargé, recette
+créée en tête du catalogue, fenêtre d'ajout avec l'alerte 401 à 375 px et 1 024 px. Console navigateur :
+aucune exception Angular ; seules erreurs, « Failed to load resource » 502 (API arrêtée, provoqué),
+401 (étapes 6 et 7, provoqué) et un `ERR_BLOCKED_BY_CLIENT` (ressource tierce bloquée par le navigateur).
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 373/373 front, 341/341 serveur, build).

@@ -8,7 +8,24 @@ import { RowSliderComponent } from '../../../components/row-slider/row-slider';
   selector: 'app-catalog-page',
   imports: [HeroBannerComponent, RowSliderComponent],
   template: `
-    @if (isCustomFiltered()) {
+    @if (recipeService.catalogueUnavailable()) {
+      <section class="pt-28 px-4 md:px-12 max-w-3xl mx-auto pb-20 space-y-4 text-center">
+        <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
+          Catalogue indisponible
+        </h1>
+        <p class="text-zinc-300">
+          Les recettes n’ont pas pu être chargées. Réessayez dans quelques instants.
+        </p>
+        <button
+          type="button"
+          (click)="recipeService.reloadCatalogue()"
+          [attr.aria-busy]="recipeService.catalogueRetrying()"
+          class="inline-flex items-center bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Réessayer
+        </button>
+      </section>
+    } @else if (isCustomFiltered()) {
       <div class="pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20">
         <div
           class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800 pb-4"

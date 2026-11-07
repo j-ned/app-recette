@@ -178,4 +178,19 @@ describe('SessionStore', () => {
       expect(store.error()).toBeNull();
     });
   });
+
+  describe('markSignedOut', () => {
+    it('repasse en anonyme sans aucune requête', async () => {
+      const store = await startAuthenticated();
+
+      store.markSignedOut();
+      await settle();
+
+      expect(store.state()).toEqual({ status: 'anonymous' });
+      expect(store.user()).toBeNull();
+      expect(store.viewerKey()).toBe('anon');
+      httpMock.expectNone(GET_SESSION);
+      httpMock.expectNone(SIGN_OUT);
+    });
+  });
 });

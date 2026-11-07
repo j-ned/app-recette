@@ -1,10 +1,16 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { Injectable, ResourceStatus, computed, inject, linkedSignal, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { rxResource } from '@angular/core/rxjs-interop';
+import { Observable, firstValueFrom, map, tap } from 'rxjs';
+import { z } from 'zod';
 import { CreateRecipeInput, Recipe, RecipeCategory } from '../models/recipe.model';
 import { SoundService } from './sound.service';
+import { NotificationStore } from '../notifications/notification-store';
+import { toAppError } from '../http/http-problem';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 
 const FAVORITES_KEY = 'recetteflix_favorites_v1';
+const ProblemDetailSchema = z.object({ detail: z.string().min(1) });
 
 @Injectable({
   providedIn: 'root',
@@ -12,25 +18,38 @@ const FAVORITES_KEY = 'recetteflix_favorites_v1';
 export class RecipeService {
   private readonly gateway = inject(RecipeGateway);
   private readonly sound = inject(SoundService);
+  private readonly notifications = inject(NotificationStore);
 
-  // Core signals
-  private readonly recipesSignal = signal<Recipe[]>([]);
+  private readonly catalogue = rxResource({ stream: () => this.gateway.getAll() });
   private readonly searchSignal = signal<string>('');
   private readonly activeCategorySignal = signal<string>('Tous');
   private readonly selectedRecipeSignal = signal<Recipe | null>(null);
   private readonly isAddModalOpenSignal = signal<boolean>(false);
   private readonly cookingModeRecipeSignal = signal<Recipe | null>(null);
-  private readonly isLoadingSignal = signal<boolean>(false);
   private readonly favoriteIdsSignal = signal<ReadonlySet<string>>(this.getLocalFavoriteIds());
 
   // Readonly exposures
-  readonly recipes = this.recipesSignal.asReadonly();
+  readonly recipes = computed<Recipe[]>(() =>
+    this.catalogue.hasValue() ? this.catalogue.value() : [],
+  );
+  // Un rechargement après échec garde l'état d'erreur affiché jusqu'à la nouvelle issue.
+  private readonly lastOutcome = linkedSignal<ResourceStatus, 'loaded' | 'failed' | null>({
+    source: () => this.catalogue.status(),
+    computation: (status, previous) => {
+      if (status === 'error') return 'failed';
+      if (status === 'resolved' || status === 'local') return 'loaded';
+      return previous?.value ?? null;
+    },
+  });
+  readonly catalogueUnavailable = computed(() => this.lastOutcome() === 'failed');
+  readonly catalogueRetrying = computed(
+    () => this.catalogueUnavailable() && this.catalogue.isLoading(),
+  );
   readonly searchQuery = this.searchSignal.asReadonly();
   readonly activeCategory = this.activeCategorySignal.asReadonly();
   readonly selectedRecipe = this.selectedRecipeSignal.asReadonly();
   readonly isAddModalOpen = this.isAddModalOpenSignal.asReadonly();
   readonly cookingModeRecipe = this.cookingModeRecipeSignal.asReadonly();
-  readonly isLoading = this.isLoadingSignal.asReadonly();
 
   // Categories list
   readonly categories: readonly RecipeCategory[] = [
@@ -44,7 +63,7 @@ export class RecipeService {
 
   // Computed: Hero Banner recipe
   readonly heroRecipe = computed<Recipe | null>(() => {
-    const list = this.recipesSignal();
+    const list = this.recipes();
     const favorites = this.favoriteIdsSignal();
     return list.find((r) => favorites.has(r.id) && r.bannerUrl) ?? list.at(0) ?? null;
   });
@@ -53,7 +72,7 @@ export class RecipeService {
   readonly filteredRecipes = computed<Recipe[]>(() => {
     const query = this.searchSignal().trim().toLowerCase();
     const cat = this.activeCategorySignal();
-    let list = this.recipesSignal();
+    let list = this.recipes();
 
     if (cat === 'Ma Liste') {
       const favorites = this.favoriteIdsSignal();
@@ -78,19 +97,17 @@ export class RecipeService {
 
   // Computed: Top 10 recipes for the Netflix top 10 row
   readonly top10Recipes = computed<Recipe[]>(() => {
-    return [...this.recipesSignal()]
-      .sort((a, b) => b.matchPercentage - a.matchPercentage)
-      .slice(0, 10);
+    return [...this.recipes()].sort((a, b) => b.matchPercentage - a.matchPercentage).slice(0, 10);
   });
 
   // Computed: My List (Favorites)
   readonly favoriteRecipes = computed<Recipe[]>(() => {
     const favorites = this.favoriteIdsSignal();
-    return this.recipesSignal().filter((r) => favorites.has(r.id));
+    return this.recipes().filter((r) => favorites.has(r.id));
   });
 
-  constructor() {
-    this.initRecipes();
+  reloadCatalogue(): void {
+    this.catalogue.reload();
   }
 
   setSearchQuery(query: string): void {
@@ -141,61 +158,47 @@ export class RecipeService {
     this.persistFavoritesToLocal();
   }
 
-  createRecipe(input: CreateRecipeInput): Recipe {
-    const newRecipe: Recipe = {
-      ...input,
-      id: `recette-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      matchPercentage: input.matchPercentage ?? 98,
-      canEdit: true,
-    };
-
-    this.recipesSignal.update((current) => [newRecipe, ...current]);
-
-    this.gateway.create(input).subscribe({
-      next: (saved) => {
-        this.recipesSignal.update((current) =>
-          current.map((r) => (r.id === newRecipe.id ? saved : r)),
-        );
-      },
+  createRecipe(input: CreateRecipeInput): Promise<Recipe | null> {
+    return this.send(this.gateway.create(input), (saved) => {
+      if (this.catalogue.hasValue()) this.catalogue.update((current) => [saved, ...current]);
     });
-
-    return newRecipe;
   }
 
-  deleteRecipe(id: string): void {
-    this.recipesSignal.update((current) => current.filter((r) => r.id !== id));
-    if (this.selectedRecipeSignal()?.id === id) {
-      this.selectedRecipeSignal.set(null);
-    }
-    this.gateway.delete(id).subscribe();
+  async deleteRecipe(id: string): Promise<boolean> {
+    const deleted = await this.send(this.gateway.delete(id).pipe(map(() => true)), () => {
+      if (this.catalogue.hasValue()) {
+        this.catalogue.update((current) => current.filter((r) => r.id !== id));
+      }
+      if (this.selectedRecipeSignal()?.id === id) {
+        this.selectedRecipeSignal.set(null);
+      }
+    });
+    return deleted ?? false;
   }
 
-  async importRecipeFromUrl(url: string): Promise<CreateRecipeInput> {
-    try {
-      const imported = await firstValueFrom(this.gateway.importFromUrl(url));
+  importRecipeFromUrl(url: string): Promise<CreateRecipeInput | null> {
+    return this.send(this.gateway.importFromUrl(url), () => {
       this.sound.playPop();
-      return imported;
-    } catch (err: unknown) {
-      const message = err instanceof Error && err.message ? err.message : undefined;
-      throw new Error(message ?? 'Impossible d’extraire la recette depuis ce lien.', {
-        cause: err,
-      });
-    }
+    });
   }
 
-  private initRecipes(): void {
-    this.isLoadingSignal.set(true);
-
-    this.gateway.getAll().subscribe({
-      next: (recipes) => {
-        this.recipesSignal.set(recipes);
-        this.isLoadingSignal.set(false);
-      },
-      error: () => {
-        this.isLoadingSignal.set(false);
-      },
-    });
+  // Effets appliqués dans le flux, au moment de la réponse : l'appelant qui attend la promesse
+  // reprend la main après, sur un état déjà à jour.
+  private async send<T>(request: Observable<T>, onSuccess: (value: T) => void): Promise<T | null> {
+    try {
+      return await firstValueFrom(
+        request.pipe(
+          tap({
+            next: onSuccess,
+            error: (cause: unknown) => {
+              this.notifications.notify('error', failureMessage(cause));
+            },
+          }),
+        ),
+      );
+    } catch {
+      return null;
+    }
   }
 
   private getLocalFavoriteIds(): ReadonlySet<string> {
@@ -217,4 +220,36 @@ export class RecipeService {
       console.error('LocalStorage write error:', err);
     }
   }
+}
+
+function failureMessage(cause: unknown): string {
+  const error = toAppError(cause);
+  switch (error.kind) {
+    case 'unauthenticated':
+      return 'Votre session a expiré. Connectez-vous pour continuer.';
+    case 'forbidden':
+      return 'Cette action ne vous est pas autorisée.';
+    case 'rate-limited':
+      return error.retryAfterSeconds === null
+        ? 'Trop de requêtes. Réessayez dans quelques instants.'
+        : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`;
+    case 'invalid':
+      return problemDetail(cause) ?? 'La demande a été refusée par le serveur.';
+    case 'not-found':
+      return 'La recette demandée est introuvable.';
+    case 'network':
+      return 'Connexion au serveur impossible. Vérifiez votre réseau.';
+    case 'server':
+      return 'Le service est indisponible. Réessayez plus tard.';
+  }
+}
+
+function problemDetail(cause: unknown): string | undefined {
+  return cause instanceof HttpErrorResponse
+    ? ProblemDetailSchema.safeParse(cause.error).data?.detail
+    : undefined;
+}
+
+function secondsLabel(seconds: number): string {
+  return seconds > 1 ? `${String(seconds)} secondes` : `${String(seconds)} seconde`;
 }

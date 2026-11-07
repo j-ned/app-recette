@@ -514,42 +514,34 @@ export class AddRecipeModalComponent {
     this.errorMessage.set(null);
     this.importSuccessMessage.set(null);
 
-    try {
-      const imported = await this.recipeService.importRecipeFromUrl(this.importUrl.trim());
+    const imported = await this.recipeService.importRecipeFromUrl(this.importUrl.trim());
+    this.isImporting.set(false);
+    if (imported === null) return;
 
-      this.title = imported.title;
-      this.synopsis = imported.synopsis;
-      this.category = imported.category;
-      this.imageUrl = imported.imageUrl;
-      this.prepTimeMinutes = imported.prepTimeMinutes;
-      this.cookTimeMinutes = imported.cookTimeMinutes;
-      this.servings = imported.servings;
-      this.difficulty = imported.difficulty;
-      this.tagsString = imported.tags.join(', ');
+    this.title = imported.title;
+    this.synopsis = imported.synopsis;
+    this.category = imported.category;
+    this.imageUrl = imported.imageUrl;
+    this.prepTimeMinutes = imported.prepTimeMinutes;
+    this.cookTimeMinutes = imported.cookTimeMinutes;
+    this.servings = imported.servings;
+    this.difficulty = imported.difficulty;
+    this.tagsString = imported.tags.join(', ');
 
-      this.ingredients = imported.ingredients.map((i) => ({
-        name: i.name,
-        amount: i.amount,
-      }));
+    this.ingredients = imported.ingredients.map((i) => ({
+      name: i.name,
+      amount: i.amount,
+    }));
 
-      this.steps = imported.steps.map((s) => ({
-        title: s.title || `Étape ${s.order}`,
-        instruction: s.instruction,
-        tip: s.tip || '',
-      }));
+    this.steps = imported.steps.map((s) => ({
+      title: s.title || `Étape ${s.order}`,
+      instruction: s.instruction,
+      tip: s.tip || '',
+    }));
 
-      this.importSuccessMessage.set(
-        `« ${imported.title} » a été extraite avec succès (${imported.ingredients.length} ingrédients, ${imported.steps.length} étapes, sans vidéo) !`,
-      );
-      this.isImporting.set(false);
-    } catch (err) {
-      this.isImporting.set(false);
-      this.errorMessage.set(
-        err instanceof Error
-          ? err.message
-          : 'Impossible d’extraire la recette depuis ce lien. Vérifiez que le lien est valide.',
-      );
-    }
+    this.importSuccessMessage.set(
+      `« ${imported.title} » a été extraite avec succès (${imported.ingredients.length} ingrédients, ${imported.steps.length} étapes, sans vidéo) !`,
+    );
   }
 
   protected addIngredient(): void {
@@ -576,7 +568,7 @@ export class AddRecipeModalComponent {
     }
   }
 
-  protected submitRecipe(): void {
+  protected async submitRecipe(): Promise<void> {
     this.errorMessage.set(null);
 
     const validIngredients = this.ingredients
@@ -620,16 +612,12 @@ export class AddRecipeModalComponent {
       return;
     }
 
-    try {
-      this.isSubmitting.set(true);
-      this.recipeService.createRecipe(parsed.data);
-      this.isSubmitting.set(false);
-      this.recipeService.closeAddModal();
-      this.resetForm();
-    } catch {
-      this.isSubmitting.set(false);
-      this.errorMessage.set('Une erreur est survenue lors de l’enregistrement de la recette.');
-    }
+    this.isSubmitting.set(true);
+    const created = await this.recipeService.createRecipe(parsed.data);
+    this.isSubmitting.set(false);
+    if (created === null) return;
+    this.recipeService.closeAddModal();
+    this.resetForm();
   }
 
   protected resetForm(): void {

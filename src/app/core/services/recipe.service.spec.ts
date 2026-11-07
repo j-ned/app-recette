@@ -1,8 +1,7 @@
-import { assert } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of } from 'rxjs';
 import { RecipeService } from './recipe.service';
-import { CreateRecipeInput, Recipe } from '../models/recipe.model';
+import { CreateRecipeInput, Recipe, RecipeSchema } from '../models/recipe.model';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { INITIAL_RECIPES } from '../data/initial-recipes';
 
@@ -21,14 +20,12 @@ class InMemoryRecipeGateway extends RecipeGateway {
   }
 
   create(input: CreateRecipeInput): Observable<Recipe> {
-    const saved = {
+    const saved = RecipeSchema.parse({
       ...input,
       id: `saved-${this.recipes.length + 1}`,
       createdAt: '2026-01-01T00:00:00.000Z',
-      matchPercentage: input.matchPercentage ?? 98,
-      isFavorite: input.isFavorite ?? false,
       canEdit: true,
-    };
+    });
     this.recipes = [saved, ...this.recipes];
     return of(saved);
   }
@@ -76,16 +73,6 @@ describe('RecipeService', () => {
           r.title.toLowerCase().includes('burger') || r.synopsis.toLowerCase().includes('burger'),
       ),
     ).toBe(true);
-  });
-
-  it('devrait basculer le statut favori d’une recette', () => {
-    const firstRecipe = service.recipes().at(0);
-    assert(firstRecipe, 'le catalogue de démonstration doit être chargé');
-    const initialFav = firstRecipe.isFavorite;
-
-    service.toggleFavorite(firstRecipe.id);
-    const updated = service.recipes().find((r) => r.id === firstRecipe.id);
-    expect(updated?.isFavorite).toBe(!initialFav);
   });
 
   it('devrait créer une nouvelle recette et l’ajouter au signal', () => {

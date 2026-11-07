@@ -903,6 +903,155 @@ comportementales : `expected 200 to be 403` (6), `expected undefined to be true|
 `ownerId` absent/`undefined` côté store (6), colonne `owner_id` absente (2), schéma front
 (`canEdit` éliminé, `success` vrai) (2).
 
+### Tranche 4 — chaque compte a ses favoris (expand)
+
+Hypothèses d'API posées par les tests (le plan ne fixait pas les signatures) :
+`server/favorites/favorite-store.ts` exporte `FavoriteStore` et
+`createInMemoryFavoriteStore(recipes: RecipeStore)` ; `server/db/drizzle-favorite-store.ts` exporte
+`createDrizzleFavoriteStore(db: AppDatabase)`. Contrat : `list(userId): Promise<readonly string[]>`,
+`add(userId, recipeId): Promise<boolean>` (`false` si la recette n'existe pas : vérification et
+écriture atomiques, sans course entre lecture et insertion), `remove(userId, recipeId): Promise<void>`,
+`merge(userId, recipeIds): Promise<readonly string[]>` (union rendue). Aucun ordre n'est promis :
+les tests comparent des listes triées. Réponses HTTP : `GET` et `merge` → `{ recipeIds }` strict,
+`PUT`/`DELETE` → 204 sans corps. Aucune doublure nouvelle : store mémoire / PGlite et Better Auth
+réels.
+
+**`server/app.spec.ts` — `Favoris par compte`** (18 tests, CA5)
+
+- `ne liste aucun favori pour un compte neuf` — `GET` → 200 `{ recipeIds: [] }`.
+- `ajoute un favori par PUT, répond 204 sans corps et le liste ensuite` — 204, corps `''`, liste `[R]`.
+- `isole les favoris : la recette ajoutée par Ana n'apparaît pas chez Bob` — Ana `[R]`, Bob `[]`.
+- `garde une seule entrée quand le même favori est ajouté deux fois` — `[204, 204]`, liste `[R]`.
+- `laisse un compte mettre en favori la recette d'un autre, sans lui révéler l'auteur` — Bob `PUT`
+  la recette d'Ana → 204 ; sa liste vaut `{ recipeIds: [id] }` et ne contient pas l'id d'Ana.
+- `refuse 404 un favori sur une recette inconnue, sans rien ajouter` — 404 problem+json, liste `[]`.
+- `retire un favori par DELETE, répond 204 et garde les autres` — `[R1, R2]` → `[R2]`.
+- `répond 204 au retrait d'un favori absent, sans rien changer` — liste inchangée.
+- `fusionne une liste et renvoie l'union avec les favoris existants` — `[R1]` + merge `[R2, R3]` →
+  200, réponse et liste = `[R1, R2, R3]`.
+- `dédoublonne une fusion qui répète des ids ou reprend un favori existant` — `[R1, R2, R2]` sur
+  `[R1]` → `[R1, R2]`.
+- `ignore les ids inconnus d'une fusion` — `['recette-inconnue', R2]` → `{ recipeIds: [R2] }`.
+- `accepte une fusion de 500 ids` (borne) — 200 `{ recipeIds: [R1] }`.
+- `refuse 400 une fusion de plus de 500 ids, sans rien ajouter` — 501 ids → 400 problem+json, liste `[]`.
+- `refuse 400 une fusion dont la liste n'est pas un tableau d'ids` — `recipeIds: 'R1'` → 400.
+- `refuse 401 $route sans session` (`it.each` × 4 : `GET`, `PUT`, `DELETE`, `POST …/merge`, origine
+  autorisée pour ne pas tester le CSRF) — 401 problem+json.
+
+**`server/app.spec.ts` — `Le favori n'est plus une propriété de la recette`** (5 tests)
+
+- `sert $read sans favori global` (`it.each` × 2 : liste, détail) — aucune recette n'a de clé
+  `isFavorite`.
+- `ignore un isFavorite envoyé à $write : ni stocké, ni ajouté aux favoris` (`it.each` × 2 :
+  création 201, mise à jour 200) — la recette relue n'a pas de clé `isFavorite`, la liste de
+  favoris de l'auteur reste `[]`.
+- `refuse 404 toute bascule de favori sur la recette elle-même, partagée par tous` — `PATCH
+/api/recipes/:id/favorite` avec session → 404 problem+json, `store.getAll()` inchangé
+  (invariant : aucun compte ne modifie un favori vu par les autres).
+
+**`server/favorite-store.spec.ts` — contrat `FavoriteStore`** (12 tests × 2 harnais : mémoire +
+PGlite migré depuis zéro, recettes initiales seedées, comptes Ana et Bob insérés)
+
+- `ne liste aucun favori pour un compte neuf` ; `ajoute un favori au seul compte qui l'ajoute`
+  (`add` → `true`) ; `garde une seule entrée quand le même favori est ajouté deux fois` ;
+  `refuse un favori sur une recette inconnue, sans rien ajouter` (`add` → `false`) ;
+  `retire un favori sans toucher aux autres` ; `accepte le retrait d'un favori absent, sans effet` ;
+  `ne retire que le favori du compte qui le retire` ; `fusionne une liste et renvoie l'union avec
+les favoris existants` ; `dédoublonne une fusion…` ; `ignore les ids inconnus d'une fusion` ;
+  `rend les favoris existants pour une fusion vide` ; `ne fusionne que dans le compte visé`.
+
+**`server/favorite-store.spec.ts` — Postgres : cycle de vie** (2 tests, PGlite)
+
+- `fait disparaître le favori d'une recette supprimée` — Ana et Bob mettent en favori une recette
+  d'Ana ; `recipes.delete` → Ana garde ses autres favoris, Bob `[]`.
+- `fait disparaître les favoris d'un compte supprimé` — `DELETE FROM users` Ana → Ana `[]`, Bob
+  intact.
+
+**`server/db/migrations.spec.ts`** (2 tests)
+
+- `créent la table des favoris par compte, liée aux comptes et aux recettes, depuis zéro` —
+  colonnes `created_at`/`recipe_id`/`user_id` non nullables, PK `(user_id, recipe_id)`, FK
+  `recipe_id → recipes(id)` et `user_id → users(id)` `ON DELETE CASCADE`, index
+  `favorites_recipe_id_idx`.
+- `gardent la colonne de favori global et ses valeurs sur le schéma déployé (0000 → 0003)` —
+  journal coupé à `0003_recipes_owner`, un compte et deux recettes (`is_favorite` vrai / faux,
+  avec et sans auteur), puis migration complète : `is_favorite`, titres et auteurs intacts, table
+  `favorites` présente et vide (aucune copie des valeurs globales).
+
+**`server/store.spec.ts` — contrat `RecipeStore`** (1 test × 2)
+
+- `ne porte aucun favori sur les recettes lues : le favori appartient au compte` — `getAll` et
+  `getById` : aucune clé `isFavorite`, alors que la colonne existe toujours en base (PGlite).
+
+**`src/app/core/models/recipe.model.spec.ts` — `Le favori n'appartient pas à la recette`**
+(3 tests, front, schémas partagés)
+
+- `écarte un favori servi avec la recette` (`RecipeSchema`) ; `écarte un favori envoyé à la
+création` (`CreateRecipeSchema`) ; `écarte un favori envoyé dans une mise à jour`
+  (`UpdateRecipeSchema`).
+
+**Tests existants adaptés (contrat changé, invariant caduc ou retiré)**
+
+- `app.spec.ts` — `crée une recette valide et la renvoie en 201` : `isFavorite: false` retiré de
+  l'objet attendu (seul le champ retiré ; `title` toujours vérifié).
+- `app.spec.ts` — `bascule le favori d'une recette existante` : **supprimé** (route retirée,
+  ADR-0005) ; remplacé par `refuse 404 toute bascule…` et les tests `Favoris par compte`.
+- `app.spec.ts` — `Écritures réservées aux sessions` : entrée `PATCH /api/recipes/:id/favorite`
+  retirée de `writeRoutes` (2 cas : 401 sans session, 401 session fermée) — la route n'existe plus ;
+  le 401 des routes de favoris est couvert par `refuse 401 $route sans session`.
+- `app.spec.ts` — `laisse un non-auteur basculer un favori, sans lui révéler l'auteur` : **déplacé**
+  et réécrit en `laisse un compte mettre en favori la recette d'un autre, sans lui révéler
+l'auteur` (même invariant, nouvelle route).
+- `store.spec.ts` — `bascule le statut favori` : **supprimé** (`toggleFavorite` sort du port
+  `RecipeStore`) ; `crée une recette avec id, date et valeurs par défaut` : `isFavorite: false`
+  retiré de l'objet attendu.
+- `src/app/core/services/recipe.service.spec.ts` — `devrait basculer le statut favori d'une
+recette` : **supprimé** (`isFavorite` sort de `Recipe` ; le favori front est refait en T13).
+  Doublure `InMemoryRecipeGateway.create` : construit la recette par `RecipeSchema.parse` au lieu
+  d'un littéral portant `isFavorite` (même valeur produite : défaut `matchPercentage` 98,
+  `canEdit: true`) ; import `assert` devenu inutile retiré.
+
+Adaptation mécanique : `server/testing/recipe-builder.ts` — `aStoredRecipe` passe par
+`StoredRecipeSchema.parse` (défaut `isFavorite` aujourd'hui, champ éliminé après) au lieu d'un
+littéral ; `server/db/migrations.spec.ts` — `recipesOwnerForeignKey` généralisé en
+`foreignKeysOf(client, table)` (1 site repointé, `ORDER BY` ajouté) — aucune valeur attendue
+modifiée.
+
+Sweep : `isFavorite`, `is_favorite`, `toggleFavorite`, `/favorite`, `aStoredRecipe`,
+`createApp`/`buildTestApp` dans `server/**/*.spec.ts`, `server/testing/**`, `src/**/*.spec.ts` →
+`server/app.spec.ts`, `server/store.spec.ts`, `server/db/migrations.spec.ts` (le `LEGACY_DDL` et
+le test 0000 → 0002 gardent `is_favorite` : la colonne est conservée, ils restent vrais),
+`server/testing/recipe-builder.ts`, `server/recipes/authorization.spec.ts` (via le builder, non
+modifié), `src/app/core/services/recipe.service.spec.ts`,
+`src/app/features/recipes/domain/use-cases/import-recipe.use-case.spec.ts` (doublure avec
+`toggleFavorite: vi.fn()` laissée : le retrait de `RecipeGateway.toggleFavorite` est planifié en
+T11 ; si le GREEN le retire dès T4, cette ligne devient une adaptation mécanique à me renvoyer).
+
+Scaffold dû au GREEN : `server/favorites/favorite-store.ts` (`FavoriteStore`,
+`createInMemoryFavoriteStore`) et `server/db/drizzle-favorite-store.ts`
+(`createDrizzleFavoriteStore`) — la suite `favorite-store.spec.ts` échoue au chargement, ses 26 tests
+ne sont pas collectés ; typecheck serveur rouge **uniquement** sur ces deux modules, et les 102
+erreurs ESLint (`no-unsafe-*`) de ce seul fichier en découlent.
+**Câblage de harnais dû au GREEN** (aucune assertion) : quand `AppDeps` gagnera `favorites`,
+`server/testing/test-app.ts` doit passer `favorites: createInMemoryFavoriteStore(store)` avec le
+**même** `store` que l'app (celui des `overrides` s'il est fourni), et `buildAuthApp` de
+`server/auth/auth.spec.ts` idem — les tests HTTP ci-dessus passent par le `buildTestApp` par défaut.
+Ces deux lignes ne peuvent pas précéder le module (import manquant ⇒ toutes les suites serveur en
+échec de chargement).
+
+RED confirmé via la commande test du profil le 2026-11-07 09:14 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.spec.json` verts ;
+`tsc -p tsconfig.server.json` rouge sur le seul scaffold ci-dessus ; `pnpm test` → **3 failed / 17
+total** (14 passed : les 15 de T1-T3 moins le test front retiré) ; `DATABASE_URL= pnpm test:server`
+→ **27 failed / 219 total** (192 passed : les 198 de T1-T3 moins les 6 retirés ci-dessus, tous
+verts) + 1 suite en échec de chargement (`favorite-store.spec.ts`, modules à créer). Les 27 + 3
+échecs sont tous des `AssertionError` comportementales : `expected 404 to be 200|204|400|401` et
+`expected [404, 404] to deeply equal [204, 204]` (routes `/api/me/favorites*` absentes, 18),
+`expected 200 to be 404` (bascule globale encore servie, 1), `isFavorite` encore présent dans les
+vues, le store et les schémas (`to not have property "isFavorite"`, `[…(10)] to deeply equal []`,
+6 serveur + 3 front), table `favorites` absente (`[] to deeply equal [{…}]`, `to include
+'favorites'`, 2). Aucune erreur de harnais.
+
 ## Implémentation
 
 ### Tranche 1
@@ -961,11 +1110,44 @@ comportementales : `expected 200 to be 403` (6), `expected undefined to be true|
   `canEdit: false` et les recettes créées hors ligne `canEdit: true`, relues via
   `RecipeContentSchema` pour ne pas perdre celles stockées avant cette tranche.
 
+### Tranche 4
+
+- Écarts au plan : la route favoris utilise le paramètre `:id` (et `IdParamSchema` existant, 1..128
+  car.) au lieu de `:recipeId` — même URL publique. `favorite.model.ts` n'exporte que
+  `MergeFavoritesSchema` (seul consommateur aujourd'hui) ; `FavoriteIdsSchema` y reste privé et
+  s'exportera avec le `LocalFavoritesStorage` / `HttpFavoritesGateway` de T13. `PATCH` retiré de
+  `allowMethods` du CORS (plus aucune route ne l'emploie).
+- `add` Drizzle : `INSERT … SELECT … FROM recipes WHERE id = $1 ON CONFLICT DO NOTHING`, puis
+  lecture de la ligne : l'existence de la recette est vérifiée par l'insertion elle-même (pas de
+  lecture préalable). `merge` : même insertion sur `id IN (…)` (dédoublonnage et ids inconnus
+  traités par le `SELECT`), puis relecture de la liste. Aucune transaction (driver Neon HTTP).
+- Store mémoire : ne reproduit **pas** la cascade à la suppression d'une recette (un id de recette
+  supprimée reste listé en dev sans `DATABASE_URL`) ; aucun test ne l'exige, la cascade est couverte
+  en PGlite. `index.ts` partage le même `RecipeStore` entre l'app et le store de favoris mémoire.
+- Migration `0004_favorites` (générée par `pnpm db:generate --name favorites`, journal et
+  snapshot formatés par Prettier), relue : `CREATE TABLE favorites` (PK
+  `favorites_user_id_recipe_id_pk`), deux FK `ON DELETE cascade`, `CREATE INDEX
+favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (colonne toujours
+  déclarée dans `schema.ts`, plus lue ni écrite par le code ; contract en T14).
+- Front, compilation seulement : `isFavorite` retiré de `RecipeContentSchema`/`Create`
+  (`Update` en dérive) et des recettes de démonstration. `RecipeService` garde les favoris dans un
+  signal privé `ReadonlySet` alimenté par `localStorage` (`recetteflix_favorites_v1`), exposé par
+  `isFavorite(id)` aux trois composants ; il n'appelle plus `RecipeGateway.toggleFavorite` (route
+  retirée). Conséquence assumée jusqu'à T13 : le favori front est local à l'appareil, plus
+  synchronisé avec l'API. `RecipeGateway.toggleFavorite` et son implémentation HTTP restent
+  (non appelés) pour que `import-recipe.use-case.spec.ts` compile sans modification — retrait en T11.
+- Câblage de harnais (exception autorisée) : `server/testing/test-app.ts` et `buildAuthApp` de
+  `server/auth/auth.spec.ts` passent `favorites: createInMemoryFavoriteStore(store)` sur le même
+  `store` que l'app ; aucune assertion touchée.
+- Hors périmètre, non corrigé : `UpdateRecipeSchema.partial()` applique encore les valeurs par
+  défaut (`matchPercentage`, `tags`).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
 - **Tranche 2 — écritures authentifiées, CSRF, CORS credentials, débit de l'auth** : GREEN 169 passed / 169 total (serveur) + 13 / 13 (front) · refactor : liste d'origines copiée une fois et partagée par CORS et CSRF ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 3 — seul l'auteur écrit, le catalogue dit qui peut éditer** : GREEN 198 passed / 198 total (serveur) + 15 / 15 (front) · refactor : le rappel d'écriture de `writeAsAuthor` ne reçoit plus la recette (aucun appelant ne la lisait) ; types d'environnement Hono de `session.ts` rendus privés ; passe qualité manuelle sur le reste du diff
+- **Tranche 4 — chaque compte a ses favoris (expand)** : GREEN 245 passed / 245 total (serveur) + 17 / 17 (front) · refactor : helper Drizzle `isFavorite` renommé `favoriteOf` (collision de nom avec l'ancien champ) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 
 ## Verify
 
@@ -1036,3 +1218,31 @@ Capture (sortie serveur) : `Store : mémoire (aucune DATABASE_URL)` · `Auth : s
 `API démarrée sur http://localhost:3999` · journal Hono des statuts ci-dessus (403, 403, 403, 200,
 404, 200…). Console propre : aucune ligne `error`, aucun 500. Pas de capture navigateur : aucune
 surface front modifiée dans son comportement (le front ne lit pas encore `canEdit`).
+
+Tranche 4 — API + catalogue front (surfaces déjà atteignables : `/api/recipes*` restructuré,
+boutons favoris du héros, de la modale et des rangées). Verdict : **PASS**.
+
+Steps API (store mémoire) : `DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4200 pnpm exec tsx server/index.ts`,
+inscription + lien de vérification journalisé pour Ana et Bob (cookies), puis curl
+(`Origin: http://localhost:4200` sur les mutations) :
+
+| Étape | Requête                                                          | Observé                                                          |
+| ----- | ---------------------------------------------------------------- | ---------------------------------------------------------------- |
+| 1     | Ana `GET /api/me/favorites`                                      | 200 `{"recipeIds":[]}`                                           |
+| 2     | Ana `PUT /api/me/favorites/recette-1` × 2                        | 204, 204 (corps vide)                                            |
+| 3     | Ana / Bob `GET /api/me/favorites`                                | `["recette-1"]` / `[]` (isolation)                               |
+| 4     | Ana `PUT /api/me/favorites/recette-inconnue`                     | 404 `application/problem+json`, `Ressource introuvable`          |
+| 5     | Ana `POST …/merge` `[recette-1, recette-2, recette-2, inconnue]` | 200 `{"recipeIds":["recette-1","recette-2"]}`                    |
+| 6     | Ana `POST …/merge` 501 ids                                       | 400 problem+json `Requête invalide`, `errors[0].path: recipeIds` |
+| 7     | Ana `DELETE …/recette-1` puis à nouveau (absent)                 | 204, 204 ; liste ensuite `["recette-2"]`                         |
+| 8     | sans cookie : `GET`, `PUT`, `DELETE`, `POST …/merge`             | 401 × 4, problem+json `Authentification requise`                 |
+| 9     | Ana `PATCH /api/recipes/recette-1/favorite`                      | 404 problem+json (bascule globale retirée)                       |
+| 10    | `GET /api/recipes`                                               | aucune occurrence de `isFavorite`                                |
+
+Steps front : API sur `:3000` (mémoire) + `pnpm start`, `http://localhost:4200/` dans le navigateur
+intégré : clic sur « Ajouter à ma liste » du héros → le bouton devient « Retirer de ma liste », la
+rangée « Ma Liste (Vos Recettes Favorites) » apparaît, `localStorage.recetteflix_favorites_v1 =
+["recette-1"]` ; rechargement → état conservé. Réseau : seulement `GET /api/recipes` (aucun
+`PATCH`). Capture : catalogue rendu (héros « Smash Burger Signature & Frites Maison », rangées).
+Console propre : aucune erreur (journaux Vite/Angular de développement seulement) ; sortie serveur
+sans `error` ni 500.

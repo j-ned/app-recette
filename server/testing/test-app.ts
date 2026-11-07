@@ -1,5 +1,6 @@
 import { createApp, type AppDeps } from '../app';
 import { createAuth } from '../auth/auth';
+import { createInMemoryFavoriteStore } from '../favorites/favorite-store';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit';
 import { createInMemoryStore } from '../store';
 import { aCreateRecipeInput } from './recipe-builder';
@@ -14,8 +15,10 @@ export interface TestApp {
 
 export function buildTestApp(overrides: Partial<AppDeps> = {}): TestApp {
   const emails = new RecordingEmailSender();
+  const store = overrides.store ?? createInMemoryStore();
   const app = createApp({
-    store: createInMemoryStore(),
+    store,
+    favorites: createInMemoryFavoriteStore(store),
     importRecipe: () => Promise.resolve(aCreateRecipeInput()),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter: createInMemoryRateLimiter(),

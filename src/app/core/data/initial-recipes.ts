@@ -17,7 +17,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 99,
     caloriesPerServing: 750,
-    isFavorite: true,
     tags: ['Top 10', 'Street Food', 'Américain', 'Ultra Gourmand'],
     ingredients: [
       { name: 'Viande hachée de bœuf (15-20% MG)', amount: '300 g', category: 'Boucherie' },
@@ -74,7 +73,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Moyen',
     matchPercentage: 97,
     caloriesPerServing: 620,
-    isFavorite: true,
     tags: ['Cuisine Française', 'Mijoté', 'Repas de Famille', 'Hiver'],
     ingredients: [
       { name: 'Paleron ou macreuse de bœuf', amount: '1,2 kg', category: 'Boucherie' },
@@ -135,7 +133,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Moyen',
     matchPercentage: 98,
     caloriesPerServing: 580,
-    isFavorite: false,
     tags: ['Japonais', 'Street Food', 'Bouillon', 'Confort'],
     ingredients: [
       { name: 'Nouilles ramen fraîches', amount: '250 g', category: 'Épicerie asiatique' },
@@ -184,7 +181,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 96,
     caloriesPerServing: 510,
-    isFavorite: true,
     tags: ['Italien', 'Express', 'Moins de 20 min', 'Pâtes', 'Végétarien'],
     ingredients: [
       {
@@ -241,7 +237,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 99,
     caloriesPerServing: 420,
-    isFavorite: true,
     tags: ['Dessert', 'Italien', 'Café', 'Sans cuisson', 'Gourmandise'],
     ingredients: [
       { name: 'Mascarpone frais', amount: '500 g', category: 'Crèmerie' },
@@ -296,7 +291,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 94,
     caloriesPerServing: 460,
-    isFavorite: false,
     tags: ['Végétarien', 'Thaï', 'Épicé', 'Santé & Vitalité'],
     ingredients: [
       { name: 'Lait de coco riche', amount: '400 ml', category: 'Épicerie' },
@@ -351,7 +345,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Moyen',
     matchPercentage: 97,
     caloriesPerServing: 590,
-    isFavorite: false,
     tags: ['Mexicain', 'Street Food', 'Convivial', 'Top 10'],
     ingredients: [
       { name: 'Épaule de porc en gros morceaux', amount: '1 kg', category: 'Boucherie' },
@@ -399,7 +392,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 99,
     caloriesPerServing: 380,
-    isFavorite: false,
     tags: ['Dessert', 'Chocolat', 'Express', 'Plaisir Coupable'],
     ingredients: [
       { name: 'Chocolat noir pâtissier 70%', amount: '200 g', category: 'Épicerie' },
@@ -444,7 +436,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     difficulty: 'Facile',
     matchPercentage: 98,
     caloriesPerServing: 440,
-    isFavorite: true,
     tags: ['Marmiton', 'Tarte Salée', 'Familial', 'Terroir'],
     ingredients: [
       { name: 'Farine', amount: '250 g', category: 'Épicerie' },

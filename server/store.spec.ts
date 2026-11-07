@@ -96,7 +96,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   it('crée une recette avec id, date et valeurs par défaut', async () => {
     const created = await store.create(pizza, owner);
 
-    expect(created).toMatchObject({ ...pizza, matchPercentage: 98, isFavorite: false });
+    expect(created).toMatchObject({ ...pizza, matchPercentage: 98 });
     expect(await store.getById(created.id)).toEqual(created);
   });
 
@@ -141,14 +141,14 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(await store.update('inconnu', { title: 'X' })).toBeNull();
   });
 
-  it('bascule le statut favori', async () => {
-    const [initial] = await store.getAll();
-    assert(initial);
+  it('ne porte aucun favori sur les recettes lues : le favori appartient au compte', async () => {
+    const created = await store.create(pizza, owner);
 
-    const toggled = await store.toggleFavorite(initial.id);
+    const all = await store.getAll();
+    const byId = await store.getById(created.id);
 
-    expect(toggled?.isFavorite).toBe(!initial.isFavorite);
-    expect((await store.getById(initial.id))?.isFavorite).toBe(!initial.isFavorite);
+    expect(all.filter((recipe) => 'isFavorite' in recipe).map((recipe) => recipe.id)).toEqual([]);
+    expect(byId).not.toHaveProperty('isFavorite');
   });
 
   it('supprime une recette existante et signale une suppression inconnue', async () => {

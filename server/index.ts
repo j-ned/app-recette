@@ -7,10 +7,12 @@ import { createApp } from './app';
 import { createAuth } from './auth/auth';
 import { DevLogEmailSender } from './auth/email';
 import { createDatabase } from './db/client';
+import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter';
 import { createDrizzleStore } from './db/drizzle-store';
 import { parseEnv } from './env';
 import { importRecipeFromUrl } from './importer';
+import { createInMemoryFavoriteStore } from './favorites/favorite-store';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit';
 import { createInMemoryStore } from './store';
 
@@ -42,8 +44,11 @@ const auth = createAuth({
 
 const socketIp = (c: Context): string => getConnInfo(c).remote.address ?? 'inconnue';
 
+const store = db ? createDrizzleStore(db) : createInMemoryStore();
+
 const app = createApp({
-  store: db ? createDrizzleStore(db) : createInMemoryStore(),
+  store,
+  favorites: db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store),
   rateLimiter: db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter(),
   importRecipe: (url) => importRecipeFromUrl(url),
   allowedOrigins: env.allowedOrigins,

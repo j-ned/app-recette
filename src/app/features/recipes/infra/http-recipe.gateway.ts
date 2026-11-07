@@ -42,7 +42,6 @@ export class HttpRecipeGateway implements RecipeGateway {
           id: `recette-${Date.now()}`,
           createdAt: new Date().toISOString(),
           matchPercentage: recipe.matchPercentage ?? 98,
-          isFavorite: recipe.isFavorite ?? false,
           canEdit: true,
         };
         this.saveLocalCustom(newRecipe);
@@ -66,9 +65,8 @@ export class HttpRecipeGateway implements RecipeGateway {
         const list = this.loadLocalRecipes();
         const found = list.find((r) => r.id === id);
         if (!found) throw new Error('Recette introuvable');
-        const updated = { ...found, isFavorite: !found.isFavorite };
         this.toggleLocalFavorite(id);
-        return of(updated);
+        return of(found);
       }),
     );
   }
@@ -149,13 +147,7 @@ export class HttpRecipeGateway implements RecipeGateway {
 
   private loadLocalRecipes(): Recipe[] {
     try {
-      const custom = readStoredRecipes();
-      const favSet = readStoredIds(FAVORITES_KEY);
-
-      return [...custom, ...INITIAL_RECIPES.map(asReadOnlyDemo)].map((r) => ({
-        ...r,
-        isFavorite: favSet.has(r.id) || r.isFavorite,
-      }));
+      return [...readStoredRecipes(), ...INITIAL_RECIPES.map(asReadOnlyDemo)];
     } catch {
       return INITIAL_RECIPES.map(asReadOnlyDemo);
     }

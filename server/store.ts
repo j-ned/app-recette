@@ -20,7 +20,6 @@ export interface RecipeStore {
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
-  toggleFavorite(id: string): Promise<StoredRecipe | null>;
 }
 
 /** Applique un patch validé ; le résultat est revalidé pour garantir une recette complète. */
@@ -59,12 +58,6 @@ class InMemoryStore implements RecipeStore {
     const before = this.recipes.length;
     this.recipes = this.recipes.filter((r) => r.id !== id);
     return Promise.resolve(this.recipes.length < before);
-  }
-
-  toggleFavorite(id: string): Promise<StoredRecipe | null> {
-    return Promise.resolve(
-      this.replace(id, (current) => ({ ...current, isFavorite: !current.isFavorite })),
-    );
   }
 
   private replace(

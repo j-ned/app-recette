@@ -1,4 +1,4 @@
-import { desc, eq, not } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type { CreateRecipeInput, UpdateRecipeInput } from '../../src/app/core/models/recipe.model';
 import type { UserId } from '../auth/auth-service';
@@ -70,16 +70,6 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
     async delete(id) {
       const rows = await db.delete(recipes).where(eq(recipes.id, id)).returning({ id: recipes.id });
       return rows.length > 0;
-    },
-
-    async toggleFavorite(id) {
-      // Bascule atomique côté SQL : deux clics concurrents ne s'annulent pas en lecture/écriture.
-      const [row] = await db
-        .update(recipes)
-        .set({ isFavorite: not(recipes.isFavorite) })
-        .where(eq(recipes.id, id))
-        .returning();
-      return row ? toStoredRecipe(row) : null;
     },
   };
 }

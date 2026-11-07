@@ -14,9 +14,11 @@ import {
   type CreateRecipeInput,
   type RecipeContent,
 } from '../src/app/core/models/recipe.model';
+import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model';
 import { authRoutes } from './auth/auth-routes';
 import type { AuthService, Viewer } from './auth/auth-service';
 import { loadViewer, requireUser } from './auth/session';
+import type { FavoriteStore } from './favorites/favorite-store';
 import { decideWrite } from './recipes/authorization';
 import { toRecipeView } from './recipes/recipe-view';
 import type { RecipeStore } from './store';
@@ -32,6 +34,7 @@ export interface AppDeps {
   readonly clock: Clock;
   readonly clientIp: (c: Context) => string;
   readonly auth: AuthService;
+  readonly favorites: FavoriteStore;
 }
 
 const MINUTE_MS = 60_000;
@@ -107,7 +110,7 @@ async function writeAsAuthor(
 }
 
 export function createApp(deps: AppDeps) {
-  const { store, importRecipe, allowedOrigins } = deps;
+  const { store, favorites, importRecipe, allowedOrigins } = deps;
   const app = new Hono();
   const limit = (bucket: string, perMinute: number) =>
     rateLimit({
@@ -123,7 +126,7 @@ export function createApp(deps: AppDeps) {
   const origins = [...allowedOrigins];
   const corsWithCredentials = cors({
     origin: origins,
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
     credentials: true,
   });
@@ -220,15 +223,41 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.patch(
-    '/api/recipes/:id/favorite',
+  app.get('/api/me/favorites', signedIn, async (c) =>
+    c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),
+  );
+
+  app.put(
+    '/api/me/favorites/:id',
+    writeLimit,
+    signedIn,
+    validate('param', IdParamSchema),
+    async (c) =>
+      (await favorites.add(c.var.viewer.id, c.req.valid('param').id))
+        ? c.body(null, 204)
+        : notFound(c),
+  );
+
+  app.delete(
+    '/api/me/favorites/:id',
     writeLimit,
     signedIn,
     validate('param', IdParamSchema),
     async (c) => {
-      const updated = await store.toggleFavorite(c.req.valid('param').id);
-      return updated ? c.json(toRecipeView(updated, c.var.viewer)) : notFound(c);
+      await favorites.remove(c.var.viewer.id, c.req.valid('param').id);
+      return c.body(null, 204);
     },
+  );
+
+  app.post(
+    '/api/me/favorites/merge',
+    writeLimit,
+    signedIn,
+    validate('json', MergeFavoritesSchema),
+    async (c) =>
+      c.json({
+        recipeIds: await favorites.merge(c.var.viewer.id, c.req.valid('json').recipeIds),
+      }),
   );
 
   app.notFound(notFound);

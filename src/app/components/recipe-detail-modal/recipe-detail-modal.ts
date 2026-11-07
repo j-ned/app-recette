@@ -70,7 +70,7 @@ import { Recipe } from '../../core/models/recipe.model';
                   (click)="recipeService.toggleFavorite(r.id)"
                   class="w-10 h-10 rounded-full border border-zinc-500 bg-zinc-800/80 hover:bg-zinc-700 text-white flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer"
                 >
-                  @if (r.isFavorite) {
+                  @if (recipeService.isFavorite(r.id)) {
                     <svg class="w-5 h-5 text-red-500 fill-current" viewBox="0 0 24 24">
                       <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
                     </svg>

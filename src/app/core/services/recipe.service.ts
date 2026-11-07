@@ -21,6 +21,7 @@ export class RecipeService {
   private readonly isAddModalOpenSignal = signal<boolean>(false);
   private readonly cookingModeRecipeSignal = signal<Recipe | null>(null);
   private readonly isLoadingSignal = signal<boolean>(false);
+  private readonly favoriteIdsSignal = signal<ReadonlySet<string>>(this.getLocalFavoriteIds());
 
   // Readonly exposures
   readonly recipes = this.recipesSignal.asReadonly();
@@ -44,7 +45,8 @@ export class RecipeService {
   // Computed: Hero Banner recipe
   readonly heroRecipe = computed<Recipe | null>(() => {
     const list = this.recipesSignal();
-    return list.find((r) => r.isFavorite && r.bannerUrl) ?? list.at(0) ?? null;
+    const favorites = this.favoriteIdsSignal();
+    return list.find((r) => favorites.has(r.id) && r.bannerUrl) ?? list.at(0) ?? null;
   });
 
   // Computed: Filtered list by search and/or category tab
@@ -54,7 +56,8 @@ export class RecipeService {
     let list = this.recipesSignal();
 
     if (cat === 'Ma Liste') {
-      list = list.filter((r) => r.isFavorite);
+      const favorites = this.favoriteIdsSignal();
+      list = list.filter((r) => favorites.has(r.id));
     } else if (cat !== 'Tous') {
       list = list.filter((r) => r.category === cat);
     }
@@ -82,7 +85,8 @@ export class RecipeService {
 
   // Computed: My List (Favorites)
   readonly favoriteRecipes = computed<Recipe[]>(() => {
-    return this.recipesSignal().filter((r) => r.isFavorite);
+    const favorites = this.favoriteIdsSignal();
+    return this.recipesSignal().filter((r) => favorites.has(r.id));
   });
 
   constructor() {
@@ -123,25 +127,18 @@ export class RecipeService {
     this.cookingModeRecipeSignal.set(null);
   }
 
+  isFavorite(recipeId: string): boolean {
+    return this.favoriteIdsSignal().has(recipeId);
+  }
+
   toggleFavorite(recipeId: string): void {
     this.sound.playPop();
-
-    // Optimistic UI update
-    this.recipesSignal.update((current) =>
-      current.map((r) => (r.id === recipeId ? { ...r, isFavorite: !r.isFavorite } : r)),
+    this.favoriteIdsSignal.update((current) =>
+      current.has(recipeId)
+        ? new Set([...current].filter((id) => id !== recipeId))
+        : new Set([...current, recipeId]),
     );
-
-    const currentSelected = this.selectedRecipeSignal();
-    if (currentSelected?.id === recipeId) {
-      this.selectedRecipeSignal.set({
-        ...currentSelected,
-        isFavorite: !currentSelected.isFavorite,
-      });
-    }
-
     this.persistFavoritesToLocal();
-
-    this.gateway.toggleFavorite(recipeId).subscribe();
   }
 
   createRecipe(input: CreateRecipeInput): Recipe {
@@ -150,7 +147,6 @@ export class RecipeService {
       id: `recette-${Date.now()}`,
       createdAt: new Date().toISOString(),
       matchPercentage: input.matchPercentage ?? 98,
-      isFavorite: input.isFavorite ?? false,
       canEdit: true,
     };
 
@@ -190,15 +186,10 @@ export class RecipeService {
 
   private initRecipes(): void {
     this.isLoadingSignal.set(true);
-    const localFavs = this.getLocalFavoriteIds();
 
     this.gateway.getAll().subscribe({
       next: (recipes) => {
-        const merged = recipes.map((r) => ({
-          ...r,
-          isFavorite: localFavs.has(r.id) || r.isFavorite,
-        }));
-        this.recipesSignal.set(merged);
+        this.recipesSignal.set(recipes);
         this.isLoadingSignal.set(false);
       },
       error: () => {
@@ -207,7 +198,7 @@ export class RecipeService {
     });
   }
 
-  private getLocalFavoriteIds(): Set<string> {
+  private getLocalFavoriteIds(): ReadonlySet<string> {
     try {
       const data = localStorage.getItem(FAVORITES_KEY);
       const parsed: unknown = data ? JSON.parse(data) : [];
@@ -221,10 +212,7 @@ export class RecipeService {
 
   private persistFavoritesToLocal(): void {
     try {
-      const favoriteIds = this.recipesSignal()
-        .filter((r) => r.isFavorite)
-        .map((r) => r.id);
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favoriteIds));
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify([...this.favoriteIdsSignal()]));
     } catch (err) {
       console.error('LocalStorage write error:', err);
     }

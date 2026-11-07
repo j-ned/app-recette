@@ -5,6 +5,7 @@ import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
 import { createApp } from '../app';
 import * as schema from '../db/schema';
+import { createInMemoryFavoriteStore } from '../favorites/favorite-store';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit';
 import { createInMemoryStore } from '../store';
 import { CookieJar, setCookies, type SetCookie } from '../testing/cookies';
@@ -53,8 +54,10 @@ function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
     stage: config.stage,
     emailSender: emails,
   });
+  const store = createInMemoryStore();
   const app = createApp({
-    store: createInMemoryStore(),
+    store,
+    favorites: createInMemoryFavoriteStore(store),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [config.origin],
     rateLimiter: createInMemoryRateLimiter(),

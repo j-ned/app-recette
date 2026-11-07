@@ -38,7 +38,6 @@ export const RecipeContentSchema = z.object({
   matchPercentage: z.number().int().min(50).max(100).default(98),
   tags: z.array(z.string()).default([]),
   caloriesPerServing: z.number().int().positive().optional(),
-  isFavorite: z.boolean().default(false),
   ingredients: z.array(RecipeIngredientSchema).min(1, 'Au moins un ingrédient requis'),
   steps: z.array(RecipeStepSchema).min(1, 'Au moins une étape requise'),
   createdAt: z.iso.datetime().or(z.string()),
@@ -51,10 +50,8 @@ export const CreateRecipeSchema = RecipeContentSchema.omit({
   id: true,
   createdAt: true,
   matchPercentage: true,
-  isFavorite: true,
 }).extend({
   matchPercentage: z.number().int().min(50).max(100).optional(),
-  isFavorite: z.boolean().optional(),
 });
 
 /** Mise à jour partielle : l'identité (`id`, `createdAt`) n'est jamais modifiable par le client. */

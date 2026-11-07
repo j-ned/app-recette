@@ -1,5 +1,5 @@
 import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model';
-import type { StoredRecipe } from '../store';
+import { type StoredRecipe, StoredRecipeSchema } from '../store';
 
 const defaults = {
   title: 'Pizza Margherita Napolitaine',
@@ -22,12 +22,12 @@ export const aCreateRecipeInput = (
   ...overrides,
 });
 
-export const aStoredRecipe = (overrides: Partial<StoredRecipe> = {}): StoredRecipe => ({
-  ...defaults,
-  id: 'recette-stockee',
-  createdAt: '2026-11-07T10:00:00.000Z',
-  matchPercentage: 98,
-  isFavorite: false,
-  ownerId: null,
-  ...overrides,
-});
+export const aStoredRecipe = (overrides: Partial<StoredRecipe> = {}): StoredRecipe =>
+  StoredRecipeSchema.parse({
+    ...defaults,
+    id: 'recette-stockee',
+    createdAt: '2026-11-07T10:00:00.000Z',
+    matchPercentage: 98,
+    ownerId: null,
+    ...overrides,
+  });

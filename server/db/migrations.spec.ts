@@ -46,16 +46,48 @@ async function publicIndexes(client: PGlite): Promise<readonly string[]> {
   return rows.map((row) => row.indexname);
 }
 
-async function recipesOwnerForeignKey(client: PGlite) {
+async function foreignKeysOf(client: PGlite, table: string) {
   const { rows } = await client.query(
     `SELECT kcu.column_name, ccu.table_name AS foreign_table, ccu.column_name AS foreign_column,
        rc.delete_rule
      FROM information_schema.referential_constraints rc
      JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name
      JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.constraint_name
-     WHERE kcu.table_name = 'recipes'`,
+     WHERE kcu.table_name = $1
+     ORDER BY kcu.column_name`,
+    [table],
   );
   return rows;
+}
+
+async function primaryKeyOf(client: PGlite, table: string): Promise<readonly string[]> {
+  const { rows } = await client.query<{ column_name: string }>(
+    `SELECT kcu.column_name
+     FROM information_schema.table_constraints tc
+     JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constraint_name
+     WHERE tc.table_name = $1 AND tc.constraint_type = 'PRIMARY KEY'
+     ORDER BY kcu.ordinal_position`,
+    [table],
+  );
+  return rows.map((row) => row.column_name);
+}
+
+async function columnsOf(client: PGlite, table: string) {
+  const { rows } = await client.query(
+    `SELECT column_name, is_nullable FROM information_schema.columns
+     WHERE table_name = $1 ORDER BY column_name`,
+    [table],
+  );
+  return rows;
+}
+
+async function migrateFrom(client: PGlite, lastTag: string): Promise<void> {
+  const deployed = await migrationsUpTo(lastTag);
+  try {
+    await migrate(drizzle({ client, schema }), { migrationsFolder: deployed });
+  } finally {
+    await rm(deployed, { recursive: true, force: true });
+  }
 }
 
 /** DDL exécutée au démarrage par l'ancien serveur, avant les migrations versionnées. */
@@ -147,7 +179,7 @@ describe('migrations', () => {
        WHERE table_name = 'recipes' AND column_name = 'owner_id'`,
     );
     expect(rows).toEqual([{ is_nullable: 'YES' }]);
-    expect(await recipesOwnerForeignKey(client)).toEqual([
+    expect(await foreignKeysOf(client, 'recipes')).toEqual([
       {
         column_name: 'owner_id',
         foreign_table: 'users',
@@ -189,5 +221,60 @@ describe('migrations', () => {
       }),
     ]);
     expect(users.rows).toEqual([{ id: 'user-ana', email: 'ana@famille.example' }]);
+  });
+
+  it('créent la table des favoris par compte, liée aux comptes et aux recettes, depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnsOf(client, 'favorites')).toEqual([
+      { column_name: 'created_at', is_nullable: 'NO' },
+      { column_name: 'recipe_id', is_nullable: 'NO' },
+      { column_name: 'user_id', is_nullable: 'NO' },
+    ]);
+    expect(await primaryKeyOf(client, 'favorites')).toEqual(['user_id', 'recipe_id']);
+    expect(await foreignKeysOf(client, 'favorites')).toEqual([
+      {
+        column_name: 'recipe_id',
+        foreign_table: 'recipes',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'user_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await publicIndexes(client)).toContain('favorites_recipe_id_idx');
+  });
+
+  it('gardent la colonne de favori global et ses valeurs sur le schéma déployé (0000 → 0003)', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0003_recipes_owner');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, is_favorite, owner_id)
+      VALUES
+        ('favorite', 'Recette favorite', 'Déjà servie.', 'Tendances',
+          'https://images.unsplash.com/y.jpg', 10, 15, 4, 'Moyen', TRUE, NULL),
+        ('ordinaire', 'Recette d’Ana', 'Déjà servie.', 'Tendances',
+          'https://images.unsplash.com/z.jpg', 5, 5, 2, 'Facile', FALSE, 'user-ana');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const recipes = await client.query(
+      `SELECT id, title, is_favorite, owner_id FROM recipes ORDER BY id`,
+    );
+    expect(recipes.rows).toEqual([
+      { id: 'favorite', title: 'Recette favorite', is_favorite: true, owner_id: null },
+      { id: 'ordinaire', title: 'Recette d’Ana', is_favorite: false, owner_id: 'user-ana' },
+    ]);
+    expect(await publicTables(client)).toContain('favorites');
+    expect((await client.query(`SELECT * FROM favorites`)).rows).toEqual([]);
   });
 });

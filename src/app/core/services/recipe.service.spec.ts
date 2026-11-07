@@ -8,7 +8,7 @@ import { INITIAL_RECIPES } from '../data/initial-recipes';
 
 /** Gateway en mémoire : le service charge ses recettes via le gateway, pas via HTTP. */
 class InMemoryRecipeGateway extends RecipeGateway {
-  private recipes: Recipe[] = INITIAL_RECIPES.map((r) => ({ ...r }));
+  private recipes: Recipe[] = INITIAL_RECIPES.map((r) => ({ ...r, canEdit: false }));
 
   getAll(): Observable<Recipe[]> {
     return of(this.recipes);
@@ -21,12 +21,13 @@ class InMemoryRecipeGateway extends RecipeGateway {
   }
 
   create(input: CreateRecipeInput): Observable<Recipe> {
-    const saved: Recipe = {
+    const saved = {
       ...input,
       id: `saved-${this.recipes.length + 1}`,
       createdAt: '2026-01-01T00:00:00.000Z',
       matchPercentage: input.matchPercentage ?? 98,
       isFavorite: input.isFavorite ?? false,
+      canEdit: true,
     };
     this.recipes = [saved, ...this.recipes];
     return of(saved);

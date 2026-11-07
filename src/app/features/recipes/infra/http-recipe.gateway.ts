@@ -2,9 +2,9 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, map, of } from 'rxjs';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
-import { CreateRecipeInput, Recipe } from '../domain/models/recipe.model';
+import { CreateRecipeInput, Recipe, RecipeContent } from '../domain/models/recipe.model';
 import { INITIAL_RECIPES } from '../../../core/data/initial-recipes';
-import { RecipeSchema } from '../../../core/models/recipe.model';
+import { RecipeContentSchema } from '../../../core/models/recipe.model';
 
 const STORAGE_KEY = 'recetteflix_custom_recipes_v1';
 const FAVORITES_KEY = 'recetteflix_favorites_v1';
@@ -43,6 +43,7 @@ export class HttpRecipeGateway implements RecipeGateway {
           createdAt: new Date().toISOString(),
           matchPercentage: recipe.matchPercentage ?? 98,
           isFavorite: recipe.isFavorite ?? false,
+          canEdit: true,
         };
         this.saveLocalCustom(newRecipe);
         return of(newRecipe);
@@ -151,12 +152,12 @@ export class HttpRecipeGateway implements RecipeGateway {
       const custom = readStoredRecipes();
       const favSet = readStoredIds(FAVORITES_KEY);
 
-      return [...custom, ...INITIAL_RECIPES].map((r) => ({
+      return [...custom, ...INITIAL_RECIPES.map(asReadOnlyDemo)].map((r) => ({
         ...r,
         isFavorite: favSet.has(r.id) || r.isFavorite,
       }));
     } catch {
-      return [...INITIAL_RECIPES];
+      return INITIAL_RECIPES.map(asReadOnlyDemo);
     }
   }
 
@@ -215,7 +216,12 @@ function readStoredIds(key: string): Set<string> {
   return new Set(readStoredArray(key).filter((v): v is string => typeof v === 'string'));
 }
 
+function asReadOnlyDemo(recipe: RecipeContent): Recipe {
+  return { ...recipe, canEdit: false };
+}
+
+/** Recettes créées hors ligne sur ce navigateur : leur auteur est le lecteur local. */
 function readStoredRecipes(): Recipe[] {
-  const result = RecipeSchema.array().safeParse(readStoredArray(STORAGE_KEY));
-  return result.success ? result.data : [];
+  const result = RecipeContentSchema.array().safeParse(readStoredArray(STORAGE_KEY));
+  return result.success ? result.data.map((recipe) => ({ ...recipe, canEdit: true })) : [];
 }

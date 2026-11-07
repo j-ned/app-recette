@@ -1,6 +1,6 @@
-import { Recipe } from '../models/recipe.model';
+import { RecipeContent } from '../models/recipe.model';
 
-export const INITIAL_RECIPES: Recipe[] = [
+export const INITIAL_RECIPES: RecipeContent[] = [
   {
     id: 'recette-1',
     title: 'Smash Burger Signature & Frites Maison',

@@ -45,8 +45,12 @@ export const recipes = pgTable(
       .notNull()
       .default(sql`'[]'::jsonb`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    ownerId: text('owner_id').references(() => users.id, { onDelete: 'cascade' }),
   },
-  (t) => [index('recipes_created_at_idx').on(t.createdAt.desc())],
+  (t) => [
+    index('recipes_created_at_idx').on(t.createdAt.desc()),
+    index('recipes_owner_id_idx').on(t.ownerId),
+  ],
 );
 
 export type RecipeRow = typeof recipes.$inferSelect;

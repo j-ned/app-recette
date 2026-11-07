@@ -1,10 +1,11 @@
 import { assert, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import type { AppDeps } from './app';
+import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
 import { createInMemoryStore } from './store';
 import { ImportFailure } from './importer';
 import { aCreateRecipeInput } from './testing/recipe-builder';
-import { browserRequest, openSession, type TestSession } from './testing/session';
+import { aTestUser, browserRequest, openSession, type TestSession } from './testing/session';
 import { buildTestApp, TEST_ORIGIN } from './testing/test-app';
 
 const validRecipe = aCreateRecipeInput();
@@ -30,6 +31,22 @@ async function createOwnRecipe(session: TestSession): Promise<string> {
   const res = await session.request('/api/recipes', jsonRequest('POST', validRecipe));
   assert(res.status === 201, `création refusée (${String(res.status)})`);
   return CreatedRecipeSchema.parse(await res.json()).id;
+}
+
+async function buildAppWithTwoUsers(overrides: Partial<AppDeps> = {}) {
+  const testApp = buildTestApp(overrides);
+  const ana = await openSession(testApp);
+  const bob = await openSession(testApp, aTestUser({ name: 'Bob', email: 'bob@famille.example' }));
+  return { app: testApp.app, ana, bob };
+}
+
+const ViewedRecipeSchema = z.looseObject({ id: z.string(), canEdit: z.boolean().optional() });
+
+async function canEditFrom(res: Response, id: string): Promise<unknown> {
+  expect(res.status).toBe(200);
+  const body: unknown = await res.json();
+  const recipes = z.array(ViewedRecipeSchema).parse(Array.isArray(body) ? body : [body]);
+  return recipes.find((recipe) => recipe.id === id)?.canEdit;
 }
 
 async function expectProblem(res: Response, status: number): Promise<void> {
@@ -79,13 +96,13 @@ describe('API recettes', () => {
     expect(await res.json()).toMatchObject({ title: validRecipe.title, isFavorite: false });
   });
 
-  it('répond 404 à la mise à jour d’une recette inexistante', async () => {
+  it.each([
+    { route: 'la mise à jour', init: jsonRequest('PUT', { title: 'Nouveau' }) },
+    { route: 'la suppression', init: { method: 'DELETE' } },
+  ])('répond 404 à $route d’une recette inexistante', async ({ init }) => {
     const { session } = await buildSignedInApp();
 
-    const res = await session.request(
-      '/api/recipes/absente',
-      jsonRequest('PUT', { title: 'Nouveau' }),
-    );
+    const res = await session.request('/api/recipes/absente', init);
 
     expect(res.status).toBe(404);
   });
@@ -418,5 +435,166 @@ describe('Limitation de débit', () => {
     for (let i = 0; i < 80; i++) statuses.push((await app.request('/api/recipes')).status);
 
     expect(new Set(statuses)).toEqual(new Set([200]));
+  });
+});
+
+describe('Écritures réservées à l’auteur', () => {
+  const authorWrites = [
+    { route: 'PUT /api/recipes/:id', init: jsonRequest('PUT', { title: 'Titre détourné' }) },
+    { route: 'DELETE /api/recipes/:id', init: { method: 'DELETE' } },
+  ];
+
+  it('ignore un auteur forgé dans le corps de la création : la recette appartient à l’appelant', async () => {
+    const { ana, bob } = await buildAppWithTwoUsers();
+    const forged = {
+      ...validRecipe,
+      ownerId: bob.userId,
+      owner_id: bob.userId,
+      userId: bob.userId,
+    };
+    const created = await ana.request('/api/recipes', jsonRequest('POST', forged));
+    assert(created.status === 201, `création refusée (${String(created.status)})`);
+    const { id } = CreatedRecipeSchema.parse(await created.json());
+
+    const byBob = await bob.request(`/api/recipes/${id}`, jsonRequest('PUT', { title: 'Par Bob' }));
+    const byAna = await ana.request(`/api/recipes/${id}`, jsonRequest('PUT', { title: 'Par Ana' }));
+
+    await expectProblem(byBob, 403);
+    expect(byAna.status).toBe(200);
+  });
+
+  it('ignore un auteur forgé dans le corps d’une mise à jour : l’auteur reste inchangé', async () => {
+    const { ana, bob } = await buildAppWithTwoUsers();
+    const id = await createOwnRecipe(ana);
+    const handOver = { title: 'Cédée ?', ownerId: bob.userId, owner_id: bob.userId };
+    const updated = await ana.request(`/api/recipes/${id}`, jsonRequest('PUT', handOver));
+    assert(updated.status === 200, `mise à jour refusée (${String(updated.status)})`);
+
+    const byBob = await bob.request(`/api/recipes/${id}`, { method: 'DELETE' });
+
+    await expectProblem(byBob, 403);
+    expect((await ana.request(`/api/recipes/${id}`)).status).toBe(200);
+  });
+
+  it.each(authorWrites)(
+    'refuse 403 $route sur la recette d’un autre utilisateur, sans rien modifier',
+    async ({ init }) => {
+      const { app, ana, bob } = await buildAppWithTwoUsers();
+      const id = await createOwnRecipe(ana);
+
+      const res = await bob.request(`/api/recipes/${id}`, init);
+
+      await expectProblem(res, 403);
+      const after = await app.request(`/api/recipes/${id}`);
+      expect(after.status).toBe(200);
+      expect(await after.json()).toMatchObject({ id, title: validRecipe.title });
+    },
+  );
+
+  it.each(authorWrites)(
+    'refuse 403 $route sur une recette de démonstration à tout utilisateur connecté, sans rien modifier',
+    async ({ init }) => {
+      const store = createInMemoryStore();
+      const before = await store.getAll();
+      const [demo] = before;
+      assert(demo);
+      const { session } = await buildSignedInApp({ store });
+
+      const res = await session.request(`/api/recipes/${demo.id}`, init);
+
+      await expectProblem(res, 403);
+      expect(await store.getAll()).toEqual(before);
+    },
+  );
+
+  it('laisse un non-auteur basculer un favori, sans lui révéler l’auteur', async () => {
+    const { ana, bob } = await buildAppWithTwoUsers();
+    const id = await createOwnRecipe(ana);
+
+    const res = await bob.request(`/api/recipes/${id}/favorite`, { method: 'PATCH' });
+
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain(ana.userId);
+    expect(JSON.parse(text)).not.toHaveProperty('ownerId');
+  });
+});
+
+describe('Le catalogue dit qui peut éditer', () => {
+  const reads = [
+    { read: 'la liste', path: () => '/api/recipes' },
+    { read: 'le détail', path: (id: string) => `/api/recipes/${id}` },
+  ];
+
+  describe.each(reads)('$read', ({ path }) => {
+    it('expose canEdit vrai à l’auteur', async () => {
+      const { ana } = await buildAppWithTwoUsers();
+      const id = await createOwnRecipe(ana);
+
+      expect(await canEditFrom(await ana.request(path(id)), id)).toBe(true);
+    });
+
+    it('expose canEdit faux à un autre utilisateur', async () => {
+      const { ana, bob } = await buildAppWithTwoUsers();
+      const id = await createOwnRecipe(ana);
+
+      expect(await canEditFrom(await bob.request(path(id)), id)).toBe(false);
+    });
+
+    it('expose canEdit faux à un visiteur', async () => {
+      const { app, ana } = await buildAppWithTwoUsers();
+      const id = await createOwnRecipe(ana);
+
+      expect(await canEditFrom(await app.request(path(id)), id)).toBe(false);
+    });
+
+    it('n’expose ni l’identifiant ni l’email de l’auteur, même à l’auteur', async () => {
+      const { ana } = await buildAppWithTwoUsers();
+      const id = await createOwnRecipe(ana);
+
+      const res = await ana.request(path(id));
+
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain(ana.userId);
+      expect(text).not.toContain(ana.email);
+      const body: unknown = JSON.parse(text);
+      const recipes: unknown[] = Array.isArray(body) ? body : [body];
+      for (const recipe of recipes) expect(recipe).not.toHaveProperty('ownerId');
+    });
+  });
+
+  it('expose canEdit faux sur chaque recette de démonstration, même à un utilisateur connecté', async () => {
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request('/api/recipes');
+
+    expect(res.status).toBe(200);
+    const recipes = z.array(ViewedRecipeSchema).parse(await res.json());
+    expect(recipes.map((recipe) => recipe.canEdit)).toEqual(INITIAL_RECIPES.map(() => false));
+  });
+
+  it.each([
+    {
+      write: 'la création',
+      send: (s: TestSession) => s.request('/api/recipes', jsonRequest('POST', validRecipe)),
+    },
+    {
+      write: 'la mise à jour',
+      send: async (s: TestSession) =>
+        s.request(
+          `/api/recipes/${await createOwnRecipe(s)}`,
+          jsonRequest('PUT', { title: 'Revue' }),
+        ),
+    },
+  ])('répond à $write par la vue publique : canEdit vrai, auteur absent', async ({ send }) => {
+    const { session } = await buildSignedInApp();
+
+    const res = await send(session);
+
+    const text = await res.text();
+    expect(text).not.toContain(session.userId);
+    expect(JSON.parse(text)).toMatchObject({ canEdit: true });
+    expect(JSON.parse(text)).not.toHaveProperty('ownerId');
   });
 });

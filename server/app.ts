@@ -12,11 +12,13 @@ import {
   RecipeCategorySchema,
   UpdateRecipeSchema,
   type CreateRecipeInput,
-  type Recipe,
+  type RecipeContent,
 } from '../src/app/core/models/recipe.model';
 import { authRoutes } from './auth/auth-routes';
-import type { AuthService } from './auth/auth-service';
-import { requireUser } from './auth/session';
+import type { AuthService, Viewer } from './auth/auth-service';
+import { loadViewer, requireUser } from './auth/session';
+import { decideWrite } from './recipes/authorization';
+import { toRecipeView } from './recipes/recipe-view';
 import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
@@ -51,7 +53,7 @@ const ListQuerySchema = z.object({
 
 type ListQuery = z.infer<typeof ListQuerySchema>;
 
-function matchesQuery(recipe: Recipe, { q, category }: ListQuery): boolean {
+function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolean {
   if (category && recipe.category !== category) return false;
   if (!q) return true;
   return (
@@ -86,6 +88,24 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
+/** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
+async function writeAsAuthor(
+  c: Context,
+  store: RecipeStore,
+  { id, viewer }: { readonly id: string; readonly viewer: Viewer },
+  write: () => Promise<Response>,
+): Promise<Response> {
+  const decision = decideWrite(await store.getById(id), viewer);
+  switch (decision.kind) {
+    case 'not-found':
+      return notFound(c);
+    case 'forbidden':
+      return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
+    case 'allowed':
+      return write();
+  }
+}
+
 export function createApp(deps: AppDeps) {
   const { store, importRecipe, allowedOrigins } = deps;
   const app = new Hono();
@@ -99,6 +119,7 @@ export function createApp(deps: AppDeps) {
     });
   const writeLimit = limit('write', WRITES_PER_MINUTE);
   const signedIn = requireUser(deps.auth);
+  const withViewer = loadViewer(deps.auth);
   const origins = [...allowedOrigins];
   const corsWithCredentials = cors({
     origin: origins,
@@ -143,18 +164,31 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.get('/api/recipes', validate('query', ListQuerySchema), async (c) => {
+  app.get('/api/recipes', withViewer, validate('query', ListQuerySchema), async (c) => {
     const query = c.req.valid('query');
-    return c.json((await store.getAll()).filter((r) => matchesQuery(r, query)));
+    const { viewer } = c.var;
+    return c.json(
+      (await store.getAll())
+        .filter((r) => matchesQuery(r, query))
+        .map((r) => toRecipeView(r, viewer)),
+    );
   });
 
-  app.get('/api/recipes/:id', validate('param', IdParamSchema), async (c) => {
+  app.get('/api/recipes/:id', withViewer, validate('param', IdParamSchema), async (c) => {
     const recipe = await store.getById(c.req.valid('param').id);
-    return recipe ? c.json(recipe) : notFound(c);
+    return recipe ? c.json(toRecipeView(recipe, c.var.viewer)) : notFound(c);
   });
 
-  app.post('/api/recipes', writeLimit, signedIn, validate('json', CreateRecipeSchema), async (c) =>
-    c.json(await store.create(c.req.valid('json')), 201),
+  app.post(
+    '/api/recipes',
+    writeLimit,
+    signedIn,
+    validate('json', CreateRecipeSchema),
+    async (c) => {
+      const { viewer } = c.var;
+      const created = await store.create(c.req.valid('json'), viewer.id);
+      return c.json(toRecipeView(created, viewer), 201);
+    },
   );
 
   app.put(
@@ -164,8 +198,12 @@ export function createApp(deps: AppDeps) {
     validate('param', IdParamSchema),
     validate('json', UpdateRecipeSchema),
     async (c) => {
-      const updated = await store.update(c.req.valid('param').id, c.req.valid('json'));
-      return updated ? c.json(updated) : notFound(c);
+      const { id } = c.req.valid('param');
+      const { viewer } = c.var;
+      return writeAsAuthor(c, store, { id, viewer }, async () => {
+        const updated = await store.update(id, c.req.valid('json'));
+        return updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+      });
     },
   );
 
@@ -176,7 +214,9 @@ export function createApp(deps: AppDeps) {
     validate('param', IdParamSchema),
     async (c) => {
       const { id } = c.req.valid('param');
-      return (await store.delete(id)) ? c.json({ id }) : notFound(c);
+      return writeAsAuthor(c, store, { id, viewer: c.var.viewer }, async () =>
+        (await store.delete(id)) ? c.json({ id }) : notFound(c),
+      );
     },
   );
 
@@ -187,7 +227,7 @@ export function createApp(deps: AppDeps) {
     validate('param', IdParamSchema),
     async (c) => {
       const updated = await store.toggleFavorite(c.req.valid('param').id);
-      return updated ? c.json(updated) : notFound(c);
+      return updated ? c.json(toRecipeView(updated, c.var.viewer)) : notFound(c);
     },
   );
 

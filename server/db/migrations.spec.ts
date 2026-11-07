@@ -46,6 +46,18 @@ async function publicIndexes(client: PGlite): Promise<readonly string[]> {
   return rows.map((row) => row.indexname);
 }
 
+async function recipesOwnerForeignKey(client: PGlite) {
+  const { rows } = await client.query(
+    `SELECT kcu.column_name, ccu.table_name AS foreign_table, ccu.column_name AS foreign_column,
+       rc.delete_rule
+     FROM information_schema.referential_constraints rc
+     JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name
+     JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.constraint_name
+     WHERE kcu.table_name = 'recipes'`,
+  );
+  return rows;
+}
+
 /** DDL exécutée au démarrage par l'ancien serveur, avant les migrations versionnées. */
 const LEGACY_DDL = `
   CREATE TABLE IF NOT EXISTS recipes (
@@ -123,5 +135,59 @@ describe('migrations', () => {
     expect(recipes.rows).toEqual([{ id: 'deployee', title: 'Recette en production', servings: 4 }]);
     expect(limits.rows).toEqual([{ key: 'write:203.0.113.7', count: 3 }]);
     expect(await publicTables(client)).toEqual(expect.arrayContaining(AUTH_TABLES));
+  });
+
+  it('relient chaque recette à un auteur facultatif, supprimé avec son compte, depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query(
+      `SELECT is_nullable FROM information_schema.columns
+       WHERE table_name = 'recipes' AND column_name = 'owner_id'`,
+    );
+    expect(rows).toEqual([{ is_nullable: 'YES' }]);
+    expect(await recipesOwnerForeignKey(client)).toEqual([
+      {
+        column_name: 'owner_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await publicIndexes(client)).toContain('recipes_owner_id_idx');
+  });
+
+  it('laissent sans auteur les recettes du schéma déployé (0000 → 0002), données intactes', async () => {
+    client = new PGlite();
+    const db = drizzle({ client, schema });
+    const deployed = await migrationsUpTo('0002_auth_tables');
+    try {
+      await migrate(db, { migrationsFolder: deployed });
+    } finally {
+      await rm(deployed, { recursive: true, force: true });
+    }
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, is_favorite)
+      VALUES ('deployee', 'Recette en production', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/y.jpg', 10, 15, 4, 'Moyen', TRUE);
+    `);
+
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+
+    const recipes = await client.query(`SELECT * FROM recipes`);
+    const users = await client.query(`SELECT id, email FROM users`);
+    expect(recipes.rows).toEqual([
+      expect.objectContaining({
+        id: 'deployee',
+        title: 'Recette en production',
+        servings: 4,
+        is_favorite: true,
+        owner_id: null,
+      }),
+    ]);
+    expect(users.rows).toEqual([{ id: 'user-ana', email: 'ana@famille.example' }]);
   });
 });

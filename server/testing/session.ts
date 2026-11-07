@@ -1,4 +1,5 @@
 import { assert } from 'vitest';
+import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
 import { CookieJar } from './cookies';
 import type { RecordingEmailSender } from './recording-email-sender';
 import { TEST_ORIGIN, type TestApp } from './test-app';
@@ -34,6 +35,8 @@ export function browserRequest(
 
 export interface TestSession {
   readonly cookie: string;
+  readonly userId: string;
+  readonly email: string;
   readonly request: (path: string, init?: RequestInit) => Promise<Response>;
   readonly signOut: () => Promise<void>;
 }
@@ -61,9 +64,15 @@ export async function openSession(
   jar.store(await app.request(link.pathname + link.search));
   const cookie = jar.header();
   assert(cookie !== '', 'aucune session ouverte par le lien de vérification');
+  const current = GetSessionResponseSchema.parse(
+    await (await app.request('/api/auth/get-session', { headers: { cookie } })).json(),
+  );
+  assert(current, 'aucune session lisible après vérification');
 
   return {
     cookie,
+    userId: current.user.id,
+    email: current.user.email,
     request: async (path, init) => app.request(path, browserRequest(init, { cookie })),
     async signOut() {
       const res = await app.request(

@@ -151,6 +151,7 @@ export class RecipeService {
       createdAt: new Date().toISOString(),
       matchPercentage: input.matchPercentage ?? 98,
       isFavorite: input.isFavorite ?? false,
+      canEdit: true,
     };
 
     this.recipesSignal.update((current) => [newRecipe, ...current]);

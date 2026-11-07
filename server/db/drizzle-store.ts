@@ -1,12 +1,8 @@
 import { desc, eq, not } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import {
-  type CreateRecipeInput,
-  type Recipe,
-  RecipeSchema,
-  type UpdateRecipeInput,
-} from '../../src/app/core/models/recipe.model';
-import type { RecipeStore } from '../store';
+import type { CreateRecipeInput, UpdateRecipeInput } from '../../src/app/core/models/recipe.model';
+import type { UserId } from '../auth/auth-service';
+import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store';
 import * as schema from './schema';
 import { recipes, type NewRecipeRow, type RecipeRow } from './schema';
 
@@ -14,8 +10,8 @@ import { recipes, type NewRecipeRow, type RecipeRow } from './schema';
 export type AppDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 /** La base est une frontière : chaque ligne est revalidée avant de sortir du store. */
-function toRecipe(row: RecipeRow): Recipe {
-  return RecipeSchema.parse({
+function toStoredRecipe(row: RecipeRow): StoredRecipe {
+  return StoredRecipeSchema.parse({
     ...row,
     bannerUrl: row.bannerUrl ?? undefined,
     caloriesPerServing: row.caloriesPerServing ?? undefined,
@@ -23,7 +19,7 @@ function toRecipe(row: RecipeRow): Recipe {
   });
 }
 
-export function toRow(recipe: Recipe): NewRecipeRow {
+export function toRow(recipe: StoredRecipe): NewRecipeRow {
   return {
     ...recipe,
     bannerUrl: recipe.bannerUrl ?? null,
@@ -44,30 +40,31 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
   return {
     async getAll() {
       const rows = await db.select().from(recipes).orderBy(desc(recipes.createdAt));
-      return rows.map(toRecipe);
+      return rows.map(toStoredRecipe);
     },
 
     async getById(id) {
       const [row] = await db.select().from(recipes).where(eq(recipes.id, id)).limit(1);
-      return row ? toRecipe(row) : null;
+      return row ? toStoredRecipe(row) : null;
     },
 
-    async create(data: CreateRecipeInput) {
-      const recipe = RecipeSchema.parse({
+    async create(data: CreateRecipeInput, ownerId: UserId) {
+      const recipe = StoredRecipeSchema.parse({
         ...data,
         id: crypto.randomUUID(),
         createdAt: new Date().toISOString(),
+        ownerId,
       });
       const [row] = await db.insert(recipes).values(toRow(recipe)).returning();
       if (!row) throw new Error('Insertion de recette sans ligne retournée');
-      return toRecipe(row);
+      return toStoredRecipe(row);
     },
 
     async update(id, patch) {
       const fields = definedFields(patch);
       if (Object.keys(fields).length === 0) return this.getById(id);
       const [row] = await db.update(recipes).set(fields).where(eq(recipes.id, id)).returning();
-      return row ? toRecipe(row) : null;
+      return row ? toStoredRecipe(row) : null;
     },
 
     async delete(id) {
@@ -82,7 +79,7 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
         .set({ isFavorite: not(recipes.isFavorite) })
         .where(eq(recipes.id, id))
         .returning();
-      return row ? toRecipe(row) : null;
+      return row ? toStoredRecipe(row) : null;
     },
   };
 }

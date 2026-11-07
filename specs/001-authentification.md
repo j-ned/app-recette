@@ -796,6 +796,113 @@ publiques, 2 CSRF origine autorisée, `get-session` non limité, CORS simple ori
 []` (1, preflight origine inconnue), `expected 401|200 to be 429` (4, débit — les statuts des
 requêtes sous le budget sont déjà vérifiés verts avant l'assertion 429). Aucune erreur de harnais.
 
+### Tranche 3 — seul l'auteur modifie ou supprime sa recette ; le catalogue dit qui peut éditer
+
+Harnais étendu : `openSession` expose `userId` et `email` (lus via `get-session`, schéma partagé
+`GetSessionResponseSchema`) ; `buildAppWithTwoUsers()` (Ana + Bob sur la même app) ; builder
+`aStoredRecipe(overrides)` (`recipe-builder.ts`, défauts = ceux de `aCreateRecipeInput` + champs
+serveur, `ownerId: null`). Aucune doublure nouvelle : Better Auth réel, store mémoire / PGlite réels.
+
+**`server/recipes/authorization.spec.ts` — `decideWrite`** (4 tests, carve-out domaine pur)
+
+- `autorise l'auteur et lui rend la recette visée` — `{ kind: 'allowed', recipe }`.
+- `interdit l'écriture à un autre utilisateur que l'auteur` — `{ kind: 'forbidden' }`.
+- `interdit l'écriture sur une recette de démonstration, sans auteur` — `ownerId: null` →
+  `{ kind: 'forbidden' }`.
+- `signale une recette introuvable` — `decideWrite(null, viewer)` → `{ kind: 'not-found' }`.
+
+**`server/app.spec.ts` — `Écritures réservées à l'auteur`** (9 tests)
+
+- `ignore un auteur forgé dans le corps de la création : la recette appartient à l'appelant` (CA3)
+  — Ana crée avec `ownerId`/`owner_id`/`userId` = id de Bob ; `PUT` de Bob → 403 problem+json ;
+  `PUT` d'Ana → 200.
+- `ignore un auteur forgé dans le corps d'une mise à jour : l'auteur reste inchangé` (CA3) — Ana
+  `PUT { title, ownerId: bob }` → 200 ; `DELETE` de Bob → 403 ; la recette répond toujours 200.
+- `refuse 403 $route sur la recette d'un autre utilisateur, sans rien modifier` (`it.each` × 2 :
+  `PUT`, `DELETE`) — 403 problem+json ; `GET` ensuite → 200, titre d'origine.
+- `refuse 403 $route sur une recette de démonstration à tout utilisateur connecté, sans rien
+modifier` (`it.each` × 2) — 403 problem+json, `store.getAll()` identique avant/après.
+- `laisse un non-auteur basculer un favori, sans lui révéler l'auteur` — Bob `PATCH` la recette
+  d'Ana → 200, corps sans l'id d'Ana ni clé `ownerId` (le favori reste hors autorisation par
+  auteur jusqu'à T4 ; le cas « démo » est déjà couvert par `bascule le favori d'une recette
+existante`).
+
+**`server/app.spec.ts` — `Le catalogue dit qui peut éditer`** (11 tests, CA4)
+
+- `describe.each` × 2 (`la liste`, `le détail`) :
+  - `expose canEdit vrai à l'auteur` / `… faux à un autre utilisateur` / `… faux à un visiteur` —
+    valeur exacte de `canEdit` sur la recette d'Ana.
+  - `n'expose ni l'identifiant ni l'email de l'auteur, même à l'auteur` — le texte JSON ne contient
+    ni l'id ni l'email d'Ana, aucune recette n'a de clé `ownerId` (invariant métier réel : couvre
+    tout champ d'auteur, quel que soit son nom).
+- `expose canEdit faux sur chaque recette de démonstration, même à un utilisateur connecté` —
+  `[false × 9]`.
+- `répond à $write par la vue publique : canEdit vrai, auteur absent` (`it.each` × 2 : création,
+  mise à jour) — `canEdit: true`, pas de clé `ownerId`, pas d'id d'appelant dans le corps.
+
+**`server/store.spec.ts` — contrat `RecipeStore` (mémoire + PGlite)** (2 tests nouveaux × 2)
+
+- `sert les recettes initiales sans auteur` — `ownerId` de chaque recette = `null`.
+- `conserve l'auteur d'une recette créée` — `create(input, owner)` → `ownerId` dans le retour,
+  `getById` et `getAll`. Harnais PGlite : un `users` inséré (`user-ana`, contrainte de clé
+  étrangère).
+
+**`server/db/migrations.spec.ts`** (2 tests)
+
+- `relient chaque recette à un auteur facultatif, supprimé avec son compte, depuis zéro` —
+  `owner_id` nullable, clé étrangère `owner_id → users(id)` `ON DELETE CASCADE`, index
+  `recipes_owner_id_idx`.
+- `laissent sans auteur les recettes du schéma déployé (0000 → 0002), données intactes` — journal
+  coupé à `0002_auth_tables`, une recette (`is_favorite = true`) et un utilisateur insérés, puis
+  migration complète : `owner_id = null`, titre/portions/favori intacts, utilisateur intact.
+
+**`src/app/core/models/recipe.model.spec.ts` — `RecipeSchema` (vue publique servie par l'API)**
+(2 tests, front)
+
+- `lit canEdit et écarte tout identifiant d'auteur` — `{ ...contenu, canEdit: true, ownerId }` →
+  `{ ...contenu, canEdit: true }`.
+- `refuse une recette qui ne dit pas si le lecteur peut l'éditer` — contenu sans `canEdit` →
+  `success: false`.
+
+**Tests existants adaptés**
+
+- `store.spec.ts` — `récupère une recette par id, à l'identique` : valeur attendue
+  `{ ...expected, ownerId: null }` (changement de contrat voulu : le store rend `StoredRecipe`,
+  recettes initiales sans auteur ; rouge d'assertion, pas une adaptation mécanique).
+- `app.spec.ts` — `répond 404 à la mise à jour d'une recette inexistante` devient
+  `répond 404 à $route d'une recette inexistante` (`it.each` : `PUT`, `DELETE`), même assertion
+  `404` : garde l'ordre 404 avant 403 sur les deux écritures.
+- Aucun test existant n'écrivait sur une recette de démo avec une session valide (T2 utilise déjà
+  `createOwnRecipe`) ; les 401 sur recette seedée restent valides (401 avant 404/403).
+
+Adaptation mécanique : `server/store.spec.ts` — 7 sites `store.create(pizza)` →
+`store.create(pizza, owner)` ; `src/app/core/services/recipe.service.spec.ts` — la doublure
+`InMemoryRecipeGateway` construit ses `Recipe` avec `canEdit` (`false` pour la démo, `true` pour une
+création ; forme valide avant et après le changement de `RecipeSchema`) — aucune valeur attendue
+modifiée.
+
+Sweep : `/api/recipes`, `RecipeStore`, `createInMemoryStore`, `INITIAL_RECIPES` dans les specs →
+`server/app.spec.ts`, `server/store.spec.ts`, `server/auth/auth.spec.ts` (store en dépendance
+seulement, non concerné), `src/app/core/services/recipe.service.spec.ts` (adapté ci-dessus).
+
+Scaffold dû au GREEN (typecheck et lint serveur rouges **uniquement** sur ces symboles) :
+`server/recipes/authorization.ts` → `decideWrite` (module absent : la suite
+`authorization.spec.ts` échoue au chargement, ses 4 tests ne sont pas collectés) ;
+`server/store.ts` → export `StoredRecipe`, `RecipeStore.create(data, ownerId: UserId)` et `ownerId`
+sur les retours du store. Les 7 erreurs ESLint (`no-unsafe-*`) découlent de ces types non résolus.
+
+RED confirmé via la commande test du profil le 2026-11-07 08:46 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.spec.json` verts ;
+`tsc -p tsconfig.server.json` rouge sur le seul scaffold ci-dessus ; `pnpm test` → **2 failed / 15
+total** (13 existants verts) ; `DATABASE_URL= pnpm test:server` → **23 failed / 194 total** (171
+passed : tranches 1-2 et tests adaptés verts, plus 4 témoins verts de T3 — 404 sur `DELETE`
+inconnu, favori par un non-auteur, 2 absences d'auteur en lecture) + 1 suite en échec de chargement
+(`authorization.spec.ts`, module à créer). Les 23 + 2 échecs sont des `AssertionError`
+comportementales : `expected 200 to be 403` (6), `expected undefined to be true|false` (6, `canEdit`),
+`expected [undefined…] to deeply equal [false…]` (1), `toMatchObject { canEdit: true }` (2),
+`ownerId` absent/`undefined` côté store (6), colonne `owner_id` absente (2), schéma front
+(`canEdit` éliminé, `success` vrai) (2).
+
 ## Implémentation
 
 ### Tranche 1
@@ -830,10 +937,35 @@ requêtes sous le budget sont déjà vérifiés verts avant l'assertion 429). Au
   (`HTTPException` → problem+json `Requête refusée`).
 - `server/index.ts` inchangé : `createApp` reçoit déjà `auth`, `clock`, `clientIp`.
 
+### Tranche 3
+
+- Écarts au plan : `requireUser(auth)` pose désormais `c.var.viewer` (typé utilisateur connecté,
+  sans cast, via l'environnement Hono du middleware) ; `loadViewer(auth)` (nom retenu à la place de
+  `loadSession`) le pose pour les lectures publiques, où le lecteur peut être anonyme. Pas de
+  `assertNever` : le `switch` de `writeAsAuthor` (`app.ts`) est exhaustif au compilateur (type de
+  retour `Promise<Response>` sans branche par défaut).
+- `isFavorite` reste dans `RecipeContentSchema` jusqu'à T4 (retrait prévu avec les favoris par
+  utilisateur) ; `PATCH /favorite` reste hors `decideWrite` et répond par la vue publique.
+- `decideWrite` accepte un `Viewer` (anonyme → `forbidden`) et partage `isAuthor` avec
+  `toRecipeView` : une seule définition de « est l'auteur ».
+- `toRecipeView` passe par `RecipeSchema.parse` : le schéma public élimine `ownerId` et tout champ
+  serveur à venir, au lieu d'un retrait de clé à la main.
+- Ordre effectif sur `PUT` : limiteur → 401 → 400 (corps invalide) → 404 → 403. Un corps invalide
+  sur la recette d'autrui répond 400, pas 403 (validateurs avant la lecture du store, ordre T2).
+- Migration `0003_recipes_owner` (générée puis renommée, `_journal.json` aligné), relue :
+  `ADD COLUMN owner_id text` nullable, FK `recipes_owner_id_users_id_fk` `ON DELETE cascade`,
+  `CREATE INDEX recipes_owner_id_idx`. Additive ; l'index est créé sans `CONCURRENTLY` (verrou
+  d'écriture bref sur `recipes`, table petite) — à rejouer sur une branche Neon jetable avant prod.
+- Front : `RecipeContentSchema` + `RecipeSchema` (avec `canEdit`) ; `INITIAL_RECIPES` typé
+  `RecipeContent`. Le repli localStorage du gateway (supprimé en T11) marque les recettes de démo
+  `canEdit: false` et les recettes créées hors ligne `canEdit: true`, relues via
+  `RecipeContentSchema` pour ne pas perdre celles stockées avant cette tranche.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
 - **Tranche 2 — écritures authentifiées, CSRF, CORS credentials, débit de l'auth** : GREEN 169 passed / 169 total (serveur) + 13 / 13 (front) · refactor : liste d'origines copiée une fois et partagée par CORS et CSRF ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
+- **Tranche 3 — seul l'auteur écrit, le catalogue dit qui peut éditer** : GREEN 198 passed / 198 total (serveur) + 15 / 15 (front) · refactor : le rappel d'écriture de `writeAsAuthor` ne reçoit plus la recette (aucun appelant ne la lisait) ; types d'environnement Hono de `session.ts` rendus privés ; passe qualité manuelle sur le reste du diff
 
 ## Verify
 
@@ -880,3 +1012,27 @@ Capture (sortie serveur) : `Store : mémoire` · `Auth : secret éphémère…` 
 http://localhost:3999` · journal Hono des statuts ci-dessus · `WARN [Better Auth]: User not found`
 sur chaque connexion refusée (attendu, identifiants inconnus). Console propre sinon : aucune
 erreur, aucun 500. Pas de capture navigateur : aucune surface front touchée.
+
+Tranche 3 — API seule (surface déjà atteignable : `GET`/`POST`/`PUT`/`DELETE /api/recipes*`
+restructurés). Verdict : **PASS**.
+
+Steps (API locale, store mémoire) : `DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4200 pnpm exec tsx server/index.ts`,
+inscription + lien de vérification journalisé pour Ana et Bob (cookies `rf.session_token`), puis curl
+(`Origin: http://localhost:4200` sur les écritures) :
+
+| Étape | Requête                                                        | Observé                                                                                             |
+| ----- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1     | Ana `POST /api/recipes` avec `"ownerId":"forge"` dans le corps | 201, `canEdit: true`, aucune clé `ownerId`                                                          |
+| 2     | Bob `PUT /api/recipes/:id` (recette d'Ana)                     | 403 `application/problem+json`, `{"title":"Action réservée à l’auteur de la recette","status":403}` |
+| 3     | Bob `DELETE /api/recipes/recette-1` (démo)                     | 403 problem+json                                                                                    |
+| 4     | Ana `PUT /api/recipes/recette-1` (démo)                        | 403 problem+json ; `GET` ensuite : titre d'origine, `canEdit: false`                                |
+| 5     | Ana `PUT /api/recipes/:id` (sa recette)                        | 200, `canEdit: true`                                                                                |
+| 6     | Ana `PUT /api/recipes/absente`                                 | 404 problem+json                                                                                    |
+| 7     | `GET /api/recipes/:id` par Ana / Bob / visiteur                | `canEdit` `true` / `false` / `false`, jamais de clé `ownerId`                                       |
+| 8     | Ana `GET /api/recipes`                                         | 10 recettes, `canEdit` vrai sur 1 seule (la sienne), aucune `ownerId`, aucun email dans le corps    |
+| 9     | Ana `DELETE /api/recipes/:id`                                  | 200 `{"id":…}`                                                                                      |
+
+Capture (sortie serveur) : `Store : mémoire (aucune DATABASE_URL)` · `Auth : secret éphémère…` ·
+`API démarrée sur http://localhost:3999` · journal Hono des statuts ci-dessus (403, 403, 403, 200,
+404, 200…). Console propre : aucune ligne `error`, aucun 500. Pas de capture navigateur : aucune
+surface front modifiée dans son comportement (le front ne lit pas encore `canEdit`).

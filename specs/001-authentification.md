@@ -3243,54 +3243,64 @@ après déconnexion. Console navigateur : aucune erreur ni warning (seuls `[vite
 
 ## Review code
 
-Re-revue après `e657af8` (« fix(auth): corrections de la gate de revue finale »). Le verdict précédent (REJECTED, 3 points sur `7c48676`) est remplacé par celui-ci.
+Deuxième re-revue, après `658795f` (« fix(auth): l'inscription n'admet que du JSON, nom toujours validé »). Ce verdict remplace les deux précédents (REJECTED sur `7c48676`, puis REJECTED sur `e657af8`).
 
-**Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `DATABASE_URL= pnpm check` exit 0 (prettier OK ; `tsc --noEmit` app + spec + server ; `eslint .` muet ; `ng test` 28 fichiers / 540 tests ; `vitest` serveur 13 fichiers / 346 tests ; `ng build` OK, initial 899 kB brut / 187 kB transfert)
-**Checks mécaniques** : `aak-checks.sh --diff 7c48676...HEAD` avec le motif du profil : aucun hit sur 8 fichiers. Avec le motif étendu à une référence de section de spec (`## [A-Z]`) : 2 hits `archeologie` (point 2). Diff complet `origin/main...HEAD` : mêmes 16 hits triés qu'au premier passage (advisory ou levés)
-**Warnings de gate** : aucun — plus aucun « Not implemented: HTMLCanvasElement's getContext() » dans `ng test` (0 occurrence, contre 10)
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `DATABASE_URL= pnpm check` exit 0 (prettier OK ; `tsc --noEmit` app + spec + server ; `eslint .` muet ; `ng test` 28 fichiers / 540 tests ; `vitest` serveur 13 fichiers / 348 tests ; `ng build` OK, initial 899 kB brut / 187 kB transfert)
+**Checks mécaniques** : `aak-checks.sh --diff 7c48676...HEAD` : aucun hit sur 8 fichiers, avec le motif d'archéologie du profil comme avec le motif étendu aux références de section (`## [A-Z]`). Diff complet `origin/main...HEAD` : 16 hits du premier passage, tous triés (advisory ou levés)
+**Warnings de gate** : aucun (0 « warn » et 0 « getContext » dans la sortie complète)
 **Rendu compilé** : ✅
-**Preuve de verify runtime** : ✅ (re-run de la revue sur `7c48676`, PASS, console propre ; le correctif ne touche que `server/auth/**`, des specs et la spec, et aucune surface navigateur)
+**Preuve de verify runtime** : ✅ (re-run de la revue sur `7c48676`, PASS, console propre ; les correctifs suivants ne touchent que `server/auth/**`, des specs et la spec, et aucune surface navigateur)
 **Score de mutation** : N/A (profil sans outil — commande de mutation à câbler)
 **Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
-**Tests** : ❌ (point 1 : le contournement n'est pas couvert)
-**Sécurité** : ❌ (point 1)
-**Alignement spec** : ✅ (texte 422 → 400 corrigé ; écart `session.spec.ts` tracé dans « Corrections après revue de code »)
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ✅ (écarts tracés, dont « Corrections après revue de code (gate finale) »)
 
-**Points du verdict précédent** :
+**Points des verdicts précédents** : tous corrigés.
 
-- 1 (nom dans les emails) : **corrigé sur le vecteur**. Les gabarits n'insèrent plus aucun nom (`email-templates.ts`), et la sonde de la revue confirme qu'un email capturé commence par « Bonjour, ». Le validateur ajouté en défense en profondeur est contournable (nouveau point 1).
-- 2 (axe `color-contrast`) : **corrigé**. Règle désactivée explicitement, warnings disparus. Commentaires à reprendre (nouveau point 2).
-- 3 (`parseSetCookie`) : **corrigé**.
+- Nom absent des emails.
+- `validSignUpName` n'accepte que du JSON (415 sinon, 400 sur un JSON illisible ; seule une `SyntaxError` est convertie).
+- `color-contrast` désactivée explicitement sous jsdom.
+- `parseSetCookie` privé.
+- Commentaires réduits à une ligne de WHY sans référence de spec.
+
+**Sonde de la revue sur `/api/auth/sign-up/email`** (harnais `buildTestApp`, `Origin` autorisée, nom `"Alerte https://evil.example\nCliquez"`). Aucun contournement trouvé : seul le cas nominal crée un compte et envoie un email.
+
+| Cas                                                                                     | Réponse    |
+| --------------------------------------------------------------------------------------- | ---------- |
+| form-urlencoded                                                                         | 415        |
+| `multipart/form-data`                                                                   | 415        |
+| sans `Content-Type`                                                                     | 415        |
+| `APPLICATION/JSON`                                                                      | 400 `name` |
+| `application/json; charset=utf-8`                                                       | 400 `name` |
+| `application/jsonx`                                                                     | 400 `name` |
+| `Content-Type` JSON avec un corps formulaire                                            | 400        |
+| clé `name` dupliquée (la dernière l'emporte, chez le validateur comme chez Better Auth) | 400        |
+| `name` en tableau                                                                       | 400        |
+| cas nominal                                                                             | 200        |
 
 **Tests notables** :
 
-- ✨ `server/auth/auth.spec.ts:147` — 7 tests de régression sur le nom saisi (URL, saut de ligne, longueur, aucun email envoyé). Ils ne couvrent qu'un corps JSON.
+- ✨ `server/auth/auth.spec.ts` — régressions du nom saisi : URL, saut de ligne, longueur, formulaire avec `Origin` autorisée → 415 sans compte ni email, JSON illisible → 400. Vues rouges avant correctif.
+- ✨ `server/auth/auth-routes.spec.ts` — budgets de débit par route et par IP ; la sonde du premier passage (`/`, `//`, casse, `%2F`) ne contourne pas le limiteur.
 
-**Risque résiduel** (advisory, § 8) : inchangé depuis le premier passage. Migrations 0002–0004 additives mais jamais jouées sur une branche Neon jetable ; monitoring à mettre en place ; Google et Resend réels non couverts ; contraste WCAG désormais renvoyé explicitement au navigateur.
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/features/auth/ui/sign-in-page.ts` — 256 LOC, franchit 250 dans ce diff. Candidat : sortir l'orchestration des trois méthodes de connexion dans une fonction pure.
+- ⚠️ `add-recipe-modal.ts`, `recipe-detail-modal.ts`, `navbar.ts`, `row-slider.ts` — déjà au-dessus avant le diff. Découpe à planifier avec la phase UI.
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : code `continu` ; migrations Neon `irréversible` · monitoring : Vercel Observability à mettre en place.
+- ⚠️ `server/db/migrations/0002`–`0004` — additives, mais à jouer sur une branche Neon jetable avant la prod (dette connue). `0003` crée son index sans `CONCURRENTLY`.
+- ⚠️ `src/app/features/favorites/infra/local-favorites.storage.ts:27` — clé locale vidée après fusion : un revert du front ne la restaure pas (les ids sont dans le compte).
+- non couvert par les gates : Google de bout en bout (identifiants absents), envoi Resend réel, contraste WCAG (renvoyé au navigateur).
+- Coupure de déploiement : T14 (contract) reste hors PR, après une release stable de T1–T13.
 
 **Mineurs (non bloquants)** :
 
-- `server/auth/email-templates.ts` — WHY de 2 lignes au-dessus de `verificationEmail` ; la politique en veut 1.
 - `src/app/features/recipes/domain/models/recipe.model.ts:5` — ré-export `RecipeContent` sans consommateur (barrel, toléré).
-- Dettes connues rappelées : `core/` → `features/`, modales sans piège à focus, toasts sans fermeture, catalogue vide pendant le rechargement de session, menu compte tablette, migrations non jouées sur Neon, identifiants Resend/Google et domaine de prod absents.
-
-**Points à corriger** :
-
-1. `server/auth/auth-routes.ts` (`validSignUpName`) — bloquant, sécurité et validation à la frontière, chemin critique.
-   - Le validateur ne lit le corps qu'en JSON. Si `c.req.raw.clone().json()` échoue, le `catch` laisse passer (`return next()`).
-   - Or Better Auth accepte aussi `application/x-www-form-urlencoded` sur `/sign-up/email`. Sonde de la revue (harnais `buildTestApp`, `Origin` autorisée, forgeable hors navigateur) :
-     - corps JSON avec `name = "Alerte https://evil.example\nCliquez"` → 400 ;
-     - même nom en form-urlencoded → **200**, compte créé avec ce nom.
-   - Le commentaire (« borné ici avant toute création de compte ») affirme donc un invariant faux.
-   - L'impact reste faible aujourd'hui, puisque le nom ne sort plus dans les emails et n'est montré qu'à son titulaire. Mais tout futur affichage du nom (auteur d'une recette) hériterait d'une donnée non validée.
-   - Correction : ne plus laisser passer un corps non JSON. Deux options :
-     - refuser tout `Content-Type` autre que `application/json` sur `/sign-up/email` (400 ou 415 problem+json) ;
-     - lire aussi le corps formulaire (`c.req.parseBody()`) avant de valider.
-       Dans les deux cas, supprimer le `catch` qui laisse passer.
-   - Ajouter le cas form-urlencoded aux tests de régression de `server/auth/auth.spec.ts:147`.
-2. `src/app/app.spec.ts:66` et `src/app/features/recipes/ui/catalog-page.spec.ts:276` — bloquant mineur, politique commentaires (§ 2bis).
-   - « cf. `## Verify` de la spec » renvoie à une section de spec : c'est de l'archéologie, qui ne survit pas à l'archivage de la spec.
-   - Le motif grep du profil ne l'attrape pas ; la doctrine, si.
-   - Réduire à un WHY intemporel d'une ligne, par exemple « jsdom ne calcule pas le contraste : règle vérifiée au navigateur ».
+- `pnpm audit --prod` : 1 moderate, `esbuild ≤ 0.24.2` via `better-auth > drizzle-kit` (serveur de dev seulement).
+- Dettes connues acceptées : `core/` → `features/` (`RecipeService`), modales sans piège à focus, toasts sans fermeture, catalogue vide pendant le rechargement de session, menu compte tablette, `aak-spec-lint.sh` instable sur `## Verify`, identifiants Resend/Google et domaine de prod non fournis.

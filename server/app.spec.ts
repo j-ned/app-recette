@@ -1,12 +1,12 @@
 import { assert, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { AppDeps } from './app';
-import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
-import { createInMemoryStore } from './store';
-import { ImportFailure } from './importer';
-import { aCreateRecipeInput } from './testing/recipe-builder';
-import { aTestUser, browserRequest, openSession, type TestSession } from './testing/session';
-import { buildTestApp, TEST_ORIGIN } from './testing/test-app';
+import type { AppDeps } from './app.js';
+import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
+import { createInMemoryStore } from './store.js';
+import { ImportFailure } from './importer.js';
+import { aCreateRecipeInput } from './testing/recipe-builder.js';
+import { aTestUser, browserRequest, openSession, type TestSession } from './testing/session.js';
+import { buildTestApp, TEST_ORIGIN } from './testing/test-app.js';
 
 const validRecipe = aCreateRecipeInput();
 

@@ -2,10 +2,10 @@ import {
   CreateRecipeInput,
   RecipeCategory,
   RecipeDifficulty,
-} from '../src/app/core/models/recipe.model';
-import { fetchPublicHtml } from './safe-fetch';
+} from '../src/app/core/models/recipe.model.js';
+import { fetchPublicHtml } from './safe-fetch.js';
 
-export { ImportFailure } from './errors';
+export { ImportFailure } from './errors.js';
 
 interface JsonLdRecipe {
   '@type'?: string | string[];

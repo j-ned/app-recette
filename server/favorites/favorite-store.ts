@@ -1,5 +1,5 @@
-import type { UserId } from '../auth/auth-service';
-import type { RecipeStore } from '../store';
+import type { UserId } from '../auth/auth-service.js';
+import type { RecipeStore } from '../store.js';
 
 export interface FavoriteStore {
   list(userId: UserId): Promise<readonly string[]>;

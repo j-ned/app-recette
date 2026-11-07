@@ -1,7 +1,7 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
-import { problem } from '../problem';
-import type { AuthService } from './auth-service';
+import { problem } from '../problem.js';
+import type { AuthService } from './auth-service.js';
 
 type PerMinuteLimit = (bucket: string, perMinute: number) => MiddlewareHandler;
 

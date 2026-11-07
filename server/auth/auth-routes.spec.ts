@@ -2,10 +2,10 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter';
-import * as schema from '../db/schema';
-import { browserRequest } from '../testing/session';
-import { buildTestApp } from '../testing/test-app';
+import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter.js';
+import * as schema from '../db/schema.js';
+import { browserRequest } from '../testing/session.js';
+import { buildTestApp } from '../testing/test-app.js';
 
 const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
 

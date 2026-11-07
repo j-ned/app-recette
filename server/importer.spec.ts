@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { UnsafeUrlError } from './errors';
+import { UnsafeUrlError } from './errors.js';
 import {
   importRecipeFromUrl,
   inferCategory,
   parseIngredientLine,
   parseIsoDurationToMinutes,
-} from './importer';
+} from './importer.js';
 
 describe('Recipe Importer Utils', () => {
   it('devrait convertir les durées ISO 8601 en minutes', () => {

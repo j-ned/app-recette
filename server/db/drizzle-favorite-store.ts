@@ -1,8 +1,8 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import type { UserId } from '../auth/auth-service';
-import type { FavoriteStore } from '../favorites/favorite-store';
-import type { AppDatabase } from './drizzle-store';
-import { favorites, recipes } from './schema';
+import type { UserId } from '../auth/auth-service.js';
+import type { FavoriteStore } from '../favorites/favorite-store.js';
+import type { AppDatabase } from './drizzle-store.js';
+import { favorites, recipes } from './schema.js';
 
 export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
   const ofUser = (userId: UserId) => eq(favorites.userId, userId);

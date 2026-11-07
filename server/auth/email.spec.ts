@@ -4,7 +4,7 @@ import {
   EmailDeliveryError,
   emailSenderFor,
   type EmailMessage,
-} from './email';
+} from './email.js';
 
 const API_KEY = 're_cle_factice_0123456789abcdef';
 const FROM = 'RecetteFlix <noreply@recette.example>';

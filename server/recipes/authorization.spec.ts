@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { UserIdSchema, type Viewer } from '../auth/auth-service';
-import { aStoredRecipe } from '../testing/recipe-builder';
-import { decideWrite } from './authorization';
+import { UserIdSchema, type Viewer } from '../auth/auth-service.js';
+import { aStoredRecipe } from '../testing/recipe-builder.js';
+import { decideWrite } from './authorization.js';
 
 const anaId = UserIdSchema.parse('user-ana');
 const ana = { kind: 'user', id: anaId } as const satisfies Viewer;

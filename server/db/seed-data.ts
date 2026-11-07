@@ -1,6 +1,6 @@
-import type { RecipeContent } from '../../src/app/core/models/recipe.model';
-import { toRow, type AppDatabase } from './drizzle-store';
-import { recipes } from './schema';
+import type { RecipeContent } from '../../src/app/core/models/recipe.model.js';
+import { toRow, type AppDatabase } from './drizzle-store.js';
+import { recipes } from './schema.js';
 
 /** Insère les recettes de démonstration en une requête ; sans effet sur les ids déjà présents. */
 export async function seedRecipes(

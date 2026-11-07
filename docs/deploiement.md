@@ -86,6 +86,10 @@ avant de la tester.
 - La règle `/api/:path*` → `/api?__path=:path*` transmet le chemin demandé en query ;
   `server/vercel/api-request.ts` reconstruit l'URL d'origine avant Hono (testé, y compris contre
   `..` et les chemins absolus). Si Vercel conserve déjà le chemin d'origine, la requête passe telle quelle.
+- Vercel transpile chaque fichier de la fonction **sans bundling** et le charge en ESM : tout
+  import relatif du graphe serveur doit porter son extension `.js`. `tsconfig.server.json` est en
+  `NodeNext` (le typecheck refuse un import sans extension) et `pnpm check:vercel-function`
+  reproduit ce chargement en local (inclus dans `pnpm check` et donc dans la CI).
 - `api/index.ts` exporte `{ fetch }` (signature Web documentée pour le runtime Node de Vercel) ;
   son comportement réel n'est vérifiable qu'au premier déploiement preview (§ 5).
 - Pas de SSR : l'app est servie en CSR, les crawlers ne voient pas de contenu rendu.

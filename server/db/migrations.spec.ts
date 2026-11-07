@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import * as schema from './schema';
+import * as schema from './schema.js';
 
 const MIGRATIONS = 'server/db/migrations';
 const AUTH_TABLES = ['accounts', 'sessions', 'users', 'verifications'];

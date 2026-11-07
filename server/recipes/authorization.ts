@@ -1,5 +1,5 @@
-import type { Viewer } from '../auth/auth-service';
-import type { StoredRecipe } from '../store';
+import type { Viewer } from '../auth/auth-service.js';
+import type { StoredRecipe } from '../store.js';
 
 type WriteDecision =
   | { readonly kind: 'allowed'; readonly recipe: StoredRecipe }

@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, assert, beforeAll, describe, expect, it } from 'vitest';
-import { fetchPublicHtml, isPublicAddress, UnsafeUrlError } from './safe-fetch';
+import { fetchPublicHtml, isPublicAddress, UnsafeUrlError } from './safe-fetch.js';
 
 describe('isPublicAddress', () => {
   it.each([

@@ -3,13 +3,13 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createHash } from 'node:crypto';
-import type { AppDatabase } from '../db/drizzle-store';
-import { accounts, sessions, users, verifications } from '../db/schema';
-import type { ServerEnv, Stage } from '../env';
-import type { Clock, RateLimiter } from '../rate-limit';
-import { UserIdSchema, type AuthService, type Viewer } from './auth-service';
-import type { EmailSender } from './email';
-import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates';
+import type { AppDatabase } from '../db/drizzle-store.js';
+import { accounts, sessions, users, verifications } from '../db/schema.js';
+import type { ServerEnv, Stage } from '../env.js';
+import type { Clock, RateLimiter } from '../rate-limit.js';
+import { UserIdSchema, type AuthService, type Viewer } from './auth-service.js';
+import type { EmailSender } from './email.js';
+import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates.js';
 
 export interface CreateAuthOptions {
   readonly database:

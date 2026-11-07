@@ -1,4 +1,4 @@
-import type { EmailMessage, EmailSender } from '../auth/email';
+import type { EmailMessage, EmailSender } from '../auth/email.js';
 
 export class RecordingEmailSender implements EmailSender {
   readonly #sent: EmailMessage[] = [];

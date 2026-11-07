@@ -1,17 +1,17 @@
 import type { Context } from 'hono';
 import { randomBytes } from 'node:crypto';
-import { createApp } from './app';
-import { createAuth } from './auth/auth';
-import { emailSenderFor } from './auth/email';
-import { createDatabase } from './db/client';
-import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store';
-import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter';
-import { createDrizzleStore } from './db/drizzle-store';
-import type { ServerEnv } from './env';
-import { createInMemoryFavoriteStore } from './favorites/favorite-store';
-import { importRecipeFromUrl } from './importer';
-import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit';
-import { createInMemoryStore } from './store';
+import { createApp } from './app.js';
+import { createAuth } from './auth/auth.js';
+import { emailSenderFor } from './auth/email.js';
+import { createDatabase } from './db/client.js';
+import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store.js';
+import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
+import { createDrizzleStore } from './db/drizzle-store.js';
+import type { ServerEnv } from './env.js';
+import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
+import { importRecipeFromUrl } from './importer.js';
+import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
+import { createInMemoryStore } from './store.js';
 
 export interface ComposeOptions {
   readonly env: ServerEnv;

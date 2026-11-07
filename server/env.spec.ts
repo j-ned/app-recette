@@ -1,7 +1,7 @@
 import * as dotenv from 'dotenv';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseEnv } from './env';
+import { parseEnv } from './env.js';
 
 describe('parseEnv', () => {
   it('applique des valeurs par défaut sûres en développement', () => {

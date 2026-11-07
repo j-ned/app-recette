@@ -1,4 +1,4 @@
-import { RecipeContent } from '../models/recipe.model';
+import { RecipeContent } from '../models/recipe.model.js';
 
 export const INITIAL_RECIPES: RecipeContent[] = [
   {

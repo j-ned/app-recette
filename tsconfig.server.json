@@ -2,7 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "types": ["node"],
-    "noEmit": true
+    "noEmit": true,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext"
   },
   "include": ["server/**/*.ts", "api/**/*.ts", "vitest.server.config.ts", "drizzle.config.ts"]
 }

@@ -1,5 +1,5 @@
-import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model';
-import { type StoredRecipe, StoredRecipeSchema } from '../store';
+import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model.js';
+import { type StoredRecipe, StoredRecipeSchema } from '../store.js';
 
 const defaults = {
   title: 'Pizza Margherita Napolitaine',

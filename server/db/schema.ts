@@ -15,7 +15,7 @@ import type {
   RecipeDifficulty,
   RecipeIngredient,
   RecipeStep,
-} from '../../src/app/core/models/recipe.model';
+} from '../../src/app/core/models/recipe.model.js';
 
 export const recipes = pgTable(
   'recipes',

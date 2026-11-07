@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { restoreApiPath } from './api-request';
+import { restoreApiPath } from './api-request.js';
 
 const ORIGIN = 'https://recette.example';
 

@@ -2,9 +2,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter';
-import * as schema from './db/schema';
-import { createInMemoryRateLimiter, type RateLimiter } from './rate-limit';
+import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
+import * as schema from './db/schema.js';
+import { createInMemoryRateLimiter, type RateLimiter } from './rate-limit.js';
 
 const WINDOW_MS = 60_000;
 const T0 = Date.UTC(2026, 10, 6, 12, 0, 0);

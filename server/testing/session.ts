@@ -1,8 +1,8 @@
 import { assert } from 'vitest';
-import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
-import { CookieJar } from './cookies';
-import type { RecordingEmailSender } from './recording-email-sender';
-import { TEST_ORIGIN, type TestApp } from './test-app';
+import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
+import { CookieJar } from './cookies.js';
+import type { RecordingEmailSender } from './recording-email-sender.js';
+import { TEST_ORIGIN, type TestApp } from './test-app.js';
 
 export interface TestUser {
   readonly name: string;

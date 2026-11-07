@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from 'hono';
-import { problem } from './problem';
+import { problem } from './problem.js';
 
 export interface RateLimitHit {
   readonly key: string;

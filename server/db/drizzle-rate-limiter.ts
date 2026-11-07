@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { toResult, windowStartOf, type RateLimiter } from '../rate-limit';
-import type { AppDatabase } from './drizzle-store';
-import { rateLimits } from './schema';
+import { toResult, windowStartOf, type RateLimiter } from '../rate-limit.js';
+import type { AppDatabase } from './drizzle-store.js';
+import { rateLimits } from './schema.js';
 
 /** Upsert atomique : l'incrément et le changement de fenêtre se font en une instruction. */
 export function createDrizzleRateLimiter(db: AppDatabase): RateLimiter {

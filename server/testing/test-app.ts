@@ -1,10 +1,10 @@
-import { createApp, type AppDeps } from '../app';
-import { createAuth } from '../auth/auth';
-import { createInMemoryFavoriteStore } from '../favorites/favorite-store';
-import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit';
-import { createInMemoryStore } from '../store';
-import { aCreateRecipeInput } from './recipe-builder';
-import { RecordingEmailSender } from './recording-email-sender';
+import { createApp, type AppDeps } from '../app.js';
+import { createAuth } from '../auth/auth.js';
+import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
+import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
+import { createInMemoryStore } from '../store.js';
+import { aCreateRecipeInput } from './recipe-builder.js';
+import { RecordingEmailSender } from './recording-email-sender.js';
 
 export const TEST_ORIGIN = 'https://recette.example';
 

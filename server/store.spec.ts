@@ -2,14 +2,14 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
-import { type CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model';
-import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
-import { UserIdSchema, type UserId } from './auth/auth-service';
-import { createDrizzleStore } from './db/drizzle-store';
-import * as schema from './db/schema';
-import { seedRecipes } from './db/seed-data';
-import { createInMemoryStore, type RecipeStore } from './store';
-import { aCreateRecipeInput } from './testing/recipe-builder';
+import { type CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model.js';
+import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
+import { UserIdSchema, type UserId } from './auth/auth-service.js';
+import { createDrizzleStore } from './db/drizzle-store.js';
+import * as schema from './db/schema.js';
+import { seedRecipes } from './db/seed-data.js';
+import { createInMemoryStore, type RecipeStore } from './store.js';
+import { aCreateRecipeInput } from './testing/recipe-builder.js';
 
 const pizza = {
   title: 'Pizza Margherita Napolitaine',

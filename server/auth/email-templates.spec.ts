@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates';
+import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates.js';
 
 const hostileUrl =
   'https://recette.example/api/auth/verify-email?token=a.b&callbackURL=%2F"><script>alert(1)</script>';

@@ -2,9 +2,9 @@ import { neon } from '@neondatabase/serverless';
 import * as dotenv from 'dotenv';
 import { drizzle } from 'drizzle-orm/neon-http';
 import { z } from 'zod';
-import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes';
-import * as schema from './schema';
-import { seedRecipes } from './seed-data';
+import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
+import * as schema from './schema.js';
+import { seedRecipes } from './seed-data.js';
 
 dotenv.config({ quiet: true });
 

@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
-import { problem } from '../problem';
-import type { AuthService, Viewer } from './auth-service';
+import { problem } from '../problem.js';
+import type { AuthService, Viewer } from './auth-service.js';
 
 interface ViewerEnv {
   readonly Variables: { readonly viewer: Viewer };

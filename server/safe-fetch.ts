@@ -1,9 +1,9 @@
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { Agent, fetch, type Response } from 'undici';
-import { ImportFailure, UnsafeUrlError } from './errors';
+import { ImportFailure, UnsafeUrlError } from './errors.js';
 
-export { UnsafeUrlError } from './errors';
+export { UnsafeUrlError } from './errors.js';
 
 /** Plages non routables publiquement : loopback, privé, lien-local (métadonnées cloud), CGNAT… */
 const NON_PUBLIC = new BlockList();

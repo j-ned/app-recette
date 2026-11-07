@@ -3,9 +3,9 @@ import {
   type CreateRecipeInput,
   RecipeContentSchema,
   type UpdateRecipeInput,
-} from '../src/app/core/models/recipe.model';
-import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes';
-import { type UserId, UserIdSchema } from './auth/auth-service';
+} from '../src/app/core/models/recipe.model.js';
+import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
+import { type UserId, UserIdSchema } from './auth/auth-service.js';
 
 /** Recette telle que stockée : jamais servie telle quelle, l'auteur ne sort pas du serveur. */
 export const StoredRecipeSchema = RecipeContentSchema.extend({

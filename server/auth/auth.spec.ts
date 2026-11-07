@@ -2,16 +2,16 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
-import { createApp } from '../app';
-import * as schema from '../db/schema';
-import { createInMemoryFavoriteStore } from '../favorites/favorite-store';
-import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit';
-import { createInMemoryStore } from '../store';
-import { CookieJar, setCookies, type SetCookie } from '../testing/cookies';
-import { RecordingEmailSender } from '../testing/recording-email-sender';
-import { createAuth, type CreateAuthOptions } from './auth';
-import { createResendEmailSender } from './email';
+import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
+import { createApp } from '../app.js';
+import * as schema from '../db/schema.js';
+import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
+import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
+import { createInMemoryStore } from '../store.js';
+import { CookieJar, setCookies, type SetCookie } from '../testing/cookies.js';
+import { RecordingEmailSender } from '../testing/recording-email-sender.js';
+import { createAuth, type CreateAuthOptions } from './auth.js';
+import { createResendEmailSender } from './email.js';
 
 type AuthDatabase = CreateAuthOptions['database'];
 

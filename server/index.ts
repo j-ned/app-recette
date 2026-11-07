@@ -1,8 +1,8 @@
 import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import * as dotenv from 'dotenv';
-import { composeApp } from './compose';
-import { parseEnv } from './env';
+import { composeApp } from './compose.js';
+import { parseEnv } from './env.js';
 
 dotenv.config({ quiet: true });
 

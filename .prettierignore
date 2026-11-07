@@ -4,3 +4,4 @@ dist/
 coverage/
 # Vendoré par aak sync, réécrit à chaque synchronisation.
 .claude/
+.vercel-check/

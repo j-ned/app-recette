@@ -13,18 +13,18 @@ import {
   UpdateRecipeSchema,
   type CreateRecipeInput,
   type RecipeContent,
-} from '../src/app/core/models/recipe.model';
-import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model';
-import { authRoutes } from './auth/auth-routes';
-import type { AuthService, Viewer } from './auth/auth-service';
-import { loadViewer, requireUser } from './auth/session';
-import type { FavoriteStore } from './favorites/favorite-store';
-import { decideWrite } from './recipes/authorization';
-import { toRecipeView } from './recipes/recipe-view';
-import type { RecipeStore } from './store';
-import { ImportFailure } from './importer';
-import { problem } from './problem';
-import { rateLimit, type Clock, type RateLimiter } from './rate-limit';
+} from '../src/app/core/models/recipe.model.js';
+import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
+import { authRoutes } from './auth/auth-routes.js';
+import type { AuthService, Viewer } from './auth/auth-service.js';
+import { loadViewer, requireUser } from './auth/session.js';
+import type { FavoriteStore } from './favorites/favorite-store.js';
+import { decideWrite } from './recipes/authorization.js';
+import { toRecipeView } from './recipes/recipe-view.js';
+import type { RecipeStore } from './store.js';
+import { ImportFailure } from './importer.js';
+import { problem } from './problem.js';
+import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
 
 export interface AppDeps {
   readonly store: RecipeStore;

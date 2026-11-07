@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { composeApp } from './compose';
-import { parseEnv } from './env';
+import { composeApp } from './compose.js';
+import { parseEnv } from './env.js';
 
 const refusingFetch: typeof fetch = () => Promise.reject(new Error('réseau interdit en test'));
 

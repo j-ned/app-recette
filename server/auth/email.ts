@@ -1,4 +1,4 @@
-import type { ServerEnv } from '../env';
+import type { ServerEnv } from '../env.js';
 
 export interface EmailMessage {
   readonly to: string;

@@ -1,10 +1,13 @@
 import { desc, eq } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import type { CreateRecipeInput, UpdateRecipeInput } from '../../src/app/core/models/recipe.model';
-import type { UserId } from '../auth/auth-service';
-import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store';
-import * as schema from './schema';
-import { recipes, type NewRecipeRow, type RecipeRow } from './schema';
+import type {
+  CreateRecipeInput,
+  UpdateRecipeInput,
+} from '../../src/app/core/models/recipe.model.js';
+import type { UserId } from '../auth/auth-service.js';
+import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store.js';
+import * as schema from './schema.js';
+import { recipes, type NewRecipeRow, type RecipeRow } from './schema.js';
 
 /** Base Drizzle Postgres, quel que soit le driver (Neon HTTP en prod, PGlite en test). */
 export type AppDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;

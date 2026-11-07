@@ -14,7 +14,8 @@ import { HttpAuthGateway } from '../../auth/infra/http-auth.gateway';
 import { type Reply, answerSession, networkFailure } from '../../auth/testing/auth-page.harness';
 import { aRecipe } from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY } from '../testing/browser-storage';
-import { LIST, WRITE_FAILURES, type WriteFailure } from '../testing/write-failures';
+import { LIST, WRITE_FAILURES, type WriteFailure, deletion } from '../testing/write-failures';
+import { SessionStore } from '../../auth/session.store';
 import axe from 'axe-core';
 import { sessionExpiredInterceptor } from '../../auth/infra/session-expired.interceptor';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
@@ -37,11 +38,7 @@ const flushList =
     req.flush(body);
   };
 
-const openCatalog = async (
-  firstAnswer: Reply,
-  sessionBody: object | null = null,
-  accountFavorites: readonly string[] = [],
-) => {
+const mountCatalog = async (accountFavorites: readonly string[] = []) => {
   const { fixture } = await render(CatalogPage, {
     providers: [
       provideRouter([]),
@@ -59,12 +56,21 @@ const openCatalog = async (
     await answerAccountFavorites(httpMock, accountFavorites);
     await fixture.whenStable();
   };
-  await answerSession(httpMock, sessionBody);
-  await answerList(firstAnswer);
   const root = fixture.nativeElement as HTMLElement;
   const shownTitles = (titles: readonly string[]) =>
     titles.filter((title) => within(root).queryAllByText(title).length > 0);
-  return { view: within(root), answerList, shownTitles, fixture, httpMock };
+  return { view: within(root), root, answerList, shownTitles, fixture, httpMock };
+};
+
+const openCatalog = async (
+  firstAnswer: Reply,
+  sessionBody: object | null = null,
+  accountFavorites: readonly string[] = [],
+) => {
+  const mounted = await mountCatalog(accountFavorites);
+  await answerSession(mounted.httpMock, sessionBody);
+  await mounted.answerList(firstAnswer);
+  return mounted;
 };
 
 const DEMO_TITLES = INITIAL_RECIPES.map((recipe) => recipe.title);
@@ -282,5 +288,214 @@ describe('CatalogPage — boutons « Ma liste »', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+});
+
+const EMPTY_TITLE = 'Le catalogue attend sa première recette';
+const EMPTY_INVITATION =
+  'Personne n’a encore publié de recette. Partagez la vôtre pour ouvrir le catalogue.';
+const LOADING_STATUS = 'Chargement des recettes…';
+const CREATE_FIRST = 'Créer ma première recette';
+const IMPORT_FROM_SITE = 'Importer depuis un site';
+const SIGN_IN_TO_PUBLISH = 'Se connecter pour publier';
+const SIGN_UP = 'Créer un compte';
+const CONNECTED_HREFS = ['/recettes/nouvelle', '/recettes/nouvelle?import=1'];
+const VISITOR_HREFS = [
+  '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+  '/inscription?returnUrl=%2Frecettes%2Fnouvelle',
+];
+const OWN_RECIPE = aRecipe({ id: 'recette-ana', title: 'Gratin de la maison', canEdit: true });
+
+type CatalogView = Awaited<ReturnType<typeof mountCatalog>>['view'];
+
+const visibleStates = (view: CatalogView, servedTitle: string): string[] => {
+  const checks: readonly (readonly [string, boolean])[] = [
+    ['chargement', view.queryAllByText(LOADING_STATUS).length > 0],
+    [
+      'indisponible',
+      view.queryAllByRole('heading', { level: 1, name: 'Catalogue indisponible' }).length > 0,
+    ],
+    ['vide', view.queryAllByRole('heading', { level: 1, name: EMPTY_TITLE }).length > 0],
+    ['rempli', view.queryAllByRole('heading', { level: 1, name: servedTitle }).length > 0],
+  ];
+  return checks.filter(([, shown]) => shown).map(([state]) => state);
+};
+
+const level1Titles = (view: CatalogView) =>
+  view.queryAllByRole('heading', { level: 1 }).map((heading) => heading.textContent.trim());
+
+const linkTargets = (view: CatalogView) =>
+  view.queryAllByRole('link').map((link) => link.getAttribute('href'));
+
+const SERVED_TITLE = 'Risotto aux cèpes du serveur';
+
+describe('CatalogPage — un seul état du catalogue à la fois', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('montre seulement le chargement tant que le catalogue n’a pas répondu', async () => {
+    const { view, httpMock, answerList } = await mountCatalog();
+    await answerSession(httpMock, null);
+    TestBed.tick();
+
+    expect(visibleStates(view, SERVED_TITLE)).toEqual(['chargement']);
+    expect(view.getByText(LOADING_STATUS).closest('[role="status"]')).not.toBeNull();
+    expect(level1Titles(view)).toEqual([]);
+    await answerList(flushList([]));
+  });
+
+  it.each([
+    { cas: 'aucune recette servie', reply: flushList([]), state: 'vide' },
+    { cas: 'des recettes servies', reply: flushList(SERVED), state: 'rempli' },
+    { cas: 'une panne réseau', reply: networkFailure, state: 'indisponible' },
+  ])('montre seulement l’état « $state » après $cas', async ({ reply, state }) => {
+    const { view } = await openCatalog(reply);
+
+    expect(visibleStates(view, SERVED_TITLE)).toEqual([state]);
+    expect(level1Titles(view)).toHaveLength(1);
+  });
+});
+
+describe('CatalogPage — catalogue vide', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('invite un utilisateur connecté à créer ou importer la première recette', async () => {
+    const { view } = await openCatalog(flushList([]), aSessionBody());
+
+    expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
+    expect(view.getByText(EMPTY_INVITATION).tagName).toBe('P');
+    expect(view.getByRole('link', { name: CREATE_FIRST }).getAttribute('href')).toBe(
+      '/recettes/nouvelle',
+    );
+    expect(view.getByRole('link', { name: IMPORT_FROM_SITE }).getAttribute('href')).toBe(
+      '/recettes/nouvelle?import=1',
+    );
+    expect(linkTargets(view)).toEqual(CONNECTED_HREFS);
+  });
+
+  it('invite un visiteur à se connecter ou créer un compte, sans action de création', async () => {
+    const { view } = await openCatalog(flushList([]));
+
+    expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
+    expect(view.getByText(EMPTY_INVITATION).tagName).toBe('P');
+    expect(view.getByRole('link', { name: SIGN_IN_TO_PUBLISH }).getAttribute('href')).toBe(
+      VISITOR_HREFS[0],
+    );
+    expect(view.getByRole('link', { name: SIGN_UP }).getAttribute('href')).toBe(VISITOR_HREFS[1]);
+    expect(linkTargets(view)).toEqual(VISITOR_HREFS);
+  });
+
+  it('n’affiche aucune action tant que la session est inconnue', async () => {
+    const { view, httpMock, answerList } = await mountCatalog();
+    TestBed.tick();
+
+    expect(visibleStates(view, SERVED_TITLE)).toEqual(['chargement']);
+    expect(linkTargets(view)).toEqual([]);
+    await answerSession(httpMock, null);
+    await answerList(flushList([]));
+  });
+
+  it('montre l’écran vide quand la dernière recette est supprimée', async () => {
+    const { view, fixture, httpMock } = await openCatalog(flushList([OWN_RECIPE]), aSessionBody());
+    const before = level1Titles(view);
+
+    const deleted = TestBed.inject(RecipeService).deleteRecipe(OWN_RECIPE.id);
+    await Promise.resolve();
+    httpMock.expectOne(deletion(OWN_RECIPE.id)).flush({ id: OWN_RECIPE.id });
+    await fixture.whenStable();
+
+    await expect(deleted).resolves.toBe(true);
+    expect(before).toEqual([OWN_RECIPE.title]);
+    expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
+    expect(linkTargets(view)).toEqual(CONNECTED_HREFS);
+  });
+
+  it('remplace les actions du visiteur par celles du compte après la connexion, sans clignotement', async () => {
+    const { view, httpMock, answerList } = await openCatalog(flushList([]));
+    const session = TestBed.inject(SessionStore);
+
+    const refreshed = session.refresh();
+    await answerSession(httpMock, aSessionBody());
+    await refreshed;
+    TestBed.tick();
+    const whileReloading = [visibleStates(view, SERVED_TITLE), linkTargets(view)];
+    await answerList(flushList([]));
+
+    expect(whileReloading).toEqual([['chargement'], []]);
+    expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
+    expect(linkTargets(view)).toEqual(CONNECTED_HREFS);
+  });
+});
+
+describe('CatalogPage — sortie du chargement', () => {
+  const addedTexts = (root: HTMLElement) => {
+    const texts: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) texts.push(node.textContent ?? '');
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    return {
+      stop: () => {
+        for (const record of observer.takeRecords()) {
+          for (const node of record.addedNodes) texts.push(node.textContent ?? '');
+        }
+        observer.disconnect();
+        return texts;
+      },
+    };
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('passe du chargement au catalogue rempli sans afficher l’écran vide entre les deux', async () => {
+    const { view, root, httpMock, fixture } = await mountCatalog();
+    await answerSession(httpMock, null);
+    TestBed.tick();
+    const before = visibleStates(view, SERVED_TITLE);
+    const recorder = addedTexts(root);
+
+    const req = httpMock.expectOne(LIST);
+    req.flush(SERVED);
+    TestBed.tick();
+    const untilResolved = visibleStates(view, SERVED_TITLE);
+    await Promise.resolve();
+    TestBed.tick();
+    const right = visibleStates(view, SERVED_TITLE);
+    await fixture.whenStable();
+    const added = recorder.stop();
+
+    expect(before).toEqual(['chargement']);
+    expect(untilResolved).toEqual(['chargement']);
+    expect(right).toEqual(['rempli']);
+    expect(added.filter((text) => text.includes(EMPTY_TITLE))).toEqual([]);
+    expect(level1Titles(view)).toEqual([SERVED_TITLE]);
+  });
+
+  it('passe du chargement à l’écran vide sans double titre de niveau 1', async () => {
+    const { view, httpMock, fixture } = await mountCatalog();
+    await answerSession(httpMock, null);
+    TestBed.tick();
+    const before = visibleStates(view, SERVED_TITLE);
+
+    httpMock.expectOne(LIST).flush([]);
+    TestBed.tick();
+    const untilResolved = [visibleStates(view, SERVED_TITLE), level1Titles(view)];
+    await Promise.resolve();
+    TestBed.tick();
+    const right = [visibleStates(view, SERVED_TITLE), level1Titles(view)];
+    await fixture.whenStable();
+
+    expect(before).toEqual(['chargement']);
+    expect(untilResolved).toEqual([['chargement'], []]);
+    expect(right).toEqual([['vide'], [EMPTY_TITLE]]);
+    expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
   });
 });

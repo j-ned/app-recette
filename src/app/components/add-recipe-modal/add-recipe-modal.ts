@@ -9,7 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import {
   CreateRecipeSchema,
@@ -65,9 +65,12 @@ import {
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="text-lg">⚡</span>
-              <span class="text-sm font-bold text-white uppercase tracking-wider">
+              <label
+                for="add-recipe-importUrl"
+                class="text-sm font-bold text-white uppercase tracking-wider"
+              >
                 Importer depuis un lien (Marmiton, 750g, blogs...)
-              </span>
+              </label>
             </div>
             <span
               class="text-[11px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700"
@@ -78,6 +81,8 @@ import {
 
           <div class="flex flex-col sm:flex-row gap-2">
             <input
+              #importField
+              id="add-recipe-importUrl"
               type="url"
               [(ngModel)]="importUrl"
               placeholder="Ex: https://www.marmiton.org/recettes/recette_..."
@@ -463,12 +468,16 @@ export class AddRecipeModalComponent {
   protected readonly recipeService = inject(RecipeService);
   private readonly router = inject(Router);
   private readonly dialog = viewChild.required<ElementRef<HTMLElement>>('dialog');
+  private readonly importField = viewChild.required<ElementRef<HTMLInputElement>>('importField');
+  private readonly opensOnImport =
+    inject(ActivatedRoute).snapshot.queryParamMap.get('import') === '1';
   private readonly opener = inject(DOCUMENT).activeElement;
   protected readonly categories = this.recipeService.categories;
 
   constructor() {
     afterNextRender(() => {
-      this.dialog().nativeElement.focus({ preventScroll: true });
+      const target = this.opensOnImport ? this.importField() : this.dialog();
+      target.nativeElement.focus({ preventScroll: true });
     });
     inject(DestroyRef).onDestroy(() => {
       if (this.opener instanceof HTMLElement && this.opener.isConnected) this.opener.focus();

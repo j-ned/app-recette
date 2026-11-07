@@ -620,3 +620,128 @@ describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
     });
   });
 });
+
+describe('RecipeService — état du catalogue', () => {
+  const SIGN_IN_AS_ANA = aSessionBody();
+
+  const boot = () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      ],
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RecipeService);
+    const session = TestBed.inject(SessionStore);
+    const settle = () => TestBed.inject(ApplicationRef).whenStable();
+    const statusOf = () => service.catalogueState().status;
+    return { httpMock, service, session, settle, statusOf };
+  };
+
+  const bootWith = async (catalogue: readonly object[], sessionBody: object | null = null) => {
+    const booted = boot();
+    await answerSession(booted.httpMock, sessionBody);
+    TestBed.tick();
+    booted.httpMock.expectOne(LIST).flush(catalogue);
+    await answerAccountFavorites(booted.httpMock);
+    await booted.settle();
+    return booted;
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    { served: [], final: 'empty' },
+    { served: [OWN_RECIPE], final: 'ready' },
+  ])(
+    'reste « loading » jusqu’à la réponse puis passe à « $final »',
+    async ({ served, final }: { served: readonly object[]; final: string }) => {
+      const { httpMock, settle, statusOf } = boot();
+      TestBed.tick();
+      const beforeSession = statusOf();
+
+      await answerSession(httpMock, null);
+      TestBed.tick();
+      const req = httpMock.expectOne(LIST);
+      const whileFetching = statusOf();
+      req.flush(served);
+      await settle();
+
+      expect([beforeSession, whileFetching, statusOf()]).toEqual(['loading', 'loading', final]);
+    },
+  );
+
+  it('passe à « unavailable » quand le chargement échoue et le reste pendant « Réessayer »', async () => {
+    const { httpMock, service, settle, statusOf } = boot();
+    await answerSession(httpMock, null);
+    TestBed.tick();
+    networkFailure(httpMock.expectOne(LIST));
+    await settle();
+    const afterFailure = statusOf();
+
+    service.reloadCatalogue();
+    TestBed.tick();
+    const req = httpMock.expectOne(LIST);
+    const whileRetrying = [statusOf(), service.catalogueUnavailable(), service.catalogueRetrying()];
+    req.flush([]);
+    await settle();
+
+    expect(afterFailure).toBe('unavailable');
+    expect(whileRetrying).toEqual(['unavailable', true, true]);
+    expect([statusOf(), service.catalogueUnavailable(), service.catalogueRetrying()]).toEqual([
+      'empty',
+      false,
+      false,
+    ]);
+  });
+
+  it('passe de « ready » à « empty » quand la dernière recette est supprimée', async () => {
+    const { httpMock, service, settle, statusOf } = await bootWith([OWN_RECIPE], SIGN_IN_AS_ANA);
+    const before = statusOf();
+
+    const deleted = service.deleteRecipe(OWN_RECIPE.id);
+    await Promise.resolve();
+    httpMock.expectOne(deletion(OWN_RECIPE.id)).flush({ id: OWN_RECIPE.id });
+    await settle();
+
+    await expect(deleted).resolves.toBe(true);
+    expect([before, statusOf()]).toEqual(['ready', 'empty']);
+  });
+
+  it('passe de « empty » à « ready » quand une première recette est créée', async () => {
+    const { httpMock, service, settle, statusOf } = await bootWith([], SIGN_IN_AS_ANA);
+    const before = statusOf();
+
+    const created = service.createRecipe(aCreateRecipeInput({ title: OWN_RECIPE.title }));
+    await Promise.resolve();
+    httpMock.expectOne(CREATE).flush(OWN_RECIPE, { status: 201, statusText: 'Created' });
+    await settle();
+
+    await expect(created).resolves.toEqual(OWN_RECIPE);
+    expect([before, statusOf()]).toEqual(['empty', 'ready']);
+  });
+
+  it('repasse par « loading » puis « empty » quand la session change', async () => {
+    const { httpMock, session, settle, statusOf } = await bootWith(DEMO_CATALOGUE);
+    const before = statusOf();
+
+    const refreshed = session.refresh();
+    await answerSession(httpMock, SIGN_IN_AS_ANA);
+    await refreshed;
+    TestBed.tick();
+    const req = httpMock.expectOne(LIST);
+    const whileReloading = statusOf();
+    req.flush([]);
+    await answerAccountFavorites(httpMock);
+    await settle();
+
+    expect([before, whileReloading, statusOf()]).toEqual(['ready', 'loading', 'empty']);
+  });
+});

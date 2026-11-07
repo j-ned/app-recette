@@ -70,7 +70,7 @@ const AXE_OPTIONS = {
 const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) => ({ ...recipe, canEdit: false }));
 const heroTitle = catalogue.at(0)?.title ?? '';
 
-const startAppAt = async (url: string, sessionBody: object | null = null) => {
+const bootAppAt = async (url: string, sessionBody: object | null) => {
   TestBed.configureTestingModule({
     providers: [
       provideRouter(routes),
@@ -91,10 +91,21 @@ const startAppAt = async (url: string, sessionBody: object | null = null) => {
     (error: unknown) => error,
   );
   fixture.detectChanges();
+  const root = fixture.nativeElement as HTMLElement;
+  return { navigation, root, router, view: within(root), fixture, httpMock };
+};
+
+const startAppAt = async (
+  url: string,
+  sessionBody: object | null = null,
+  served: readonly object[] = catalogue,
+) => {
+  const booted = await bootAppAt(url, sessionBody);
+  const { fixture, httpMock } = booted;
   const answerCatalogue = async (): Promise<void> => {
     TestBed.tick();
     for (const req of httpMock.match({ method: 'GET', url: '/api/recipes' })) {
-      req.flush(catalogue);
+      req.flush(served);
     }
     await answerAccountFavorites(httpMock);
   };
@@ -105,8 +116,7 @@ const startAppAt = async (url: string, sessionBody: object | null = null) => {
     await fixture.whenStable();
   };
 
-  const root = fixture.nativeElement as HTMLElement;
-  return { navigation, root, router, view: within(root), fixture, httpMock, settle };
+  return { ...booted, settle };
 };
 
 const SCREENS = [
@@ -608,5 +618,219 @@ describe('App — écrans d’authentification pour un utilisateur connecté', (
         .getAllByRole('heading', { level: 1 })
         .map((h) => h.textContent.trim()),
     ).toEqual(['Nouveau mot de passe']);
+  });
+});
+
+const EMPTY_TITLE = 'Le catalogue attend sa première recette';
+const LOADING_STATUS = 'Chargement des recettes…';
+const IMPORT_FIELD = /^Importer depuis un lien/;
+const SIGN_UP_TARGET = '/inscription?returnUrl=%2Frecettes%2Fnouvelle';
+const axeViolations = async (root: HTMLElement) =>
+  (await axe.run(root, AXE_OPTIONS)).violations.map(
+    (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+  );
+const busyElementsIn = (main: HTMLElement) =>
+  [main, ...main.querySelectorAll('[aria-busy]')].filter(
+    (element) => element.getAttribute('aria-busy') === 'true',
+  );
+
+describe('App — accueil pendant le chargement du catalogue', () => {
+  const startLoading = async (sessionBody: object | null = null) => {
+    const booted = await bootAppAt('/', sessionBody);
+    TestBed.tick();
+    const respond = async (body: readonly object[]): Promise<void> => {
+      booted.httpMock.expectOne(LIST).flush(body);
+      await answerAccountFavorites(booted.httpMock);
+      await booted.fixture.whenStable();
+    };
+    return { ...booted, respond };
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('marque la région principale occupée et annonce le chargement dans un statut', async () => {
+    const { view, respond } = await startLoading();
+    const mains = view.getAllByRole('main');
+    const main = view.getByRole('main');
+    const status = within(main).getByText(LOADING_STATUS).closest('[role="status"]');
+    const busy = status?.closest('[aria-busy="true"]') ?? null;
+
+    expect(mains).toHaveLength(1);
+    expect(status).not.toBeNull();
+    expect(busy !== null && main.contains(busy)).toBe(true);
+    await respond([]);
+    expect(busyElementsIn(main)).toEqual([]);
+  });
+
+  it('ne donne aux technologies d’assistance que le statut, le squelette restant décoratif', async () => {
+    const { view, respond } = await startLoading();
+    const main = view.getByRole('main');
+    const status = within(main).getByText(LOADING_STATUS);
+
+    expect(main.textContent.replace(/\s+/g, ' ').trim()).toBe(LOADING_STATUS);
+    expect(main.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThan(0);
+    expect(status.closest('[aria-hidden="true"]')).toBeNull();
+    expect(within(main).queryAllByRole('heading')).toEqual([]);
+    await respond([]);
+  });
+
+  it('n’anime le squelette que hors préférence de mouvement réduit', async () => {
+    const { view, respond } = await startLoading();
+    const main = view.getByRole('main');
+    const animated = [...main.querySelectorAll('[class*="animate-"]')];
+    const unguarded = animated.filter((element) => {
+      const tokens = [...element.classList];
+      return (
+        tokens.some((token) => /^animate-(?!none\b)/.test(token)) &&
+        !tokens.includes('motion-reduce:animate-none')
+      );
+    });
+
+    expect(animated.length).toBeGreaterThan(0);
+    expect(unguarded).toEqual([]);
+    await respond([]);
+  });
+
+  it.each([
+    ['visiteur', null],
+    ['connecté', aSessionBody()],
+  ])(
+    'ne présente aucune violation WCAG 2.2 AA détectable par axe pendant le chargement (%s)',
+    async (_case: string, sessionBody: object | null) => {
+      const { root, view, respond } = await startLoading(sessionBody);
+      const shownStatus = within(view.getByRole('main')).queryAllByText(LOADING_STATUS);
+
+      const violations = await axeViolations(root);
+
+      expect(shownStatus).toHaveLength(1);
+      expect(violations).toEqual([]);
+      await respond([]);
+    },
+  );
+});
+
+describe('App — accueil quand le catalogue est vide', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ['visiteur', null],
+    ['connecté', aSessionBody()],
+  ])(
+    'expose une seule région main et un seul titre de niveau 1 (%s)',
+    async (_case: string, sessionBody: object | null) => {
+      const { view } = await startAppAt('/', sessionBody, []);
+
+      expect(view.getAllByRole('main')).toHaveLength(1);
+      expect(view.queryAllByRole('heading', { level: 1 }).map((h) => h.textContent.trim())).toEqual(
+        [EMPTY_TITLE],
+      );
+    },
+  );
+
+  it.each([
+    ['visiteur', null],
+    ['connecté', aSessionBody()],
+  ])(
+    'ne présente aucune violation WCAG 2.2 AA détectable par axe (%s)',
+    async (_case: string, sessionBody: object | null) => {
+      const { root, view } = await startAppAt('/', sessionBody, []);
+      const emptyTitle = within(view.getByRole('main')).queryAllByRole('heading', {
+        level: 1,
+        name: EMPTY_TITLE,
+      });
+
+      const violations = await axeViolations(root);
+
+      expect(emptyTitle).toHaveLength(1);
+      expect(violations).toEqual([]);
+    },
+  );
+
+  it('ouvre la fenêtre d’ajout quand l’utilisateur connecté clique « Créer ma première recette »', async () => {
+    const { router, root, view, settle } = await startAppAt('/', aSessionBody(), []);
+
+    await userEvent.click(
+      within(view.getByRole('main')).getByRole('link', { name: 'Créer ma première recette' }),
+    );
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/recettes/nouvelle');
+    });
+    await settle();
+
+    expect(focusIsInside(studioIn(root))).toBe(true);
+  });
+
+  it('ouvre la fenêtre d’ajout champ d’import focalisé quand on clique « Importer depuis un site »', async () => {
+    const { router, root, view, settle } = await startAppAt('/', aSessionBody(), []);
+
+    await userEvent.click(
+      within(view.getByRole('main')).getByRole('link', { name: 'Importer depuis un site' }),
+    );
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/recettes/nouvelle?import=1');
+    });
+    await settle();
+
+    const dialog = studioIn(root);
+    expect(dialog).not.toBeNull();
+    expect(document.activeElement).toBe(
+      dialog === null ? null : within(dialog).queryByRole('textbox', { name: IMPORT_FIELD }),
+    );
+  });
+
+  it.each([
+    ['Se connecter pour publier', SIGN_IN_TARGET, 'Connexion'],
+    ['Créer un compte', SIGN_UP_TARGET, 'Créer un compte'],
+  ])(
+    'mène le visiteur qui clique « %s » vers %s',
+    async (name: string, target: string, title: string) => {
+      const { router, view, fixture } = await startAppAt('/', null, []);
+
+      await userEvent.click(within(view.getByRole('main')).getByRole('link', { name }));
+      await vi.waitFor(() => {
+        expect(router.url).toBe(target);
+      });
+      await fixture.whenStable();
+
+      const main = within(view.getByRole('main'));
+      await main.findByRole('heading', { level: 1, name: title });
+      expect(main.getAllByRole('heading', { level: 1 }).map((h) => h.textContent.trim())).toEqual([
+        title,
+      ]);
+    },
+  );
+});
+
+describe('App — fenêtre d’ajout ouverte en mode import', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('focalise le champ « Importer depuis un lien » à l’ouverture par /recettes/nouvelle?import=1', async () => {
+    const { router, root } = await startAppAt('/recettes/nouvelle?import=1', aSessionBody());
+
+    const dialog = studioIn(root);
+    expect(router.url).toBe('/recettes/nouvelle?import=1');
+    expect(dialog).not.toBeNull();
+    expect(document.activeElement).toBe(
+      dialog === null ? null : within(dialog).queryByRole('textbox', { name: IMPORT_FIELD }),
+    );
+  });
+
+  it('nomme le champ d’import par son libellé dans la fenêtre d’ajout ouverte normalement', async () => {
+    const { root } = await startAppAt('/recettes/nouvelle', aSessionBody());
+
+    const dialog = studioIn(root);
+    expect(
+      dialog === null ? [] : within(dialog).queryAllByRole('textbox', { name: IMPORT_FIELD }),
+    ).toHaveLength(1);
+    expect(document.activeElement).toBe(dialog);
   });
 });

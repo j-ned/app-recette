@@ -16,13 +16,15 @@ export interface TestApp {
 export function buildTestApp(overrides: Partial<AppDeps> = {}): TestApp {
   const emails = new RecordingEmailSender();
   const store = overrides.store ?? createInMemoryStore();
+  const rateLimiter = overrides.rateLimiter ?? createInMemoryRateLimiter();
+  const clock = overrides.clock ?? systemClock;
   const app = createApp({
     store,
     favorites: createInMemoryFavoriteStore(store),
     importRecipe: () => Promise.resolve(aCreateRecipeInput()),
     allowedOrigins: [TEST_ORIGIN],
-    rateLimiter: createInMemoryRateLimiter(),
-    clock: systemClock,
+    rateLimiter,
+    clock,
     clientIp: forwardedClientIp,
     auth: createAuth({
       database: { kind: 'memory' },
@@ -31,6 +33,8 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}): TestApp {
       trustedOrigins: [TEST_ORIGIN],
       stage: 'local',
       emailSender: emails,
+      rateLimiter,
+      clock,
     }),
     ...overrides,
   });

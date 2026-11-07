@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
 import { createApp } from '../app';
 import * as schema from '../db/schema';
@@ -46,6 +46,7 @@ const SECRET = 'test-secret-9f8e7d6c5b4a39281706f5e4d3c2b1a0';
 
 function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
   const emails = new RecordingEmailSender();
+  const rateLimiter = createInMemoryRateLimiter();
   const auth = createAuth({
     database,
     secret: SECRET,
@@ -53,6 +54,8 @@ function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
     trustedOrigins: [config.origin],
     stage: config.stage,
     emailSender: emails,
+    rateLimiter,
+    clock: systemClock,
   });
   const store = createInMemoryStore();
   const app = createApp({
@@ -60,7 +63,7 @@ function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
     favorites: createInMemoryFavoriteStore(store),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [config.origin],
-    rateLimiter: createInMemoryRateLimiter(),
+    rateLimiter,
     clock: systemClock,
     clientIp: forwardedClientIp,
     auth,
@@ -431,3 +434,282 @@ describe('Schéma de session partagé avec le front', () => {
     expect(JSON.stringify(parsed)).not.toContain('jeton-fuite');
   });
 });
+
+const requestMagicLink = (
+  app: AuthApp['app'],
+  body: unknown = { email: ana.email, callbackURL: '/' },
+) => postJson(app, '/api/auth/sign-in/magic-link', body);
+
+const requestPasswordReset = (app: AuthApp['app'], email: string = ana.email) =>
+  postJson(app, '/api/auth/request-password-reset', {
+    email,
+    redirectTo: '/reinitialiser-mot-de-passe',
+  });
+
+const resetPassword = (app: AuthApp['app'], token: string, newPassword: string) =>
+  postJson(app, '/api/auth/reset-password', { token, newPassword });
+
+/** Dernier lien reçu par l’adresse dont le chemin commence par `pathPrefix`. */
+function linkSentTo(emails: RecordingEmailSender, to: string, pathPrefix: string): URL {
+  const links = emails.sent
+    .filter((email) => email.to === to)
+    .flatMap((email) => email.text.match(/https?:\/\/\S+/g) ?? [])
+    .map((raw) => new URL(raw))
+    .filter((url) => url.pathname.startsWith(pathPrefix));
+  const link = links.at(-1);
+  assert(link, `aucun lien ${pathPrefix} envoyé à ${to}`);
+  return link;
+}
+
+const magicLinkOf = (emails: RecordingEmailSender) =>
+  linkSentTo(emails, ana.email, '/api/auth/magic-link/verify');
+
+const openLink = (app: AuthApp['app'], link: URL) => app.request(link.pathname + link.search);
+
+async function sessionEmail(app: AuthApp['app'], cookie: string): Promise<string | undefined> {
+  const res = await app.request('/api/auth/get-session', { headers: { cookie } });
+  return GetSessionResponseSchema.parse(await res.json())?.user.email;
+}
+
+/** Le lien de réinitialisation redirige vers l’écran du front, jeton en query. */
+async function resetTokenFrom(authApp: AuthApp): Promise<string> {
+  const res = await openLink(
+    authApp.app,
+    linkSentTo(authApp.emails, ana.email, '/api/auth/reset-password/'),
+  );
+  const location = res.headers.get('location');
+  assert(location, 'aucune redirection depuis le lien de réinitialisation');
+  const token = new URL(location, authApp.origin).searchParams.get('token');
+  assert(token, 'aucun jeton dans la redirection');
+  return token;
+}
+
+describe.each(Object.entries(harnesses))('Lien magique — %s', (_name, makeHarness) => {
+  let harness: DatabaseHarness;
+  let authApp: AuthApp;
+
+  beforeEach(async () => {
+    harness = await makeHarness();
+    authApp = buildAuthApp(harness.database);
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await harness.dispose();
+  });
+
+  it('envoie un lien qui pointe sur l’origine publique du front, retour vers /', async () => {
+    const res = await requestMagicLink(authApp.app);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: true });
+    expect(authApp.emails.sent.map((email) => email.to)).toEqual([ana.email]);
+    const link = magicLinkOf(authApp.emails);
+    expect(link.origin).toBe(LOCAL.origin);
+    expect(link.pathname).toBe('/api/auth/magic-link/verify');
+    expect(link.searchParams.get('callbackURL')).toBe('/');
+  });
+
+  it('ouvre une session HttpOnly à l’ouverture du lien et redirige vers /', async () => {
+    await requestMagicLink(authApp.app);
+
+    const res = await openLink(authApp.app, magicLinkOf(authApp.emails));
+
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get('location') ?? '', LOCAL.origin).href).toBe(`${LOCAL.origin}/`);
+    const cookie = sessionCookie(res);
+    assert(cookie, 'aucun cookie de session posé');
+    expect(cookie.name).toBe('rf.session_token');
+    expect(cookie.attributes).toContain('httponly');
+    const jar = new CookieJar();
+    jar.store(res);
+    expect(await sessionEmail(authApp.app, jar.header())).toBe(ana.email);
+  });
+
+  it('n’ouvre aucune session à la seconde ouverture du même lien', async () => {
+    await requestMagicLink(authApp.app);
+    const link = magicLinkOf(authApp.emails);
+    await openLink(authApp.app, link);
+
+    const replay = await openLink(authApp.app, link);
+
+    expect(replay.status).toBe(302);
+    expect(sessionCookie(replay)).toBeUndefined();
+    const location = new URL(replay.headers.get('location') ?? '', LOCAL.origin);
+    expect(location.searchParams.get('error')).toBe('INVALID_TOKEN');
+  });
+
+  it('refuse 403 INVALID_CALLBACK_URL un retour vers une origine étrangère, sans envoyer d’email', async () => {
+    const res = await requestMagicLink(authApp.app, {
+      email: ana.email,
+      callbackURL: 'https://evil.example',
+    });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'INVALID_CALLBACK_URL' });
+    expect(authApp.emails.sent).toEqual([]);
+  });
+
+  it('accepte encore le lien neuf minutes après la demande', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const requestedAt = Date.UTC(2026, 10, 7, 12, 0, 0);
+    vi.setSystemTime(requestedAt);
+    await requestMagicLink(authApp.app);
+    vi.setSystemTime(requestedAt + 9 * 60_000);
+
+    const res = await openLink(authApp.app, magicLinkOf(authApp.emails));
+
+    expect(sessionCookie(res)?.value).toMatch(/\S/);
+  });
+
+  it('refuse le lien plus de dix minutes après la demande', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const requestedAt = Date.UTC(2026, 10, 7, 12, 0, 0);
+    vi.setSystemTime(requestedAt);
+    await requestMagicLink(authApp.app);
+    vi.setSystemTime(requestedAt + 10 * 60_000 + 1_000);
+
+    const res = await openLink(authApp.app, magicLinkOf(authApp.emails));
+
+    expect(sessionCookie(res)).toBeUndefined();
+    const location = new URL(res.headers.get('location') ?? '', LOCAL.origin);
+    expect(location.searchParams.get('error')).toBe('INVALID_TOKEN');
+  });
+});
+
+describe('Lien magique — Postgres (stockage du jeton)', () => {
+  const client = new PGlite();
+  const db = drizzle({ client, schema });
+
+  beforeEach(async () => {
+    await migrate(db, { migrationsFolder: 'server/db/migrations' });
+  });
+
+  afterEach(async () => {
+    await client.close();
+  });
+
+  it('ne stocke que l’empreinte du jeton envoyé par email', async () => {
+    const authApp = buildAuthApp({ kind: 'drizzle', db });
+    await requestMagicLink(authApp.app);
+    const sentToken = magicLinkOf(authApp.emails).searchParams.get('token');
+    assert(sentToken, 'aucun jeton dans le lien');
+
+    const rows = await db.select().from(schema.verifications);
+
+    const magicLinkRows = rows.filter((row) => row.identifier.startsWith('magic-link:'));
+    expect(magicLinkRows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain(sentToken);
+  });
+});
+
+describe.each(Object.entries(harnesses))('Mot de passe oublié — %s', (_name, makeHarness) => {
+  let harness: DatabaseHarness;
+  let authApp: AuthApp;
+
+  beforeEach(async () => {
+    harness = await makeHarness();
+    authApp = buildAuthApp(harness.database);
+  });
+
+  afterEach(async () => {
+    await harness.dispose();
+  });
+
+  it('envoie un lien qui ramène sur l’écran de réinitialisation du front, jeton en query', async () => {
+    await signUpAndVerify(authApp);
+
+    const res = await requestPasswordReset(authApp.app);
+
+    expect(res.status).toBe(200);
+    const link = linkSentTo(authApp.emails, ana.email, '/api/auth/reset-password/');
+    expect(link.origin).toBe(LOCAL.origin);
+    const redirect = await openLink(authApp.app, link);
+    expect(redirect.status).toBe(302);
+    const location = new URL(redirect.headers.get('location') ?? '', LOCAL.origin);
+    expect(location.origin).toBe(LOCAL.origin);
+    expect(location.pathname).toBe('/reinitialiser-mot-de-passe');
+    expect(location.searchParams.get('token')).toMatch(/\S/);
+  });
+
+  it('remplace le mot de passe : l’ancien est refusé, le nouveau ouvre une session', async () => {
+    await signUpAndVerify(authApp);
+    await requestPasswordReset(authApp.app);
+    const token = await resetTokenFrom(authApp);
+
+    const res = await resetPassword(authApp.app, token, 'nouveau-mot-de-passe-solide');
+
+    expect(res.status).toBe(200);
+    const old = await signIn(authApp.app, ana.password);
+    const renewed = await signIn(authApp.app, 'nouveau-mot-de-passe-solide');
+    expect(old.status).toBe(401);
+    expect(sessionCookie(old)).toBeUndefined();
+    expect(renewed.status).toBe(200);
+    expect(sessionCookie(renewed)?.value).toMatch(/\S/);
+  });
+
+  it('répond pareil à une demande pour un email inconnu, sans envoyer d’email', async () => {
+    await signUpAndVerify(authApp);
+    const unknown = 'inconnu@famille.example';
+
+    const known = await requestPasswordReset(authApp.app);
+    const stranger = await requestPasswordReset(authApp.app, unknown);
+
+    expect(known.status).toBe(200);
+    expect(stranger.status).toBe(known.status);
+    expect(await stranger.json()).toEqual(await known.json());
+    expect(authApp.emails.sent.filter((email) => email.to === unknown)).toEqual([]);
+    expect(authApp.emails.sent.filter((email) => email.to === ana.email)).toHaveLength(2);
+  });
+
+  it('refuse une seconde réinitialisation avec le même jeton', async () => {
+    await signUpAndVerify(authApp);
+    await requestPasswordReset(authApp.app);
+    const token = await resetTokenFrom(authApp);
+    await resetPassword(authApp.app, token, 'nouveau-mot-de-passe-solide');
+
+    const replay = await resetPassword(authApp.app, token, 'mot-de-passe-du-rejeu');
+
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toMatchObject({ code: 'INVALID_TOKEN' });
+    expect((await signIn(authApp.app, 'mot-de-passe-du-rejeu')).status).toBe(401);
+    expect((await signIn(authApp.app, 'nouveau-mot-de-passe-solide')).status).toBe(200);
+  });
+});
+
+describe.each(Object.entries(harnesses))(
+  'Pré-détournement de compte — %s',
+  (_name, makeHarness) => {
+    let harness: DatabaseHarness;
+    let authApp: AuthApp;
+
+    beforeEach(async () => {
+      harness = await makeHarness();
+      authApp = buildAuthApp(harness.database);
+    });
+
+    afterEach(async () => {
+      await harness.dispose();
+    });
+
+    it('retire le mot de passe posé par un tiers quand la victime prouve son adresse par lien magique', async () => {
+      const intruderPassword = 'mot-de-passe-du-tiers';
+      await signUp(authApp.app, {
+        name: 'Usurpateur',
+        email: ana.email,
+        password: intruderPassword,
+        callbackURL: '/',
+      });
+      await requestMagicLink(authApp.app);
+      const victim = await openLink(authApp.app, magicLinkOf(authApp.emails));
+      const jar = new CookieJar();
+      jar.store(victim);
+
+      const intruder = await signIn(authApp.app, intruderPassword);
+
+      expect(intruder.status).toBe(401);
+      expect(sessionCookie(intruder)).toBeUndefined();
+      expect(await sessionEmail(authApp.app, jar.header())).toBe(ana.email);
+    });
+  },
+);

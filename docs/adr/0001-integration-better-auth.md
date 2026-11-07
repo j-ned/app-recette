@@ -48,7 +48,8 @@ accounts, verification: verifications } })`. Migrations générées par `drizzle
 - Les erreurs de `/api/auth/*` gardent le format Better Auth (`{ code, message }`), pas RFC 9457 :
   le front lit les deux formats (`toAppError`). Les 429 de nos limiteurs restent problem+json.
 - Better Auth lit `Date.now()` en interne : l'horloge injectée ne couvre pas l'expiration des
-  jetons ; on ne teste pas ces expirations (responsabilité de la lib).
+  jetons. L'expiration du lien magique se teste en simulant `Date` seule
+  (`vi.useFakeTimers({ toFake: ['Date'] })`), les timers restant réels.
 
 ## Alternatives considered
 

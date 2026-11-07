@@ -1,12 +1,15 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
+import { magicLink } from 'better-auth/plugins/magic-link';
+import { createHash } from 'node:crypto';
 import type { AppDatabase } from '../db/drizzle-store';
 import { accounts, sessions, users, verifications } from '../db/schema';
 import type { Stage } from '../env';
+import type { Clock, RateLimiter } from '../rate-limit';
 import { UserIdSchema, type AuthService, type Viewer } from './auth-service';
 import type { EmailSender } from './email';
-import { verificationEmail } from './email-templates';
+import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates';
 
 export interface CreateAuthOptions {
   readonly database:
@@ -17,6 +20,8 @@ export interface CreateAuthOptions {
   readonly trustedOrigins: readonly string[];
   readonly stage: Stage;
   readonly emailSender: EmailSender;
+  readonly rateLimiter: RateLimiter;
+  readonly clock: Clock;
 }
 
 function adapterFor(database: CreateAuthOptions['database']) {
@@ -54,8 +59,38 @@ async function stripSessionToken(response: Response): Promise<Response> {
   return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
 
+const EMAILS_PER_ADDRESS_PER_HOUR = 3;
+const HOUR_MS = 60 * 60_000;
+
+/** Empreinte de l'adresse normalisée : le compteur ne garde jamais l'email en clair. */
+function addressKey(email: string): string {
+  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
+  return `auth-email:${digest}`;
+}
+
+/**
+ * Au-delà du budget, l'email ne part pas mais la réponse HTTP reste celle du cas nominal :
+ * un refus visible dirait à un tiers que l'adresse a un compte.
+ */
+function limitedPerAddress(
+  sender: EmailSender,
+  { rateLimiter, clock }: Pick<CreateAuthOptions, 'rateLimiter' | 'clock'>,
+): EmailSender {
+  return {
+    async send(message) {
+      const { allowed } = await rateLimiter.hit({
+        key: addressKey(message.to),
+        limit: EMAILS_PER_ADDRESS_PER_HOUR,
+        windowMs: HOUR_MS,
+        now: clock.now(),
+      });
+      if (allowed) await sender.send(message);
+    },
+  };
+}
+
 export function createAuth(options: CreateAuthOptions): AuthService {
-  const { emailSender } = options;
+  const emailSender = limitedPerAddress(options.emailSender, options);
   const auth = betterAuth({
     database: adapterFor(options.database),
     secret: options.secret,
@@ -63,13 +98,27 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     trustedOrigins: [...options.trustedOrigins],
     telemetry: { enabled: false },
     rateLimit: { enabled: false },
-    emailAndPassword: { enabled: true, requireEmailVerification: true, minPasswordLength: 12 },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      minPasswordLength: 12,
+      sendResetPassword: ({ user, url }) =>
+        emailSender.send({ to: user.email, ...passwordResetEmail({ name: user.name, url }) }),
+    },
     emailVerification: {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: ({ user, url }) =>
         emailSender.send({ to: user.email, ...verificationEmail({ name: user.name, url }) }),
     },
+    plugins: [
+      magicLink({
+        storeToken: 'hashed',
+        expiresIn: 600,
+        sendMagicLink: ({ email, url }) =>
+          emailSender.send({ to: email, ...magicLinkEmail({ url }) }),
+      }),
+    ],
     advanced: {
       useSecureCookies: options.stage !== 'local',
       cookiePrefix: 'rf',

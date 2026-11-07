@@ -33,6 +33,8 @@ if (!env.betterAuthSecret) {
   );
 }
 
+const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
+
 const auth = createAuth({
   database: db ? { kind: 'drizzle', db } : { kind: 'memory' },
   secret: env.betterAuthSecret ?? randomBytes(32).toString('base64url'),
@@ -40,6 +42,8 @@ const auth = createAuth({
   trustedOrigins: env.allowedOrigins,
   stage: env.stage,
   emailSender: new DevLogEmailSender(),
+  rateLimiter,
+  clock: systemClock,
 });
 
 const socketIp = (c: Context): string => getConnInfo(c).remote.address ?? 'inconnue';
@@ -49,7 +53,7 @@ const store = db ? createDrizzleStore(db) : createInMemoryStore();
 const app = createApp({
   store,
   favorites: db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store),
-  rateLimiter: db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter(),
+  rateLimiter,
   importRecipe: (url) => importRecipeFromUrl(url),
   allowedOrigins: env.allowedOrigins,
   clock: systemClock,

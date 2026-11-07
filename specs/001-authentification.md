@@ -1052,6 +1052,134 @@ vues, le store et les schémas (`to not have property "isFavorite"`, `[…(10)] 
 6 serveur + 3 front), table `favorites` absente (`[] to deeply equal [{…}]`, `to include
 'favorites'`, 2). Aucune erreur de harnais.
 
+### Tranche 5 — connexion par lien magique et mot de passe oublié
+
+Harnais : `buildAuthApp` (`auth.spec.ts`, `describe.each` mémoire + PGlite) et `buildTestApp`
+(`auth-routes.spec.ts`), Better Auth réel. Doublures : `RecordingEmailSender` (frontière email) et
+l'horloge — `Clock` injectée pour nos limiteurs, `vi.useFakeTimers({ toFake: ['Date'] })` +
+`vi.setSystemTime` pour l'expiration du lien magique (Better Auth lit `Date.now()` en interne ;
+seule `Date` est simulée, les timers restent réels : aucune attente, aucun `sleep`). IP client par
+`x-forwarded-for`. Limiteur Postgres réel (`createDrizzleRateLimiter` sur PGlite) pour la clé
+stockée.
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `CreateAuthOptions` gagne `rateLimiter: RateLimiter` et `clock: Clock` : la limite par adresse
+  vit dans `createAuth` (seul endroit qui voit les trois envois), partage le limiteur et l'horloge
+  de l'app. `buildTestApp` et `buildAuthApp` passent la **même** instance à `createApp` et
+  `createAuth`.
+- `email-templates.ts` exporte `magicLinkEmail({ url })` et `passwordResetEmail({ name, url })`.
+  Pas de `name` pour le lien magique : `sendMagicLink` de Better Auth 1.7.18 ne reçoit que
+  `{ email, url, token, metadata }` (le `name` du corps n'est pas transmis, et l'adresse peut ne
+  correspondre à aucun compte).
+- Clé par adresse : `auth-email:<sha256(email normalisé)>`, encodage hex (64) ou base64url (43)
+  accepté.
+
+**`server/auth/email-templates.spec.ts`** (5 tests)
+
+- `magicLinkEmail` | `passwordResetEmail` (`describe.each`) × `échappe l'URL dans le HTML pour
+qu'elle ne puisse pas sortir de l'attribut` — `&amp;`, `&quot;`, `&lt;script&gt;` présents, ni
+  `<script>` ni `"><` bruts ; `porte le lien tel quel dans la version texte`.
+- `passwordResetEmail` — `échappe le nom du compte, saisi par l'inscrivant`.
+
+**`server/auth/auth.spec.ts`** (11 tests × 2 bases + 1 Postgres seul)
+
+- Lien magique : `envoie un lien qui pointe sur l'origine publique du front, retour vers /` — 200
+  `{ status: true }`, un email à l'adresse, lien `BETTER_AUTH_URL/api/auth/magic-link/verify`,
+  `callbackURL=/`.
+- `ouvre une session HttpOnly à l'ouverture du lien et redirige vers /` — 302 vers l'origine + `/`,
+  cookie `rf.session_token` `HttpOnly`, `get-session` → l'adresse.
+- `n'ouvre aucune session à la seconde ouverture du même lien` — 302 sans cookie de session,
+  `error=INVALID_TOKEN`.
+- `refuse 403 INVALID_CALLBACK_URL un retour vers une origine étrangère, sans envoyer d'email` —
+  `callbackURL: 'https://evil.example'` ; passe par `createAuth` réel (vitest pose `NODE_ENV=test`,
+  sous lequel Better Auth saute ce contrôle par défaut) : retirer `disableOriginCheck: false` fait
+  tomber ce test (contrôlé, cf. plus bas).
+- `accepte encore le lien neuf minutes après la demande` (discrimine `expiresIn: 600` du défaut 300)
+  / `refuse le lien plus de dix minutes après la demande` — sans cookie, `error=INVALID_TOKEN`.
+- (Postgres seul) `ne stocke que l'empreinte du jeton envoyé par email` — une ligne `magic-link:*`
+  dans `verifications`, le jeton du lien n'apparaît dans aucune ligne.
+- Mot de passe oublié : `envoie un lien qui ramène sur l'écran de réinitialisation du front, jeton
+en query` — 200, lien sur l'origine publique, `GET` → 302 vers
+  `/reinitialiser-mot-de-passe?token=…`.
+- `remplace le mot de passe : l'ancien est refusé, le nouveau ouvre une session` — 200 ; ancien →
+  401 sans cookie ; nouveau → 200 + cookie.
+- `répond pareil à une demande pour un email inconnu, sans envoyer d'email` — même statut 200,
+  corps identiques, aucun email à l'inconnu.
+- `refuse une seconde réinitialisation avec le même jeton` — 400 `INVALID_TOKEN`, le mot de passe
+  du rejeu est refusé, le premier nouveau mot de passe reste valide.
+- Pré-détournement : `retire le mot de passe posé par un tiers quand la victime prouve son adresse
+par lien magique` — tiers inscrit l'adresse avec son mot de passe ; la victime ouvre un lien
+  magique ; connexion avec le mot de passe du tiers → **401** sans cookie, session de la victime
+  valide. **Comportement observé** (implémentation jetable, cf. plus bas) : Better Auth 1.7.18
+  exécute `revokeUnprovenAccountAccess` quand un lien magique aboutit sur un compte non vérifié
+  (`db/revoke-unproven-account-access.mjs` : suppression des comptes liés — dont le mot de passe —
+  et des sessions, puis `emailVerified: true`). Le risque du § 8 est donc couvert par la lib, sans
+  `databaseHooks` ; pas de renvoi à l'architecte.
+
+**`server/auth/auth-routes.spec.ts`** (10 tests)
+
+- Débit par IP : `répond 429 à la 6ᵉ demande de lien magique de la minute pour une IP` ;
+  `répond 429 à la 6ᵉ demande de réinitialisation de mot de passe de la minute pour une IP` (5 ×
+  200, 6ᵉ → 429 problem+json + `Retry-After: 30`, autre IP → 200) ; `partage un seul budget de 5
+par minute entre les routes qui envoient un email` (2 liens + 2 resets + 1 renvoi de
+  vérification, 6ᵉ → 429) ; `répond 429 à la 11ᵉ réinitialisation de mot de passe de la minute
+pour une IP` (10 × 400 jeton inventé, 11ᵉ → 429, autre IP → 400) ; `compte la réinitialisation
+de mot de passe dans le budget de connexion` (10 connexions puis reset → 429). Chaque requête
+  vise une adresse distincte : la limite par adresse ne s'en mêle pas.
+- Limite par adresse cible : `n'envoie pas de 4ᵉ lien magique dans l'heure à une adresse, même
+depuis 4 IP, et répond pareil` — 3 emails ; 4ᵉ réponse = 1ʳᵉ (statut, `content-type`, corps brut
+  `{"status":true}`).
+- `partage le budget de l'adresse entre vérification, réinitialisation et lien magique` —
+  inscription + reset + lien, puis `send-verification-email` : 3 emails, 4ᵉ réponse 200
+  `{"status":true}`.
+- `compte une adresse écrite avec une autre casse dans le même budget` — 4 casses → 3 emails.
+  Espaces : non testables par HTTP — Better Auth (`z.email()`) refuse 400 une adresse entourée
+  d'espaces avant tout envoi, aucun budget n'est consommé.
+- `rouvre le budget de l'adresse à l'heure suivante, pas avant` — 3 envois à 12:00:30, 4ᵉ à
+  12:59:30 → rien, 5ᵉ à 13:00:30 → envoyé.
+- (Postgres) `compte l'adresse normalisée sous une empreinte, jamais en clair` — deux casses depuis
+  une IP : une seule ligne d'adresse, `count = 2`, clé `auth-email:<empreinte sha256>`, aucune
+  ligne de `rate_limits` ne contient la partie locale de l'adresse.
+
+**Adaptation mécanique** : `server/testing/test-app.ts` (`buildTestApp`) et `buildAuthApp`
+(`server/auth/auth.spec.ts`) — 2 sites : le limiteur et l'horloge sont créés une fois et passés à
+`createApp` et à `createAuth` (`rateLimiter`, `clock`) ; aucune valeur attendue ni assertion
+modifiée, aucun test existant ne change de comportement (les inscriptions et renvois existants
+restent sous 3 envois par adresse).
+
+Sweep : routes d'envoi et buckets (`sign-in/magic-link`, `request-password-reset`,
+`reset-password`, `send-verification-email`, `createAuth(`) cherchés dans `server/**/*.spec.ts`,
+`server/testing/**` et `src/**` : seuls `auth.spec.ts`, `auth-routes.spec.ts`, `test-app.ts`
+construisent `createAuth` ; aucun spec n'envoie plus de 3 emails à une même adresse dans une heure
+(`openSession` : un email par utilisateur ; `auth-routes.spec.ts` : adresses distinctes, ou
+`inconnu@…` qui ne déclenche aucun envoi). Aucun spec front ne traverse le serveur.
+
+Contrôle sur implémentation jetable (puis restaurée : `git status` ne montre que les 4 fichiers
+de test) : avec `magicLink({ storeToken: 'hashed', expiresIn: 600 })`, `sendResetPassword`, les 3
+chemins limités et un `EmailSender` limité par adresse dans `createAuth` → `284 passed / 284`.
+Mutants tués : `expiresIn` par défaut (2), `storeToken` en clair (1), sans normalisation de casse
+(2), fenêtre d'une minute (1), `disableOriginCheck` retiré (4), adresse en clair dans la clé (1),
+budget de 4 (4).
+
+Scaffold dû au GREEN (seuls échecs du typecheck, tous symboles applicatifs) :
+`CreateAuthOptions.rateLimiter | clock` (`server/auth/auth.ts`), `magicLinkEmail` /
+`passwordResetEmail` (`server/auth/email-templates.ts`). Les 8 erreurs de `pnpm lint`
+(`no-unsafe-*` dans `email-templates.spec.ts`) découlent des seuls exports manquants et
+disparaissent avec eux.
+
+RED confirmé via la commande test du profil le 2026-11-07 10:03 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.spec.json` verts ;
+`tsc -p tsconfig.server.json` rouge sur le seul scaffold ci-dessus ; `pnpm test` → 18 / 18 verts ;
+`DATABASE_URL= pnpm test:server` → **38 failed / 284 total** (246 passed = baseline T1-T4
+inchangée). Nature des échecs : 33 `AssertionError` comportementales — routes absentes (`expected
+404 to be 200|403`, `[404 × 5] to deeply equal [200 × 5]`), reset non configuré (`expected 400 to
+be 200`, `[400 × 5] …`), buckets manquants (`expected 400 to be 429`), aucun email envoyé (`aucun
+lien /api/auth/magic-link/verify | reset-password/ envoyé à …`), limite par adresse absente
+(`expected [] to have a length of 1|3`, `expected +0 to be 3`, `[…] to have a length of 3 but got
+2`) ; 5 `TypeError: magicLinkEmail | passwordResetEmail is not a function` (scaffold : exports
+prévus au plan, absents). Aucune erreur de harnais.
+
 ## Implémentation
 
 ### Tranche 1
@@ -1142,12 +1270,31 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - Hors périmètre, non corrigé : `UpdateRecipeSchema.partial()` applique encore les valeurs par
   défaut (`matchPercentage`, `tags`).
 
+### Tranche 5
+
+- Écarts au plan : aucun sur les fichiers ; `server/index.ts` crée un seul limiteur, partagé par
+  `createApp` et `createAuth` (comme les harnais de test). La limite par adresse enveloppe
+  l'`EmailSender` dans `createAuth` (`limitedPerAddress`) : les trois envois (vérification,
+  réinitialisation, lien magique) passent par lui. Fenêtre fixe d'une heure alignée sur l'heure
+  pleine (`windowStartOf`), clé `auth-email:<sha256 hex de l'adresse en minuscules, sans espaces>`.
+  Au-delà du budget, l'envoi est ignoré sans erreur : Better Auth répond comme au cas nominal.
+- `reset-password` rejoint le bucket `auth` (10/min/IP) ; `sign-in/magic-link` et
+  `request-password-reset` rejoignent `auth-email` (5/min/IP). Constante de budget renommée
+  `PASSWORD_ATTEMPTS_PER_MINUTE` (elle couvre désormais la réinitialisation).
+- Pré-détournement : couvert par Better Auth (`revokeUnprovenAccountAccess`), aucun hook ajouté ;
+  le test est vert sur la config standard.
+- Réinitialisation : `sendResetPassword` envoie le lien Better Auth (`/api/auth/reset-password/<jeton>`),
+  qui redirige vers `redirectTo?token=…` ; durée de vie par défaut (1 h) conservée. Le gabarit du
+  lien magique annonce « 10 minutes » en dur : à aligner si `expiresIn` change.
+- ADR-0001 amendé : l'expiration du lien magique est testée en simulant `Date` seule.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
 - **Tranche 2 — écritures authentifiées, CSRF, CORS credentials, débit de l'auth** : GREEN 169 passed / 169 total (serveur) + 13 / 13 (front) · refactor : liste d'origines copiée une fois et partagée par CORS et CSRF ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 3 — seul l'auteur écrit, le catalogue dit qui peut éditer** : GREEN 198 passed / 198 total (serveur) + 15 / 15 (front) · refactor : le rappel d'écriture de `writeAsAuthor` ne reçoit plus la recette (aucun appelant ne la lisait) ; types d'environnement Hono de `session.ts` rendus privés ; passe qualité manuelle sur le reste du diff
 - **Tranche 4 — chaque compte a ses favoris (expand)** : GREEN 245 passed / 245 total (serveur) + 17 / 17 (front) · refactor : helper Drizzle `isFavorite` renommé `favoriteOf` (collision de nom avec l'ancien champ) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
+- **Tranche 5 — lien magique et mot de passe oublié** : GREEN 284 passed / 284 total (serveur) + 18 / 18 (front) · refactor : constante de budget `SIGN_IN_OR_UP_PER_MINUTE` renommée `PASSWORD_ATTEMPTS_PER_MINUTE` (couvre la réinitialisation) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 
 ## Verify
 
@@ -1246,3 +1393,30 @@ rangée « Ma Liste (Vos Recettes Favorites) » apparaît, `localStorage.recette
 `PATCH`). Capture : catalogue rendu (héros « Smash Burger Signature & Frites Maison », rangées).
 Console propre : aucune erreur (journaux Vite/Angular de développement seulement) ; sortie serveur
 sans `error` ni 500.
+
+Tranche 5 — API seule (surface déjà atteignable : `/api/auth/*`, dont l'envoi de vérification
+désormais limité par adresse). Verdict : **PASS**.
+
+Steps (API locale, store mémoire) : `DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4200 pnpm exec tsx server/index.ts`
+(étapes 1–9), puis redémarrage avec `TRUST_PROXY=true` (étape 10, pour que `x-forwarded-for`
+distingue les IP), curl avec `Origin: http://localhost:4200` :
+
+| Étape | Requête                                                                        | Observé                                                                                                |
+| ----- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| 1     | `POST /api/auth/sign-in/magic-link` (ana, `callbackURL: '/'`)                  | 200 `{"status":true}` ; lien `…/api/auth/magic-link/verify?token=…&callbackURL=%2F` journalisé         |
+| 2     | `GET` du lien journalisé                                                       | 302 `location: http://localhost:4200/`, `set-cookie: rf.session_token=…; HttpOnly; SameSite=Lax`       |
+| 3     | `GET /api/auth/get-session` avec ce cookie                                     | 200, session d'ana, aucun `session.token`                                                              |
+| 4     | seconde ouverture du même lien                                                 | 302 `location: …/?error=INVALID_TOKEN`, aucun `set-cookie`                                             |
+| 5     | inscription de Bob + lien de vérification                                      | 200 puis 302                                                                                           |
+| 6     | `POST /request-password-reset` pour Bob, puis pour `inconnu@…`                 | 200 corps identiques (`{"status":true,"message":"If this email exists…"}`) ; aucun email à l'inconnu   |
+| 7     | `GET` du lien de réinitialisation journalisé                                   | 302 `location: http://localhost:4200/reinitialiser-mot-de-passe?token=…`                               |
+| 8     | `POST /reset-password` avec ce jeton, puis rejeu du même jeton                 | 200 `{"status":true}` ; rejeu 400 `{"code":"INVALID_TOKEN"}`                                           |
+| 9     | connexion de Bob avec l'ancien, puis le nouveau mot de passe                   | 401 `INVALID_EMAIL_OR_PASSWORD` ; 200 + cookie                                                         |
+| 10    | 4 × lien magique pour carol depuis 4 IP, puis un 5ᵉ en `CAROL@Famille.example` | 5 × 200 `{"status":true}` `application/json`, réponses identiques ; **3** emails journalisés seulement |
+
+Capture (sortie serveur, 2ᵉ démarrage) : `Store : mémoire` · `Auth : secret éphémère…` · `API
+démarrée sur http://localhost:3999` · trois `Email (non envoyé) à carol@famille.example — Votre
+lien de connexion`, puis deux `POST /api/auth/sign-in/magic-link 200` sans email. Au 1ᵉʳ démarrage
+(sans `TRUST_PROXY`, toutes les requêtes vues depuis la même IP), le 4ᵉ envoi à carol avait reçu
+429 du budget par IP (6ᵉ envoi de la minute) : comportement attendu. Console propre : aucune ligne
+`error`, aucun 500. Pas de capture navigateur : aucune surface front touchée.

@@ -1,15 +1,23 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
+import { z } from 'zod';
 import { GetSessionResponse, GetSessionResponseSchema } from '../../../core/models/session.model';
 import {
   AuthGateway,
   EmailCredentials,
+  MagicLinkRequest,
   NewPasswordRequest,
   PasswordResetRequest,
   SignUpRequest,
+  SocialSignInRequest,
   VerificationEmailRequest,
 } from '../domain/auth.gateway';
+
+// Navigue vers cette adresse : tout autre schéma ou hôte serait un XSS (javascript:) ou une redirection ouverte.
+const GoogleAuthorizationSchema = z.object({
+  url: z.url({ protocol: /^https$/, hostname: /^accounts\.google\.com$/ }),
+});
 
 @Injectable()
 export class HttpAuthGateway implements AuthGateway {
@@ -37,6 +45,27 @@ export class HttpAuthGateway implements AuthGateway {
         callbackURL: request.callbackURL,
       })
       .pipe(map(() => undefined));
+  }
+
+  requestMagicLink(request: MagicLinkRequest): Observable<void> {
+    return this.http
+      .post<unknown>('/api/auth/sign-in/magic-link', {
+        email: request.email,
+        callbackURL: request.callbackURL,
+        errorCallbackURL: request.errorCallbackURL,
+      })
+      .pipe(map(() => undefined));
+  }
+
+  googleSignInUrl(request: SocialSignInRequest): Observable<string> {
+    return this.http
+      .post<unknown>('/api/auth/sign-in/social', {
+        provider: 'google',
+        callbackURL: request.callbackURL,
+        errorCallbackURL: request.errorCallbackURL,
+        disableRedirect: true,
+      })
+      .pipe(map((body) => GoogleAuthorizationSchema.parse(body).url));
   }
 
   signUp(request: SignUpRequest): Observable<void> {

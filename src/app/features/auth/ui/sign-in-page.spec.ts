@@ -1,22 +1,28 @@
 import userEvent from '@testing-library/user-event';
+import { BrowserLocation } from '../infra/browser-location';
 import { aSessionBody, aSessionUser, aSignInResponse } from '../testing/session-body.builder';
 import {
   GET_SESSION,
   type Reply,
   describedBy,
+  networkFailure,
   openAuthPage,
   pathOf,
   refuse,
+  tooManyAttempts,
 } from '../testing/auth-page.harness';
 
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const RESEND = { method: 'POST', url: '/api/auth/send-verification-email' };
+const MAGIC_LINK = { method: 'POST', url: '/api/auth/sign-in/magic-link' };
+const SOCIAL = { method: 'POST', url: '/api/auth/sign-in/social' };
 
 const EMAIL = 'ana@example.com';
 const PASSWORD = 'pates-au-pistou-du-dimanche';
 
 const openSignIn = async (url: string) => {
-  const page = await openAuthPage(url);
+  const assign = vi.fn<(target: string) => void>();
+  const page = await openAuthPage(url, [{ provide: BrowserLocation, useValue: { assign } }]);
   expect(page.navigation).toBe('arrivé');
   const { view } = page;
   const submit = async (email = EMAIL, password = PASSWORD): Promise<void> => {
@@ -24,7 +30,7 @@ const openSignIn = async (url: string) => {
     await userEvent.type(view.getByLabelText('Mot de passe'), password);
     await userEvent.click(view.getByRole('button', { name: 'Se connecter' }));
   };
-  return { ...page, submit };
+  return { ...page, submit, assign };
 };
 
 describe('SignInPage — /connexion', () => {
@@ -334,6 +340,436 @@ describe('SignInPage — /connexion', () => {
       await vi.waitFor(() => {
         expect(pathOf(router.url)).toBe(path);
       });
+    });
+  });
+
+  describe('lien de connexion par email', () => {
+    const MAGIC_LINK_SENT =
+      'Si cette adresse peut être utilisée, un lien de connexion vient d’y être envoyé.';
+    const askForLink = async (view: Awaited<ReturnType<typeof openSignIn>>['view']) => {
+      await userEvent.click(view.getByRole('button', { name: 'Recevoir un lien de connexion' }));
+    };
+
+    it('demande un lien qui ramène à l’intention initiale validée, et à la connexion en cas d’échec', async () => {
+      const { view, httpMock } = await openSignIn('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+
+      expect(httpMock.expectOne(MAGIC_LINK).request.body).toEqual({
+        email: EMAIL,
+        callbackURL: '/recettes/nouvelle',
+        errorCallbackURL: '/connexion',
+      });
+    });
+
+    it.each([
+      ['sans returnUrl', '/connexion'],
+      ['avec un returnUrl protocol-relative', '/connexion?returnUrl=%2F%2Fevil.example'],
+      ['avec un returnUrl absolu externe', '/connexion?returnUrl=https%3A%2F%2Fevil.example'],
+    ])('ramène au catalogue après le lien %s', async (_case: string, url: string) => {
+      const { view, httpMock } = await openSignIn(url);
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+
+      expect(httpMock.expectOne(MAGIC_LINK).request.body).toEqual({
+        email: EMAIL,
+        callbackURL: '/',
+        errorCallbackURL: '/connexion',
+      });
+    });
+
+    it('confirme l’envoi sans dire si un compte existe, sans ouvrir de session ni quitter la page', async () => {
+      const { view, httpMock, session, router, settle } = await openSignIn(
+        '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+      );
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      httpMock.expectOne(MAGIC_LINK).flush({ status: true });
+      await settle();
+
+      const status = await view.findByRole('status');
+      expect(status.textContent.trim()).toBe(MAGIC_LINK_SENT);
+      expect(view.queryByRole('alert')).toBeNull();
+      httpMock.expectNone(GET_SESSION);
+      expect(session.state()).toEqual({ status: 'anonymous' });
+      expect(router.url).toBe('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
+    });
+
+    it('n’exige pas le mot de passe pour demander un lien', async () => {
+      const { view, httpMock } = await openSignIn('/connexion');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+
+      expect(httpMock.match(MAGIC_LINK)).toHaveLength(1);
+      expect(view.getByLabelText('Mot de passe').getAttribute('aria-invalid')).toBe('false');
+    });
+
+    it.each([
+      ['vide', ''],
+      ['mal formé', 'ana@'],
+    ])(
+      'refuse un email %s sans appeler le serveur, le dit sur le champ et y place le focus',
+      async (_case: string, email: string) => {
+        const { view, httpMock, settle } = await openSignIn('/connexion');
+
+        if (email !== '') await userEvent.type(view.getByLabelText('Email'), email);
+        await askForLink(view);
+        await settle();
+
+        const field = view.getByLabelText('Email');
+        expect(httpMock.match(MAGIC_LINK)).toHaveLength(0);
+        expect(document.activeElement).toBe(field);
+        expect(field.getAttribute('aria-invalid')).toBe('true');
+        expect(describedBy(field)).toBe('Saisissez une adresse email valide.');
+      },
+    );
+
+    it('annonce le délai d’attente quand les demandes sont limitées', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      tooManyAttempts(httpMock.expectOne(MAGIC_LINK));
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('Trop de tentatives. Réessayez dans 30 secondes.');
+      expect(view.queryByRole('status')).toBeNull();
+    });
+
+    it.each<[string, Reply]>([
+      ['une erreur serveur à corps vide', refuse(500, null)],
+      ['une panne réseau', networkFailure],
+    ])('annonce un échec d’envoi après %s', async (_case, reply) => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      reply(httpMock.expectOne(MAGIC_LINK));
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('L’envoi a échoué. Réessayez plus tard.');
+      expect(view.queryByRole('status')).toBeNull();
+    });
+
+    it('n’envoie qu’une demande malgré un second clic pendant l’envoi', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      await settle();
+      await askForLink(view);
+      await settle();
+
+      expect(httpMock.match(MAGIC_LINK)).toHaveLength(1);
+    });
+
+    it('permet une nouvelle demande une fois l’échec annoncé', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      refuse(500, null)(httpMock.expectOne(MAGIC_LINK));
+      await settle();
+
+      await askForLink(view);
+      await settle();
+
+      expect(httpMock.match(MAGIC_LINK)).toHaveLength(1);
+    });
+
+    it('signale l’envoi en cours sur le bouton jusqu’à la réponse', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      const button = view.getByRole('button', { name: 'Recevoir un lien de connexion' });
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+
+      await askForLink(view);
+      await settle();
+      expect(button.getAttribute('aria-busy')).toBe('true');
+
+      httpMock.expectOne(MAGIC_LINK).flush({ status: true });
+      await vi.waitFor(() => {
+        expect(button.getAttribute('aria-busy')).toBe('false');
+      });
+    });
+
+    it('retire la confirmation d’envoi pendant une nouvelle demande', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await askForLink(view);
+      httpMock.expectOne(MAGIC_LINK).flush({ status: true });
+      await view.findByRole('status');
+
+      await askForLink(view);
+      await settle();
+
+      expect(httpMock.match(MAGIC_LINK)).toHaveLength(1);
+      expect(view.queryByRole('status')).toBeNull();
+    });
+  });
+
+  describe('connexion avec Google', () => {
+    const GOOGLE_AUTHORIZATION =
+      'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=client-factice.apps.googleusercontent.com&state=etat-1&redirect_uri=http%3A%2F%2Flocalhost%3A4200%2Fapi%2Fauth%2Fcallback%2Fgoogle';
+    const continueWithGoogle = async (view: Awaited<ReturnType<typeof openSignIn>>['view']) => {
+      await userEvent.click(view.getByRole('button', { name: 'Continuer avec Google' }));
+    };
+
+    it('demande l’adresse d’autorisation puis y emmène le navigateur, retour vers l’intention initiale validée', async () => {
+      const { view, httpMock, assign, settle } = await openSignIn(
+        '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+      );
+
+      await continueWithGoogle(view);
+      const social = httpMock.expectOne(SOCIAL);
+      expect(social.request.body).toEqual({
+        provider: 'google',
+        callbackURL: '/recettes/nouvelle',
+        errorCallbackURL: '/connexion',
+        disableRedirect: true,
+      });
+      social.flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
+      await settle();
+
+      await vi.waitFor(() => {
+        expect(assign).toHaveBeenCalledWith(GOOGLE_AUTHORIZATION);
+      });
+      expect(assign).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['sans returnUrl', '/connexion'],
+      ['avec un returnUrl protocol-relative', '/connexion?returnUrl=%2F%2Fevil.example'],
+      ['avec un returnUrl absolu externe', '/connexion?returnUrl=https%3A%2F%2Fevil.example'],
+      ['avec un returnUrl à antislash', '/connexion?returnUrl=%2F%5Cevil.example'],
+    ])('revient au catalogue après Google %s', async (_case: string, url: string) => {
+      const { view, httpMock } = await openSignIn(url);
+
+      await continueWithGoogle(view);
+
+      expect(httpMock.expectOne(SOCIAL).request.body).toEqual({
+        provider: 'google',
+        callbackURL: '/',
+        errorCallbackURL: '/connexion',
+        disableRedirect: true,
+      });
+    });
+
+    it('annonce que Google est indisponible quand le fournisseur n’est pas configuré, sans quitter la page', async () => {
+      const { view, httpMock, assign, router, settle } = await openSignIn('/connexion');
+
+      await continueWithGoogle(view);
+      refuse(404, { code: 'PROVIDER_NOT_FOUND', message: 'Provider not found' })(
+        httpMock.expectOne(SOCIAL),
+      );
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('La connexion Google est indisponible pour le moment.');
+      expect(assign).not.toHaveBeenCalled();
+      expect(router.url).toBe('/connexion');
+    });
+
+    it('annonce le délai d’attente quand les tentatives sont limitées', async () => {
+      const { view, httpMock, assign, settle } = await openSignIn('/connexion');
+
+      await continueWithGoogle(view);
+      tooManyAttempts(httpMock.expectOne(SOCIAL));
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('Trop de tentatives. Réessayez dans 30 secondes.');
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Reply]>([
+      ['une erreur serveur', refuse(500, null)],
+      ['une panne réseau', networkFailure],
+      [
+        'une adresse en http',
+        (req) => {
+          req.flush({ url: GOOGLE_AUTHORIZATION.replace('https:', 'http:'), redirect: false });
+        },
+      ],
+      [
+        'une adresse hors de Google',
+        (req) => {
+          req.flush({ url: 'https://evil.example/o/oauth2/v2/auth', redirect: false });
+        },
+      ],
+      [
+        'un domaine qui imite Google',
+        (req) => {
+          req.flush({ url: 'https://accounts.google.com.evil.example/auth', redirect: false });
+        },
+      ],
+      [
+        'une adresse javascript:',
+        (req) => {
+          req.flush({ url: 'javascript:alert(1)', redirect: false });
+        },
+      ],
+      [
+        'une réponse sans adresse',
+        (req) => {
+          req.flush({ redirect: false });
+        },
+      ],
+    ])('annonce un échec générique sans naviguer après %s', async (_case: string, reply: Reply) => {
+      const { view, httpMock, assign, settle } = await openSignIn('/connexion');
+
+      await continueWithGoogle(view);
+      reply(httpMock.expectOne(SOCIAL));
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('n’envoie qu’une demande malgré un second clic pendant l’envoi', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+
+      await continueWithGoogle(view);
+      await settle();
+      await continueWithGoogle(view);
+      await settle();
+
+      expect(httpMock.match(SOCIAL)).toHaveLength(1);
+    });
+
+    it('permet une nouvelle tentative une fois l’échec annoncé', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      await continueWithGoogle(view);
+      refuse(500, null)(httpMock.expectOne(SOCIAL));
+      await view.findByRole('alert');
+
+      await continueWithGoogle(view);
+      await settle();
+
+      expect(httpMock.match(SOCIAL)).toHaveLength(1);
+    });
+
+    it('signale la demande en cours sur le bouton jusqu’à la réponse', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      const button = view.getByRole('button', { name: 'Continuer avec Google' });
+
+      await continueWithGoogle(view);
+      await settle();
+      expect(button.getAttribute('aria-busy')).toBe('true');
+
+      refuse(500, null)(httpMock.expectOne(SOCIAL));
+      await vi.waitFor(() => {
+        expect(button.getAttribute('aria-busy')).toBe('false');
+      });
+    });
+
+    it.each<[string, Reply]>([
+      ['sans code', refuse(404, null)],
+      ['avec un autre code', refuse(404, { code: 'NOT_FOUND', message: 'Not found' })],
+    ])('annonce un échec générique après une 404 %s', async (_case: string, reply: Reply) => {
+      const { view, httpMock, assign, settle } = await openSignIn('/connexion');
+
+      await continueWithGoogle(view);
+      reply(httpMock.expectOne(SOCIAL));
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
+      expect(assign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('quand une nouvelle action est lancée après une alerte', () => {
+    it.each<[string, (page: Awaited<ReturnType<typeof openSignIn>>) => Promise<void>]>([
+      ['la connexion par mot de passe', ({ submit }) => submit()],
+      [
+        'la demande de lien',
+        async ({ view }) => {
+          await userEvent.type(view.getByLabelText('Email'), EMAIL);
+          await userEvent.click(
+            view.getByRole('button', { name: 'Recevoir un lien de connexion' }),
+          );
+        },
+      ],
+      [
+        'la connexion Google',
+        async ({ view }) => {
+          await userEvent.click(view.getByRole('button', { name: 'Continuer avec Google' }));
+        },
+      ],
+    ])('efface l’alerte du retour en échec dès %s', async (_case, act) => {
+      const page = await openSignIn('/connexion?error=INVALID_TOKEN');
+      await page.view.findByRole('alert');
+
+      await act(page);
+      await page.settle();
+
+      expect(page.view.queryByRole('alert')).toBeNull();
+    });
+
+    it('efface l’alerte d’un échec Google dès la demande de lien', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+      await userEvent.click(view.getByRole('button', { name: 'Continuer avec Google' }));
+      refuse(500, null)(httpMock.expectOne(SOCIAL));
+      await view.findByRole('alert');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await userEvent.click(view.getByRole('button', { name: 'Recevoir un lien de connexion' }));
+      await settle();
+
+      expect(httpMock.match(MAGIC_LINK)).toHaveLength(1);
+      expect(view.queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('au retour d’un lien ou d’un fournisseur en échec', () => {
+    it('dit qu’un lien de connexion rejoué ou expiré n’est plus valide', async () => {
+      const { view } = await openSignIn('/connexion?error=INVALID_TOKEN');
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe(
+        'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.',
+      );
+    });
+
+    it.each(['access_denied', 'state_not_found', 'oauth_provider_not_found', 'inconnu'])(
+      'annonce un échec générique pour le code %s',
+      async (code: string) => {
+        const { view } = await openSignIn(`/connexion?error=${code}`);
+
+        const alert = await view.findByRole('alert');
+        expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
+      },
+    );
+
+    it('n’interprète jamais le code ni la description d’erreur reçus comme du HTML', async () => {
+      const { view } = await openSignIn(
+        `/connexion?error=${encodeURIComponent('<img src=x onerror=alert(1)>')}&error_description=${encodeURIComponent('<b>pirate</b>')}`,
+      );
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
+      expect(view.queryByRole('img')).toBeNull();
+      expect(alert.querySelector('b')).toBeNull();
+    });
+
+    it('annonce un échec générique pour un code vide, sans afficher la description reçue', async () => {
+      const { view } = await openSignIn('/connexion?error=&error_description=Acces%20refuse');
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
+      expect(view.queryByText(/Acces refuse/)).toBeNull();
+    });
+
+    it('n’affiche aucune alerte sans code d’erreur', async () => {
+      const { view } = await openSignIn('/connexion');
+
+      expect(view.queryByRole('alert')).toBeNull();
     });
   });
 });

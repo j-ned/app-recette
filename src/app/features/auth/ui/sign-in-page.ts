@@ -4,16 +4,20 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormRoot, form, required } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
 import { z } from 'zod';
-import { AppError, toAppError } from '../../../core/http/http-problem';
+import { toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
-import { authErrorMessage } from '../domain/auth-error-message';
 import { safeReturnUrl } from '../domain/return-url';
+import { type SignInFailure, signInFailureMessage } from '../domain/sign-in-failure';
+import { BrowserLocation } from '../infra/browser-location';
 import { SessionStore } from '../session.store';
 import { AuthCard } from './auth-card';
 import { AuthField } from './auth-field';
 import { emailAddress, focusFirstInvalidField } from './auth-form-rules';
 
 type ResendState = 'idle' | 'sending' | 'sent' | 'failed';
+type MagicLinkState = 'idle' | 'sending' | 'sent';
+
+const ERROR_CALLBACK_URL = '/connexion';
 
 const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) });
 
@@ -43,6 +47,11 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
         </div>
       }
 
+      @if (magicLink() === 'sent') {
+        <p role="status" class="text-sm text-green-300">
+          Si cette adresse peut être utilisée, un lien de connexion vient d’y être envoyé.
+        </p>
+      }
       @switch (resend()) {
         @case ('sent') {
           <p role="status" class="text-sm text-green-300">
@@ -78,7 +87,23 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
         >
           Se connecter
         </button>
+        <button
+          type="button"
+          (click)="requestMagicLink()"
+          [attr.aria-busy]="magicLink() === 'sending'"
+          class="w-full rounded-md border border-zinc-500 px-4 py-2.5 font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Recevoir un lien de connexion
+        </button>
       </form>
+      <button
+        type="button"
+        (click)="continueWithGoogle()"
+        [attr.aria-busy]="redirectingToGoogle()"
+        class="w-full rounded-md bg-white px-4 py-2.5 font-semibold text-zinc-950 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      >
+        Continuer avec Google
+      </button>
 
       <p class="text-sm">
         <a
@@ -104,10 +129,10 @@ export default class SignInPage {
   private readonly gateway = inject(AuthGateway);
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
+  private readonly location = inject(BrowserLocation);
+  private readonly route = inject(ActivatedRoute);
   private readonly returnUrl = toSignal(
-    inject(ActivatedRoute).queryParamMap.pipe(
-      map((params) => safeReturnUrl(params.get('returnUrl'))),
-    ),
+    this.route.queryParamMap.pipe(map((params) => safeReturnUrl(params.get('returnUrl')))),
     { requireSync: true },
   );
 
@@ -115,16 +140,22 @@ export default class SignInPage {
     this.router.currentNavigation()?.extras.state,
   ).success;
 
-  protected readonly failure = signal<AppError | null>(null);
+  protected readonly failure = signal<SignInFailure | null>(returnFailure(this.route));
   protected readonly failureMessage = computed(() => {
-    const error = this.failure();
-    return error === null ? '' : authErrorMessage(error, 'sign-in');
+    const failure = this.failure();
+    return failure === null ? '' : signInFailureMessage(failure);
   });
   protected readonly canResendVerification = computed(() => {
-    const error = this.failure();
-    return error?.kind === 'forbidden' && error.code === 'EMAIL_NOT_VERIFIED';
+    const failure = this.failure();
+    return (
+      failure?.source === 'password' &&
+      failure.error.kind === 'forbidden' &&
+      failure.error.code === 'EMAIL_NOT_VERIFIED'
+    );
   });
   protected readonly resend = signal<ResendState>('idle');
+  protected readonly magicLink = signal<MagicLinkState>('idle');
+  protected readonly redirectingToGoogle = signal(false);
 
   private readonly credentials = signal({ email: '', password: '' });
   protected readonly signInForm = form(
@@ -153,6 +184,50 @@ export default class SignInPage {
     }
   }
 
+  protected async requestMagicLink(): Promise<void> {
+    if (this.magicLink() === 'sending') return;
+    const email = this.signInForm.email();
+    email.markAsTouched();
+    if (email.invalid()) {
+      email.focusBoundControl();
+      return;
+    }
+    this.failure.set(null);
+    this.magicLink.set('sending');
+    try {
+      await firstValueFrom(
+        this.gateway.requestMagicLink({
+          email: this.credentials().email,
+          callbackURL: this.returnUrl(),
+          errorCallbackURL: ERROR_CALLBACK_URL,
+        }),
+        { defaultValue: undefined },
+      );
+      this.magicLink.set('sent');
+    } catch (cause) {
+      this.magicLink.set('idle');
+      this.failure.set({ source: 'magic-link', error: toAppError(cause) });
+    }
+  }
+
+  protected async continueWithGoogle(): Promise<void> {
+    if (this.redirectingToGoogle()) return;
+    this.failure.set(null);
+    this.redirectingToGoogle.set(true);
+    try {
+      const url = await firstValueFrom(
+        this.gateway.googleSignInUrl({
+          callbackURL: this.returnUrl(),
+          errorCallbackURL: ERROR_CALLBACK_URL,
+        }),
+      );
+      this.location.assign(url);
+    } catch (cause) {
+      this.redirectingToGoogle.set(false);
+      this.failure.set({ source: 'google', error: toAppError(cause) });
+    }
+  }
+
   private async signIn(): Promise<void> {
     this.failure.set(null);
     this.resend.set('idle');
@@ -161,14 +236,19 @@ export default class SignInPage {
         defaultValue: undefined,
       });
     } catch (cause) {
-      this.failure.set(toAppError(cause));
+      this.failure.set({ source: 'password', error: toAppError(cause) });
       return;
     }
     await this.session.refresh();
     if (this.session.isAuthenticated()) {
       await this.router.navigateByUrl(this.returnUrl());
     } else {
-      this.failure.set({ kind: 'server' });
+      this.failure.set({ source: 'password', error: { kind: 'server' } });
     }
   }
+}
+
+function returnFailure(route: ActivatedRoute): SignInFailure | null {
+  const code = route.snapshot.queryParamMap.get('error');
+  return code === null ? null : { source: 'return', code };
 }

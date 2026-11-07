@@ -28,10 +28,23 @@ export interface NewPasswordRequest {
   readonly token: string;
 }
 
+export interface MagicLinkRequest {
+  readonly email: string;
+  readonly callbackURL: string;
+  readonly errorCallbackURL: string;
+}
+
+export interface SocialSignInRequest {
+  readonly callbackURL: string;
+  readonly errorCallbackURL: string;
+}
+
 export abstract class AuthGateway {
   abstract getSession(): Observable<GetSessionResponse>;
   abstract signInWithEmail(credentials: EmailCredentials): Observable<void>;
   abstract sendVerificationEmail(request: VerificationEmailRequest): Observable<void>;
+  abstract requestMagicLink(request: MagicLinkRequest): Observable<void>;
+  abstract googleSignInUrl(request: SocialSignInRequest): Observable<string>;
   abstract signUp(request: SignUpRequest): Observable<void>;
   abstract requestPasswordReset(request: PasswordResetRequest): Observable<void>;
   abstract resetPassword(request: NewPasswordRequest): Observable<void>;

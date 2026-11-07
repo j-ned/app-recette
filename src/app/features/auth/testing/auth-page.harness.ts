@@ -1,4 +1,4 @@
-import { ApplicationRef } from '@angular/core';
+import { ApplicationRef, type Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -33,7 +33,7 @@ export const tooManyAttempts = refuse(
   { 'Retry-After': '30' },
 );
 
-export async function openAuthPage(url: string) {
+export async function openAuthPage(url: string, providers: readonly Provider[] = []) {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([{ path: 'recettes/nouvelle', children: [] }, ...routes]),
@@ -41,6 +41,7 @@ export async function openAuthPage(url: string) {
       provideHttpClientTesting(),
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
+      ...providers,
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);

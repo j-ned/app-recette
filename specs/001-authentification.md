@@ -1715,6 +1715,126 @@ chaque action après erreur serveur ou réseau ; 401/403 hors connexion → éch
 de passe oublié) restent présents et pointent vers `/connexion`. Aucun test existant modifié ;
 `pnpm test` 209 / 209.
 
+### Tranche 10 — lien magique et Google depuis l'écran de connexion
+
+Harnais : celui de T8–T9 (`openAuthPage`), étendu d'un paramètre optionnel `providers` (ajoutés après
+les providers par défaut). Frontières doublées : HTTP (`HttpTestingController`) et `BrowserLocation`
+(`{ assign: vi.fn() }`, fourni par `openSignIn` à **tous** les tests de la page). Zoneless : `whenStable`,
+`findByRole`, `vi.waitFor` ; aucun timer.
+
+**Paramètres Better Auth 1.7.18 vérifiés** (`node_modules/better-auth`) :
+`sign-in/magic-link` accepte `email`, `name?`, `callbackURL?`, `newUserCallbackURL?`, `errorCallbackURL?`,
+`metadata?` et répond toujours 200 `{ status: true }` (`plugins/magic-link/index.mjs` l. 12-18, 87-113) ;
+à la vérification, un jeton inconnu, rejoué ou expiré redirige vers `errorCallbackURL` **ou, à défaut,
+vers `callbackURL`** avec `?error=INVALID_TOKEN` (l. 156-169). `sign-in/social` accepte `provider`,
+`callbackURL?`, `newUserCallbackURL?`, `errorCallbackURL?`, `disableRedirect?` ; avec `disableRedirect:
+true`, réponse `{ url, redirect: false }` (`api/routes/sign-in.mjs` l. 24-48, 234-237). Un échec au retour
+Google (consentement refusé, état perdu…) redirige vers `errorCallbackURL?error=<code>&error_description=…`,
+sinon vers la page d'erreur de Better Auth `/api/auth/error` (`api/routes/callback.mjs` l. 34, 78-85).
+D'où `errorCallbackURL: '/connexion'` sur les deux demandes : sans lui, un lien rejoué atterrit sur
+`returnUrl?error=…` (route gardée en T12 → l'erreur se perd) et un refus Google sur la page brute de
+Better Auth. `newUserCallbackURL` non transmis (défaut = `callbackURL`).
+
+**API attendue (scaffold dû au GREEN)** :
+
+- `features/auth/infra/browser-location.ts` : `interface BrowserLocation { assign(url: string): void }` et
+  `InjectionToken<BrowserLocation>` de même nom, `providedIn: 'root'` avec une fabrique par défaut sur
+  `window.location.assign` (le shell de `app.spec.ts` ne le fournit pas). Seul symbole manquant à la
+  compilation (`TS2307` dans `sign-in-page.spec.ts`).
+- `/connexion`, lien magique : bouton « Recevoir un lien de connexion » (`type="button"`) qui réutilise le
+  champ « Email » du formulaire ; seul l'email est validé (mot de passe ni exigé, ni marqué invalide :
+  `aria-invalid="false"`) ; email vide ou mal formé → aucun POST, focus sur « Email », `aria-invalid="true"`,
+  description « Saisissez une adresse email valide. ». Corps exact `POST /api/auth/sign-in/magic-link`
+  `{ email, callbackURL: safeReturnUrl(returnUrl), errorCallbackURL: '/connexion' }`. Succès → `role="status"`
+  « Si cette adresse peut être utilisée, un lien de connexion vient d’y être envoyé. », aucune alerte,
+  aucune relecture de session, URL inchangée. 429 `Retry-After: 30` → `role="alert"` « Trop de tentatives.
+  Réessayez dans 30 secondes. » ; 500 à corps vide / réseau → « L’envoi a échoué. Réessayez plus tard. »
+  (sans `role="status"`). Une seule requête pendant l'envoi ; nouvelle demande possible après échec.
+- `/connexion`, Google : bouton « Continuer avec Google » (`type="button"`). Corps exact `POST
+/api/auth/sign-in/social` `{ provider: 'google', callbackURL: safeReturnUrl(returnUrl), errorCallbackURL:
+'/connexion', disableRedirect: true }` ; réponse `{ url }` validée (Zod) : `https:` et hôte exactement
+  `accounts.google.com`, sinon refus → `BrowserLocation.assign(url)` **une** fois. 404 `PROVIDER_NOT_FOUND`
+  → `role="alert"` « La connexion Google est indisponible pour le moment. », aucune navigation ; 429 → délai ;
+  500 / réseau / URL `http:`, hors Google, domaine imitant Google, `javascript:`, sans `url` → « La connexion
+  a échoué. Réessayez plus tard. », aucun `assign`. Une seule requête pendant l'envoi.
+- Retour d'erreur : `?error=INVALID_TOKEN` → `role="alert"` « Ce lien de connexion n’est plus valide.
+  Demandez-en un nouveau. » ; tout autre code → « La connexion a échoué. Réessayez plus tard. » ; ni `error`
+  ni `error_description` ne sont affichés (ni texte, ni HTML) ; sans `error`, aucune alerte.
+
+**Garde d'URL Google — jugée nécessaire** : la réponse est notre propre serveur, mais `location.assign`
+d'une valeur non validée est un puits XSS (`javascript:`) et une redirection ouverte. Le profil impose Zod
+sur toute réponse HTTP ; l'allowlist d'hôte est le coût marginal. À élargir explicitement si un second
+fournisseur arrive.
+
+**`src/app/features/auth/ui/sign-in-page.spec.ts`** (35 tests ajoutés)
+
+- `lien de connexion par email` (13) : `demande un lien qui ramène à l’intention initiale validée, et à la
+connexion en cas d’échec` (corps `toEqual`) ; `ramène au catalogue après le lien %s` (`it.each`, 3 : sans,
+  `//evil.example`, `https://evil.example` → `callbackURL: '/'`) ; `confirme l’envoi sans dire si un compte
+existe, sans ouvrir de session ni quitter la page` (status exact, pas d'alerte, `expectNone(GET_SESSION)`,
+  `anonymous`, URL) ; `n’exige pas le mot de passe pour demander un lien` ; `refuse un email %s sans appeler
+le serveur, le dit sur le champ et y place le focus` (`it.each`, 2 : vide, `ana@`) ; `annonce le délai
+d’attente quand les demandes sont limitées` ; `annonce un échec d’envoi après %s` (`it.each`, 2 : 500 à corps
+  vide, réseau) ; `n’envoie qu’une demande malgré un second clic pendant l’envoi` ; `permet une nouvelle
+demande une fois l’échec annoncé`.
+- `connexion avec Google` (16) : `demande l’adresse d’autorisation puis y emmène le navigateur, retour vers
+l’intention initiale validée` (corps `toEqual`, `assign` appelé avec l'URL reçue, une fois) ; `revient au
+catalogue après Google %s` (`it.each`, 4 : sans, `//evil.example`, `https://evil.example`, `/\evil.example`) ;
+  `annonce que Google est indisponible quand le fournisseur n’est pas configuré, sans quitter la page` ;
+  `annonce le délai d’attente quand les tentatives sont limitées` ; `annonce un échec générique sans naviguer
+après %s` (`it.each`, 7 : 500, réseau, `http:`, hors Google, `accounts.google.com.evil.example`,
+  `javascript:`, sans `url`) ; `n’envoie qu’une demande malgré un second clic pendant l’envoi`.
+- `au retour d’un lien ou d’un fournisseur en échec` (7) : `dit qu’un lien de connexion rejoué ou expiré
+n’est plus valide` ; `annonce un échec générique pour le code %s` (`it.each`, 4 : `access_denied`,
+  `state_not_found`, `oauth_provider_not_found`, `inconnu`) ; `n’interprète jamais le code ni la description
+d’erreur reçus comme du HTML` (`<img …onerror…>` / `<b>pirate</b>` → texte générique, aucun `img`, aucun
+  `b`) ; `n’affiche aucune alerte sans code d’erreur` (garde).
+
+**`src/app/app.spec.ts`** (2 tests ajoutés) : `/connexion?error=INVALID_TOKEN` ajouté à `SCREENS` → une
+seule région `main`/`banner`/`contentinfo` et axe WCAG 2.2 AA sans violation avec l'alerte rendue (gardes :
+vertes aujourd'hui, l'alerte n'existe pas encore). L'axe et le `h1` unique sur `/connexion` avec les
+nouveaux boutons sont tenus par les tests existants, qui les verront au GREEN.
+
+**Adaptations mécaniques** : `auth-page.harness.ts` — `openAuthPage(url, providers = [])`, paramètre
+optionnel, aucun appelant existant modifié. `sign-in-page.spec.ts` — `openSignIn` fournit le double
+`BrowserLocation` et le renvoie (`assign`) ; imports `networkFailure`, `tooManyAttempts` du harnais ; aucune
+valeur attendue ni assertion modifiée. Sweep (`sign-in/social`, `magic-link`, `BrowserLocation`,
+`location`, `error=`, `role="status"`, `queryByRole('alert')`, `openSignIn`, `openAuthPage`) sur
+`src/**/*.spec.ts` : aucun test existant ne devient faux (aucun n'asserte l'absence des nouveaux boutons
+ni un nombre de boutons de la page ; les autres pages n'importent pas `browser-location`). Serveur non
+concerné.
+
+**Points pour le GREEN / à arbitrer** : `errorCallbackURL` ne transporte pas le `returnUrl` (après un
+lien expiré, l'intention initiale est perdue) — accepté par simplicité, à revoir si besoin. Messages en
+apostrophe typographique (`’`) comme ceux de T8–T9.
+
+RED confirmé via la commande test du profil le 2026-11-07 13:22 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `pnpm typecheck` rouge sur le seul scaffold (1 `TS2307` :
+`'../infra/browser-location'`, symbole applicatif dû au GREEN), qui empêche le run de `pnpm test` ;
+`DATABASE_URL= pnpm test:server` → 341 / 341 verts. **Preuve comportementale** sur un squelette jetable
+(`browser-location.ts` = token seul, aucune page modifiée), retiré ensuite : `pnpm typecheck` vert,
+`pnpm lint` vert sur les specs (seule erreur dans le squelette jetable).
+`pnpm test` : **34 failed / 246 total** — 212 passed = 209 de base inchangés + 3 gardes ; les 34 échecs sont tous comportementaux :
+28 `TestingLibraryElementError` (bouton « Recevoir un lien de connexion » / « Continuer avec Google »
+introuvable), 6 `TestingLibraryElementError` (`role="alert"` introuvable au retour `?error=`) — aucune
+erreur de harnais.
+
+**Compléments après GREEN** (2026-11-07) : 30 tests ajoutés (246 → 276 front) pour des comportements
+livrés au GREEN que rien ne fixait, verts d'emblée — leur pouvoir de détection est prouvé par 18 mutants
+temporaires du code applicatif, tous tués puis restaurés à l'identique (md5). `sign-in-page.spec.ts` (11) :
+`aria-busy="true"` sur « Recevoir un lien de connexion » et « Continuer avec Google » pendant l'envoi,
+`"false"` après la réponse ; nouvelle tentative Google après un échec ; la confirmation « lien envoyé »
+disparaît pendant un nouvel envoi ; toute action (mot de passe, lien, Google) efface l'alerte du retour
+`?error=`, et la demande de lien efface celle d'un échec Google ; `?error=` vide → message générique, la
+description reçue n'est pas affichée ; 404 Google sans code ou d'un autre code → message générique.
+`domain/sign-in-failure.spec.ts` (17, carve-out domaine pur) : chaque branche de `signInFailureMessage`
+(retour `INVALID_TOKEN` / autres codes dont vide, vocabulaire « connexion » pour mot de passe et Google,
+« envoi » pour le lien, `PROVIDER_NOT_FOUND` seulement sur `not-found`). `infra/browser-location.spec.ts`
+(2) : la fabrique par défaut appelle `location.assign(url)` du `DOCUMENT` injecté (double par provider) ;
+le module se recharge (`vi.resetModules` + import dynamique) avec `window` indéfini. Non couverts
+(accepté) : bouton Google bloqué après lancement de la navigation ; verrous de double clic indépendants
+entre actions.
+
 ## Implémentation
 
 ### Tranche 1
@@ -1877,6 +1997,29 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - Erreurs d'envoi dans un signal local `failure`, comme en T8 (nouvelle tentative possible sans modification).
 - Non couvert, non ajouté : liens « Se connecter » / « Retour à la connexion » laissés visibles sur l'écran de confirmation ; attributs `autocomplete` (`name`, `email`, `new-password`, `current-password`) ; `returnUrl` non propagé par les liens entre `/connexion` et `/inscription` (l'inscription le lit si présent) ; un visiteur déjà connecté peut ouvrir ces écrans (aucune garde, hors tranche).
 
+### Tranche 10
+
+- Décision (session principale) : URL Google reçue validée par Zod dans `HttpAuthGateway.googleSignInUrl` (`https:` et hôte exactement `accounts.google.com`), sinon rejet et aucune navigation ; allowlist à élargir avec un futur fournisseur.
+- Décision (session principale) : `errorCallbackURL: '/connexion'` pour le lien magique et Google ; il ne transporte pas le `returnUrl` (intention perdue après un lien expiré, accepté).
+- Décision (session principale) : apostrophe typographique `’` dans les libellés, comme T8–T9.
+- Écarts au plan : un fichier hors liste, `domain/sign-in-failure.ts` (type `SignInFailure` et `signInFailureMessage`, pur, sans Angular) : la page passait 250 lignes avec la correspondance échec → message. Pas de test unitaire dédié : couvert par les tests de la page.
+- `BrowserLocation` : interface et `InjectionToken` de même nom ; la fabrique par défaut lit `DOCUMENT` à l'injection (pas de `window` au chargement du module) et appelle `document.location.assign`.
+- `AuthGateway` : `requestMagicLink(MagicLinkRequest)` et `googleSignInUrl(SocialSignInRequest)` ; `errorCallbackURL` est passé par la page, `provider: 'google'` et `disableRedirect: true` sont fixés par la passerelle. Corps reconstruits champ par champ.
+- Un seul emplacement d'erreur (`failure`, union `password | magic-link | google | return`) : chaque action vide l'alerte précédente, y compris celle du `?error=` ; jamais deux `role="alert"` à la fois. `?error=` lu une fois dans `snapshot.queryParamMap` ; seul `INVALID_TOKEN` choisit un message, la valeur reçue n'est jamais affichée, `error_description` jamais lu.
+- Lien magique : le bouton marque « Email » touché et le valide seul (`markAsTouched`, `invalid`, `focusBoundControl`) ; le mot de passe n'est pas touché, donc pas marqué invalide. Garde de double clic par l'état `sending`.
+- Google : garde de double clic par `redirectingToGoogle`, remis à `false` seulement après un échec (après `assign`, la page est quittée).
+- Non couvert (comportements livrés sans test) : voir la liste ci-dessous.
+  - `aria-busy` sur « Recevoir un lien de connexion » et « Continuer avec Google » pendant l'envoi.
+  - Google : nouvelle tentative possible après un échec (remise à `false` de la garde).
+  - Google : bouton bloqué après une navigation déclenchée (si la navigation n'aboutit pas, plus de clic possible sans recharger).
+  - Une action (connexion, lien, Google) efface l'alerte affichée, dont celle de `?error=`.
+  - `?error=` vide → message générique (seule l'absence du paramètre ne montre rien).
+  - 404 Google sans code `PROVIDER_NOT_FOUND` → message générique.
+  - Le statut « lien envoyé » n'est pas effacé par une connexion par mot de passe ; il disparaît pendant un nouvel envoi.
+  - Gardes de double soumission indépendantes : un clic sur Google pendant l'envoi d'un lien (ou l'inverse) part quand même.
+  - Fabrique par défaut de `BrowserLocation` (vérifiée au navigateur seulement).
+- À arbitrer (UX, constaté au navigateur) : à 800 × 600, après un clic sur « Continuer avec Google », la page reste défilée sur le bouton et l'alerte en haut de carte est hors champ visuel (annoncée par `role="alert"`, mais un voyant ne la voit pas sans remonter).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -1888,6 +2031,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 7 — l'application connaît la session et la navbar l'affiche** : GREEN 43 passed / 43 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle sur le diff (`simplify` non lancé en sous-agent), rien retenu ; ajustements de mise en page de la navbar faits sous vert pendant la vérification (aucun test modifié)
 - **Tranche 8 — un visiteur se connecte par email et revient à son intention** : GREEN 112 passed / 112 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — dérivations de la page en `computed` (`canResendVerification`, `emailInvalid`, `passwordInvalid`) au lieu de méthodes appelées du template, erreurs de champ par champ touché plutôt que par formulaire touché, action de soumission en `Promise<void>` ; titre de carte du row-slider ramené sur une ligne (`line-clamp-1` déplacé sur le bouton) après constat au navigateur ; aucun test modifié
 - **Tranche 9 — inscription, vérification et réinitialisation côté écran** : GREEN 181 passed / 181 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `SignInPage` réécrite sur `AuthCard`/`AuthField` (carte, champs et messages communs aux 4 écrans), lecture du jeton ramenée à `token || null` (le test de `?error=` était redondant : Better Auth n'envoie jamais les deux) ; aucun test modifié
+- **Tranche 10 — lien magique et Google depuis l’écran de connexion** : GREEN 246 passed / 246 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — correspondance échec → message sortie de la page vers `domain/sign-in-failure.ts` (fonction pure ; page ramenée de 275 à 255 lignes) ; aucun test modifié
 
 ## Verify
 
@@ -2118,3 +2262,26 @@ valide », `/mot-de-passe-oublie` à 1 024 px. Console navigateur : aucune erreu
 provoquée à l'étape 11 (« Failed to load resource », attendue) ; aucune exception Angular. Sortie
 serveur : aucune ligne d'erreur.
 Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 181/181 front, 341/341 serveur, build).
+
+Tranche 10 — surface déjà atteignable modifiée : `/connexion` (deux boutons, statut et alertes).
+Verdict : **PASS**.
+
+Steps (`DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4300 BETTER_AUTH_URL=http://localhost:4300 pnpm exec tsx server/index.ts`
+
+- `pnpm exec ng serve --port 4300 --proxy-config <proxy vers 3999>`, navigateur intégré ; compte de test
+  `ana.t10@example.test`) :
+
+| Étape | Action                                                                                                                      | Observé                                                                                                                                                           |
+| ----- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `/connexion?returnUrl=%2F%3Fsource%3Dverify`, email saisi, « Recevoir un lien de connexion »                                | `sign-in/magic-link` 200 ; `role="status"` « Si cette adresse peut être utilisée, un lien de connexion vient d’y être envoyé. » ; URL inchangée                   |
+| 2     | lien journalisé par le serveur                                                                                              | lien porte `callbackURL=%2F%3Fsource%3Dverify&errorCallbackURL=%2Fconnexion` ; 302 vers `/?source=verify`, `get-session` → `ana.t10@…`, navbar « Se déconnecter » |
+| 3     | déconnexion, même lien rejoué                                                                                               | 302 vers `/connexion?error=INVALID_TOKEN` ; `role="alert"` « Ce lien de connexion n’est plus valide. Demandez-en un nouveau. »                                    |
+| 4     | serveur sans `GOOGLE_CLIENT_ID`, `/connexion`, « Continuer avec Google »                                                    | `sign-in/social` 404 ; `role="alert"` « La connexion Google est indisponible pour le moment. » ; URL inchangée                                                    |
+| 5     | serveur relancé avec identifiants Google factices, `/connexion?returnUrl=%2Frecettes%2Fnouvelle`, « Continuer avec Google » | `sign-in/social` 200 ; l'onglet navigue vers `https://accounts.google.com/…` (page d'erreur Google pour un client factice, consentement non poursuivi)            |
+| 6     | `/connexion?error=INVALID_TOKEN` à 375 × 812 puis 1 024 × 768                                                               | aucun débordement (`scrollWidth` 375 ; 1 009 = largeur hors barre de défilement) ; 1 `main`, 1 `h1` ; trois boutons pleine largeur, alerte lisible                |
+
+Captures (navigateur intégré) : `/connexion` avec les deux boutons, statut « lien envoyé », alerte « lien
+plus valide », alerte « Google indisponible », `/connexion?error=INVALID_TOKEN` à 375 px et 1 024 px.
+Console navigateur : aucune exception Angular ; seules erreurs, « Failed to load resource » 404 (étape 4,
+provoquée) et 400 émis par la page d'erreur de `accounts.google.com` (étape 5, client factice). Sortie
+serveur : seule ligne d'erreur, « Provider not found » de Better Auth à l'étape 4 (attendue).

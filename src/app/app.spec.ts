@@ -81,6 +81,7 @@ const startAppAt = async (url: string) => {
 const SCREENS = [
   '/',
   '/connexion',
+  '/connexion?error=INVALID_TOKEN',
   '/inscription',
   '/mot-de-passe-oublie',
   '/reinitialiser-mot-de-passe?token=jeton-7f3a9c',

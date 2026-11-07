@@ -1,41 +1,32 @@
-import {
-  Component,
-  ElementRef,
-  afterNextRender,
-  computed,
-  inject,
-  signal,
-  viewChild,
-} from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
-import { FormField, FormRoot, email, form, required } from '@angular/forms/signals';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { FormRoot, form, required } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
+import { z } from 'zod';
 import { AppError, toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
 import { authErrorMessage } from '../domain/auth-error-message';
 import { safeReturnUrl } from '../domain/return-url';
 import { SessionStore } from '../session.store';
+import { AuthCard } from './auth-card';
+import { AuthField } from './auth-field';
+import { emailAddress, focusFirstInvalidField } from './auth-form-rules';
 
 type ResendState = 'idle' | 'sending' | 'sent' | 'failed';
 
+const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) });
+
 @Component({
   selector: 'app-sign-in-page',
-  imports: [FormRoot, FormField],
-  host: { class: 'block px-4 pt-28 pb-20' },
+  imports: [FormRoot, RouterLink, AuthCard, AuthField],
   template: `
-    <section
-      aria-labelledby="sign-in-title"
-      class="mx-auto max-w-md space-y-6 rounded-xl border border-zinc-800 bg-zinc-950/80 p-6 sm:p-8"
-    >
-      <h1
-        #title
-        id="sign-in-title"
-        tabindex="-1"
-        class="text-3xl font-black tracking-tight text-white focus:outline-none"
-      >
-        Connexion
-      </h1>
+    <app-auth-card heading="Connexion">
+      @if (passwordChanged) {
+        <p role="status" class="text-sm text-green-300">
+          Votre mot de passe a été modifié. Vous pouvez vous connecter.
+        </p>
+      }
 
       @if (failure()) {
         <div class="space-y-3 rounded-md border border-red-500/60 bg-red-950/60 p-3 text-sm">
@@ -66,44 +57,20 @@ type ResendState = 'idle' | 'sending' | 'sent' | 'failed';
       }
 
       <form [formRoot]="signInForm" class="space-y-5">
-        <div class="space-y-1.5">
-          <label for="sign-in-email" class="block text-sm font-medium text-zinc-200">Email</label>
-          <input
-            id="sign-in-email"
-            type="email"
-            autocomplete="email"
-            [formField]="signInForm.email"
-            [attr.aria-invalid]="emailInvalid()"
-            [attr.aria-describedby]="emailInvalid() ? 'sign-in-email-error' : null"
-            class="w-full rounded-md border border-zinc-600 bg-zinc-900 px-3 py-2 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          />
-          @if (emailInvalid()) {
-            <p id="sign-in-email-error" class="text-sm text-red-300">
-              Saisissez une adresse email valide.
-            </p>
-          }
-        </div>
-
-        <div class="space-y-1.5">
-          <label for="sign-in-password" class="block text-sm font-medium text-zinc-200">
-            Mot de passe
-          </label>
-          <input
-            id="sign-in-password"
-            type="password"
-            autocomplete="current-password"
-            [formField]="signInForm.password"
-            [attr.aria-invalid]="passwordInvalid()"
-            [attr.aria-describedby]="passwordInvalid() ? 'sign-in-password-error' : null"
-            class="w-full rounded-md border border-zinc-600 bg-zinc-900 px-3 py-2 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          />
-          @if (passwordInvalid()) {
-            <p id="sign-in-password-error" class="text-sm text-red-300">
-              Saisissez votre mot de passe.
-            </p>
-          }
-        </div>
-
+        <app-auth-field
+          [field]="signInForm.email"
+          inputId="sign-in-email"
+          label="Email"
+          type="email"
+          autocomplete="email"
+        />
+        <app-auth-field
+          [field]="signInForm.password"
+          inputId="sign-in-password"
+          label="Mot de passe"
+          type="password"
+          autocomplete="current-password"
+        />
         <button
           type="submit"
           [attr.aria-busy]="signInForm().submitting()"
@@ -112,15 +79,31 @@ type ResendState = 'idle' | 'sending' | 'sent' | 'failed';
           Se connecter
         </button>
       </form>
-    </section>
+
+      <p class="text-sm">
+        <a
+          routerLink="/mot-de-passe-oublie"
+          class="text-zinc-300 underline underline-offset-2 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Mot de passe oublié ?
+        </a>
+      </p>
+      <p class="text-sm text-zinc-300">
+        Pas encore de compte ?
+        <a
+          routerLink="/inscription"
+          class="font-semibold text-white underline underline-offset-2 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Créer un compte
+        </a>
+      </p>
+    </app-auth-card>
   `,
 })
 export default class SignInPage {
   private readonly gateway = inject(AuthGateway);
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
-  private readonly title = viewChild.required<ElementRef<HTMLHeadingElement>>('title');
-
   private readonly returnUrl = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
       map((params) => safeReturnUrl(params.get('returnUrl'))),
@@ -128,10 +111,14 @@ export default class SignInPage {
     { requireSync: true },
   );
 
+  protected readonly passwordChanged = PasswordChangedStateSchema.safeParse(
+    this.router.currentNavigation()?.extras.state,
+  ).success;
+
   protected readonly failure = signal<AppError | null>(null);
   protected readonly failureMessage = computed(() => {
     const error = this.failure();
-    return error === null ? '' : authErrorMessage(error);
+    return error === null ? '' : authErrorMessage(error, 'sign-in');
   });
   protected readonly canResendVerification = computed(() => {
     const error = this.failure();
@@ -143,24 +130,11 @@ export default class SignInPage {
   protected readonly signInForm = form(
     this.credentials,
     (path) => {
-      required(path.email);
-      email(path.email);
-      required(path.password);
+      emailAddress(path.email);
+      required(path.password, { message: 'Saisissez votre mot de passe.' });
     },
-    { submission: { action: () => this.signIn() } },
+    { submission: { action: () => this.signIn(), onInvalid: focusFirstInvalidField } },
   );
-  protected readonly emailInvalid = computed(
-    () => this.signInForm.email().invalid() && this.signInForm.email().touched(),
-  );
-  protected readonly passwordInvalid = computed(
-    () => this.signInForm.password().invalid() && this.signInForm.password().touched(),
-  );
-
-  constructor() {
-    afterNextRender(() => {
-      this.title().nativeElement.focus();
-    });
-  }
 
   protected async resendVerification(): Promise<void> {
     if (this.resend() === 'sending') return;

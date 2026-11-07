@@ -15,13 +15,18 @@ export function toAppError(err: unknown): AppError {
     case 0:
       return { kind: 'network' };
     case 400:
-      return { kind: 'invalid', errors: FieldErrorsSchema.safeParse(err.error).data?.errors ?? [] };
+    case 422:
+      return {
+        kind: 'invalid',
+        errors: FieldErrorsSchema.safeParse(err.error).data?.errors ?? [],
+        ...codeOf(err.error),
+      };
     case 401:
       return { kind: 'unauthenticated', ...codeOf(err.error) };
     case 403:
       return { kind: 'forbidden', ...codeOf(err.error) };
     case 404:
-      return { kind: 'not-found' };
+      return { kind: 'not-found', ...codeOf(err.error) };
     case 429:
       return { kind: 'rate-limited', retryAfterSeconds: retryAfterSeconds(err) };
     default:

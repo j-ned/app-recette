@@ -70,6 +70,37 @@ describe('toAppError', () => {
   });
 
   it.each([
+    [
+      'une 422 problem+json est une saisie invalide',
+      httpError(422, problem(422, { errors: [{ path: 'email', message: 'Email invalide' }] })),
+      { kind: 'invalid', errors: [{ path: 'email', message: 'Email invalide' }] },
+    ],
+    [
+      'une 422 Better Auth garde son code',
+      httpError(422, { code: 'USER_ALREADY_EXISTS', message: 'User already exists' }),
+      { kind: 'invalid', errors: [], code: 'USER_ALREADY_EXISTS' },
+    ],
+    [
+      'une 400 Better Auth garde son code',
+      httpError(400, { code: 'INVALID_TOKEN', message: 'Invalid token' }),
+      { kind: 'invalid', errors: [], code: 'INVALID_TOKEN' },
+    ],
+    [
+      'une 422 au code non textuel l’ignore',
+      httpError(422, { code: 42 }),
+      { kind: 'invalid', errors: [] },
+    ],
+    [
+      'une 404 Better Auth garde son code',
+      httpError(404, { code: 'USER_NOT_FOUND', message: 'User not found' }),
+      { kind: 'not-found', code: 'USER_NOT_FOUND' },
+    ],
+    ['une 404 au code non textuel l’ignore', httpError(404, { code: null }), { kind: 'not-found' }],
+  ])('%s', (_case: string, error: HttpErrorResponse, expected: object) => {
+    expect(toAppError(error)).toStrictEqual(expected);
+  });
+
+  it.each([
     ['une erreur JavaScript', new Error('réponse non conforme')],
     ['une valeur quelconque', 'oups'],
     ['undefined', undefined],

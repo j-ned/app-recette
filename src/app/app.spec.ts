@@ -11,6 +11,7 @@ import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway
 import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from './features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
+import { pathOf } from './features/auth/testing/auth-page.harness';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -77,17 +78,27 @@ const startAppAt = async (url: string) => {
   return { navigation, root, router, view: within(root) };
 };
 
+const SCREENS = [
+  '/',
+  '/connexion',
+  '/inscription',
+  '/mot-de-passe-oublie',
+  '/reinitialiser-mot-de-passe?token=jeton-7f3a9c',
+  '/reinitialiser-mot-de-passe?error=INVALID_TOKEN',
+];
+
 describe('App — shell routé', () => {
   afterEach(() => {
     localStorage.clear();
   });
 
-  it.each(['/', '/connexion'])(
+  it.each(SCREENS)(
     'expose une seule région main, banner et contentinfo sur %s',
     async (url: string) => {
-      const { navigation, view } = await startAppAt(url);
+      const { navigation, router, view } = await startAppAt(url);
 
       expect(navigation).toBe('arrivé');
+      expect(pathOf(router.url)).toBe(pathOf(url));
       expect(view.getAllByRole('main')).toHaveLength(1);
       expect(view.getAllByRole('banner')).toHaveLength(1);
       expect(view.getAllByRole('contentinfo')).toHaveLength(1);
@@ -129,12 +140,34 @@ describe('App — shell routé', () => {
     expect(signInRoute?.loadComponent).toBeDefined();
   });
 
-  it.each(['/', '/connexion'])(
+  it.each([
+    ['inscription', 'Créer un compte'],
+    ['mot-de-passe-oublie', 'Mot de passe oublié'],
+    ['reinitialiser-mot-de-passe', 'Nouveau mot de passe'],
+  ])(
+    'charge l’écran /%s à la demande et l’affiche seul dans la région principale',
+    async (path: string, title: string) => {
+      const route = routes.find((candidate) => candidate.path === path);
+      const { navigation, view } = await startAppAt(`/${path}?token=jeton-7f3a9c`);
+
+      expect(route?.loadComponent).toBeDefined();
+      expect(route?.component).toBeUndefined();
+      expect(navigation).toBe('arrivé');
+      expect(
+        within(view.getByRole('main'))
+          .getAllByRole('heading', { level: 1 })
+          .map((h) => h.textContent.trim()),
+      ).toEqual([title]);
+    },
+  );
+
+  it.each(SCREENS)(
     'ne présente aucune violation WCAG 2.2 AA détectable par axe sur %s',
     async (url: string) => {
-      const { navigation, root } = await startAppAt(url);
+      const { navigation, router, root } = await startAppAt(url);
 
       expect(navigation).toBe('arrivé');
+      expect(pathOf(router.url)).toBe(pathOf(url));
       const results = await axe.run(root, { runOnly: { type: 'tag', values: WCAG_22_AA } });
       expect(
         results.violations.map(

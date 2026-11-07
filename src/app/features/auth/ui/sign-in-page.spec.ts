@@ -1,67 +1,31 @@
-import { ApplicationRef } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, provideRouter } from '@angular/router';
-import { RouterTestingHarness } from '@angular/router/testing';
-import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { routes } from '../../../app.routes';
-import { AuthGateway } from '../domain/auth.gateway';
-import { HttpAuthGateway } from '../infra/http-auth.gateway';
-import { SessionStore } from '../session.store';
-import { RecipeGateway } from '../../recipes/domain/gateways/recipe.gateway';
-import { HttpRecipeGateway } from '../../recipes/infra/http-recipe.gateway';
 import { aSessionBody, aSessionUser, aSignInResponse } from '../testing/session-body.builder';
+import {
+  GET_SESSION,
+  type Reply,
+  describedBy,
+  openAuthPage,
+  pathOf,
+  refuse,
+} from '../testing/auth-page.harness';
 
-const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const RESEND = { method: 'POST', url: '/api/auth/send-verification-email' };
 
 const EMAIL = 'ana@example.com';
 const PASSWORD = 'pates-au-pistou-du-dimanche';
 
-type Reply = (req: ReturnType<HttpTestingController['expectOne']>) => void;
-
 const openSignIn = async (url: string) => {
-  TestBed.configureTestingModule({
-    providers: [
-      provideRouter([{ path: 'recettes/nouvelle', children: [] }, ...routes]),
-      provideHttpClient(),
-      provideHttpClientTesting(),
-      { provide: AuthGateway, useClass: HttpAuthGateway },
-      { provide: RecipeGateway, useClass: HttpRecipeGateway },
-    ],
-  });
-  const httpMock = TestBed.inject(HttpTestingController);
-  const session = TestBed.inject(SessionStore);
-  httpMock.expectOne(GET_SESSION).flush(null);
-  await TestBed.inject(ApplicationRef).whenStable();
-
-  const harness = await RouterTestingHarness.create();
-  const navigation = await harness.navigateByUrl(url).then(
-    () => 'arrivé',
-    (error: unknown) => error,
-  );
-  expect(navigation).toBe('arrivé');
-  await harness.fixture.whenStable();
-
-  const router = TestBed.inject(Router);
-  const view = within(harness.fixture.nativeElement as HTMLElement);
-  const settle = () => harness.fixture.whenStable();
+  const page = await openAuthPage(url);
+  expect(page.navigation).toBe('arrivé');
+  const { view } = page;
   const submit = async (email = EMAIL, password = PASSWORD): Promise<void> => {
     await userEvent.type(view.getByLabelText('Email'), email);
     await userEvent.type(view.getByLabelText('Mot de passe'), password);
     await userEvent.click(view.getByRole('button', { name: 'Se connecter' }));
   };
-  return { httpMock, session, router, view, settle, submit };
+  return { ...page, submit };
 };
-
-const refuse =
-  (status: number, body: object | null, headers: Record<string, string> = {}): Reply =>
-  (req) => {
-    req.flush(body, { status, statusText: 'Refus', headers });
-  };
 
 describe('SignInPage — /connexion', () => {
   afterEach(() => {
@@ -80,6 +44,15 @@ describe('SignInPage — /connexion', () => {
 
     expect(view.getByLabelText('Email').getAttribute('type')).toBe('email');
     expect(view.getByLabelText('Mot de passe').getAttribute('type')).toBe('password');
+  });
+
+  it('déclare la finalité de chaque champ pour le remplissage automatique', async () => {
+    const { view } = await openSignIn('/connexion');
+
+    expect(view.getByLabelText('Email').getAttribute('autocomplete')).toBe('email');
+    expect(view.getByLabelText('Mot de passe').getAttribute('autocomplete')).toBe(
+      'current-password',
+    );
   });
 
   it('n’appelle pas le serveur tant que l’email et le mot de passe ne sont pas saisis', async () => {
@@ -320,6 +293,47 @@ describe('SignInPage — /connexion', () => {
       await settle();
 
       expect(httpMock.match(SIGN_IN)).toHaveLength(1);
+    });
+  });
+  describe('quand la saisie est invalide', () => {
+    it('place le focus sur le premier champ en erreur et y relie le message', async () => {
+      const { view, settle } = await openSignIn('/connexion');
+
+      await userEvent.click(view.getByRole('button', { name: 'Se connecter' }));
+      await settle();
+
+      const email = view.getByLabelText('Email');
+      expect(document.activeElement).toBe(email);
+      expect(email.getAttribute('aria-invalid')).toBe('true');
+      expect(describedBy(email)).toBe('Saisissez une adresse email valide.');
+    });
+
+    it('place le focus sur le mot de passe quand seul lui manque', async () => {
+      const { view, httpMock, settle } = await openSignIn('/connexion');
+
+      await userEvent.type(view.getByLabelText('Email'), EMAIL);
+      await userEvent.click(view.getByRole('button', { name: 'Se connecter' }));
+      await settle();
+
+      const password = view.getByLabelText('Mot de passe');
+      expect(document.activeElement).toBe(password);
+      expect(describedBy(password)).toBe('Saisissez votre mot de passe.');
+      expect(httpMock.match(SIGN_IN)).toHaveLength(0);
+    });
+  });
+
+  describe('vers les autres parcours', () => {
+    it.each([
+      ['Créer un compte', '/inscription'],
+      ['Mot de passe oublié ?', '/mot-de-passe-oublie'],
+    ])('le lien « %s » mène à %s', async (name: string, path: string) => {
+      const { view, router } = await openSignIn('/connexion');
+
+      await userEvent.click(view.getByRole('link', { name }));
+
+      await vi.waitFor(() => {
+        expect(pathOf(router.url)).toBe(path);
+      });
     });
   });
 });

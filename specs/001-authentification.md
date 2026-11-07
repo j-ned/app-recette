@@ -1586,6 +1586,135 @@ exact ; 429 sans `Retry-After` → « Réessayez dans quelques instants » ; con
 `get-session` vide → message générique, aucune navigation, session `anonymous`. `AppError`
 déplacé dans `core/http/app-error.ts` pour que le domaine ne dépende pas d'Angular, même en type.
 
+### Tranche 9 — inscription, vérification et réinitialisation côté écran
+
+Harnais : celui de T8, extrait dans `features/auth/testing/auth-page.harness.ts` (`openAuthPage(url)` :
+`RouterTestingHarness` sur les vraies `routes`, `HttpTestingController` seule frontière doublée, vrais
+`HttpAuthGateway`/`SessionStore`/`Router` ; helpers `refuse`, `networkFailure`, `tooManyAttempts`,
+`describedBy` (texte des éléments pointés par `aria-describedby`), `pathOf`). Zoneless : `whenStable`,
+`findByRole`, `vi.waitFor` sur `Router.url` ; aucun timer. Builder ajouté : `aSignUpResponse`
+(`session-body.builder.ts`, corps `{ token: null, user }` de `sign-up/email`).
+
+**Chemins serveur vérifiés** (`server/auth/auth.ts`, `auth-routes.ts`, `auth.spec.ts`) :
+`POST /api/auth/sign-up/email { name, email, password, callbackURL }` (mot de passe ≥ 12, réponse
+générique sur adresse existante) ; `POST /api/auth/request-password-reset { email, redirectTo:
+'/reinitialiser-mot-de-passe' }` (200 identique, compte ou non) ; lien email → 302 vers
+`/reinitialiser-mot-de-passe?token=…`, jeton invalide → `?error=INVALID_TOKEN` ; `POST
+/api/auth/reset-password { newPassword, token }`, jeton rejoué → 400 `{ code: 'INVALID_TOKEN' }`.
+
+**API attendue (scaffold dû au GREEN)** :
+
+- Routes `inscription`, `mot-de-passe-oublie`, `reinitialiser-mot-de-passe` en `loadComponent` (aucune
+  en `component`), un seul `h1` dans `main`.
+- `/inscription` : `h1` « Créer un compte » focalisé à l'arrivée ; champs « Nom » (`text`), « Email »
+  (`email`), « Mot de passe » (`password`), « Confirmer le mot de passe » (`password`) ; bouton
+  « Créer mon compte » ; lien « Se connecter » → `/connexion`. Corps exact `{ name, email, password,
+callbackURL: safeReturnUrl(returnUrl) }`. Succès (200 neuf, 200 générique, **et 422
+  `USER_ALREADY_EXISTS`**) → `h1` « Vérifiez votre boîte mail » focalisé + texte exact « Si cette
+  adresse peut être utilisée, un lien pour activer votre compte vient d’y être envoyé. », formulaire
+  retiré, aucune alerte, aucune relecture de session, URL inchangée.
+- `/mot-de-passe-oublie` : `h1` « Mot de passe oublié » ; champ « Email » ; bouton « Envoyer le
+  lien » ; lien « Retour à la connexion ». Corps exact `{ email, redirectTo:
+'/reinitialiser-mot-de-passe' }`. Succès (200 quel que soit le corps, **et 404 `USER_NOT_FOUND`**) →
+  `h1` « Vérifiez votre boîte mail » focalisé + « Si un compte existe pour cette adresse, un lien pour
+  choisir un nouveau mot de passe vient d’y être envoyé. ».
+- `/reinitialiser-mot-de-passe` : `h1` « Nouveau mot de passe » ; champs « Nouveau mot de passe »,
+  « Confirmer le mot de passe » ; bouton « Enregistrer le mot de passe ». Corps exact `{ newPassword,
+token }` (jeton de la query). Succès → navigation vers `/connexion` (sans le jeton dans l'URL), où
+  `role="status"` = « Votre mot de passe a été modifié. Vous pouvez vous connecter. ». `?error=
+INVALID_TOKEN`, jeton absent ou vide, ou 400 `INVALID_TOKEN` à l'envoi → `role="alert"` « Ce lien de
+  réinitialisation n’est plus valide. Demandez-en un nouveau. » + lien « Demander un nouveau lien »
+  (`href="/mot-de-passe-oublie"`) ; sans jeton utilisable, pas de formulaire. Jeton jamais en
+  `localStorage`/`sessionStorage`.
+- `/connexion` : liens « Créer un compte » → `/inscription`, « Mot de passe oublié ? » →
+  `/mot-de-passe-oublie`.
+- Validation au bord, avant tout HTTP, message relié par `aria-describedby` + `aria-invalid="true"`,
+  **focus sur le premier champ en erreur** (les 4 pages) : « Saisissez votre nom. », « Saisissez une
+  adresse email valide. », « Le mot de passe doit contenir au moins 12 caractères. » (11 refusé, 12
+  accepté), « Les deux mots de passe ne correspondent pas. » (sur la confirmation) ; connexion : email
+  puis « Saisissez votre mot de passe. ».
+- Erreurs (`role="alert"`, formulaire conservé) : 429 `Retry-After: 30` → « Trop de tentatives.
+  Réessayez dans 30 secondes. » (3 pages) ; 5xx / réseau → « L’inscription a échoué. Réessayez plus
+  tard. », « L’envoi a échoué. Réessayez plus tard. », « La modification a échoué. Réessayez plus
+  tard. ». Une seule requête malgré une seconde soumission ; nouvelle tentative possible après échec
+  (inscription).
+
+**Proposition `qa` à valider** : 422 `USER_ALREADY_EXISTS` (inscription) et 404 `USER_NOT_FOUND`
+(mot de passe oublié) affichent la confirmation nominale. Le serveur ne les émet pas
+(`requireEmailVerification`, réponses génériques) ; l'UI ne doit pas devenir l'oracle d'existence si
+la config serveur change. Ce sont ces cas qui rendent discriminants les tests « même écran quel que
+soit l'email ».
+
+**`src/app/features/auth/ui/sign-up-page.spec.ts`** (nouveau, 22 tests) : `déplace le focus sur le
+titre de la page à l’arrivée` ; `associe un libellé à chaque champ du formulaire` ; `refuse %s sans
+appeler le serveur et le dit sur le champ` (`it.each`, 4 : nom vide, `ana@`, 11 caractères,
+confirmation différente → aucun POST, `aria-invalid`, description exacte, focus) ; `accepte un mot de
+passe de 12 caractères exactement` ; `place le focus sur le premier champ en erreur quand tout est
+vide` (Nom) ; `transmet nom, email, mot de passe et l’intention initiale validée comme retour` (corps
+`toEqual`) ; `renvoie vers le catalogue %s` (`it.each`, 3 : sans, `//evil.example`,
+`https://evil.example` → `callbackURL: '/'`) ; `affiche la même invitation à consulter sa boîte mail
+pour %s` (`it.each`, 3) ; `n’ouvre aucune session à l’inscription` ; `annonce le délai d’attente quand
+les tentatives sont limitées` ; `annonce un échec générique après %s` (500, réseau) ; `n’envoie qu’une
+requête malgré une seconde soumission` ; `permet une nouvelle tentative une fois l’échec annoncé` ;
+`mène à la connexion pour qui a déjà un compte`.
+
+**`src/app/features/auth/ui/forgot-password-page.spec.ts`** (nouveau, 12 tests) : focus du titre et
+type `email` ; `refuse un email %s sans appeler le serveur et le dit sur le champ` (vide, mal formé) ;
+`demande un lien qui ramène sur l’écran de réinitialisation` (corps exact) ; `affiche la même
+confirmation pour %s` (compte existant, adresse inconnue, 404) ; 429 ; `annonce un échec générique
+après %s` (500, réseau) ; `n’envoie qu’une demande malgré une seconde soumission` ; `ramène à la
+connexion`.
+
+**`src/app/features/auth/ui/reset-password-page.spec.ts`** (nouveau, 16 tests) : focus du titre et
+types ; `refuse %s sans appeler le serveur et le dit sur le champ` (11 caractères, confirmation
+différente) ; focus sur le premier champ quand tout est vide ; `envoie le jeton lu dans l’adresse avec
+le nouveau mot de passe` ; `mène à la connexion et y annonce le changement` ; `n’écrit jamais le jeton
+dans le stockage du navigateur` (invariant de sécurité, garde) ; `le dit et propose une nouvelle
+demande quand %s` (`?error=INVALID_TOKEN`, sans jeton, jeton vide) ; `le dit quand le serveur refuse le
+jeton à l’envoi` ; `mène à la demande d’un nouveau lien` ; 429 ; `annonce un échec générique après %s`
+(500, réseau) ; une seule requête malgré une seconde soumission.
+
+**`src/app/features/auth/ui/sign-in-page.spec.ts`** (4 tests ajoutés) : `place le focus sur le premier
+champ en erreur et y relie le message` ; `place le focus sur le mot de passe quand seul lui manque` ;
+`le lien « %s » mène à %s` (`it.each`, 2).
+
+**`src/app/app.spec.ts`** (11 tests ajoutés) : listes `it.each` des landmarks et d'axe étendues à
+`/inscription`, `/mot-de-passe-oublie`, `/reinitialiser-mot-de-passe?token=…` et `?error=INVALID_TOKEN`
+(+ 8) ; `charge l’écran /%s à la demande et l’affiche seul dans la région principale` (`it.each`, 3 :
+`loadComponent` défini, `component` absent, seul `h1` de `main`).
+
+**Adaptations** : `sign-in-page.spec.ts` — harnais local (`openSignIn`, `refuse`, `Reply`,
+`GET_SESSION`) remplacé par l'import du harnais partagé, 1 site repointé ; aucune valeur attendue ni
+assertion modifiée. `app.spec.ts` — assertion **ajoutée** `pathOf(router.url) === pathOf(url)` dans les
+deux `it.each` landmarks/axe (renforcement : sans elle, une route absente passait par la redirection
+`**` vers le catalogue) ; aucune assertion relâchée. Sweep (`inscription`, `mot-de-passe`, `reset`,
+`sign-up`, `focus`, `openSignIn`, `routes`) sur `src/**/*.spec.ts` : rien d'autre ne casse ;
+serveur non concerné.
+
+**Gardes plutôt que pilotes** : le stockage sans jeton, l'absence de session après inscription et
+l'absence de requête sans jeton ne tombent au RED que parce que la page manque.
+
+RED confirmé via la commande test du profil le 2026-11-07 12:48 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert, `pnpm typecheck` vert (les specs n'importent aucun module à créer : les pages
+ne sont atteintes que par les routes), `pnpm lint` vert, `DATABASE_URL= pnpm test:server` 341 / 341
+verts. `pnpm test` : **65 failed / 181 total** — 116 passed = baseline inchangée ; les 65 échecs sont
+tous comportementaux : 52 `TestingLibraryElementError` (champ, titre, bouton, lien ou alerte introuvable :
+la route retombe sur le catalogue), 8 `expected '/' to be '/inscription' | '/mot-de-passe-oublie' |
+'/reinitialiser-mot-de-passe'`, 3 `expected undefined to be defined` (`loadComponent`), 2 focus
+(`expected <button type="submit"> to be <input …>` sur `/connexion`) — aucune erreur de harnais.
+
+**Compléments après GREEN** (2026-11-07) : 28 tests ajoutés pour des comportements livrés au GREEN que
+rien ne fixait, verts d'emblée — leur pouvoir de détection est prouvé par 13 mutants temporaires du code
+applicatif, tous tués puis restaurés à l'identique (md5). `autocomplete` (WCAG 1.3.5) sur les 4 pages :
+`name`, `email`, `new-password` (inscription et réinitialisation, champ et confirmation),
+`current-password` (connexion). `toAppError` : 422 traitée comme `invalid`, `code` Better Auth conservé
+sur `invalid` (400/422) et `not-found`, absent s'il n'est pas textuel (`toStrictEqual`).
+`authErrorMessage` testée directement (`domain/auth-error-message.spec.ts`) : échec générique propre à
+chaque action après erreur serveur ou réseau ; 401/403 hors connexion → échec générique de l'action.
+Écrans « Vérifiez votre boîte mail » : « Se connecter » (inscription) et « Retour à la connexion » (mot
+de passe oublié) restent présents et pointent vers `/connexion`. Aucun test existant modifié ;
+`pnpm test` 209 / 209.
+
 ## Implémentation
 
 ### Tranche 1
@@ -1735,6 +1864,19 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - Shell : `App` réduit à navbar, `<main><router-outlet/></main>`, modales, footer ; le contenu de `<main>` déplacé dans `CatalogPage` (`export default`, import statique), commentaires HTML descriptifs retirés au passage.
 - À arbitrer (non couvert, hors tranche) : sur `/connexion`, les onglets de catégorie et le logo de la navbar changent le filtre du catalogue sans naviguer vers `/` : ils ne font rien de visible. Une soumission vide ne déplace pas le focus vers le premier champ en erreur (erreurs reliées par `aria-describedby`, `aria-invalid`).
 
+### Tranche 9
+
+- Décision (session principale) : 422 `USER_ALREADY_EXISTS` (inscription) et 404 `USER_NOT_FOUND` (mot de passe oublié) affichent la confirmation normale — défense en profondeur contre l'énumération.
+- Décision (session principale) : le message de succès sur `/connexion` après réinitialisation passe par l'état de navigation du router (`navigateByUrl('/connexion', { state: { passwordChanged: true } })`, lu par `Router.currentNavigation()` et validé par Zod) ; rien dans l'URL ni dans le stockage. Aucun test ne s'y opposait.
+- Écarts au plan : `auth-card.ts` extrait (4 écrans), plus deux fichiers hors liste : `ui/auth-field.ts` (libellé + champ `[formField]` + message relié par `aria-describedby`, 9 champs sur 4 pages) et `ui/auth-form-rules.ts` (`emailAddress`, `newPassword`, `focusFirstInvalidField`, partagés par 2 à 4 pages). Les messages de validation sont portés par les validateurs (`{ message }`) et affichés par `AuthField` (première erreur du champ touché).
+- `AuthCard` focalise son `h1` par `afterRenderEffect` à l'arrivée **et** à chaque changement de titre (« Créer un compte » → « Vérifiez votre boîte mail »). La `section` de la carte n'est plus nommée par `aria-labelledby` : son nom « Nouveau mot de passe » rendait `getByLabelText('Nouveau mot de passe')` ambigu (le champ porte le même libellé), et une région nommée en double du `h1` n'apportait rien sous un `main` unique.
+- Focus sur le premier champ en erreur : `submission.onInvalid` de Signal Forms → `errorSummary()[0].fieldTree().focusBoundControl()` (ordre du modèle = ordre du DOM sur les 4 pages). Point ouvert de T8 sur `/connexion` fermé.
+- `toAppError` : 422 rejoint 400 (`invalid`), et `invalid` / `not-found` gardent le `code` Better Auth (`app-error.ts`). Couvert par les tests des pages (422, 404 `USER_NOT_FOUND`, 400 `INVALID_TOKEN`) ; `http-problem.spec.ts` n'a pas de cas dédié.
+- `authErrorMessage(error, action)` : `action` ∈ `sign-in | sign-up | send | update` choisit le message générique ; les messages 401 et 403 `EMAIL_NOT_VERIFIED` restent propres à la connexion (ailleurs : générique, non couvert par un test).
+- Réinitialisation : jeton lu une fois dans `snapshot.queryParamMap` ; absent ou vide ⇒ écran « lien plus valide » (couvre `?error=INVALID_TOKEN`, que Better Auth envoie sans jeton). Jeton jamais stocké, jamais renvoyé dans l'URL de `/connexion`.
+- Erreurs d'envoi dans un signal local `failure`, comme en T8 (nouvelle tentative possible sans modification).
+- Non couvert, non ajouté : liens « Se connecter » / « Retour à la connexion » laissés visibles sur l'écran de confirmation ; attributs `autocomplete` (`name`, `email`, `new-password`, `current-password`) ; `returnUrl` non propagé par les liens entre `/connexion` et `/inscription` (l'inscription le lit si présent) ; un visiteur déjà connecté peut ouvrir ces écrans (aucune garde, hors tranche).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -1745,6 +1887,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 6 — Google et envoi réel des emails** : GREEN 339 passed / 339 total (serveur) + 18 / 18 (front) · refactor : constante de budget `PASSWORD_ATTEMPTS_PER_MINUTE` renommée `AUTH_ATTEMPTS_PER_MINUTE` (couvre désormais la connexion Google) ; contrôle des paires d'env factorisé en `requirePair` (Google et Resend) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 7 — l'application connaît la session et la navbar l'affiche** : GREEN 43 passed / 43 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle sur le diff (`simplify` non lancé en sous-agent), rien retenu ; ajustements de mise en page de la navbar faits sous vert pendant la vérification (aucun test modifié)
 - **Tranche 8 — un visiteur se connecte par email et revient à son intention** : GREEN 112 passed / 112 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — dérivations de la page en `computed` (`canResendVerification`, `emailInvalid`, `passwordInvalid`) au lieu de méthodes appelées du template, erreurs de champ par champ touché plutôt que par formulaire touché, action de soumission en `Promise<void>` ; titre de carte du row-slider ramené sur une ligne (`line-clamp-1` déplacé sur le bouton) après constat au navigateur ; aucun test modifié
+- **Tranche 9 — inscription, vérification et réinitialisation côté écran** : GREEN 181 passed / 181 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `SignInPage` réécrite sur `AuthCard`/`AuthField` (carte, champs et messages communs aux 4 écrans), lecture du jeton ramenée à `token || null` (le test de `?error=` était redondant : Better Auth n'envoie jamais les deux) ; aucun test modifié
 
 ## Verify
 
@@ -1943,3 +2086,35 @@ déconnexion. Contraste vérifié à l'œil (jsdom ne le calcule pas) : textes b
 zinc-950, alerte red-100 sur red-950, statut green-300 sur zinc-950, bouton blanc sur red-600 —
 aucun texte pâle sur fond moyen. Console navigateur : aucune erreur ni warning hors les deux réponses 401 et 403 provoquées aux étapes 3 et 4 (« Failed to load resource », attendues) ; aucune exception Angular.
 Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 112/112 front, 341/341 serveur, build).
+
+Tranche 9 — nouveaux écrans `/inscription`, `/mot-de-passe-oublie`, `/reinitialiser-mot-de-passe` ;
+surface déjà atteignable restructurée : `/connexion` (carte et champs extraits, liens, focus).
+Verdict : **PASS**.
+
+Steps (`DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4300 BETTER_AUTH_URL=http://localhost:4300 pnpm exec tsx server/index.ts`
+
+- `pnpm exec ng serve --port 4300 --proxy-config <proxy vers 3999>`, navigateur intégré ; compte de test
+  `ana.t9@example.test`) :
+
+| Étape | Action                                                                             | Observé                                                                                                                                            |
+| ----- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | ouvrir `/inscription?returnUrl=%2F%3Fsource%3Dverify`                              | focus sur `h1` « Créer un compte » ; 1 `main`, 1 seul `h1` ; champs `text`/`email`/`password`/`password` ; `form` en `novalidate`                  |
+| 2     | soumission vide                                                                    | aucun appel ; focus sur « Nom » ; `aria-invalid="true"` + messages reliés sur Nom, Email, Mot de passe                                             |
+| 3     | saisie valide, Entrée                                                              | `sign-up/email` 200 ; focus sur `h1` « Vérifiez votre boîte mail » + texte exact ; formulaire retiré ; URL inchangée                               |
+| 4     | lien de vérification journalisé                                                    | redirection `/?source=verify`, `get-session` → `ana.t9@…`, navbar « Se déconnecter »                                                               |
+| 5     | déconnexion, `/connexion`, soumission vide                                         | focus sur « Email » ; liens « Mot de passe oublié ? » → `/mot-de-passe-oublie`, « Créer un compte » → `/inscription`                               |
+| 6     | « Mot de passe oublié ? », email, Entrée                                           | focus `h1` « Mot de passe oublié » à l'arrivée ; `request-password-reset` 200 ; focus `h1` « Vérifiez votre boîte mail » + texte exact             |
+| 7     | lien de réinitialisation journalisé                                                | 302 vers `/reinitialiser-mot-de-passe?token=…` ; focus `h1` « Nouveau mot de passe »                                                               |
+| 8     | nouveau mot de passe + confirmation, Entrée                                        | `reset-password` 200 ; URL `/connexion` sans jeton ; `role="status"` « Votre mot de passe a été modifié. Vous pouvez vous connecter. »             |
+| 9     | stockage navigateur                                                                | jeton absent de `localStorage` et `sessionStorage` (valeurs inspectées)                                                                            |
+| 10    | lien de réinitialisation rejoué                                                    | `?error=INVALID_TOKEN` : alerte « Ce lien de réinitialisation n’est plus valide… » + lien `/mot-de-passe-oublie`, pas de formulaire                |
+| 11    | `?token=<jeton consommé>`, confirmation différente puis corrigée                   | 1ᵉʳ envoi bloqué, focus sur la confirmation, « Les deux mots de passe ne correspondent pas. » ; 2ᵉ envoi → 400, alerte « lien plus valide » + lien |
+| 12    | connexion avec le nouveau mot de passe                                             | `sign-in/email` 200 → `/`, session `ana.t9@…`                                                                                                      |
+| 13    | `/inscription` (soumission vide) à 375 × 812, `/mot-de-passe-oublie` à 1 024 × 768 | aucun débordement (`scrollWidth` = largeur) ; carte centrée, champs pleine largeur, messages lisibles                                              |
+
+Captures (navigateur intégré) : erreurs de validation de `/inscription` (800 px et 375 px), écran
+« Vérifiez votre boîte mail », `/connexion` avec le statut de mot de passe modifié, écran « lien plus
+valide », `/mot-de-passe-oublie` à 1 024 px. Console navigateur : aucune erreur hors la réponse 400
+provoquée à l'étape 11 (« Failed to load resource », attendue) ; aucune exception Angular. Sortie
+serveur : aucune ligne d'erreur.
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 181/181 front, 341/341 serveur, build).

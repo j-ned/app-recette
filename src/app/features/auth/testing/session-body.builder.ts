@@ -25,3 +25,7 @@ export function aSessionBody(user: Partial<SessionBodyUser> = {}): SessionBody {
     session: { expiresAt: '2026-12-01T10:00:00.000Z' },
   };
 }
+
+export function aSignUpResponse(user: Partial<SessionBodyUser> = {}) {
+  return { token: null, user: aSessionUser({ emailVerified: false, ...user }) };
+}

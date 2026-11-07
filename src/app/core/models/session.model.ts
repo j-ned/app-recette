@@ -15,3 +15,5 @@ export const GetSessionResponseSchema = z
     session: z.object({ expiresAt: z.iso.datetime() }),
   })
   .nullable();
+
+export type GetSessionResponse = z.infer<typeof GetSessionResponseSchema>;

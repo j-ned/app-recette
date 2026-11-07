@@ -1,9 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
 import { App } from './app';
 import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
+import { AuthGateway } from './features/auth/domain/auth.gateway';
+import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -12,7 +15,9 @@ describe('App', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
+        provideRouter([]),
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
       ],
     }).compileComponents();
   });

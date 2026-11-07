@@ -1332,6 +1332,111 @@ emailSenderFor is not a function` (scaffold, dont 2 relayés par `toThrow(/RESEN
 Aucune erreur de harnais. `pnpm lint` : 33 `no-unsafe-*` dans `auth.spec.ts`, `email.spec.ts`,
 `env.spec.ts`, tous issus des seuls symboles manquants (0 avec l'implémentation jetable).
 
+### Tranche 7 — l'application connaît la session et la navbar l'affiche
+
+Harnais : `TestBed` + `provideHttpClient()` + `provideHttpClientTesting()` ; seule frontière
+doublée : le HTTP (`HttpTestingController`), vrai `HttpAuthGateway` derrière le vrai
+`SessionStore`. Composant rendu par `@testing-library/angular` (requêtes par rôle/nom, `userEvent`),
+vrai `Router` (`provideRouter([{ path: 'connexion', children: [] }])`). Zoneless : attente par
+`whenStable()` (`ApplicationRef` ou fixture) ou `findByRole` quand l'état change dans la
+continuation d'une promesse ; aucun timer. Données : builder `aSessionBody` / `aSessionUser`
+(`src/app/features/auth/testing/session-body.builder.ts`, corps `get-session` valide par défaut).
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `features/auth/domain/auth.gateway.ts` : `abstract class AuthGateway { getSession():
+Observable<GetSessionResponse>; signOut(): Observable<void> }` (`GetSessionResponse` =
+  `z.infer<typeof GetSessionResponseSchema>`).
+- `features/auth/infra/http-auth.gateway.ts` : `HttpAuthGateway` (`@Injectable()`), `GET
+/api/auth/get-session` validé par `GetSessionResponseSchema.parse` (rejet `ZodError`, clés
+  inconnues dont un éventuel jeton éliminées), `POST /api/auth/sign-out` corps `{}` (contrat
+  prouvé côté serveur), erreurs HTTP propagées.
+- `features/auth/session.store.ts` : `SessionStore` (`providedIn: 'root'`, charge à la
+  construction) — `state: Signal<SessionState>`, `user: Signal<SessionUser | null>`,
+  `isAuthenticated`, `viewerKey` (`'anon'` ou id), **`error: Signal<SessionError | null>`** avec
+  `SessionError = 'invalid-response' | 'unavailable' | 'sign-out-failed'`, **`signOut():
+Promise<void>`** qui résout aussi en cas d'échec (l'échec vit dans `error`).
+- Navbar : `<a routerLink="/connexion">Se connecter</a>` en anonyme ; nom de l'utilisateur +
+  `<button>Se déconnecter</button>` en connecté ; rien des deux pendant `loading` ; échec de
+  déconnexion → `role="alert"` au texte exact « La déconnexion a échoué. Réessayez. ».
+- `withCredentials` **non asserté** : même origine (décision 3, ADR-0003), le navigateur envoie
+  le cookie sans lui ; le plan ne l'impose pas.
+
+**Plan muet — proposition `qa` à valider** : `get-session` en 5xx ou panne réseau au démarrage →
+`anonymous` + `error: 'unavailable'` (le guard de T12 attend la sortie de `loading` : rester en
+`loading` le bloquerait indéfiniment ; un 4ᵉ état sortirait de l'union `SessionState` du plan).
+Réponse non conforme → `anonymous` + `error: 'invalid-response'`. Le canal « erreur signalée »
+est un signal public du store (pas d'`ErrorHandler` doublé : hors frontières du profil).
+
+**`src/app/features/auth/infra/http-auth.gateway.spec.ts`** (nouveau, 5 tests)
+
+- `lit la session par GET /api/auth/get-session et ne garde aucun jeton` : réponse avec
+  `session.token` → résultat `toEqual` le corps sans jeton.
+- `renvoie null sans session` : `null` → `null`.
+- `rejette une réponse non conforme au schéma de session` : rejet `ZodError`.
+- `ferme la session par POST /api/auth/sign-out avec un corps JSON vide` : méthode, URL, corps
+  `{}`, résout `undefined`.
+- `propage le refus du serveur` : 500 → rejet `{ status: 500 }`.
+
+**`src/app/features/auth/session.store.spec.ts`** (nouveau, 13 tests)
+
+- Démarrage : `est en chargement tant que get-session n'a pas répondu` (`{ status: 'loading' }`,
+  `isAuthenticated` faux, `user` null) ; `devient authentifié avec l'utilisateur d'une session
+valide` (`state`, `user`, `isAuthenticated`, `viewerKey = 'user-ana'`, `error` null) ; `devient
+anonyme quand le serveur répond sans session` (`viewerKey = 'anon'`) ; `reste anonyme et signale
+une réponse invalide pour %s` (`it.each` : utilisateur sans email, expiration non datée, corps
+  chaîne → `anonymous` + `'invalid-response'`) ; `sort du chargement en anonyme et signale la
+session indisponible après %s` (500, panne réseau → `'unavailable'`) ; `ne copie ni la session ni
+l'utilisateur dans le stockage du navigateur` (`localStorage`/`sessionStorage` vides une fois
+  authentifié).
+- `signOut` : `ferme la session côté serveur puis devient anonyme` ; `reste connecté et signale
+l'échec de déconnexion après %s` (500, réseau → même utilisateur, `'sign-out-failed'`) ; `efface
+l'erreur quand une nouvelle tentative de déconnexion réussit`.
+
+**`src/app/components/navbar/navbar.spec.ts`** (nouveau, 7 tests)
+
+- `n'affiche ni connexion ni déconnexion tant que la session est inconnue` ; `propose « Se
+connecter » vers /connexion à un visiteur anonyme` (`href` exact) ; `mène à la page de connexion
+quand le visiteur clique « Se connecter »` (`Router.url` = `/connexion`) ; `montre le nom de
+l'utilisateur connecté et « Se déconnecter »` ; `déconnecte côté serveur puis repasse en visiteur
+anonyme` (POST sign-out, lien revenu, nom et bouton partis) ; `reste connecté et annonce l'échec
+de la déconnexion après %s` (500, réseau → `role="alert"` au texte exact, nom et bouton toujours
+  là).
+
+**Adaptation mécanique** : `src/app/app.spec.ts` — 2 providers ajoutés (`provideRouter([])`,
+`{ provide: AuthGateway, useClass: HttpAuthGateway }`) : la navbar rendue par `App` injecte
+désormais le store et un `routerLink` ; 1 site repointé, aucune valeur attendue ni assertion
+modifiée.
+
+Sweep : `NavbarComponent`, `app-navbar`, `App`, `get-session`, `sign-out`, `localStorage` dans
+`src/**/*.spec.ts` : seul `app.spec.ts` rend la navbar ; aucun autre spec front ne touche la
+session ; aucun spec serveur concerné (341 verts inchangés).
+
+**Garde plutôt que pilote** : `n'affiche ni connexion ni déconnexion tant que la session est
+inconnue` n'échoue au RED que par l'absence de requête `get-session` ; ses assertions d'absence
+tiennent sur la navbar actuelle. Il tombe si le GREEN affiche le lien pendant `loading` (mutant
+vérifié : `@default` au lieu de `@case ('anonymous')` → rouge).
+
+Contrôle sur implémentation jetable (puis supprimée : `git status` ne montre que les specs, le
+builder et `app.spec.ts`) : gateway + store + navbar minimaux → `43 passed / 43`, `tsc -p
+tsconfig.spec.json` et `eslint` verts sur les 5 fichiers. Mutants tués : gateway sans
+`parse` (5 rouges), erreurs de démarrage non signalées (2), déconnexion optimiste en échec (4),
+lien affiché pendant `loading` (1), erreur non effacée après succès (1).
+
+RED confirmé via la commande test du profil le 2026-11-07 11:33 (`pnpm ng cache clean`
+préalable) : `pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.server.json`
+verts ; `tsc -p tsconfig.spec.json` rouge sur le seul scaffold (8 `TS2307` : modules
+`session.store`, `domain/auth.gateway`, `infra/http-auth.gateway` absents) ; `DATABASE_URL= pnpm
+test:server` → 341 / 341 verts. `pnpm test` : le builder `@angular/build:unit-test` compile tous
+les specs ensemble, les 8 `TS2307` empêchent donc tout run (0 test exécuté, baseline 18 comprise)
+— erreur de scaffold, pas une preuve. **Preuve comportementale** sur un squelette de types seul
+(classes aux signatures ci-dessus, aucun comportement : gateway `NEVER`, store figé en
+`loading`, navbar inchangée), retiré ensuite : **25 failed / 43 total** — 18 passed = baseline
+inchangée ; les 25 échecs sont des assertions comportementales, en tête `HttpTestingController.expectOne`
+(« Expected one matching request … found none » sur `get-session` puis `sign-out` : la requête
+attendue n'est pas émise) — aucune erreur de harnais. `pnpm lint` : 95 erreurs `no-unsafe-*` sur les specs,
+toutes issues des modules manquants (0 avec l'implémentation jetable).
+
 ## Implémentation
 
 ### Tranche 1
@@ -1450,6 +1555,16 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - Écarts au plan : aucun sur les fichiers. Les deux paires (Google, Resend) suivent une même règle « complète ou absente » à tout étage : `EMAIL_FROM` seul en local lève aussi (symétrique du cas testé, non épinglé par un test). `DevLogEmailSender` n'est plus exporté (seul `emailSenderFor` le construit). `EMAIL_FROM` : regex `adresse | Nom <adresse>` sans caractère de contrôle, adresse validée par `z.email()`. `CreateAuthOptions.google` est typé `ServerEnv['google']` (aucun type exporté de plus).
 - Hors périmètre, à suivre : l'appel Resend n'a pas de délai d'expiration (`AbortSignal.timeout`) — un Resend qui ne répond pas fait pendre la requête d'auth jusqu'au délai de la fonction Vercel ; non couvert par un test, donc non ajouté.
 
+### Tranche 7
+
+- Décision (session principale) : `get-session` en 5xx ou panne réseau au démarrage → `anonymous` + `error: 'unavailable'`.
+- Décision (session principale) : l'erreur de session est exposée par le signal public `error` du store (pas d'`ErrorHandler`).
+- Décision (session principale) : pas de `withCredentials` sur `HttpAuthGateway` (front et `/api` sur la même origine).
+- Écarts au plan : aucun sur les fichiers. `GetSessionResponse` (`z.infer`) exporté par `session.model.ts` ; `SessionUser`, `SessionState`, `SessionError` restent privés au store (aucun consommateur hors du fichier). `HttpAuthGateway` en `@Injectable()` + `implements AuthGateway`, comme `HttpRecipeGateway` ; fourni par `useClass` dans `app.config.ts`. Chargement initial lancé au constructeur du store par une promesse (`firstValueFrom`) dont les deux issues sont traitées : aucune souscription conservée.
+- Navbar, mise en page : l'ajout du contrôle de session dépassait la largeur disponible (bouton hors écran à 375 px et entre 768 et ~1 200 px). Corrections limitées à la navbar : sous `sm`, « Se connecter » / « Se déconnecter » deviennent des icônes dont le libellé reste le nom accessible (`sr-only sm:not-sr-only`), chevron décoratif du profil masqué, marge latérale `px-3`, écart `gap-2` ; à partir de `md`, la liste des catégories peut défiler horizontalement (`min-w-0 overflow-x-auto`) au lieu de pousser les actions hors écran ; le nom de l'utilisateur ne s'affiche qu'à partir de `xl`. Cibles de 28 × 28 px, anneau `:focus-visible` blanc de 2 px.
+- À arbitrer (design) : la barre est saturée sur tablette (catégories tronquées et défilantes entre 768 et ~1 200 px). Le plan prévoit un « menu compte » ; les tests de la tranche exigent le bouton « Se déconnecter » directement dans la barre. Un menu compte regroupant nom, déconnexion et profil libérerait la place.
+- Non couvert, non ajouté : après une déconnexion réussie, le bouton disparaît et le focus clavier retombe sur `body` (aucun test ne fixe sa destination ; candidat : le lien « Se connecter »).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -1458,6 +1573,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 4 — chaque compte a ses favoris (expand)** : GREEN 245 passed / 245 total (serveur) + 17 / 17 (front) · refactor : helper Drizzle `isFavorite` renommé `favoriteOf` (collision de nom avec l'ancien champ) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 5 — lien magique et mot de passe oublié** : GREEN 284 passed / 284 total (serveur) + 18 / 18 (front) · refactor : constante de budget `SIGN_IN_OR_UP_PER_MINUTE` renommée `PASSWORD_ATTEMPTS_PER_MINUTE` (couvre la réinitialisation) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 6 — Google et envoi réel des emails** : GREEN 339 passed / 339 total (serveur) + 18 / 18 (front) · refactor : constante de budget `PASSWORD_ATTEMPTS_PER_MINUTE` renommée `AUTH_ATTEMPTS_PER_MINUTE` (couvre désormais la connexion Google) ; contrôle des paires d'env factorisé en `requirePair` (Google et Resend) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
+- **Tranche 7 — l'application connaît la session et la navbar l'affiche** : GREEN 43 passed / 43 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle sur le diff (`simplify` non lancé en sous-agent), rien retenu ; ajustements de mise en page de la navbar faits sous vert pendant la vérification (aucun test modifié)
 
 ## Verify
 
@@ -1605,3 +1721,28 @@ Neon (Drizzle)` · `API démarrée…` ; une requête de contrôle y renvoie 500
 (`Erreur interne`, sans détail) parce que la base factice est injoignable depuis le limiteur — attendu,
 hors sujet. Console propre sinon : aucune erreur non gérée. Pas de capture navigateur : aucune
 surface front touchée.
+
+Tranche 7 — front (surface déjà atteignable restructurée : navbar de toutes les pages ; nouvelle
+requête `get-session` au démarrage). Verdict : **PASS**.
+
+Steps : `DATABASE_URL= pnpm server` (API `:3000`, store mémoire) + `pnpm start` (`:4200`, proxy
+`/api`), navigateur intégré :
+
+| Étape | Action                                                                     | Observé                                                                                                               |
+| ----- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1     | `http://localhost:4200/` sans cookie                                       | lien « Se connecter » (`href="/connexion"`), aucun bouton « Se déconnecter » ; `GET /api/auth/get-session` 200        |
+| 2     | curl `POST /api/auth/sign-up/email` (Ana, `Origin: http://localhost:4200`) | 200, `emailVerified: false` ; lien de vérification écrit sur la sortie serveur                                        |
+| 3     | ouverture du lien journalisé dans le navigateur                            | redirection vers `/` ; navbar : « Ana Lefèvre » (visible à partir de `xl`) + bouton « Se déconnecter »                |
+| 4     | `localStorage`/`sessionStorage` vidés, rechargement                        | toujours connecté ; `localStorage` et `sessionStorage` vides ; `document.cookie` vide (cookie `HttpOnly`)             |
+| 5     | 375 × 812                                                                  | aucun débordement (`scrollWidth` 375) ; contrôle de session en icône 28 × 28, nom accessible « Se déconnecter »       |
+| 6     | 1 024 px, `Tab` depuis « Créer Recette »                                   | focus sur « Se déconnecter », `:focus-visible`, contour blanc 2 px ; en-tête sans débordement (catégories défilantes) |
+| 7     | clic « Se déconnecter »                                                    | `POST /api/auth/sign-out` 200 ; « Se connecter » revient, nom et bouton disparus                                      |
+| 8     | rechargement ; curl `GET /api/auth/get-session`                            | « Se connecter » ; `null`                                                                                             |
+
+Captures (navigateur intégré) : catalogue anonyme avec « Se connecter », catalogue connecté avec
+« Se déconnecter » (1 024 px et 375 px), catalogue revenu anonyme après déconnexion. Console
+navigateur propre : seulement les journaux de développement Vite/Angular (`[vite] connected`,
+`Angular is running in development mode`), aucune erreur ni avertissement. Sortie serveur sans
+`error` ni 500. Le navigateur intégré contenait au départ deux clés `localStorage` étrangères à ce
+dépôt (`auth:session`, `auth_user`, laissées par une autre application servie sur la même
+origine) : aucune occurrence dans `src/` ni `server/`, effacées avant l'étape 4.

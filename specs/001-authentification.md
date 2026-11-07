@@ -1180,6 +1180,158 @@ lien /api/auth/magic-link/verify | reset-password/ envoyé à …`), limite par 
 2`) ; 5 `TypeError: magicLinkEmail | passwordResetEmail is not a function` (scaffold : exports
 prévus au plan, absents). Aucune erreur de harnais.
 
+### Tranche 6 — Google et envoi réel des emails en environnement déployé
+
+Harnais : `buildAuthApp` (`auth.spec.ts`, Better Auth réel sur `memoryAdapter`), `buildTestApp`
+(`auth-routes.spec.ts`), `parseEnv` en direct (carve-out unitaire). Seule frontière doublée : le
+réseau sortant. Pour Resend, un `fetch` injecté qui enregistre chaque appel comme `Request` et
+répond une valeur fixe. Pour Google, le `fetch` global est espionné et **refuse** tout appel :
+seule la construction de l'URL d'autorisation est testée, jamais le callback. Aucun identifiant
+réel : clé `re_cle_factice_…`, client `client-factice.apps.googleusercontent.com`.
+
+**Ce que fait Better Auth 1.7.18** (observé sur une config jetable puis supprimée,
+`server/zz-probe`, hors `git status`) :
+
+- `sign-in/social` avec Google configuré → 200 `{ url, redirect: true }`, URL
+  `https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=…&state=…&redirect_uri=<baseURL>/api/auth/callback/google&code_challenge=…`
+  (PKCE S256), cookie d'état `HttpOnly`, **0 appel `fetch`**. Sans Google → 404
+  `{ code: 'PROVIDER_NOT_FOUND' }`. `callbackURL` étranger → 403 `INVALID_CALLBACK_URL`, que
+  Google soit configuré ou non.
+- `sendMagicLink` qui lève → **500, corps vide, aucun en-tête** ; l'erreur (message + stack)
+  n'atteint que le journal serveur de Better Auth.
+- `sendResetPassword` / `sendVerificationEmail` qui lèvent → exécutés par
+  `runInBackgroundOrAwait`, l'erreur est **journalisée et avalée** : 200 identique au cas nominal
+  (l'anti-énumération tient même quand Resend est en panne, mais aucun signal côté client).
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `ServerEnv` gagne `google: { clientId, clientSecret } | undefined` et
+  `resend: { apiKey, from } | undefined` : une paire est complète ou absente, jamais à moitié.
+- `CreateAuthOptions` gagne `google?: { clientId, clientSecret }` (optionnel : les harnais
+  existants ne changent pas) ; `socialProviders.google` n'est posé que s'il est fourni.
+- `email.ts` exporte `EmailDeliveryError` (`Error` avec `cause`),
+  `createResendEmailSender({ apiKey, from, fetch })` (corps envoyé à Resend :
+  `{ from, to: <adresse en chaîne>, subject, html, text }`) et
+  **`emailSenderFor(env: Pick<ServerEnv, 'stage' | 'resend'>, fetch)`**.
+- **Extraction proposée pour le démarrage** : `server/index.ts` n'est pas testable en process
+  (`dotenv.config`, `parseEnv(process.env)` et `serve()` au chargement du module). Le choix de
+  l'expéditeur et le refus de démarrer sans fournisseur hors `local` sortent dans
+  `emailSenderFor` (fichier `auth/email.ts`, déjà au plan). `index.ts` se réduit à
+  `emailSender: emailSenderFor(env, fetch)` et perd son `throw` d'étage. **Proposition `qa`, pas
+  décision d'`architect`** : à valider par la session principale.
+
+**`server/auth/email.spec.ts`** (nouveau, 12 tests)
+
+- `createResendEmailSender` — `envoie l'email par l'API Resend, clé en Bearer, avec l'expéditeur
+configuré` : une requête, `POST https://api.resend.com/emails`, `authorization: Bearer <clé>`,
+  `content-type` JSON, corps `toEqual { from, to, subject, html, text }`.
+- `résout sans erreur quand Resend accepte l'email` : 200 → `undefined`.
+- `lève EmailDeliveryError sans citer la clé quand Resend répond %i` (`it.each` 401, 403, 422, 429, 500) : instance d'`EmailDeliveryError`, message sans la clé, une seule tentative.
+- `lève EmailDeliveryError en gardant l'erreur réseau pour cause, sans citer la clé` :
+  `cause` est le `TypeError` d'origine (`toBe`).
+- `emailSenderFor` — `envoie par Resend en %s dès que la clé est configurée` (local, preview,
+  production) : une requête vers l'API Resend ; `n'appelle aucun réseau en local sans clé`
+  (`DevLogEmailSender`) ; `refuse en %s un expéditeur sans fournisseur…` (preview, production) →
+  lève en citant `RESEND_API_KEY`.
+
+**`server/env.spec.ts`** (+29 tests)
+
+- Google : `transmet la paire d'identifiants Google fournie` (`toEqual`) ; `exige %s en
+production` (les deux absents) ; `se passe de Google en preview | local` ; `traite une paire
+Google déclarée vide comme absente en preview` ; `en local | preview | production, paire
+incomplète` × `lève en citant <manquant>, sans citer la valeur fournie` (6).
+- Resend : `transmet la clé et l'expéditeur fournis` ; `en production | preview` × `exige
+RESEND_API_KEY | EMAIL_FROM` (4) ; `accepte en local une configuration Resend complète` ;
+  `refuse en local une clé Resend sans expéditeur, qui n'enverrait rien` (choix `qa` : le plan
+  dit « optionnelles » en local, pas « l'une sans l'autre ») ; `ne cite pas la clé Resend quand la
+configuration est refusée` ; `accepte l'expéditeur` `noreply@…` | `RecetteFlix <noreply@…>` ;
+  `refuse l'expéditeur` `pas-une-adresse`, `Nom <pas-une-adresse>`, chevron non fermé, nom sans
+  chevrons, `\r\nBcc:` (injection d'en-tête) → lève en citant `EMAIL_FROM`.
+- `.env.example` : `documente %s` (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`,
+  `GOOGLE_CLIENT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM` ; les deux premiers manquent déjà depuis
+  T1) ; `démarre tel quel en local, sans Google ni Resend` (`dotenv.parse` du fichier puis
+  `parseEnv`). **Défaut préexistant révélé** : il échoue aujourd'hui sur
+  `TRUST_PROXY: Invalid option` — `.env.example` déclare `TRUST_PROXY=` vide, que `parseEnv`
+  refuse : copier `.env.example` en `.env` empêche l'API de démarrer. Correctif attendu au GREEN
+  (traiter `TRUST_PROXY` vide comme absent, comme les autres variables, ou retirer la ligne).
+
+**`server/auth/auth.spec.ts`** (+5 tests)
+
+- `Connexion Google` (config `PRODUCTION`, `fetch` global refusant) : `renvoie l'URL d'autorisation
+Google avec le retour sur l'origine publique, sans appel réseau` — 200, `accounts.google.com/o/
+oauth2/v2/auth`, `client_id` factice, `redirect_uri = https://recette.example/api/auth/callback/google`,
+  `response_type=code`, `state` ≥ 16 caractères, secret absent de l'URL, `fetch` jamais appelé ;
+  `refuse 403 INVALID_CALLBACK_URL un retour Google vers une origine étrangère` ; `répond 404
+PROVIDER_NOT_FOUND, jamais 500, quand Google n'est pas configuré`.
+- `Fournisseur d'email en panne` (vrai `createResendEmailSender`, `fetch` doublé → 500) :
+  `signale l'échec d'une demande de lien magique sans détail interne ni clé` — Resend appelé une
+  fois, réponse non 2xx et ≥ 500, corps sans la clé, sans le message amont, sans ligne de stack,
+  pas de cookie de session ; `répond pareil à une demande de réinitialisation, compte existant ou
+non` — 2 appels à Resend (vérification + reset), statut et corps identiques pour l'adresse
+  inscrite et l'inconnue.
+- **Plan muet** sur la réponse au client quand l'envoi échoue. Le test épingle seulement ce qui
+  vaut pour toute réponse acceptable (pas de succès simulé, pas de fuite) ; le 500 vide de Better
+  Auth y satisfait. À trancher par `architect` : garder ce 500 brut (le front n'a que son message
+  générique), ou le traduire en problem+json 502/503. Le reset et la vérification, eux, échouent
+  **en silence** (200) — risque produit (aucun email, aucun retour) à acter. Autre effet de bord
+  non testé : `limitedPerAddress` consomme le budget de l'adresse **avant** l'envoi, un échec
+  Resend use donc un des 3 envois de l'heure.
+
+**`server/auth/auth-routes.spec.ts`** (+2 tests)
+
+- `répond 429 à la 11ᵉ connexion Google de la minute pour une IP` (10 × 404 sans Google, 11ᵉ → 429
+  problem+json + `Retry-After: 30`, autre IP → 404) ; `compte la connexion Google dans le budget
+de connexion` (10 `sign-in/email` puis `sign-in/social` → 429). La route est au bucket `auth`
+  depuis le plan T2, reportée à T6 par l'implémentation T2.
+
+**Adaptation mécanique** : `server/env.spec.ts` — fixture `deployed` complétée par les paires
+Google et Resend (sans elles, `production`/`preview` lèveraient désormais) ; 5 sites (`dérive
+l'étage` × 2, `transmet le secret…`, `exige BETTER_AUTH_*` × 4 via `deployed`) ; aucune valeur
+attendue ni assertion modifiée. `server/auth/auth.spec.ts` — `buildAuthApp` reçoit un 3ᵉ
+paramètre optionnel `extras` (`emailSender`, `google`) étalé dans `createAuth` ; appels existants
+inchangés.
+**Changement de contrat** (pas mécanique) : `applique des valeurs par défaut sûres en
+développement` — valeur attendue enrichie de `google: undefined, resend: undefined` (champs neufs
+de `ServerEnv`). Il reste vert (`toEqual` ignore les clés `undefined`) : il ne pilote rien, il
+documente la forme.
+
+Sweep : `parseEnv(`, `NODE_ENV: 'production'`, `VERCEL_ENV`, `createAuth(`, `emailSender`,
+`DevLogEmailSender`, `sign-in/social`, `RESEND`, `GOOGLE` cherchés dans `server/**/*.spec.ts`,
+`server/testing/**` et `src/**` : seul `env.spec.ts` construit un env déployé (`deployed`) ;
+`test-app.ts` et `buildAuthApp` construisent `createAuth` (champ optionnel : rien à changer) ;
+aucun spec n'exerce `index.ts` ni `DevLogEmailSender` ; aucun spec front ne traverse le serveur.
+
+**Verts dès le RED (gardes, pas des pilotes)** : `PROVIDER_NOT_FOUND` sans Google,
+`INVALID_CALLBACK_URL` Google (Better Auth valide le retour avant de chercher le fournisseur),
+`se passe de Google en preview | local`, `paire Google déclarée vide` (`env.google` encore absent).
+Ils tombent si le GREEN pose Google sans identifiants ou l'exige hors production.
+
+Contrôle sur implémentation jetable (puis restaurée : `git status` ne montre que les 4 fichiers
+de test) : paires dans `parseEnv`, `EMAIL_FROM` par regex, `TRUST_PROXY` vide = absent,
+`socialProviders.google` conditionnel, `sign-in/social` au bucket `auth`, `createResendEmailSender`
+et `emailSenderFor`, `.env.example` complété → `339 passed / 339`, `eslint` vert sur les 4 specs.
+
+Scaffold dû au GREEN (seuls échecs du typecheck, 16 erreurs, toutes des symboles applicatifs) :
+`ServerEnv.google | resend` (`server/env.ts`), `CreateAuthOptions.google` (`server/auth/auth.ts`),
+`createResendEmailSender`, `EmailDeliveryError`, `emailSenderFor` (`server/auth/email.ts`) ; les
+3 `TS18046 'error' is of type 'unknown'` de `email.spec.ts` découlent du seul
+`EmailDeliveryError` manquant (`instanceof` sur un symbole inconnu).
+
+RED confirmé via la commande test du profil le 2026-11-07 10:29 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.spec.json` verts ;
+`tsc -p tsconfig.server.json` rouge sur le seul scaffold ci-dessus ; `pnpm test` → 18 / 18 verts ;
+`DATABASE_URL= pnpm test:server` → **50 failed / 339 total** (289 passed = baseline T1-T5 de 284
+inchangée + les 5 gardes). Nature des échecs : 33 `AssertionError` comportementales — paires
+et exigences d'env absentes (`expected [Function] to throw an error` × 19), champs `google` /
+`resend` absents (`expected undefined to deeply equal { …(2) }` × 3, `expected undefined to be
+'<expéditeur>'` × 2), Google non configuré (`expected 404 to be 200`), `sign-in/social` hors
+bucket (`expected 404 to be 429` × 2), `.env.example` incomplet (`expected [ 'NODE_ENV', … ] to
+include '<NOM>'` × 6) ; 1 `Error: Configuration invalide — TRUST_PROXY` levée par `parseEnv` sur
+`.env.example` (défaut préexistant ci-dessus) ; 16 `TypeError: createResendEmailSender |
+emailSenderFor is not a function` (scaffold, dont 2 relayés par `toThrow(/RESEND_API_KEY/)`).
+Aucune erreur de harnais. `pnpm lint` : 33 `no-unsafe-*` dans `auth.spec.ts`, `email.spec.ts`,
+`env.spec.ts`, tous issus des seuls symboles manquants (0 avec l'implémentation jetable).
+
 ## Implémentation
 
 ### Tranche 1
@@ -1288,6 +1440,16 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
   lien magique annonce « 10 minutes » en dur : à aligner si `expiresIn` change.
 - ADR-0001 amendé : l'expiration du lien magique est testée en simulant `Date` seule.
 
+### Tranche 6
+
+- Décision (session principale) : lien magique dont l'envoi échoue → 500 brut à corps vide de Better Auth, gardé tel quel (aucune fuite ; le front traite tout 5xx comme erreur générique).
+- Décision (session principale) : réinitialisation/vérification dont l'envoi échoue → 200 nominal de Better Auth, risque accepté (pas d'oracle d'existence, erreur dans les journaux serveur) ; un envoi raté consomme un des 3 envois/heure de l'adresse.
+- Décision (session principale) : extraction validée — `emailSenderFor(env, fetch)` (`server/auth/email.ts`) choisit l'expéditeur et refuse de démarrer sans fournisseur hors `local` ; `server/index.ts` a perdu sa garde d'étage.
+- Décision (session principale) : clé Resend sans `EMAIL_FROM` en local → `parseEnv` lève.
+- Décision (session principale) : `TRUST_PROXY=` vide vaut absence ; `.env.example` documente `BETTER_AUTH_*`, `GOOGLE_*`, `RESEND_API_KEY`, `EMAIL_FROM` (vides) et se charge tel quel en local.
+- Écarts au plan : aucun sur les fichiers. Les deux paires (Google, Resend) suivent une même règle « complète ou absente » à tout étage : `EMAIL_FROM` seul en local lève aussi (symétrique du cas testé, non épinglé par un test). `DevLogEmailSender` n'est plus exporté (seul `emailSenderFor` le construit). `EMAIL_FROM` : regex `adresse | Nom <adresse>` sans caractère de contrôle, adresse validée par `z.email()`. `CreateAuthOptions.google` est typé `ServerEnv['google']` (aucun type exporté de plus).
+- Hors périmètre, à suivre : l'appel Resend n'a pas de délai d'expiration (`AbortSignal.timeout`) — un Resend qui ne répond pas fait pendre la requête d'auth jusqu'au délai de la fonction Vercel ; non couvert par un test, donc non ajouté.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -1295,6 +1457,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 3 — seul l'auteur écrit, le catalogue dit qui peut éditer** : GREEN 198 passed / 198 total (serveur) + 15 / 15 (front) · refactor : le rappel d'écriture de `writeAsAuthor` ne reçoit plus la recette (aucun appelant ne la lisait) ; types d'environnement Hono de `session.ts` rendus privés ; passe qualité manuelle sur le reste du diff
 - **Tranche 4 — chaque compte a ses favoris (expand)** : GREEN 245 passed / 245 total (serveur) + 17 / 17 (front) · refactor : helper Drizzle `isFavorite` renommé `favoriteOf` (collision de nom avec l'ancien champ) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 - **Tranche 5 — lien magique et mot de passe oublié** : GREEN 284 passed / 284 total (serveur) + 18 / 18 (front) · refactor : constante de budget `SIGN_IN_OR_UP_PER_MINUTE` renommée `PASSWORD_ATTEMPTS_PER_MINUTE` (couvre la réinitialisation) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
+- **Tranche 6 — Google et envoi réel des emails** : GREEN 339 passed / 339 total (serveur) + 18 / 18 (front) · refactor : constante de budget `PASSWORD_ATTEMPTS_PER_MINUTE` renommée `AUTH_ATTEMPTS_PER_MINUTE` (couvre désormais la connexion Google) ; contrôle des paires d'env factorisé en `requirePair` (Google et Resend) ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 
 ## Verify
 
@@ -1420,3 +1583,25 @@ lien de connexion`, puis deux `POST /api/auth/sign-in/magic-link 200` sans email
 (sans `TRUST_PROXY`, toutes les requêtes vues depuis la même IP), le 4ᵉ envoi à carol avait reçu
 429 du budget par IP (6ᵉ envoi de la minute) : comportement attendu. Console propre : aucune ligne
 `error`, aucun 500. Pas de capture navigateur : aucune surface front touchée.
+
+Tranche 6 — API seule (surfaces déjà atteignables restructurées : démarrage du serveur, choix de
+l'expéditeur, `/api/auth/sign-in/social` désormais limité). Verdict : **PASS**.
+
+Steps (API locale, store mémoire sauf étapes 4–5) : `DATABASE_URL= PORT=3999 pnpm exec tsx server/index.ts`,
+variables ajoutées par étape, curl avec `Origin` autorisée :
+
+| Étape | Démarrage / requête                                                                                                                                       | Observé                                                                                                                                                                                                                                                                                        |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | local + `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` factices ; `POST /api/auth/sign-in/social {provider:'google', callbackURL:'/'}`                         | 200 `{"url":"https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=client-factice…&state=…&redirect_uri=http%3A%2F%2Flocalhost%3A4200%2Fapi%2Fauth%2Fcallback%2Fgoogle&code_challenge_method=S256…","redirect":true}`, cookie `rf.state` HttpOnly ; secret absent de l'URL |
+| 2     | local sans Google ; même requête                                                                                                                          | 404 `{"code":"PROVIDER_NOT_FOUND"}`                                                                                                                                                                                                                                                            |
+| 3     | local sans Google ; `GET /api/recipes`                                                                                                                    | 200                                                                                                                                                                                                                                                                                            |
+| 4     | `NODE_ENV=production`, env complète factice (Neon factice, Google, `RESEND_API_KEY=re_cle_factice`, `EMAIL_FROM='RecetteFlix <noreply@recette.example>'`) | `API démarrée sur http://localhost:3999` (avant T6 : refus d'étage) ; aucun appel Resend au démarrage                                                                                                                                                                                          |
+| 5     | même env sans `RESEND_API_KEY` ni `EMAIL_FROM`                                                                                                            | exit 1 : `Configuration invalide — RESEND_API_KEY: requis en production ; EMAIL_FROM: requis en production` (noms seuls, aucune valeur)                                                                                                                                                        |
+
+Capture (sortie serveur) : étapes 1–3 `Store : mémoire` · `Auth : secret éphémère…` · `API démarrée
+sur http://localhost:3999` · `POST /api/auth/sign-in/social 200` puis `404` avec la ligne attendue
+`ERROR [Better Auth]: Provider not found…` · `GET /api/recipes 200`. Étape 4 : `Store : PostgreSQL
+Neon (Drizzle)` · `API démarrée…` ; une requête de contrôle y renvoie 500 problem+json
+(`Erreur interne`, sans détail) parce que la base factice est injoignable depuis le limiteur — attendu,
+hors sujet. Console propre sinon : aucune erreur non gérée. Pas de capture navigateur : aucune
+surface front touchée.

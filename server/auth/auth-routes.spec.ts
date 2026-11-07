@@ -80,6 +80,9 @@ const resetPasswordFrom = (app: TestApp, ip: string) =>
 
 const memberEmail = (n: number) => `membre-${String(n)}@famille.example`;
 
+const googleSignInFrom = (app: TestApp, ip: string) =>
+  postFrom(app, '/api/auth/sign-in/social', ip, { provider: 'google', callbackURL: '/' });
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -196,6 +199,28 @@ describe('Limitation de débit des routes d’authentification', () => {
 
     const signIns = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
     const blocked = await resetPasswordFrom(app, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 11ᵉ connexion Google de la minute pour une IP', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const allowed = await statusesOf(times(10).map(() => () => googleSignInFrom(app, ATTACKER_IP)));
+    const blocked = await googleSignInFrom(app, ATTACKER_IP);
+    const otherIp = await googleSignInFrom(app, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 404));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(404);
+  });
+
+  it('compte la connexion Google dans le budget de connexion', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const signIns = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const blocked = await googleSignInFrom(app, ATTACKER_IP);
 
     expect(signIns).toEqual(times(10).map(() => 401));
     await expectRateLimited(blocked);

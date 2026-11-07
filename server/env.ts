@@ -2,6 +2,14 @@ import { z } from 'zod';
 
 const DEFAULT_ORIGIN = 'http://localhost:4200';
 
+/** `adresse` ou `Nom <adresse>` ; aucun caractère de contrôle, qui ouvrirait une injection d'en-tête. */
+const SENDER = /^(?:[^<>\p{Cc}]+<(?<inner>[^<>\s]+)>|(?<bare>[^<>\s]+))$/u;
+
+function isSender(value: string): boolean {
+  const address = SENDER.exec(value)?.groups;
+  return z.email().safeParse(address?.['inner'] ?? address?.['bare']).success;
+}
+
 /** Une variable déclarée vide dans `.env` vaut absence, pas valeur invalide. */
 const optionalString = z
   .string()
@@ -15,7 +23,7 @@ const RawEnvSchema = z
     DATABASE_URL: optionalString.pipe(z.url({ protocol: /^postgres(ql)?$/ }).optional()).optional(),
     // Vercel pose VERCEL=1 et écrase X-Forwarded-For : l'en-tête y est fiable.
     VERCEL: z.string().optional(),
-    TRUST_PROXY: z.enum(['true', 'false']).optional(),
+    TRUST_PROXY: optionalString.pipe(z.enum(['true', 'false']).optional()).optional(),
     ALLOWED_ORIGINS: z
       .string()
       .transform((v) =>
@@ -29,9 +37,36 @@ const RawEnvSchema = z
     VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
     BETTER_AUTH_SECRET: optionalString.pipe(z.string().min(32).optional()).optional(),
     BETTER_AUTH_URL: optionalString.pipe(z.url().optional()).optional(),
+    GOOGLE_CLIENT_ID: optionalString.optional(),
+    GOOGLE_CLIENT_SECRET: optionalString.optional(),
+    RESEND_API_KEY: optionalString.optional(),
+    EMAIL_FROM: optionalString
+      .pipe(z.string().refine(isSender, 'expéditeur invalide').optional())
+      .optional(),
   })
   .superRefine((env, ctx) => {
     const stage = stageOf(env);
+    const missing = (name: string, message: string) => {
+      ctx.addIssue({ code: 'custom', path: [name], message });
+    };
+    // À moitié configuré, le fournisseur n'échouerait qu'au premier usage.
+    const requirePair = (pair: Readonly<Record<string, string | undefined>>, required: boolean) => {
+      const absent = Object.keys(pair).filter((name) => pair[name] === undefined);
+      if (absent.length === 0) return;
+      const incomplete = absent.length < Object.keys(pair).length;
+      if (!incomplete && !required) return;
+      for (const name of absent) {
+        missing(name, incomplete ? 'paire incomplète' : `requis en ${stage}`);
+      }
+    };
+    requirePair(
+      { GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET },
+      stage === 'production',
+    );
+    requirePair(
+      { RESEND_API_KEY: env.RESEND_API_KEY, EMAIL_FROM: env.EMAIL_FROM },
+      stage !== 'local',
+    );
     if (stage === 'local') return;
     const required = {
       DATABASE_URL: env.DATABASE_URL,
@@ -40,9 +75,7 @@ const RawEnvSchema = z
       BETTER_AUTH_URL: env.BETTER_AUTH_URL,
     };
     for (const [name, value] of Object.entries(required)) {
-      if (value === undefined) {
-        ctx.addIssue({ code: 'custom', path: [name], message: `requis en ${stage}` });
-      }
+      if (value === undefined) missing(name, `requis en ${stage}`);
     }
   });
 
@@ -60,6 +93,10 @@ export interface ServerEnv {
   readonly betterAuthSecret: string | undefined;
   /** Origine publique du front, qui proxifie `/api`. */
   readonly betterAuthUrl: string;
+  /** Absent : la connexion Google n'est pas proposée. */
+  readonly google: { readonly clientId: string; readonly clientSecret: string } | undefined;
+  /** Absent en local : les emails s'affichent sur la sortie du serveur. */
+  readonly resend: { readonly apiKey: string; readonly from: string } | undefined;
 }
 
 function stageOf(env: {
@@ -87,5 +124,13 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
     stage: stageOf(env),
     betterAuthSecret: env.BETTER_AUTH_SECRET,
     betterAuthUrl: env.BETTER_AUTH_URL ?? DEFAULT_ORIGIN,
+    google:
+      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+        : undefined,
+    resend:
+      env.RESEND_API_KEY && env.EMAIL_FROM
+        ? { apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM }
+        : undefined,
   };
 }

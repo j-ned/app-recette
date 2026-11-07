@@ -5,7 +5,7 @@ import { magicLink } from 'better-auth/plugins/magic-link';
 import { createHash } from 'node:crypto';
 import type { AppDatabase } from '../db/drizzle-store';
 import { accounts, sessions, users, verifications } from '../db/schema';
-import type { Stage } from '../env';
+import type { ServerEnv, Stage } from '../env';
 import type { Clock, RateLimiter } from '../rate-limit';
 import { UserIdSchema, type AuthService, type Viewer } from './auth-service';
 import type { EmailSender } from './email';
@@ -20,6 +20,8 @@ export interface CreateAuthOptions {
   readonly trustedOrigins: readonly string[];
   readonly stage: Stage;
   readonly emailSender: EmailSender;
+  /** Absent : la connexion Google répond « fournisseur introuvable ». */
+  readonly google?: ServerEnv['google'];
   readonly rateLimiter: RateLimiter;
   readonly clock: Clock;
 }
@@ -111,6 +113,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       sendVerificationEmail: ({ user, url }) =>
         emailSender.send({ to: user.email, ...verificationEmail({ name: user.name, url }) }),
     },
+    socialProviders: options.google ? { google: options.google } : {},
     plugins: [
       magicLink({
         storeToken: 'hashed',

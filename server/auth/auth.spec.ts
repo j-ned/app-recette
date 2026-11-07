@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model';
 import { createApp } from '../app';
 import * as schema from '../db/schema';
@@ -11,6 +11,7 @@ import { createInMemoryStore } from '../store';
 import { CookieJar, setCookies, type SetCookie } from '../testing/cookies';
 import { RecordingEmailSender } from '../testing/recording-email-sender';
 import { createAuth, type CreateAuthOptions } from './auth';
+import { createResendEmailSender } from './email';
 
 type AuthDatabase = CreateAuthOptions['database'];
 
@@ -44,7 +45,13 @@ const PRODUCTION: StageConfig = { stage: 'production', origin: 'https://recette.
 
 const SECRET = 'test-secret-9f8e7d6c5b4a39281706f5e4d3c2b1a0';
 
-function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
+type AuthExtras = Partial<Pick<CreateAuthOptions, 'emailSender' | 'google'>>;
+
+function buildAuthApp(
+  database: AuthDatabase,
+  config: StageConfig = LOCAL,
+  extras: AuthExtras = {},
+) {
   const emails = new RecordingEmailSender();
   const rateLimiter = createInMemoryRateLimiter();
   const auth = createAuth({
@@ -56,6 +63,7 @@ function buildAuthApp(database: AuthDatabase, config: StageConfig = LOCAL) {
     emailSender: emails,
     rateLimiter,
     clock: systemClock,
+    ...extras,
   });
   const store = createInMemoryStore();
   const app = createApp({
@@ -713,3 +721,123 @@ describe.each(Object.entries(harnesses))(
     });
   },
 );
+
+const GOOGLE = {
+  clientId: 'client-factice.apps.googleusercontent.com',
+  clientSecret: 'GOCSPX-secret-factice-0123456789',
+};
+
+const signInWithGoogle = (app: AuthApp['app'], callbackURL = '/') =>
+  postJson(app, '/api/auth/sign-in/social', { provider: 'google', callbackURL });
+
+function authorizationUrlOf(body: unknown): URL {
+  assert(typeof body === 'object' && body !== null && 'url' in body, 'aucune url renvoyée');
+  assert(typeof body.url === 'string', 'url non textuelle');
+  return new URL(body.url);
+}
+
+describe('Connexion Google', () => {
+  let outboundFetch: MockInstance<typeof fetch>;
+
+  beforeEach(() => {
+    outboundFetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('aucun appel réseau sortant en test'));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('renvoie l’URL d’autorisation Google avec le retour sur l’origine publique, sans appel réseau', async () => {
+    const { app } = buildAuthApp({ kind: 'memory' }, PRODUCTION, { google: GOOGLE });
+
+    const res = await signInWithGoogle(app);
+
+    expect(res.status).toBe(200);
+    const url = authorizationUrlOf(await res.json());
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth');
+    expect(url.searchParams.get('client_id')).toBe(GOOGLE.clientId);
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      `${PRODUCTION.origin}/api/auth/callback/google`,
+    );
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.searchParams.get('state')).toMatch(/^\S{16,}$/);
+    expect(url.href).not.toContain(GOOGLE.clientSecret);
+    expect(outboundFetch).not.toHaveBeenCalled();
+  });
+
+  it('refuse 403 INVALID_CALLBACK_URL un retour Google vers une origine étrangère', async () => {
+    const { app } = buildAuthApp({ kind: 'memory' }, PRODUCTION, { google: GOOGLE });
+
+    const res = await signInWithGoogle(app, 'https://evil.example');
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: 'INVALID_CALLBACK_URL' });
+    expect(outboundFetch).not.toHaveBeenCalled();
+  });
+
+  it('répond 404 PROVIDER_NOT_FOUND, jamais 500, quand Google n’est pas configuré', async () => {
+    const { app } = buildAuthApp({ kind: 'memory' }, PRODUCTION);
+
+    const res = await signInWithGoogle(app);
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ code: 'PROVIDER_NOT_FOUND' });
+    expect(outboundFetch).not.toHaveBeenCalled();
+  });
+});
+
+const RESEND_API_KEY = 're_cle_factice_0123456789abcdef';
+
+function resendDown() {
+  const requests: Request[] = [];
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    requests.push(new Request(input, init));
+    return Promise.resolve(
+      Response.json(
+        { name: 'internal_server_error', message: 'Resend indisponible' },
+        { status: 500 },
+      ),
+    );
+  };
+  return {
+    requests,
+    sender: createResendEmailSender({
+      apiKey: RESEND_API_KEY,
+      from: 'RecetteFlix <noreply@recette.example>',
+      fetch,
+    }),
+  };
+}
+
+describe('Fournisseur d’email en panne', () => {
+  it('signale l’échec d’une demande de lien magique sans détail interne ni clé', async () => {
+    const resend = resendDown();
+    const { app } = buildAuthApp({ kind: 'memory' }, LOCAL, { emailSender: resend.sender });
+
+    const res = await requestMagicLink(app);
+
+    expect(resend.requests).toHaveLength(1);
+    expect(res.ok).toBe(false);
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    const body = await res.text();
+    expect(body).not.toContain(RESEND_API_KEY);
+    expect(body).not.toContain('Resend indisponible');
+    expect(body).not.toMatch(/\bat \S+:\d+/);
+    expect(sessionCookie(res)).toBeUndefined();
+  });
+
+  it('répond pareil à une demande de réinitialisation, compte existant ou non', async () => {
+    const resend = resendDown();
+    const { app } = buildAuthApp({ kind: 'memory' }, LOCAL, { emailSender: resend.sender });
+    await signUp(app);
+
+    const known = await requestPasswordReset(app, ana.email);
+    const unknown = await requestPasswordReset(app, 'inconnu@famille.example');
+
+    expect(resend.requests).toHaveLength(2);
+    expect(known.status).toBe(unknown.status);
+    expect(await known.text()).toBe(await unknown.text());
+  });
+});

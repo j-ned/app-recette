@@ -5,7 +5,7 @@ import type { Context } from 'hono';
 import { randomBytes } from 'node:crypto';
 import { createApp } from './app';
 import { createAuth } from './auth/auth';
-import { DevLogEmailSender } from './auth/email';
+import { emailSenderFor } from './auth/email';
 import { createDatabase } from './db/client';
 import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter';
@@ -22,10 +22,7 @@ const env = parseEnv(process.env);
 const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
 console.info(db ? 'Store : PostgreSQL Neon (Drizzle)' : 'Store : mémoire (aucune DATABASE_URL)');
 
-// Les liens d'email portent des jetons d'accès : jamais dans les journaux d'un étage déployé.
-if (env.stage !== 'local') {
-  throw new Error(`Envoi d'emails non configuré pour l'étage ${env.stage}`);
-}
+const emailSender = emailSenderFor(env, fetch);
 
 if (!env.betterAuthSecret) {
   console.warn(
@@ -41,7 +38,8 @@ const auth = createAuth({
   baseURL: env.betterAuthUrl,
   trustedOrigins: env.allowedOrigins,
   stage: env.stage,
-  emailSender: new DevLogEmailSender(),
+  emailSender,
+  google: env.google,
   rateLimiter,
   clock: systemClock,
 });

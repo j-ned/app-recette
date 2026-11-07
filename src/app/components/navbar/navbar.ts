@@ -139,9 +139,29 @@ import { SessionStore } from '../../features/auth/session.store';
         </a>
 
         @if (session.user(); as user) {
-          <span class="hidden xl:inline max-w-32 truncate text-sm text-zinc-200">{{
-            user.name
-          }}</span>
+          <a
+            routerLink="/compte"
+            class="flex items-center p-1 text-sm text-zinc-200 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            <svg
+              class="w-5 h-5 xl:hidden"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
+              />
+            </svg>
+            <span class="sr-only">Mon compte, {{ user.name }}</span>
+            <span aria-hidden="true" class="hidden xl:inline max-w-32 truncate">{{
+              user.name
+            }}</span>
+          </a>
           <button
             type="button"
             (click)="signOut()"

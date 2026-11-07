@@ -148,7 +148,7 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.route('/api/auth', authRoutes(deps.auth, limit));
+  app.route('/api/auth', authRoutes(deps.auth, limit, writeLimit));
 
   app.post(
     '/api/recipes/import-url',

@@ -35,5 +35,21 @@ export const routes: Routes = [
     path: 'reinitialiser-mot-de-passe',
     loadComponent: () => import('./features/auth/ui/reset-password-page'),
   },
+  {
+    path: 'compte',
+    canActivate: [requireSession],
+    loadComponent: () => import('./features/account/ui/account-page'),
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'informations' },
+      {
+        path: 'informations',
+        loadComponent: () => import('./features/account/ui/profile-info-page'),
+      },
+      {
+        path: 'securite',
+        loadComponent: () => import('./features/account/ui/security-page'),
+      },
+    ],
+  },
   { path: '**', redirectTo: '' },
 ];

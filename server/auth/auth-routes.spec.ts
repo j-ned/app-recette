@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter.js';
 import * as schema from '../db/schema.js';
-import { browserRequest } from '../testing/session.js';
+import { browserRequest, openSession } from '../testing/session.js';
 import { buildTestApp } from '../testing/test-app.js';
 
 const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
@@ -224,6 +224,25 @@ describe('Limitation de débit des routes d’authentification', () => {
 
     expect(signIns).toEqual(times(10).map(() => 401));
     await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 61ᵉ modification du nom de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+    const renameFrom = (ip: string, n: number) =>
+      ana.request('/api/auth/update-user', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+        body: JSON.stringify({ name: `Ana ${String(n)}` }),
+      });
+
+    const allowed = await statusesOf(times(60).map((n) => () => renameFrom(ATTACKER_IP, n)));
+    const blocked = await renameFrom(ATTACKER_IP, 60);
+    const otherIp = await renameFrom(OTHER_IP, 61);
+
+    expect(allowed).toEqual(times(60).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
   });
 
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {

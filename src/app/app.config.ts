@@ -9,6 +9,8 @@ import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
 import { sessionExpiredInterceptor } from './features/auth/infra/session-expired.interceptor';
 import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
+import { AccountGateway } from './features/account/domain/account.gateway';
+import { HttpAccountGateway } from './features/account/infra/http-account.gateway';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -18,5 +20,6 @@ export const appConfig: ApplicationConfig = {
     { provide: RecipeGateway, useClass: HttpRecipeGateway },
     { provide: AuthGateway, useClass: HttpAuthGateway },
     { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+    { provide: AccountGateway, useClass: HttpAccountGateway },
   ],
 };

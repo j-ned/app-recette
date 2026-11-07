@@ -11,6 +11,7 @@ export function aSessionUser(overrides: Partial<SessionBodyUser> = {}): SessionB
     email: 'ana@example.com',
     emailVerified: true,
     image: null,
+    createdAt: '2026-03-11T23:30:00.000Z',
     ...overrides,
   };
 }

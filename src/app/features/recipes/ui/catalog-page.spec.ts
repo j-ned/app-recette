@@ -5,12 +5,13 @@ import { provideRouter } from '@angular/router';
 import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import CatalogPage from './catalog-page';
+import { RecipeService } from '../../../core/services/recipe.service';
 import { INITIAL_RECIPES } from '../../../core/data/initial-recipes';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../infra/http-recipe.gateway';
 import { AuthGateway } from '../../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../auth/infra/http-auth.gateway';
-import { GET_SESSION, type Reply, networkFailure } from '../../auth/testing/auth-page.harness';
+import { type Reply, answerSession, networkFailure } from '../../auth/testing/auth-page.harness';
 import { aRecipe } from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY } from '../testing/browser-storage';
 import { LIST, WRITE_FAILURES, type WriteFailure } from '../testing/write-failures';
@@ -39,13 +40,12 @@ const openCatalog = async (firstAnswer: Reply) => {
     reply(httpMock.expectOne(LIST));
     await fixture.whenStable();
   };
-  TestBed.tick();
-  for (const req of httpMock.match(GET_SESSION)) req.flush(null);
+  await answerSession(httpMock, null);
   await answerList(firstAnswer);
   const root = fixture.nativeElement as HTMLElement;
   const shownTitles = (titles: readonly string[]) =>
     titles.filter((title) => within(root).queryAllByText(title).length > 0);
-  return { view: within(root), answerList, shownTitles };
+  return { view: within(root), answerList, shownTitles, fixture };
 };
 
 const DEMO_TITLES = INITIAL_RECIPES.map((recipe) => recipe.title);
@@ -143,5 +143,17 @@ describe('CatalogPage — catalogue indisponible', () => {
     expect(document.activeElement).toBe(after);
     expect(after.getAttribute('aria-busy')).not.toBe('true');
     expect(after.hasAttribute('disabled')).toBe(false);
+  });
+});
+
+describe('CatalogPage — recherche sans résultat', () => {
+  it('propose d’enregistrer une recette par un lien vers la fenêtre d’ajout', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+    await fixture.whenStable();
+
+    const link = view.getByRole('link', { name: '+ Enregistrer cette recette' });
+    expect(link.getAttribute('href')).toBe('/recettes/nouvelle');
   });
 });

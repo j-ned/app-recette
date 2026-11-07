@@ -10,3 +10,7 @@ export function safeReturnUrl(raw: unknown): AppPath {
   if (UNSAFE_CHARACTER.test(raw)) return HOME;
   return raw as AppPath;
 }
+
+export function returnUrlQuery(url: AppPath): { readonly returnUrl?: AppPath } {
+  return url === HOME ? {} : { returnUrl: url };
+}

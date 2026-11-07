@@ -2076,6 +2076,204 @@ total** (369 passed : les 352 d'avant + les 8 timeouts résolus par A + 9 tests 
 (`AssertionError` : texte « 1 secondes » au lieu de « 1 seconde » ; `null` au lieu du bouton
 « Réessayer » ×2 ; focus sur `<body>` au lieu du bouton) — aucun timeout, aucune erreur de harnais.
 
+### Tranche 12 — les actions réservées suivent la session
+
+Harnais : vrais `SessionStore`/`HttpAuthGateway`, `RecipeService`/`HttpRecipeGateway`, vrai `Router`
+(`provideRouter` + routes de l'application, ou routes minimales pour les gardes) ; seule frontière
+doublée : le HTTP (`HttpTestingController`). Zoneless : `vi.waitFor` sur l'URL ou l'état quand
+l'issue dépend d'une continuation de promesse, `whenStable()` seulement une fois le catalogue
+répondu. Nouveau helper partagé `answerSession(httpMock, body)` (`auth-page.harness.ts`) : répond
+à `get-session` puis attend que la session sorte de `loading` (l'état est posé dans une
+continuation, un `TestBed.tick()` immédiat ne le verrait pas). Builders : `aSessionBody`,
+`aSignInResponse`, `aRecipe`.
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `features/auth/require-session.guard.ts` : `requireSession: CanActivateFn` — attend la sortie de
+  `loading` ; `authenticated` → `true` ; sinon `UrlTree` `/connexion?returnUrl=<URL demandée
+complète>` (`state.url`, query comprise, jamais une valeur lue dans la query).
+- `features/auth/require-anonymous.guard.ts` (**proposition `qa`**, nom à valider) :
+  `requireAnonymous: CanActivateFn` sur `connexion`, `inscription`, `mot-de-passe-oublie` —
+  attend la sortie de `loading` ; `authenticated` → `UrlTree` de `safeReturnUrl(returnUrl)`
+  (donc `/` par défaut ou si refusé) ; anonyme → `true`. **Pas** sur
+  `reinitialiser-mot-de-passe` : un lien de réinitialisation peut être ouvert connecté (choix du
+  brief conservé).
+- `app.routes.ts` : `''` → `CatalogPage` avec enfant `recettes/nouvelle`
+  (`canActivate: [requireSession]`) rendu dans un `<router-outlet>` de `CatalogPage` (le catalogue
+  reste derrière la fenêtre).
+- Fenêtre d'ajout : `role="dialog"`, `aria-modal="true"`, nom accessible = titre
+  « RECETTEFLIX STUDIO » ; focus placé **dans** la fenêtre à l'ouverture ; « Fermer » (nom
+  accessible du bouton ✕), « Annuler », Échap et publication réussie → `navigateByUrl('/')` ;
+  ouverte depuis « Créer Recette », la fermeture rend le focus à ce lien. `openAddModal` /
+  `closeAddModal` / `isAddModalOpen` retirés de `RecipeService`.
+- Navbar : « Créer Recette » devient `<a routerLink="/recettes/nouvelle">` (libellé existant
+  gardé ; le brief l'appelle « Ajouter »). État vide de recherche du catalogue : « + Enregistrer
+  cette recette » devient un lien vers la même route.
+- Détail : bouton « Supprimer cette recette » rendu seulement si `recipe.canEdit`.
+- `RecipeService` : `rxResource` dont les `params` valent `undefined` tant que la session est en
+  `loading` (aucune requête), puis `viewerKey` → un seul `GET /api/recipes` au démarrage, un
+  rechargement à chaque changement de lecteur (connexion, déconnexion, `markSignedOut`), aucun si
+  la session relue désigne le même lecteur. Coût assumé : le catalogue part après `get-session`
+  (deux allers-retours en série au démarrage) au lieu d'une requête perdue.
+- Liens croisés : `/connexion` → « Créer un compte » et `/inscription` → « Se connecter »
+  reprennent `?returnUrl=<safeReturnUrl>` ; paramètre **omis** quand la valeur validée est `/`.
+
+**`src/app/features/auth/require-session.guard.spec.ts`** (nouveau, 7 tests) — routes minimales
+(`''`, `connexion`, `recettes/nouvelle` gardée) :
+
+- `envoie un visiteur anonyme se connecter avec l’adresse demandée en retour` : `router.url` =
+  `/connexion?returnUrl=%2Frecettes%2Fnouvelle`.
+- `garde la query de l’adresse demandée dans le retour` : `returnUrl` lu = `/recettes/nouvelle?source=navbar&etape=2`.
+- `construit le retour depuis l’adresse interne demandée, jamais depuis une valeur reçue` :
+  `/recettes/nouvelle?returnUrl=https%3A%2F%2Fevil.example` → `returnUrl` = sérialisation de
+  l'URL demandée, pas `https://evil.example`.
+- `laisse passer un utilisateur connecté` (garde) : une seule arrivée, `/recettes/nouvelle`.
+- `tant que la session est inconnue` : `attend sa résolution puis laisse passer un utilisateur
+connecté` (pendant les gardes : `router.url` = `/`, aucune arrivée ; après : une seule arrivée
+  `/recettes/nouvelle` — tue la redirection prématurée) ; `attend sa résolution puis envoie un
+visiteur anonyme se connecter` (aucune arrivée avant, une seule ensuite) ; `envoie se connecter
+quand la session ne peut pas être lue` (503).
+
+**`src/app/features/auth/require-anonymous.guard.spec.ts`** (nouveau, 8 tests) :
+`laisse un visiteur anonyme ouvrir l’écran avec son retour` (garde) ; `renvoie un utilisateur
+connecté vers son intention validée %s` (×5 : sans retour → `/`, retour interne →
+`/recettes/nouvelle`, `https://evil.example`, `//evil.example`, `/\evil.example` → `/` ; une seule
+arrivée) ; `attend la session inconnue avant de renvoyer un utilisateur connecté` ; `attend la
+session inconnue avant d’ouvrir l’écran à un visiteur anonyme`.
+
+**`src/app/core/services/recipe.service.spec.ts`** (+7, « le catalogue suit le lecteur ») :
+`attend de connaître le lecteur avant de charger le catalogue` (aucune `GET` avant `get-session`,
+puis le catalogue servi) ; `ne charge le catalogue qu’une fois au démarrage pour un lecteur %s`
+(×2, garde : anonyme, connecté) ; `recharge le catalogue pour l’utilisateur qui vient de se
+connecter` (`refresh()` → `GET` → `[['recette-ana', true]]`) ; `recharge le catalogue en visiteur
+après la déconnexion` et `… quand la session se révèle expirée` (`markSignedOut`) → démo en
+`canEdit: false` ; `ne recharge pas le catalogue quand la session relue est celle du même lecteur`
+(garde).
+
+**`src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts`** (nouveau, 2 tests) :
+`ne propose pas de supprimer une recette que le lecteur ne peut pas modifier` ; `propose de
+supprimer une recette que le lecteur peut modifier` (garde).
+
+**`src/app/components/navbar/navbar.spec.ts`** (+3) : `propose « Créer Recette » comme lien vers la
+fenêtre d’ajout %s` (anonyme, connecté : rôle `link`, `href` = `/recettes/nouvelle`).
+`garde le nom accessible « Créer Recette » quand les utilitaires sans préfixe s’appliquent` :
+jsdom ne charge pas Tailwind ; le test injecte dans `document.head` les deux utilitaires de base
+(sans préfixe, donc actifs sous `sm` en mobile-first) qui décident du nom accessible —
+`.hidden { display: none }` et `.sr-only` (masquage visuel, pas `display: none`) — puis exige
+`getByRole('link', { name: 'Créer Recette' })` avec `href` = `/recettes/nouvelle`. Le calcul du
+nom (dom-accessibility-api) exclut un descendant `display: none` : `hidden sm:inline` donne un nom
+vide, `sr-only sm:not-sr-only` (ou un `aria-label`) le garde. Les règles `@media` ne sont pas
+injectées (jsdom ne les évalue pas). Discrimination vérifiée sur navbar jetable (restaurée, md5
+`609ac1adcb1d5648cf529b1fc8c5952c` identique) : lien + `hidden sm:inline` → rouge « Unable to find
+… name "Créer Recette" » ; lien + `sr-only sm:not-sr-only` → 11 / 11 verts.
+
+**`src/app/features/recipes/ui/catalog-page.spec.ts`** (+1) : `propose d’enregistrer une recette
+par un lien vers la fenêtre d’ajout` (recherche sans résultat → lien, `href` exact).
+
+**`src/app/features/auth/ui/sign-in-page.spec.ts`** (+5) et **`sign-up-page.spec.ts`** (+5) :
+`le lien « Créer un compte » / « Se connecter » reprend %s validé` (×4 : retour interne → avec
+`returnUrl`, aucun / externe / protocol-relative → `href` sans paramètre) ; `mène à l’inscription
+/ à la connexion en gardant l’intention initiale` (clic → `router.url` exact).
+
+**`src/app/app.spec.ts`** (+17, routes réelles) :
+
+- `fenêtre d’ajout pilotée par la route` : `envoie un visiteur anonyme se connecter avant d’ouvrir
+la fenêtre d’ajout` (URL de connexion, `h1` « Connexion », pas de dialogue) ; `ouvre la fenêtre
+d’ajout par-dessus le catalogue pour un utilisateur connecté` (`aria-modal="true"`, `h1` du
+  catalogue toujours dans `main`) ; `place le focus dans la fenêtre d’ajout à son ouverture` ;
+  `revient au catalogue quand on ferme la fenêtre d’ajout par %s` (×3 : « Fermer », « Annuler »,
+  Échap → `/`, dialogue parti, catalogue présent) ; `rend le focus à « Créer Recette » quand la
+fenêtre ouverte depuis la barre se ferme` ; `ne présente aucune violation WCAG 2.2 AA détectable
+par axe sur /recettes/nouvelle`.
+- `un visiteur qui veut ajouter une recette` : `se connecte puis arrive sur la fenêtre d’ajout,
+catalogue rechargé pour lui` (clic « Créer Recette » → `/connexion?returnUrl=…` → email + mot de
+  passe → `get-session` authentifiée → `/recettes/nouvelle`, **une** `GET /api/recipes` de
+  rechargement, dialogue ouvert, focus dedans).
+- `écrans d’authentification pour un utilisateur connecté` : `ramène un utilisateur connecté de %s
+au catalogue` (×3) ; `renvoie un utilisateur connecté de %s vers l’intention validée %s` (×4) ;
+  `laisse un utilisateur connecté ouvrir un lien de réinitialisation` (garde).
+
+**Adaptations de tests existants (même RED)** :
+
+- `app.spec.ts` « écritures refusées depuis la fenêtre d’ajout » (3 tests) : l'ouverture passe de
+  `RecipeService.openAddModal()` (retiré) à `startAppAt('/recettes/nouvelle', aSessionBody())` ;
+  dans le test d'import refusé en 401, le `whenStable()` devient `settle()` (répond au rechargement
+  du catalogue déclenché par `markSignedOut`). Assertions inchangées. Ces 3 tests sont **rouges
+  jusqu'au GREEN** (route absente → « Tarte aux poireaux & lardons (Marmiton) » introuvable) :
+  changement de contrat d'ouverture, pas régression.
+- `app.spec.ts` `startAppAt(url, sessionBody = null)` : la session est répondue (`answerSession`)
+  **avant** la navigation (les gardes l'attendent : naviguer d'abord bloquerait) ; renvoie aussi
+  `settle()` (répond aux `GET /api/recipes` en attente puis `whenStable`). Test du logo : session
+  répondue avant le catalogue.
+- `navbar.spec.ts` `renderNavbar` : plus de réponse au catalogue avant la session ;
+  `answerSession` répond à la session, puis au catalogue, puis `whenStable` ; `answerCatalogue()`
+  ajouté avant le `whenStable()` de `rend le focus au lien « Se connecter »…` (rechargement après
+  déconnexion).
+- `recipe.service.spec.ts` (`startService`, `startWithoutCatalogue`) et `catalog-page.spec.ts`
+  (`openCatalog`) : `tick` + `match(GET_SESSION)` remplacés par `answerSession(httpMock, null)`.
+
+Adaptation mécanique : `app.spec.ts`, `navbar.spec.ts`, `recipe.service.spec.ts`,
+`catalog-page.spec.ts` — 9 sites repointés, aucune valeur attendue modifiée.
+
+Sweep (`openAddModal`, `closeAddModal`, `isAddModalOpen`, `Créer Recette`, `recettes/nouvelle`,
+`/api/recipes`, `GET_SESSION`, `RecipeService` dans `src/**/*.spec.ts` + harnais `testing/`) :
+seuls les fichiers ci-dessus encodaient l'ancien contrat ou un chargement du catalogue avant la
+session ; `auth-page.harness.ts` (`openAuthPage`) répond déjà à la session avant de naviguer et
+garde sa route `recettes/nouvelle` de remplacement ; `session-expired.interceptor.spec.ts`
+n'instancie pas `RecipeService`. Serveur non concerné (341 / 341).
+
+**Contrôle sur implémentation jetable** (retirée ensuite ; copies dans un répertoire neuf du
+scratchpad, restauration `command cp -f`, md5 `recipe.service.ts` =
+`43291c5128e05b9048ce7ec252410eaa`, `app.routes.ts` = `324dd41d4c4c7a18d60dbd66f96f0007`
+identiques après restauration) : gardes réels (`toObservable(state)` filtré hors `loading`) →
+**15 / 15** verts ; `RecipeService` avec `params` sur la session → `recipe.service.spec`,
+`navbar.spec`, `catalog-page.spec`, `session-expired.interceptor.spec` verts hormis les tests
+d'UI non implémentés ; routes gardées → tous les tests « écrans d’authentification pour un
+utilisateur connecté » et les 7 écrans du shell (landmarks, axe) verts, aucun timeout.
+
+RED confirmé via la commande test du profil le 2026-11-07 14:57 (`pnpm ng cache clean`
+préalable) : `pnpm format:check` vert ; `tsc -p tsconfig.app.json` et `-p tsconfig.server.json`
+verts ; `tsc -p tsconfig.spec.json` rouge sur le seul scaffold dû au GREEN (2 `TS2307` :
+`./require-session.guard`, `./require-anonymous.guard`) ; `DATABASE_URL= pnpm test:server` →
+341 / 341. Le builder compile tous les specs ensemble : preuve comportementale sur un squelette
+jetable (deux gardes `() => true`), retiré ensuite (`git status` : specs et harnais seulement) :
+`pnpm typecheck` vert, `pnpm lint` vert, **45 failed / 428 total** — 383 passed = 370 de base
+(373 − les 3 tests de la fenêtre d'ajout ouverts par la route) + 13 gardes ; les 45 échecs sont
+tous des assertions comportementales (`AssertionError` sur `router.url`, les arrivées, le focus,
+la liste servie ; `TestingLibraryElementError` : lien « Créer Recette » (dont sous `sm`), lien « + Enregistrer
+cette recette », dialogue « RECETTEFLIX STUDIO », bouton Marmiton introuvables ; « Supprimer
+cette recette » présent ; `HttpTestingController` : `GET /api/recipes` absente au rechargement
+×3, présente avant la session ×1) — aucune erreur de harnais, aucun timeout.
+
+#### Compléments après GREEN
+
+Deux comportements livrés au GREEN sans test qui les fixe. Ajouts seuls dans `app.spec.ts`
+(`App — fenêtre d’ajout pilotée par la route`, harnais `startAppAt`/`settle`) ; aucun test
+existant modifié.
+
+- `rend le focus au lien de l’état vide quand la fenêtre ouverte depuis ce lien se ferme` —
+  `/` connecté, recherche `introuvable`, clic « + Enregistrer cette recette », Échap ;
+  `router.url` `/`, fenêtre absente, `document.activeElement` = ce lien.
+- `revient au catalogue quand on clique sur le fond de la fenêtre d’ajout` — clic sur le parent
+  du dialogue ; `router.url` `/`, fenêtre absente.
+- `garde la fenêtre d’ajout ouverte quand on clique dans son contenu` — clic sur le titre du
+  dialogue ; `router.url` reste `/recettes/nouvelle`, même dialogue présent.
+
+Hors couverture (accepté par la session principale) : piège à focus (remplacé par `<dialog>`
+natif en phase UI), catalogue vide pendant le rechargement dû au changement de lecteur,
+focus/Échap de la fenêtre de détail.
+
+Verts d'emblée (comportement déjà livré) : discriminance prouvée par mutation temporaire de
+`add-recipe-modal.ts` (copie dans un répertoire neuf du scratchpad, restauration
+`command cp -f`, md5 `bd066402855857d92f26a958245cd3bf` avant et après chaque mutant),
+`ng test --include src/app/app.spec.ts` :
+
+| Mutant                                                    | Rouge                                                                                                                    | Nature                                                                            |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| M1 — `(click)="onBackdropClick($event)"` retiré           | 1 failed / 50 total : clic sur le fond                                                                                   | `AssertionError` `'/recettes/nouvelle'` ≠ `'/'`                                   |
+| M2 — garde `event.target !== event.currentTarget` retirée | 4 failed / 50 total : clic dans le contenu + 3 tests « écritures refusées » (le clic sur l'échantillon ferme la fenêtre) | `AssertionError` `'/'` ≠ `'/recettes/nouvelle'` ; `TestingLibraryElementError` ×3 |
+| M3 — focus toujours rendu au lien « Créer Recette »       | 1 failed / 50 total : focus de l'état vide                                                                               | `AssertionError` lien « Créer Recette » ≠ lien de l'état vide                     |
+
 ## Implémentation
 
 ### Tranche 1
@@ -2281,6 +2479,27 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
   - Intercepteur limité aux URL relatives commençant par `/api/`.
 - À arbitrer (UX, constaté au navigateur) : à 375 px, le message d'alerte en bas d'écran recouvre le bas de la fenêtre d'ajout ouverte (champs sous-jacents masqués) et ne peut pas être fermé.
 
+### Tranche 12
+
+- Décision (session principale) : libellé « Créer Recette » conservé (le plan dit « Ajouter »).
+- Décision (session principale) : le bouton ✕ de la fenêtre d'ajout est nommé « Fermer » (`aria-label`).
+- Décision (session principale) : fenêtre d'ajout `role="dialog"`, `aria-modal="true"`, nommée par son titre (`aria-labelledby`), focus placé à l'ouverture et rendu à « Créer Recette » à la fermeture.
+- Décision (session principale) : `requireAnonymous` sur `connexion`, `inscription`, `mot-de-passe-oublie` ; pas sur `reinitialiser-mot-de-passe`.
+- Décision (session principale) : catalogue chargé après la session (deux allers-retours en série au démarrage, accepté).
+- Décision (session principale) : nom accessible du lien d'ajout conservé sous `sm` par `sr-only sm:not-sr-only`.
+- Attente de la session dans les gardes : `SessionStore.whenKnown()` renvoie la promesse de la première lecture (`refresh()` lancé à la construction, qui ne rejette jamais). Pas de `toObservable(state)` dans la garde : chaque appel créerait un effet attaché à l'injecteur racine, jamais détruit.
+- `requireSession` : `createUrlTree(['/connexion'], { queryParams: { returnUrl: state.url } })` ; `requireAnonymous` : `parseUrl(safeReturnUrl(returnUrl))`.
+- Fenêtre d'ajout : enfant `recettes/nouvelle` de `''`, chargé sans import différé (comme avant, le composant était dans le shell) ; `<router-outlet />` en fin de `CatalogPage`, hors des branches (la fenêtre s'ouvre aussi sur « Catalogue indisponible »). `resetForm` retiré : le composant est recréé à chaque ouverture.
+- Focus à l'ouverture sur le conteneur `role="dialog"` (`tabindex="-1"`) par `afterNextRender`, avec `preventScroll` : sans lui, le navigateur faisait défiler le fond de 84 px et coupait le titre (constaté au navigateur, corrigé sous vert). Restitution : l'élément actif à la construction est refocalisé à la destruction s'il est encore dans le document (la barre ; pas le bouton de connexion, déjà retiré).
+- Liens croisés : `returnUrlQuery(url)` (pur, `domain/return-url.ts`, 2 sites) → `{}` pour `/`, sinon `{ returnUrl }` ; lié par `[queryParams]`.
+- Écart au plan (signalé) : `RecipeService` (`core/`) injecte `SessionStore` (`features/auth`) comme le prescrit le plan, contre la frontière du profil « `core/**` ne dépend pas de `features/**` » — déjà franchie par l'import de `RecipeGateway`. À trancher lors de la migration de `RecipeService` vers `features/recipes`.
+- Non couvert (comportements livrés sans test) :
+  - Clic sur le fond de la fenêtre d'ajout → retour à `/` (comportement existant, re-ciblé sur la route).
+  - Restitution du focus à un autre déclencheur que « Créer Recette » (« + Enregistrer cette recette ») : même mécanisme, non testé.
+  - Pas de piège à focus : `aria-modal="true"` sans confinement de Tab, comme la fenêtre de détail.
+  - Pendant un rechargement sur changement de lecteur, `recipes()` est vide jusqu'à la réponse (la ressource perd sa valeur au changement de `params`).
+- À arbitrer (constaté au navigateur, hors tranche) : la fenêtre de détail ne déplace pas le focus à l'ouverture ; Échap ne la ferme que si le focus est dedans.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -2294,6 +2513,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 9 — inscription, vérification et réinitialisation côté écran** : GREEN 181 passed / 181 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `SignInPage` réécrite sur `AuthCard`/`AuthField` (carte, champs et messages communs aux 4 écrans), lecture du jeton ramenée à `token || null` (le test de `?error=` était redondant : Better Auth n'envoie jamais les deux) ; aucun test modifié
 - **Tranche 10 — lien magique et Google depuis l’écran de connexion** : GREEN 246 passed / 246 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — correspondance échec → message sortie de la page vers `domain/sign-in-failure.ts` (fonction pure ; page ramenée de 275 à 255 lignes) ; aucun test modifié
 - **Tranche 11 — plus aucune écriture silencieuse en local ; les refus sont montrés** : GREEN 373 passed / 373 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — écritures du service ramenées sur un seul chemin `send` (effet au succès, notification à l'échec), source du `linkedSignal` typée `ResourceStatus` ; aucun test modifié
+- **Tranche 12 — les actions réservées suivent la session** : GREEN 428 passed / 428 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `onBackdropClick` typé `MouseEvent` (l'Échap passe directement par `close()`), `resetForm` mort retiré, `focus({ preventScroll: true })` après constat au navigateur ; aucun test modifié
 
 ## Verify
 
@@ -2573,3 +2793,27 @@ créée en tête du catalogue, fenêtre d'ajout avec l'alerte 401 à 375 px et 1
 aucune exception Angular ; seules erreurs, « Failed to load resource » 502 (API arrêtée, provoqué),
 401 (étapes 6 et 7, provoqué) et un `ERR_BLOCKED_BY_CLIENT` (ressource tierce bloquée par le navigateur).
 Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 373/373 front, 341/341 serveur, build).
+
+Tranche 12 — surfaces déjà atteignables modifiées : navbar (« Créer Recette »), catalogue `/` (rechargement par lecteur, lien de l'état vide), fenêtre d'ajout (désormais une route), détail (Supprimer), écrans d'authentification (gardes, liens croisés). Verdict : **PASS**.
+
+Steps (`pnpm exec ng serve --port 4300 --proxy-config <proxy vers 3999>`, API `DATABASE_URL= PORT=3999
+ALLOWED_ORIGINS=http://localhost:4300 BETTER_AUTH_URL=http://localhost:4300 pnpm exec tsx server/index.ts`,
+navigateur intégré, stockage vidé ; compte `verif-t12@example.test` créé, vérifié et auteur d'une recette « Gratin de Verif » par curl) :
+
+| Étape | Action                                                                                                                        | Observé                                                                                                                                                   |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | visiteur sur `/`, clic « Créer Recette »                                                                                      | `/connexion?returnUrl=%2Frecettes%2Fnouvelle`, écran « Connexion »                                                                                        |
+| 2     | email + mot de passe, « Se connecter »                                                                                        | `/recettes/nouvelle`, dialogue `aria-modal="true"` nommé « RECETTEFLIX STUDIO », focus sur le dialogue                                                    |
+| 3     | rechargement complet de `/recettes/nouvelle` connecté                                                                         | la garde attend la session : dialogue ouvert, focus dedans, fond non défilé (`scrollTop` 0 après correctif ; 84 avant)                                    |
+| 4     | depuis `/`, clic « Créer Recette » puis Échap                                                                                 | `/`, dialogue parti, focus sur « Créer Recette » (anneau visible)                                                                                         |
+| 5     | détail de « Gratin de Verif » puis d'une recette de démonstration                                                             | bouton « Supprimer cette recette » présent sur la première, absent sur la seconde                                                                         |
+| 6     | « Se déconnecter »                                                                                                            | requêtes : `sign-out` puis **une** `GET /api/recipes` ; navbar « Se connecter »                                                                           |
+| 7     | connecté : `/connexion` ; `/inscription?returnUrl=%2Frecettes%2Fnouvelle` ; `/connexion?returnUrl=https%3A%2F%2Fevil.example` | `/` ; `/recettes/nouvelle` (dialogue ouvert) ; `/`                                                                                                        |
+| 8     | 375 × 812                                                                                                                     | lien « Créer Recette » icône seule (44 × 32 px), nom accessible conservé (trouvé par nom) ; `scrollWidth` 375 ; dialogue entre 14 et 361 px, focus dedans |
+| 9     | 1 024 × 768, `/recettes/nouvelle`                                                                                             | `scrollWidth` 1 009 (hors barre de défilement), dialogue centré, focus dedans                                                                             |
+
+Captures (navigateur intégré) : connexion avec `returnUrl`, dialogue ouvert après connexion (avant et après `preventScroll`),
+catalogue avec focus rendu à « Créer Recette », détail avec et sans Supprimer, `/` et dialogue à 375 px, dialogue à 1 024 px.
+Console navigateur : aucune exception Angular ; seule erreur, un 415 provoqué par l'outillage de vérification (`fetch` de
+déconnexion sans corps lancé à la main pour vider la session).
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 428/428 front, 341/341 serveur, build).

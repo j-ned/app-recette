@@ -284,6 +284,34 @@ describe('SignUpPage — /inscription', () => {
     );
   });
 
+  it.each([
+    [
+      'un retour interne',
+      '/inscription?returnUrl=%2Frecettes%2Fnouvelle',
+      '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+    ],
+    ['aucun retour', '/inscription', '/connexion'],
+    ['un retour absolu externe', '/inscription?returnUrl=https%3A%2F%2Fevil.example', '/connexion'],
+    ['un retour protocol-relative', '/inscription?returnUrl=%2F%2Fevil.example', '/connexion'],
+  ])(
+    'le lien « Se connecter » reprend %s validé',
+    async (_case: string, url: string, href: string) => {
+      const { view } = await openSignUp(url);
+
+      expect(view.getByRole('link', { name: 'Se connecter' }).getAttribute('href')).toBe(href);
+    },
+  );
+
+  it('mène à la connexion en gardant l’intention initiale', async () => {
+    const { view, router } = await openSignUp('/inscription?returnUrl=%2Frecettes%2Fnouvelle');
+
+    await userEvent.click(view.getByRole('link', { name: 'Se connecter' }));
+
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
+    });
+  });
+
   it('mène à la connexion pour qui a déjà un compte', async () => {
     const { view, router } = await openSignUp();
 

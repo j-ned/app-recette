@@ -1,12 +1,34 @@
 import { Routes } from '@angular/router';
 import CatalogPage from './features/recipes/ui/catalog-page';
+import { AddRecipeModalComponent } from './components/add-recipe-modal/add-recipe-modal';
+import { requireSession } from './features/auth/require-session.guard';
+import { requireAnonymous } from './features/auth/require-anonymous.guard';
 
 export const routes: Routes = [
-  { path: '', component: CatalogPage },
-  { path: 'connexion', loadComponent: () => import('./features/auth/ui/sign-in-page') },
-  { path: 'inscription', loadComponent: () => import('./features/auth/ui/sign-up-page') },
+  {
+    path: '',
+    component: CatalogPage,
+    children: [
+      {
+        path: 'recettes/nouvelle',
+        canActivate: [requireSession],
+        component: AddRecipeModalComponent,
+      },
+    ],
+  },
+  {
+    path: 'connexion',
+    canActivate: [requireAnonymous],
+    loadComponent: () => import('./features/auth/ui/sign-in-page'),
+  },
+  {
+    path: 'inscription',
+    canActivate: [requireAnonymous],
+    loadComponent: () => import('./features/auth/ui/sign-up-page'),
+  },
   {
     path: 'mot-de-passe-oublie',
+    canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/forgot-password-page'),
   },
   {

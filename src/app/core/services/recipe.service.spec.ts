@@ -9,9 +9,12 @@ import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gat
 import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from '../../features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
+import { SessionStore } from '../../features/auth/session.store';
+import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import {
   GET_SESSION,
   type Reply,
+  answerSession,
   networkFailure,
   refuse,
 } from '../../features/auth/testing/auth-page.harness';
@@ -44,8 +47,7 @@ const startService = async (catalogue: readonly object[] = DEMO_CATALOGUE) => {
   const service = TestBed.inject(RecipeService);
   const notifications = TestBed.inject(NotificationStore);
   const settle = () => TestBed.inject(ApplicationRef).whenStable();
-  TestBed.tick();
-  for (const req of httpMock.match(GET_SESSION)) req.flush(null);
+  await answerSession(httpMock, null);
   TestBed.tick();
   httpMock.expectOne(LIST).flush(catalogue);
   await settle();
@@ -64,8 +66,7 @@ const startWithoutCatalogue = async (answerList?: Reply) => {
   const httpMock = TestBed.inject(HttpTestingController);
   const service = TestBed.inject(RecipeService);
   const notifications = TestBed.inject(NotificationStore);
-  TestBed.tick();
-  for (const req of httpMock.match(GET_SESSION)) req.flush(null);
+  await answerSession(httpMock, null);
   TestBed.tick();
   if (answerList !== undefined) {
     answerList(httpMock.expectOne(LIST));
@@ -364,5 +365,124 @@ describe('RecipeService', () => {
       expect(notifications.current()).toBeNull();
       expect(service.catalogueUnavailable()).toBe(true);
     });
+  });
+});
+
+describe('RecipeService — le catalogue suit le lecteur', () => {
+  const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
+  const SERVED_TO_ANA = [OWN_RECIPE];
+  const editableBy = (service: RecipeService) =>
+    service.recipes().map((recipe) => [recipe.id, recipe.canEdit]);
+
+  const startAs = async (sessionBody: object | null, catalogue: readonly object[]) => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
+      ],
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RecipeService);
+    const session = TestBed.inject(SessionStore);
+    const settle = () => TestBed.inject(ApplicationRef).whenStable();
+    await answerSession(httpMock, sessionBody);
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(catalogue);
+    await settle();
+    return { httpMock, service, session, settle };
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('attend de connaître le lecteur avant de charger le catalogue', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
+      ],
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RecipeService);
+    TestBed.tick();
+
+    expect(httpMock.match(LIST)).toEqual([]);
+    await answerSession(httpMock, aSessionBody());
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(SERVED_TO_ANA);
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(editableBy(service)).toEqual([['recette-ana', true]]);
+  });
+
+  it.each([
+    ['anonyme', null],
+    ['connecté', aSessionBody()],
+  ])(
+    'ne charge le catalogue qu’une fois au démarrage pour un lecteur %s',
+    async (_case: string, sessionBody: object | null) => {
+      const { httpMock, settle } = await startAs(sessionBody, DEMO_CATALOGUE);
+
+      TestBed.tick();
+      await settle();
+
+      expect(httpMock.match(LIST)).toEqual([]);
+    },
+  );
+
+  it('recharge le catalogue pour l’utilisateur qui vient de se connecter', async () => {
+    const { httpMock, service, session, settle } = await startAs(null, DEMO_CATALOGUE);
+
+    const refreshed = session.refresh();
+    await answerSession(httpMock, aSessionBody());
+    await refreshed;
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(SERVED_TO_ANA);
+    await settle();
+
+    expect(editableBy(service)).toEqual([['recette-ana', true]]);
+  });
+
+  it('recharge le catalogue en visiteur après la déconnexion', async () => {
+    const { httpMock, service, session, settle } = await startAs(aSessionBody(), SERVED_TO_ANA);
+
+    const signingOut = session.signOut();
+    httpMock.expectOne(SIGN_OUT).flush({ success: true });
+    await signingOut;
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(DEMO_CATALOGUE);
+    await settle();
+
+    expect(editableBy(service)).toEqual(DEMO_CATALOGUE.map((recipe) => [recipe.id, false]));
+  });
+
+  it('recharge le catalogue en visiteur quand la session se révèle expirée', async () => {
+    const { httpMock, service, session, settle } = await startAs(aSessionBody(), SERVED_TO_ANA);
+
+    session.markSignedOut();
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(DEMO_CATALOGUE);
+    await settle();
+
+    expect(editableBy(service)).toEqual(DEMO_CATALOGUE.map((recipe) => [recipe.id, false]));
+  });
+
+  it('ne recharge pas le catalogue quand la session relue est celle du même lecteur', async () => {
+    const { httpMock, service, session, settle } = await startAs(aSessionBody(), SERVED_TO_ANA);
+
+    const refreshed = session.refresh();
+    httpMock.expectOne(GET_SESSION).flush(aSessionBody());
+    await refreshed;
+    TestBed.tick();
+    await settle();
+
+    httpMock.expectNone(LIST);
+    expect(editableBy(service)).toEqual([['recette-ana', true]]);
   });
 });

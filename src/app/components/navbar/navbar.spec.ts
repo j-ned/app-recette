@@ -10,6 +10,7 @@ import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
 import { aSessionBody } from '../../features/auth/testing/session-body.builder';
+import { answerSession as answerSessionRequest } from '../../features/auth/testing/auth-page.harness';
 
 const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -29,14 +30,17 @@ const renderNavbar = async () => {
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
-  TestBed.tick();
-  httpMock.expectOne(LIST).flush([]);
   const view = within(result.fixture.nativeElement as HTMLElement);
+  const answerCatalogue = (): void => {
+    TestBed.tick();
+    for (const req of httpMock.match(LIST)) req.flush([]);
+  };
   const answerSession = async (body: object | null): Promise<void> => {
-    httpMock.expectOne(GET_SESSION).flush(body);
+    await answerSessionRequest(httpMock, body);
+    answerCatalogue();
     await result.fixture.whenStable();
   };
-  return { ...result, httpMock, view, answerSession };
+  return { ...result, httpMock, view, answerSession, answerCatalogue };
 };
 
 describe('NavbarComponent — session', () => {
@@ -93,12 +97,13 @@ describe('NavbarComponent — session', () => {
   });
 
   it('rend le focus au lien « Se connecter » après une déconnexion réussie', async () => {
-    const { view, answerSession, httpMock, fixture } = await renderNavbar();
+    const { view, answerSession, answerCatalogue, httpMock, fixture } = await renderNavbar();
     await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
 
     await userEvent.click(view.getByRole('button', { name: 'Se déconnecter' }));
     httpMock.expectOne(SIGN_OUT).flush({ success: true });
     const link = await view.findByRole('link', { name: 'Se connecter' });
+    answerCatalogue();
     await fixture.whenStable();
 
     expect(document.activeElement).toBe(link);
@@ -128,5 +133,48 @@ describe('NavbarComponent — session', () => {
     expect(alert.textContent.trim()).toBe('La déconnexion a échoué. Réessayez.');
     expect(view.getByText('Ana Lefèvre')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy();
+  });
+});
+
+describe('NavbarComponent — ajout de recette', () => {
+  it.each([
+    ['à un visiteur anonyme', null],
+    ['à un utilisateur connecté', aSessionBody()],
+  ])(
+    'propose « Créer Recette » comme lien vers la fenêtre d’ajout %s',
+    async (_case: string, body: object | null) => {
+      const { view, answerSession } = await renderNavbar();
+
+      await answerSession(body);
+
+      const link = view.getByRole('link', { name: 'Créer Recette' });
+      expect(link.getAttribute('href')).toBe('/recettes/nouvelle');
+    },
+  );
+});
+
+describe('NavbarComponent — ajout de recette sous la largeur sm', () => {
+  let baseUtilities: HTMLStyleElement;
+
+  beforeEach(() => {
+    baseUtilities = document.createElement('style');
+    baseUtilities.textContent = [
+      '.hidden { display: none; }',
+      '.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border-width: 0; }',
+    ].join('\n');
+    document.head.append(baseUtilities);
+  });
+
+  afterEach(() => {
+    baseUtilities.remove();
+  });
+
+  it('garde le nom accessible « Créer Recette » quand les utilitaires sans préfixe s’appliquent', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(null);
+
+    const link = view.getByRole('link', { name: 'Créer Recette' });
+    expect(link.getAttribute('href')).toBe('/recettes/nouvelle');
   });
 });

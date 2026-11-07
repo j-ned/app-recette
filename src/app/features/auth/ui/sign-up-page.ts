@@ -6,7 +6,7 @@ import { firstValueFrom, map } from 'rxjs';
 import { AppError, toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
 import { authErrorMessage } from '../domain/auth-error-message';
-import { safeReturnUrl } from '../domain/return-url';
+import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
 import { AuthCard } from './auth-card';
 import { AuthField } from './auth-field';
 import { emailAddress, focusFirstInvalidField, newPassword } from './auth-form-rules';
@@ -74,6 +74,7 @@ import { emailAddress, focusFirstInvalidField, newPassword } from './auth-form-r
         Déjà un compte ?
         <a
           routerLink="/connexion"
+          [queryParams]="returnQuery()"
           class="font-semibold text-white underline underline-offset-2 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Se connecter
@@ -90,6 +91,7 @@ export default class SignUpPage {
     ),
     { requireSync: true },
   );
+  protected readonly returnQuery = computed(() => returnUrlQuery(this.returnUrl()));
 
   protected readonly sent = signal(false);
   private readonly failure = signal<AppError | null>(null);

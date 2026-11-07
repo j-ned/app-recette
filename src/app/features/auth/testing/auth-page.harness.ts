@@ -5,6 +5,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { within } from '@testing-library/angular';
+import { expect, vi } from 'vitest';
 import { routes } from '../../../app.routes';
 import { AuthGateway } from '../domain/auth.gateway';
 import { HttpAuthGateway } from '../infra/http-auth.gateway';
@@ -32,6 +33,17 @@ export const tooManyAttempts = refuse(
   { type: 'about:blank', title: 'Trop de requêtes', status: 429 },
   { 'Retry-After': '30' },
 );
+
+export async function answerSession(
+  httpMock: HttpTestingController,
+  body: object | null,
+): Promise<void> {
+  const session = TestBed.inject(SessionStore);
+  httpMock.expectOne(GET_SESSION).flush(body);
+  await vi.waitFor(() => {
+    expect(session.state().status).not.toBe('loading');
+  });
+}
 
 export async function openAuthPage(url: string, providers: readonly Provider[] = []) {
   TestBed.configureTestingModule({

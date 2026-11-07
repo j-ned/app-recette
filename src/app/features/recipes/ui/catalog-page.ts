@@ -1,4 +1,5 @@
 import { Component, computed, inject } from '@angular/core';
+import { RouterLink, RouterOutlet } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { Recipe } from '../../../core/models/recipe.model';
 import { HeroBannerComponent } from '../../../components/hero-banner/hero-banner';
@@ -6,7 +7,7 @@ import { RowSliderComponent } from '../../../components/row-slider/row-slider';
 
 @Component({
   selector: 'app-catalog-page',
-  imports: [HeroBannerComponent, RowSliderComponent],
+  imports: [RouterLink, RouterOutlet, HeroBannerComponent, RowSliderComponent],
   template: `
     @if (recipeService.catalogueUnavailable()) {
       <section class="pt-28 px-4 md:px-12 max-w-3xl mx-auto pb-20 space-y-4 text-center">
@@ -110,13 +111,12 @@ import { RowSliderComponent } from '../../../components/row-slider/row-slider';
               Essayez un autre mot-clé ou ajoutez votre propre recette avec le bouton « Créer
               Recette ».
             </p>
-            <button
-              type="button"
-              (click)="recipeService.openAddModal()"
-              class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-transform hover:scale-105"
+            <a
+              routerLink="/recettes/nouvelle"
+              class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
               + Enregistrer cette recette
-            </button>
+            </a>
           </div>
         }
       </div>
@@ -156,6 +156,7 @@ import { RowSliderComponent } from '../../../components/row-slider/row-slider';
         />
       </div>
     }
+    <router-outlet />
   `,
 })
 export default class CatalogPage {

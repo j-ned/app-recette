@@ -121,14 +121,13 @@ import { SessionStore } from '../../features/auth/session.store';
           </div>
         </div>
 
-        <!-- Bouton Ajouter Recette -->
-        <button
-          type="button"
-          (click)="recipeService.openAddModal()"
-          class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+        <a
+          routerLink="/recettes/nouvelle"
+          class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <svg
             class="w-4 h-4"
+            aria-hidden="true"
             fill="none"
             stroke="currentColor"
             stroke-width="2.5"
@@ -136,8 +135,8 @@ import { SessionStore } from '../../features/auth/session.store';
           >
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
-          <span class="hidden sm:inline">Créer Recette</span>
-        </button>
+          <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Créer Recette</span>
+        </a>
 
         @if (session.user(); as user) {
           <span class="hidden xl:inline max-w-32 truncate text-sm text-zinc-200">{{

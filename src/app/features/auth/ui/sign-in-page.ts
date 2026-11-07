@@ -6,7 +6,7 @@ import { firstValueFrom, map } from 'rxjs';
 import { z } from 'zod';
 import { toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
-import { safeReturnUrl } from '../domain/return-url';
+import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
 import { type SignInFailure, signInFailureMessage } from '../domain/sign-in-failure';
 import { BrowserLocation } from '../infra/browser-location';
 import { SessionStore } from '../session.store';
@@ -117,6 +117,7 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
         Pas encore de compte ?
         <a
           routerLink="/inscription"
+          [queryParams]="returnQuery()"
           class="font-semibold text-white underline underline-offset-2 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Créer un compte
@@ -135,6 +136,7 @@ export default class SignInPage {
     this.route.queryParamMap.pipe(map((params) => safeReturnUrl(params.get('returnUrl')))),
     { requireSync: true },
   );
+  protected readonly returnQuery = computed(() => returnUrlQuery(this.returnUrl()));
 
   protected readonly passwordChanged = PasswordChangedStateSchema.safeParse(
     this.router.currentNavigation()?.extras.state,

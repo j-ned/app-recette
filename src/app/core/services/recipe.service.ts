@@ -8,6 +8,7 @@ import { SoundService } from './sound.service';
 import { NotificationStore } from '../notifications/notification-store';
 import { toAppError } from '../http/http-problem';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
+import { SessionStore } from '../../features/auth/session.store';
 
 const FAVORITES_KEY = 'recetteflix_favorites_v1';
 const ProblemDetailSchema = z.object({ detail: z.string().min(1) });
@@ -19,12 +20,17 @@ export class RecipeService {
   private readonly gateway = inject(RecipeGateway);
   private readonly sound = inject(SoundService);
   private readonly notifications = inject(NotificationStore);
+  private readonly session = inject(SessionStore);
 
-  private readonly catalogue = rxResource({ stream: () => this.gateway.getAll() });
+  // Le catalogue dit qui peut éditer : il attend de connaître le lecteur et se recharge quand il change.
+  private readonly catalogue = rxResource({
+    params: () =>
+      this.session.state().status === 'loading' ? undefined : this.session.viewerKey(),
+    stream: () => this.gateway.getAll(),
+  });
   private readonly searchSignal = signal<string>('');
   private readonly activeCategorySignal = signal<string>('Tous');
   private readonly selectedRecipeSignal = signal<Recipe | null>(null);
-  private readonly isAddModalOpenSignal = signal<boolean>(false);
   private readonly cookingModeRecipeSignal = signal<Recipe | null>(null);
   private readonly favoriteIdsSignal = signal<ReadonlySet<string>>(this.getLocalFavoriteIds());
 
@@ -48,7 +54,6 @@ export class RecipeService {
   readonly searchQuery = this.searchSignal.asReadonly();
   readonly activeCategory = this.activeCategorySignal.asReadonly();
   readonly selectedRecipe = this.selectedRecipeSignal.asReadonly();
-  readonly isAddModalOpen = this.isAddModalOpenSignal.asReadonly();
   readonly cookingModeRecipe = this.cookingModeRecipeSignal.asReadonly();
 
   // Categories list
@@ -124,14 +129,6 @@ export class RecipeService {
 
   closeRecipeDetail(): void {
     this.selectedRecipeSignal.set(null);
-  }
-
-  openAddModal(): void {
-    this.isAddModalOpenSignal.set(true);
-  }
-
-  closeAddModal(): void {
-    this.isAddModalOpenSignal.set(false);
   }
 
   startCookingMode(recipe: Recipe): void {

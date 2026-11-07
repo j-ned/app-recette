@@ -343,6 +343,40 @@ describe('SignInPage — /connexion', () => {
     });
   });
 
+  describe('transmission de l’intention à l’inscription', () => {
+    it.each([
+      [
+        'un retour interne',
+        '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+        '/inscription?returnUrl=%2Frecettes%2Fnouvelle',
+      ],
+      ['aucun retour', '/connexion', '/inscription'],
+      [
+        'un retour absolu externe',
+        '/connexion?returnUrl=https%3A%2F%2Fevil.example',
+        '/inscription',
+      ],
+      ['un retour protocol-relative', '/connexion?returnUrl=%2F%2Fevil.example', '/inscription'],
+    ])(
+      'le lien « Créer un compte » reprend %s validé',
+      async (_case: string, url: string, href: string) => {
+        const { view } = await openSignIn(url);
+
+        expect(view.getByRole('link', { name: 'Créer un compte' }).getAttribute('href')).toBe(href);
+      },
+    );
+
+    it('mène à l’inscription en gardant l’intention initiale', async () => {
+      const { view, router } = await openSignIn('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
+
+      await userEvent.click(view.getByRole('link', { name: 'Créer un compte' }));
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/inscription?returnUrl=%2Frecettes%2Fnouvelle');
+      });
+    });
+  });
+
   describe('lien de connexion par email', () => {
     const MAGIC_LINK_SENT =
       'Si cette adresse peut être utilisée, un lien de connexion vient d’y être envoyé.';

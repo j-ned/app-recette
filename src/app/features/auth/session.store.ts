@@ -25,9 +25,10 @@ export class SessionStore {
   });
   readonly isAuthenticated = computed(() => this.user() !== null);
   readonly viewerKey = computed(() => this.user()?.id ?? 'anon');
+  private readonly firstRead = this.refresh();
 
-  constructor() {
-    void this.refresh();
+  whenKnown(): Promise<void> {
+    return this.firstRead;
   }
 
   markSignedOut(): void {

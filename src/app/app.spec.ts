@@ -11,7 +11,14 @@ import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway
 import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from './features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
-import { pathOf, refuse, tooManyAttempts } from './features/auth/testing/auth-page.harness';
+import {
+  GET_SESSION,
+  answerSession,
+  pathOf,
+  refuse,
+  tooManyAttempts,
+} from './features/auth/testing/auth-page.harness';
+import { aSessionBody, aSignInResponse } from './features/auth/testing/session-body.builder';
 import userEvent from '@testing-library/user-event';
 import { NotificationStore } from './core/notifications/notification-store';
 import { RecipeService } from './core/services/recipe.service';
@@ -40,10 +47,10 @@ describe('App', () => {
   it('devrait contenir le logo ou marque RECETTEFLIX', async () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
+    const httpMock = TestBed.inject(HttpTestingController);
+    await answerSession(httpMock, null);
     TestBed.tick();
-    TestBed.inject(HttpTestingController)
-      .expectOne({ method: 'GET', url: '/api/recipes' })
-      .flush([]);
+    httpMock.expectOne({ method: 'GET', url: '/api/recipes' }).flush([]);
     await fixture.whenStable();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('RECETTE');
@@ -54,7 +61,7 @@ const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) => ({ ...recipe, canEdit: false }));
 const heroTitle = catalogue.at(0)?.title ?? '';
 
-const startAppAt = async (url: string) => {
+const startAppAt = async (url: string, sessionBody: object | null = null) => {
   TestBed.configureTestingModule({
     providers: [
       provideRouter(routes),
@@ -67,23 +74,28 @@ const startAppAt = async (url: string) => {
   const fixture = TestBed.createComponent(App);
   const httpMock = TestBed.inject(HttpTestingController);
   const router = TestBed.inject(Router);
+  await answerSession(httpMock, sessionBody);
 
   const navigation = await router.navigateByUrl(url).then(
     () => 'arrivé',
     (error: unknown) => error,
   );
   fixture.detectChanges();
-  TestBed.tick();
-  for (const req of httpMock.match({ method: 'GET', url: '/api/auth/get-session' })) {
-    req.flush(null);
-  }
-  for (const req of httpMock.match({ method: 'GET', url: '/api/recipes' })) {
-    req.flush(catalogue);
-  }
+  const answerCatalogue = (): void => {
+    TestBed.tick();
+    for (const req of httpMock.match({ method: 'GET', url: '/api/recipes' })) {
+      req.flush(catalogue);
+    }
+  };
+  answerCatalogue();
   await fixture.whenStable();
+  const settle = async (): Promise<void> => {
+    answerCatalogue();
+    await fixture.whenStable();
+  };
 
   const root = fixture.nativeElement as HTMLElement;
-  return { navigation, root, router, view: within(root), fixture, httpMock };
+  return { navigation, root, router, view: within(root), fixture, httpMock, settle };
 };
 
 const SCREENS = [
@@ -275,21 +287,16 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     sessionStorage.clear();
   });
 
-  const openStudio = async () => {
-    const app = await startAppAt('/');
-    TestBed.inject(RecipeService).openAddModal();
-    await app.fixture.whenStable();
-    return app;
-  };
+  const openStudio = () => startAppAt('/recettes/nouvelle', aSessionBody());
 
   it('annonce le refus d’un import et ne remplit pas le formulaire avec un échantillon', async () => {
-    const { root, view, fixture, httpMock } = await openStudio();
+    const { root, view, settle, httpMock } = await openStudio();
 
     await userEvent.click(view.getByRole('button', { name: MARMITON_SAMPLE }));
     refuse(401, { type: 'about:blank', title: 'Authentification requise', status: 401 })(
       httpMock.expectOne({ method: 'POST', url: '/api/recipes/import-url' }),
     );
-    await fixture.whenStable();
+    await settle();
 
     expect(textsOf(liveRegions(root).alert)).toEqual([
       'Votre session a expiré. Connectez-vous pour continuer.',
@@ -345,5 +352,250 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
         .recipes()
         .map((recipe) => recipe.id),
     ).toEqual(['r-serveur-7', ...catalogue.map((recipe) => recipe.id)]);
+  });
+});
+
+const ADD_RECIPE = 'Créer Recette';
+const SIGN_IN_TARGET = '/connexion?returnUrl=%2Frecettes%2Fnouvelle';
+const LIST = { method: 'GET', url: '/api/recipes' };
+const studioIn = (root: HTMLElement) => within(root).queryByRole('dialog', { name: STUDIO });
+const focusIsInside = (element: HTMLElement | null) =>
+  element?.contains(document.activeElement) === true;
+
+describe('App — fenêtre d’ajout pilotée par la route', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('envoie un visiteur anonyme se connecter avant d’ouvrir la fenêtre d’ajout', async () => {
+    const { router, view, root } = await startAppAt('/recettes/nouvelle');
+
+    expect(router.url).toBe(SIGN_IN_TARGET);
+    expect(
+      within(view.getByRole('main'))
+        .getAllByRole('heading', { level: 1 })
+        .map((h) => h.textContent.trim()),
+    ).toEqual(['Connexion']);
+    expect(studioIn(root)).toBeNull();
+  });
+
+  it('ouvre la fenêtre d’ajout par-dessus le catalogue pour un utilisateur connecté', async () => {
+    const { router, view, root } = await startAppAt('/recettes/nouvelle', aSessionBody());
+
+    expect(router.url).toBe('/recettes/nouvelle');
+    expect(studioIn(root)?.getAttribute('aria-modal')).toBe('true');
+    expect(
+      within(view.getByRole('main')).getByRole('heading', { level: 1, name: heroTitle }),
+    ).toBeTruthy();
+  });
+
+  it('place le focus dans la fenêtre d’ajout à son ouverture', async () => {
+    const { root } = await startAppAt('/recettes/nouvelle', aSessionBody());
+
+    expect(focusIsInside(studioIn(root))).toBe(true);
+  });
+
+  it.each([
+    [
+      'le bouton « Fermer »',
+      (dialog: HTMLElement) =>
+        userEvent.click(within(dialog).getByRole('button', { name: 'Fermer' })),
+    ],
+    [
+      'le bouton « Annuler »',
+      (dialog: HTMLElement) =>
+        userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' })),
+    ],
+    [
+      'la touche Échap',
+      async () => {
+        await userEvent.keyboard('{Escape}');
+      },
+    ],
+  ])(
+    'revient au catalogue quand on ferme la fenêtre d’ajout par %s',
+    async (_case: string, close: (dialog: HTMLElement) => Promise<void>) => {
+      const { router, root, view, settle } = await startAppAt('/recettes/nouvelle', aSessionBody());
+      const dialog = view.getByRole('dialog', { name: STUDIO });
+
+      await close(dialog);
+      await settle();
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/');
+      });
+      await settle();
+      expect(studioIn(root)).toBeNull();
+      expect(
+        within(view.getByRole('main')).getByRole('heading', { level: 1, name: heroTitle }),
+      ).toBeTruthy();
+    },
+  );
+
+  it('rend le focus à « Créer Recette » quand la fenêtre ouverte depuis la barre se ferme', async () => {
+    const { router, root, view, settle } = await startAppAt('/', aSessionBody());
+    const addRecipe = view.getByRole('link', { name: ADD_RECIPE });
+
+    await userEvent.click(addRecipe);
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/recettes/nouvelle');
+    });
+    await settle();
+    const dialog = view.getByRole('dialog', { name: STUDIO });
+    expect(focusIsInside(dialog)).toBe(true);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/');
+    });
+    await settle();
+
+    expect(studioIn(root)).toBeNull();
+    expect(document.activeElement).toBe(addRecipe);
+  });
+
+  it('rend le focus au lien de l’état vide quand la fenêtre ouverte depuis ce lien se ferme', async () => {
+    const { router, root, view, fixture, settle } = await startAppAt('/', aSessionBody());
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+    await fixture.whenStable();
+    const saveRecipe = view.getByRole('link', { name: '+ Enregistrer cette recette' });
+
+    await userEvent.click(saveRecipe);
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/recettes/nouvelle');
+    });
+    await settle();
+    expect(focusIsInside(view.getByRole('dialog', { name: STUDIO }))).toBe(true);
+    await userEvent.keyboard('{Escape}');
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/');
+    });
+    await settle();
+
+    expect(studioIn(root)).toBeNull();
+    expect(document.activeElement).toBe(saveRecipe);
+  });
+
+  it('revient au catalogue quand on clique sur le fond de la fenêtre d’ajout', async () => {
+    const { router, root, view, settle } = await startAppAt('/recettes/nouvelle', aSessionBody());
+    const backdrop = view.getByRole('dialog', { name: STUDIO }).parentElement;
+
+    if (backdrop === null) throw new Error('fenêtre d’ajout sans fond');
+    await userEvent.click(backdrop);
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/');
+    });
+    await settle();
+
+    expect(studioIn(root)).toBeNull();
+  });
+
+  it('garde la fenêtre d’ajout ouverte quand on clique dans son contenu', async () => {
+    const { router, root, view, settle } = await startAppAt('/recettes/nouvelle', aSessionBody());
+    const dialog = view.getByRole('dialog', { name: STUDIO });
+
+    await userEvent.click(within(dialog).getByRole('heading', { name: STUDIO }));
+    await settle();
+
+    expect(router.url).toBe('/recettes/nouvelle');
+    expect(studioIn(root)).toBe(dialog);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe sur /recettes/nouvelle', async () => {
+    const { router, root } = await startAppAt('/recettes/nouvelle', aSessionBody());
+
+    expect(router.url).toBe('/recettes/nouvelle');
+    expect(studioIn(root)).not.toBeNull();
+    const results = await axe.run(root, { runOnly: { type: 'tag', values: WCAG_22_AA } });
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('App — un visiteur qui veut ajouter une recette', () => {
+  const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('se connecte puis arrive sur la fenêtre d’ajout, catalogue rechargé pour lui', async () => {
+    const { router, root, view, fixture, httpMock } = await startAppAt('/');
+
+    await userEvent.click(view.getByRole('link', { name: ADD_RECIPE }));
+    await vi.waitFor(() => {
+      expect(router.url).toBe(SIGN_IN_TARGET);
+    });
+    await fixture.whenStable();
+    const main = within(view.getByRole('main'));
+    await main.findByRole('heading', { level: 1, name: 'Connexion' });
+    await userEvent.type(main.getByLabelText('Email'), 'ana@example.com');
+    await userEvent.type(main.getByLabelText('Mot de passe'), 'pates-au-pistou-du-dimanche');
+    await userEvent.click(main.getByRole('button', { name: 'Se connecter' }));
+    httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+    await fixture.whenStable();
+    httpMock.expectOne(GET_SESSION).flush(aSessionBody());
+    await vi.waitFor(() => {
+      expect(router.url).toBe('/recettes/nouvelle');
+    });
+    TestBed.tick();
+    const reloads = httpMock.match(LIST);
+    for (const req of reloads) req.flush(catalogue);
+    await fixture.whenStable();
+
+    expect(reloads).toHaveLength(1);
+    const dialog = await within(root).findByRole('dialog', { name: STUDIO });
+    expect(focusIsInside(dialog)).toBe(true);
+  });
+});
+
+describe('App — écrans d’authentification pour un utilisateur connecté', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each(['/connexion', '/inscription', '/mot-de-passe-oublie'])(
+    'ramène un utilisateur connecté de %s au catalogue',
+    async (url: string) => {
+      const { router, view } = await startAppAt(url, aSessionBody());
+
+      expect(router.url).toBe('/');
+      expect(
+        within(view.getByRole('main')).getByRole('heading', { level: 1, name: heroTitle }),
+      ).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ['/connexion?returnUrl=%2Frecettes%2Fnouvelle', '/recettes/nouvelle'],
+    ['/inscription?returnUrl=%2Frecettes%2Fnouvelle', '/recettes/nouvelle'],
+    ['/connexion?returnUrl=https%3A%2F%2Fevil.example', '/'],
+    ['/inscription?returnUrl=%2F%2Fevil.example', '/'],
+  ])(
+    'renvoie un utilisateur connecté de %s vers l’intention validée %s',
+    async (url: string, expected: string) => {
+      const { router } = await startAppAt(url, aSessionBody());
+
+      expect(router.url).toBe(expected);
+    },
+  );
+
+  it('laisse un utilisateur connecté ouvrir un lien de réinitialisation', async () => {
+    const { router, view } = await startAppAt(
+      '/reinitialiser-mot-de-passe?token=jeton-7f3a9c',
+      aSessionBody(),
+    );
+
+    expect(pathOf(router.url)).toBe('/reinitialiser-mot-de-passe');
+    expect(
+      within(view.getByRole('main'))
+        .getAllByRole('heading', { level: 1 })
+        .map((h) => h.textContent.trim()),
+    ).toEqual(['Nouveau mot de passe']);
   });
 });

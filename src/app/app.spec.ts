@@ -62,8 +62,7 @@ describe('App', () => {
 });
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-// jsdom ne calcule pas le contraste (pas de canvas) : la règle est coupée ici et vérifiée au
-// navigateur (cf. `## Verify` de la spec), plutôt que de laisser un « incomplete » passer pour un succès.
+// jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
 const AXE_OPTIONS = {
   runOnly: { type: 'tag', values: WCAG_22_AA },
   rules: { 'color-contrast': { enabled: false } },

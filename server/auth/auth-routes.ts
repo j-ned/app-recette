@@ -22,14 +22,17 @@ const SignUpNameSchema = z.object({
     ),
 });
 
-/** Better Auth accepte n'importe quel nom ; il est borné ici avant toute création de compte. */
+/** Better Auth lit aussi les formulaires : seul le JSON passe, pour que tout nom soit validé. */
 const validSignUpName: MiddlewareHandler = async (c, next) => {
+  if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+    return problem(c, { title: 'Format de requête non pris en charge', status: 415 });
+  }
   let body: unknown;
   try {
     body = await c.req.raw.clone().json();
-  } catch {
-    // Corps illisible : Better Auth le refuse lui-même avec son propre 400.
-    return next();
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return problem(c, { title: 'Requête invalide', status: 400 });
   }
   const result = SignUpNameSchema.safeParse(body);
   if (!result.success) {

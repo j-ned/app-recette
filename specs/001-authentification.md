@@ -2857,6 +2857,12 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **axe et contraste** : `color-contrast` désactivée explicitement dans les `axe.run` (jsdom ne
   calcule pas le contraste ; la règle finissait en `incomplete`) ; le contraste est vérifié au
   navigateur (`## Verify`).
+- **Contournement relevé en re-revue** : le validateur ne lisait que le JSON et laissait passer
+  un corps illisible, alors que Better Auth accepte aussi `application/x-www-form-urlencoded`
+  (nom hostile → 200, compte créé). `/api/auth/sign-up/email` n’admet plus que
+  `application/json` (sinon 415 problem+json) et un JSON illisible reçoit 400 problem+json ;
+  2 tests de régression vus rouges (formulaire avec `Origin` autorisé → 200 avant correctif).
+- Commentaires renvoyant à une section de spec réécrits en une ligne de pourquoi.
 - `parseSetCookie` (`server/testing/cookies.ts`) n’est plus exporté.
 - Écart tracé : `server/auth/session.spec.ts` (prévu au plan § 2) n’a pas été créé ;
   `requireUser`/`loadViewer` sont couverts par `server/app.spec.ts`.
@@ -3237,47 +3243,54 @@ après déconnexion. Console navigateur : aucune erreur ni warning (seuls `[vite
 
 ## Review code
 
+Re-revue après `e657af8` (« fix(auth): corrections de la gate de revue finale »). Le verdict précédent (REJECTED, 3 points sur `7c48676`) est remplacé par celui-ci.
+
 **Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `DATABASE_URL= pnpm check` exit 0 (prettier OK ; `tsc --noEmit` app + spec + server ; `eslint .` muet ; `ng test` 28 fichiers / 540 tests ; `vitest` serveur 13 fichiers / 341 tests ; `ng build` OK, initial 899 kB brut / 187 kB transfert, aucun dépassement de budget)
-**Checks mécaniques** : 16 hit(s) — export-default immutabilite altitude presenter irreversible. Triés : `export-default` `vitest.server.config.ts:4` pré-existant + convention d'outil (levé) ; `immutabilite` `add-recipe-modal.ts:574-593` pré-existants (lignes déplacées seulement), `recipe.service.ts:106` faux positif (tri d'une copie), `recording-email-sender.ts:11` tableau privé d'un double de test exposé en `readonly` (levé) ; `irreversible` `local-favorites.storage.ts:27` voulu (CA6, vidage après fusion réussie) ; altitude/presenter advisory ci-dessous
-**Warnings de gate** : (a) nouveau, induit par le diff — `ng test` émet 10× « Not implemented: HTMLCanvasElement's getContext() » : `axe-core` (ajouté par le diff) ne peut pas évaluer `color-contrast` sous jsdom ; la règle finit en `incomplete`, donc les tests axe « sans violation » ne prouvent rien sur le contraste (point 2)
-**Rendu compilé** : ✅ (aucun composant à sélecteur attribut porteur de style ; `FavoriteToggle` est une directive sans style)
-**Preuve de verify runtime** : ✅ (re-run par la revue ci-dessus, PASS, console propre)
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `DATABASE_URL= pnpm check` exit 0 (prettier OK ; `tsc --noEmit` app + spec + server ; `eslint .` muet ; `ng test` 28 fichiers / 540 tests ; `vitest` serveur 13 fichiers / 346 tests ; `ng build` OK, initial 899 kB brut / 187 kB transfert)
+**Checks mécaniques** : `aak-checks.sh --diff 7c48676...HEAD` avec le motif du profil : aucun hit sur 8 fichiers. Avec le motif étendu à une référence de section de spec (`## [A-Z]`) : 2 hits `archeologie` (point 2). Diff complet `origin/main...HEAD` : mêmes 16 hits triés qu'au premier passage (advisory ou levés)
+**Warnings de gate** : aucun — plus aucun « Not implemented: HTMLCanvasElement's getContext() » dans `ng test` (0 occurrence, contre 10)
+**Rendu compilé** : ✅
+**Preuve de verify runtime** : ✅ (re-run de la revue sur `7c48676`, PASS, console propre ; le correctif ne touche que `server/auth/**`, des specs et la spec, et aucune surface navigateur)
 **Score de mutation** : N/A (profil sans outil — commande de mutation à câbler)
-**Conventions Angular 20+** : ❌ (point 3)
+**Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
-**Tests** : ❌ (point 2)
+**Tests** : ❌ (point 1 : le contournement n'est pas couvert)
 **Sécurité** : ❌ (point 1)
-**Alignement spec** : ✅ (écarts tracés dans `## Implémentation` ; deux imprécisions mineures ci-dessous)
+**Alignement spec** : ✅ (texte 422 → 400 corrigé ; écart `session.spec.ts` tracé dans « Corrections après revue de code »)
+
+**Points du verdict précédent** :
+
+- 1 (nom dans les emails) : **corrigé sur le vecteur**. Les gabarits n'insèrent plus aucun nom (`email-templates.ts`), et la sonde de la revue confirme qu'un email capturé commence par « Bonjour, ». Le validateur ajouté en défense en profondeur est contournable (nouveau point 1).
+- 2 (axe `color-contrast`) : **corrigé**. Règle désactivée explicitement, warnings disparus. Commentaires à reprendre (nouveau point 2).
+- 3 (`parseSetCookie`) : **corrigé**.
 
 **Tests notables** :
 
-- ✨ `server/auth/auth-routes.spec.ts` — budgets de débit testés par route et par IP ; sonde de la revue : `/sign-in/email/`, `//sign-in/email`, casse modifiée, `%2F` ne contournent pas le limiteur (404 Better Auth), `?x=1` et `/./` restent limités.
-- ✨ `server/db/migrations.spec.ts:146-254` — migrations jouées depuis le schéma déployé avec données, colonne `is_favorite` vérifiée intacte (expand réel).
-- ⚠️ `src/app/app.spec.ts:198,281,515`, `src/app/features/recipes/ui/catalog-page.spec.ts:274` — `axe.run` sur les tags WCAG 2.2 AA sans traiter `incomplete` : le contraste n'est pas couvert (point 2).
+- ✨ `server/auth/auth.spec.ts:147` — 7 tests de régression sur le nom saisi (URL, saut de ligne, longueur, aucun email envoyé). Ils ne couvrent qu'un corps JSON.
 
-**Altitude composant** (advisory, non bloquant) :
-
-- ⚠️ `src/app/features/auth/ui/sign-in-page.ts` — 256 LOC, franchit le seuil de 250 dans ce diff ; dérivation (3) × DOM (3) — candidat : sortir l'orchestration des trois méthodes de connexion (gardes de double clic, choix de l'alerte) dans une fonction pure à côté de `sign-in-failure.ts`.
-- ⚠️ `add-recipe-modal.ts` (656 LOC / 436 l.), `recipe-detail-modal.ts` (420 / 333), `navbar.ts` (336 / 248), `row-slider.ts` (186 l.) — déjà au-dessus avant le diff, aggravés ou touchés ; découpe à planifier avec la phase UI (`<dialog>`, menu compte).
-
-**Risque résiduel** (advisory, § 8) :
-
-- réversibilité : code `continu` ; migrations Neon `irréversible` · monitoring : Vercel Observability « à mettre en place » — une régression qui passe les gates ne sera signalée que par un utilisateur.
-- ⚠️ `server/db/migrations/0002_auth_tables.sql`, `0003_recipes_owner.sql`, `0004_favorites.sql` — additives (revert du code sans perte), mais jamais jouées sur une branche Neon jetable (dette connue) ; `0003` crée l'index sans `CONCURRENTLY` (verrou bref). Un revert du code après T13 ne restaure pas les favoris globaux : `is_favorite` n'est plus écrite depuis T4.
-- ⚠️ `src/app/features/favorites/infra/local-favorites.storage.ts:27` — la clé locale est supprimée après fusion : un revert du front ne rend pas ces favoris à l'appareil (ils sont dans le compte).
-- non couvert par les gates : Google de bout en bout (identifiants absents), envoi Resend réel, contraste WCAG.
+**Risque résiduel** (advisory, § 8) : inchangé depuis le premier passage. Migrations 0002–0004 additives mais jamais jouées sur une branche Neon jetable ; monitoring à mettre en place ; Google et Resend réels non couverts ; contraste WCAG désormais renvoyé explicitement au navigateur.
 
 **Mineurs (non bloquants)** :
 
-- `src/app/features/recipes/domain/models/recipe.model.ts:5` — ré-export `RecipeContent` ajouté sans consommateur (barrel, toléré).
-- Spec `## Implémentation` T13 : « plus de 500 favoris locaux → la fusion est refusée (422) » ; le serveur répond **400** (`validate('json', MergeFavoritesSchema)`), le front affiche le même message. Corriger le texte.
-- `server/auth/session.spec.ts` prévu au plan (§ 2), non créé et non tracé ; `loadViewer`/`requireUser` sont couverts par `server/app.spec.ts`. Tracer l'écart.
-- `pnpm audit --prod` : 1 moderate, `esbuild ≤ 0.24.2` via `better-auth > drizzle-kit > @esbuild-kit/*` (serveur de dev seulement) ; chemin ajouté par le diff, sans impact runtime.
-- Dettes connues rappelées : `core/` → `features/` (`RecipeService`), modales sans piège à focus, toasts sans fermeture, catalogue vide pendant le rechargement de session, menu compte tablette, migrations non jouées sur Neon, identifiants Resend/Google et domaine de prod absents.
+- `server/auth/email-templates.ts` — WHY de 2 lignes au-dessus de `verificationEmail` ; la politique en veut 1.
+- `src/app/features/recipes/domain/models/recipe.model.ts:5` — ré-export `RecipeContent` sans consommateur (barrel, toléré).
+- Dettes connues rappelées : `core/` → `features/`, modales sans piège à focus, toasts sans fermeture, catalogue vide pendant le rechargement de session, menu compte tablette, migrations non jouées sur Neon, identifiants Resend/Google et domaine de prod absents.
 
 **Points à corriger** :
 
-1. `server/auth/email-templates.ts:30` et `:55` (bloquant, sécurité, chemin critique) — le `name` saisi à l'inscription (`z.string()` sans borne côté Better Auth) est inséré tel quel dans la partie texte des emails de vérification et de réinitialisation. L'inscription envoie l'email de vérification à **n'importe quelle adresse** : un tiers fait partir, depuis le domaine de l'application, un message à une victime avec un texte libre (« Bonjour <votre compte est suspendu, allez sur https://evil.example> »). L'échappement HTML ne protège que la partie HTML. Correction : retirer le nom des gabarits envoyés avant vérification (« Bonjour, »), ou valider le nom côté serveur (longueur max, pas d'URL ni de saut de ligne) avant Better Auth, par exemple un `validate('json', …)` sur `/sign-up/email` dans `auth-routes.ts`. Test : une inscription avec un nom porteur d'URL et de sauts de ligne ne doit pas retrouver ce texte dans l'email capturé, ou doit répondre 400.
-2. `src/app/app.spec.ts:198,281,515`, `src/app/features/recipes/ui/catalog-page.spec.ts:274` (bloquant, warning (a)) — rendre le trou de couverture explicite : exclure `color-contrast` des `axe.run` (`rules: { 'color-contrast': { enabled: false } }`) et noter dans la spec que le contraste se vérifie ailleurs (navigateur, revue design). Les 10 warnings jsdom disparaissent, et un vert axe cesse de laisser croire que le contraste est vérifié.
-3. `server/testing/cookies.ts:7` (bloquant mineur, convention) — `parseSetCookie` est exporté sans consommateur hors du fichier (seul usage : `setCookies`, l. 18). Retirer `export`.
+1. `server/auth/auth-routes.ts` (`validSignUpName`) — bloquant, sécurité et validation à la frontière, chemin critique.
+   - Le validateur ne lit le corps qu'en JSON. Si `c.req.raw.clone().json()` échoue, le `catch` laisse passer (`return next()`).
+   - Or Better Auth accepte aussi `application/x-www-form-urlencoded` sur `/sign-up/email`. Sonde de la revue (harnais `buildTestApp`, `Origin` autorisée, forgeable hors navigateur) :
+     - corps JSON avec `name = "Alerte https://evil.example\nCliquez"` → 400 ;
+     - même nom en form-urlencoded → **200**, compte créé avec ce nom.
+   - Le commentaire (« borné ici avant toute création de compte ») affirme donc un invariant faux.
+   - L'impact reste faible aujourd'hui, puisque le nom ne sort plus dans les emails et n'est montré qu'à son titulaire. Mais tout futur affichage du nom (auteur d'une recette) hériterait d'une donnée non validée.
+   - Correction : ne plus laisser passer un corps non JSON. Deux options :
+     - refuser tout `Content-Type` autre que `application/json` sur `/sign-up/email` (400 ou 415 problem+json) ;
+     - lire aussi le corps formulaire (`c.req.parseBody()`) avant de valider.
+       Dans les deux cas, supprimer le `catch` qui laisse passer.
+   - Ajouter le cas form-urlencoded aux tests de régression de `server/auth/auth.spec.ts:147`.
+2. `src/app/app.spec.ts:66` et `src/app/features/recipes/ui/catalog-page.spec.ts:276` — bloquant mineur, politique commentaires (§ 2bis).
+   - « cf. `## Verify` de la spec » renvoie à une section de spec : c'est de l'archéologie, qui ne survit pas à l'archivage de la spec.
+   - Le motif grep du profil ne l'attrape pas ; la doctrine, si.
+   - Réduire à un WHY intemporel d'une ligne, par exemple « jsdom ne calcule pas le contraste : règle vérifiée au navigateur ».

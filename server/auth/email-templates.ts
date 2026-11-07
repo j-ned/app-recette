@@ -16,10 +16,7 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ENTITIES[char] ?? char);
 }
 
-/**
- * Le nom saisi à l'inscription n'apparaît jamais : l'email part vers une adresse choisie par un
- * tiers, et y glisser un texte libre ferait de l'app un relais d'hameçonnage.
- */
+/** Aucun nom saisi : l'email part vers une adresse choisie par un tiers (relais d'hameçonnage). */
 export function verificationEmail({ url }: { readonly url: string }): EmailContent {
   const safeUrl = escapeHtml(url);
   return {

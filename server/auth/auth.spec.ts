@@ -167,6 +167,41 @@ describe('Nom saisi à l’inscription (contenu d’email contrôlé par un tier
     },
   );
 
+  it('refuse 415 une inscription envoyée en formulaire, sans créer de compte ni envoyer d’email', async () => {
+    const { app, emails, origin } = buildAuthApp({ kind: 'memory' });
+    const form = new URLSearchParams({
+      name: 'Alerte https://evil.example\nCliquez',
+      email: ana.email,
+      password: ana.password,
+      callbackURL: '/',
+    });
+
+    const res = await app.request('/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
+      body: form.toString(),
+    });
+
+    expect(res.status).toBe(415);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(emails.sent).toEqual([]);
+    expect((await signIn(app, ana.password)).status).toBe(401);
+  });
+
+  it('refuse 400 une inscription au corps JSON illisible, sans envoyer d’email', async () => {
+    const { app, emails } = buildAuthApp({ kind: 'memory' });
+
+    const res = await app.request('/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"name": "Ana", ',
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(emails.sent).toEqual([]);
+  });
+
   it('n’insère jamais le nom saisi dans l’email de vérification', async () => {
     const { app, emails } = buildAuthApp({ kind: 'memory' });
 

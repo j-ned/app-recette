@@ -273,7 +273,7 @@ describe('CatalogPage — boutons « Ma liste »', () => {
 
     const results = await axe.run(fixture.nativeElement as HTMLElement, {
       runOnly: { type: 'tag', values: WCAG_22_AA },
-      // jsdom ne calcule pas le contraste : vérifié au navigateur (cf. `## Verify`).
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
       rules: { 'color-contrast': { enabled: false } },
     });
 

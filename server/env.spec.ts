@@ -253,3 +253,60 @@ describe('.env.example', () => {
     expect(env.resend).toBeUndefined();
   });
 });
+
+describe('parseEnv — déploiement Vercel', () => {
+  const deployedWithoutOrigins = Object.fromEntries(
+    Object.entries(deployed).filter(
+      ([name]) => name !== 'BETTER_AUTH_URL' && name !== 'ALLOWED_ORIGINS',
+    ),
+  );
+
+  it('reconnaît la production Vercel même sans NODE_ENV', () => {
+    expect(parseEnv({ ...deployed, VERCEL_ENV: 'production' }).stage).toBe('production');
+  });
+
+  it('traite `vercel dev` comme un étage local', () => {
+    expect(parseEnv({ VERCEL_ENV: 'development' }).stage).toBe('local');
+  });
+
+  it('déduit en preview l’origine publique des URL de déploiement fournies par Vercel', () => {
+    const env = parseEnv({
+      ...PREVIEW,
+      ...deployedWithoutOrigins,
+      VERCEL_BRANCH_URL: 'app-recette-git-feat-x.vercel.app',
+      VERCEL_URL: 'app-recette-abc123.vercel.app',
+    });
+
+    expect(env.betterAuthUrl).toBe('https://app-recette-git-feat-x.vercel.app');
+    expect(env.allowedOrigins).toEqual([
+      'https://app-recette-git-feat-x.vercel.app',
+      'https://app-recette-abc123.vercel.app',
+    ]);
+  });
+
+  it('garde en preview les origines déclarées explicitement', () => {
+    const env = parseEnv({
+      ...PREVIEW,
+      ...deployed,
+      VERCEL_BRANCH_URL: 'app-recette-git-feat-x.vercel.app',
+      VERCEL_URL: 'app-recette-abc123.vercel.app',
+    });
+
+    expect(env.betterAuthUrl).toBe('https://recette.example');
+    expect(env.allowedOrigins).toEqual(['https://recette.example']);
+  });
+
+  it('exige en preview une origine quand Vercel n’en fournit aucune', () => {
+    expect(() => parseEnv({ ...PREVIEW, ...deployedWithoutOrigins })).toThrow(/BETTER_AUTH_URL/);
+  });
+
+  it('ne déduit jamais l’origine de production des URL de déploiement', () => {
+    expect(() =>
+      parseEnv({
+        ...PRODUCTION,
+        ...deployedWithoutOrigins,
+        VERCEL_URL: 'app-recette-abc123.vercel.app',
+      }),
+    ).toThrow(/BETTER_AUTH_URL/);
+  });
+});

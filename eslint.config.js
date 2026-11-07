@@ -55,8 +55,8 @@ export default defineConfig(
   },
   ...aak,
   {
-    // Les outils (Vitest, drizzle-kit) imposent un export default dans leur fichier de config.
-    files: ['*.config.ts'],
+    // Les outils (Vitest, drizzle-kit) et les fonctions Vercel (api/) imposent un export default.
+    files: ['*.config.ts', 'api/**/*.ts'],
     rules: { 'no-restricted-syntax': 'off' },
   },
   {

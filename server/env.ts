@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const DEFAULT_ORIGIN = 'http://localhost:4200';
+const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
 /** `adresse` ou `Nom <adresse>` ; aucun caractère de contrôle, qui ouvrirait une injection d'en-tête. */
 const SENDER = /^(?:[^<>\p{Cc}]+<(?<inner>[^<>\s]+)>|(?<bare>[^<>\s]+))$/u;
@@ -35,6 +36,9 @@ const RawEnvSchema = z
       .pipe(z.array(z.url()))
       .optional(),
     VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
+    // Hôtes (sans schéma) posés par Vercel : l'URL d'une preview change à chaque déploiement.
+    VERCEL_BRANCH_URL: optionalString.pipe(z.string().regex(HOST).optional()).optional(),
+    VERCEL_URL: optionalString.pipe(z.string().regex(HOST).optional()).optional(),
     BETTER_AUTH_SECRET: optionalString.pipe(z.string().min(32).optional()).optional(),
     BETTER_AUTH_URL: optionalString.pipe(z.url().optional()).optional(),
     GOOGLE_CLIENT_ID: optionalString.optional(),
@@ -68,11 +72,12 @@ const RawEnvSchema = z
       stage !== 'local',
     );
     if (stage === 'local') return;
+    const derived = stage === 'preview' ? previewOrigins(env) : [];
     const required = {
       DATABASE_URL: env.DATABASE_URL,
-      ALLOWED_ORIGINS: env.ALLOWED_ORIGINS?.length ? env.ALLOWED_ORIGINS : undefined,
+      ALLOWED_ORIGINS: env.ALLOWED_ORIGINS?.length || derived.length ? true : undefined,
       BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+      BETTER_AUTH_URL: env.BETTER_AUTH_URL ?? derived.at(0),
     };
     for (const [name, value] of Object.entries(required)) {
       if (value === undefined) missing(name, `requis en ${stage}`);
@@ -103,8 +108,27 @@ function stageOf(env: {
   readonly NODE_ENV: ServerEnv['nodeEnv'];
   readonly VERCEL_ENV?: string | undefined;
 }): Stage {
-  if (env.VERCEL_ENV === 'preview') return 'preview';
-  return env.NODE_ENV === 'production' ? 'production' : 'local';
+  switch (env.VERCEL_ENV) {
+    case 'preview':
+      return 'preview';
+    case 'production':
+      return 'production';
+    case 'development':
+      return 'local';
+    default:
+      return env.NODE_ENV === 'production' ? 'production' : 'local';
+  }
+}
+
+/** Origines d'une preview : l'URL stable de la branche d'abord, puis celle du déploiement. */
+function previewOrigins(env: {
+  readonly VERCEL_BRANCH_URL?: string | undefined;
+  readonly VERCEL_URL?: string | undefined;
+}): readonly string[] {
+  const hosts = [env.VERCEL_BRANCH_URL, env.VERCEL_URL].filter(
+    (host): host is string => host !== undefined,
+  );
+  return [...new Set(hosts)].map((host) => `https://${host}`);
 }
 
 /** Valide l'environnement au démarrage ; le message ne cite que les noms de variables. */
@@ -115,15 +139,17 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
     throw new Error(`Configuration invalide — ${reasons.join(' ; ')}`);
   }
   const env = result.data;
+  const stage = stageOf(env);
+  const derived = stage === 'preview' ? previewOrigins(env) : [];
   return {
     nodeEnv: env.NODE_ENV,
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,
-    allowedOrigins: env.ALLOWED_ORIGINS ?? [DEFAULT_ORIGIN],
+    allowedOrigins: env.ALLOWED_ORIGINS ?? (derived.length > 0 ? derived : [DEFAULT_ORIGIN]),
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === 'true' : env.VERCEL === '1',
-    stage: stageOf(env),
+    stage,
     betterAuthSecret: env.BETTER_AUTH_SECRET,
-    betterAuthUrl: env.BETTER_AUTH_URL ?? DEFAULT_ORIGIN,
+    betterAuthUrl: env.BETTER_AUTH_URL ?? derived.at(0) ?? DEFAULT_ORIGIN,
     google:
       env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
         ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }

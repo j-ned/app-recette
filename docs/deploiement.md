@@ -41,15 +41,17 @@ Dans les réglages du dépôt :
 
 - **Variable** `NEON_PROJECT_ID` : l'id du projet Neon.
 - **Secret** `NEON_API_KEY` : clé API Neon (création et suppression de branches).
-- **Environnement** `production` : _required reviewers_ = toi ; **secret d'environnement**
-  `DATABASE_URL_UNPOOLED` = l'URL **directe** (non poolée) de la branche de prod.
+- **Environnement** `production` : **secret d'environnement** `DATABASE_URL_UNPOOLED` = l'URL
+  **directe** (non poolée) de la branche de prod. Les _required reviewers_ ne sont pas
+  disponibles pour un dépôt privé sur l'offre gratuite : la saisie `MIGRER LA PROD` en tient lieu.
 
 ## 4. Première mise en production (dans cet ordre)
 
 1. **Répétition des migrations** : Actions → _Migrations base de données_ → `repetition`. Le job
    crée une branche Neon jetable copiée de la prod, applique les migrations deux fois (la seconde
    ne doit rien changer), puis supprime la branche. Ne pas continuer si ce job échoue.
-2. **Migrations en production** : même workflow → `production` (approbation demandée).
+2. **Migrations en production** : même workflow → `production`, en saisissant exactement
+   `MIGRER LA PROD` dans le champ `confirmation` (sinon le job échoue avant toute migration).
 3. **Déployer** : fusionner sur `main` (Vercel déploie la production).
 4. **Recette sur la production** (voir § 5). En cas d'échec : _Instant Rollback_ du déploiement
    précédent dans Vercel (le schéma reste compatible : toutes les migrations sont additives).

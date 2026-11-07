@@ -9,6 +9,10 @@ on:
         required: true
         type: choice
         options: [repetition, production]
+      confirmation:
+        description: 'Pour la cible production uniquement : taper exactement MIGRER LA PROD'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -59,9 +63,18 @@ jobs:
     if: inputs.target == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # L'environnement GitHub « production » porte l'approbation obligatoire et l'URL directe.
+    # L'environnement GitHub « production » porte l'URL directe de la base de prod.
     environment: production
     steps:
+      # L'offre GitHub du dépôt ne permet pas d'approbation obligatoire : la saisie la remplace.
+      - name: Exiger la confirmation explicite
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [ "$CONFIRMATION" != 'MIGRER LA PROD' ]; then
+            echo "::error::Migration de production refusée : saisir exactement « MIGRER LA PROD » dans « confirmation »."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

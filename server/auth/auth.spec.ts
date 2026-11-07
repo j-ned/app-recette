@@ -144,6 +144,58 @@ async function signUpAndVerify(authApp: AuthApp): Promise<CookieJar> {
   return jar;
 }
 
+describe('Nom saisi à l’inscription (contenu d’email contrôlé par un tiers)', () => {
+  const phishingNames = [
+    ['une URL', 'Votre compte est suspendu, allez sur https://evil.example'],
+    ['un domaine nu', 'Réactivez-le sur www.evil.example'],
+    ['un saut de ligne', 'Ana\n\nVotre compte est suspendu'],
+    ['un nom de plus de 60 caractères', 'A'.repeat(61)],
+    ['un nom vide', '   '],
+  ] as const;
+
+  it.each(phishingNames)(
+    'refuse 400 un nom contenant %s, sans envoyer d’email',
+    async (_cas, name) => {
+      const { app, emails } = buildAuthApp({ kind: 'memory' });
+
+      const res = await signUp(app, { ...ana, name, callbackURL: '/' });
+
+      expect(res.status).toBe(400);
+      expect(res.headers.get('content-type')).toContain('application/problem+json');
+      expect(await res.json()).toMatchObject({ status: 400, errors: [{ path: 'name' }] });
+      expect(emails.sent).toEqual([]);
+    },
+  );
+
+  it('n’insère jamais le nom saisi dans l’email de vérification', async () => {
+    const { app, emails } = buildAuthApp({ kind: 'memory' });
+
+    const res = await signUp(app, { ...ana, name: 'Ana Dupont-Lefèvre', callbackURL: '/' });
+
+    expect(res.status).toBe(200);
+    const [email] = emails.sent;
+    assert(email, 'un email de vérification doit partir');
+    expect(email.text).not.toContain('Dupont');
+    expect(email.html).not.toContain('Dupont');
+  });
+
+  it('n’insère jamais le nom du compte dans l’email de réinitialisation', async () => {
+    const authApp = buildAuthApp({ kind: 'memory' });
+    await signUp(authApp.app, { ...ana, name: 'Ana Dupont-Lefèvre', callbackURL: '/' });
+
+    await postJson(authApp.app, '/api/auth/request-password-reset', {
+      email: ana.email,
+      redirectTo: '/reinitialiser-mot-de-passe',
+    });
+
+    const reset = authApp.emails.sent.at(-1);
+    assert(reset, 'un email de réinitialisation doit partir');
+    expect(reset.subject).toContain('mot de passe');
+    expect(reset.text).not.toContain('Dupont');
+    expect(reset.html).not.toContain('Dupont');
+  });
+});
+
 describe.each(Object.entries(harnesses))('Inscription et session — %s', (_name, makeHarness) => {
   let harness: DatabaseHarness;
   let authApp: AuthApp;

@@ -2827,7 +2827,7 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - `FavoritesStore` : `computed` `viewer` (`null` tant que la session est inconnue, sinon `viewerKey`) suivi par un `effect` unique (`followViewerEffect`) ; un lecteur inchangé ne relance rien (égalité du `computed`). Visiteur → liste de l’appareil ; connecté → `merge` si l’appareil a des favoris, sinon `GET`. Une réponse arrivée après un changement de lecteur n’est pas appliquée ; la clé locale est vidée dès que la fusion réussit, même dans ce cas (les ids sont dans le compte).
 - Bascule connectée : verrou par recette (`writing`, `ReadonlySet` réaffecté), affichage optimiste, annulation de la seule recette par `toggleId` ; pas d’annulation si le lecteur a changé entre-temps (401 : l’intercepteur a déjà repassé en visiteur, la liste devient celle de l’appareil). Message par `failureMessage`, sortie de `recipe.service.ts` vers `core/http/failure-message.ts` (2 consommateurs : `RecipeService`, `FavoritesStore`).
 - Boutons : directive `FavoriteToggle` (`features/favorites/ui/favorite-toggle.ts`, `button[appFavoriteToggle]`, `exportAs: 'favoriteToggle'`) posée sur les trois boutons existants (héros, carte du row-slider, détail) : `aria-label`, `aria-pressed` et clic sur l’hôte ; chaque site garde son icône, lue par `favorite.pressed()`.
-- Schémas : `favorite.model.ts` exporte `FavoriteIdListSchema` (ids 1..128 car., sans borne de taille, pour le stockage local) et `FavoriteIdsResponseSchema` (`{ recipeIds }`, réponses `GET` et `merge`) ; `MergeFavoritesSchema` (≤ 500) inchangé côté serveur. Plus de 500 favoris locaux → la fusion est refusée (422), clé intacte, message d’échec de fusion.
+- Schémas : `favorite.model.ts` exporte `FavoriteIdListSchema` (ids 1..128 car., sans borne de taille, pour le stockage local) et `FavoriteIdsResponseSchema` (`{ recipeIds }`, réponses `GET` et `merge`) ; `MergeFavoritesSchema` (≤ 500) inchangé côté serveur. Plus de 500 favoris locaux → la fusion est refusée (400, `validate('json', MergeFavoritesSchema)`), clé intacte, message d’échec de fusion.
 - `RecipeService` : `favoriteRecipes`, « Ma Liste » et `heroRecipe` lisent `FavoritesStore.ids()` ; `isFavorite`/`toggleFavorite`, la lecture et l’écriture locales et le `console.error` d’écriture disparaissent.
 - Écart au plan (signalé, dette connue) : `RecipeService` (`core/`) injecte `FavoritesStore` (`features/favorites`), contre la frontière « `core/**` ne dépend pas de `features/**` » — même franchissement que `SessionStore`/`RecipeGateway`, à résoudre avec la migration de `RecipeService` vers `features/recipes`. `FavoritesStore` dépend de `core/` (`NotificationStore`, `failureMessage`, `SoundService`), sens autorisé.
 - RED réel sur signatures seules (fonctions pures neutres, gateway `NEVER`, stockage vide, store inerte, service et boutons inchangés) : **67 failed / 523** — 7 de moins que le squelette de `qa` (74), car l’ancien `RecipeService` (lecture locale, héros « favori avec bannière sinon première ») satisfait encore 7 tests du service/catalogue (« met en avant » ×3, « ne met rien en avant », stockage, axe, garde).
@@ -2844,6 +2844,22 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
   - Changement de compte A → B avec favoris locaux vides : l’affichage est vidé au départ de la lecture de B (pas de liste de A visible pendant la lecture).
   - Bascule acquittée d’un lecteur précédent pendant la lecture du lecteur courant : non journalisée.
   - Son « pop » à chaque bascule acceptée (comportement existant de `toggleFavorite`, déplacé dans le store).
+
+### Corrections après revue de code (gate finale)
+
+- **Nom d’inscription** (bloquant sécurité) : les gabarits de vérification et de réinitialisation
+  n’insèrent plus le nom saisi (texte libre envoyé vers une adresse choisie par un tiers =
+  relais d’hameçonnage) ; `/api/auth/sign-up/email` borne le nom avant Better Auth (1–60
+  caractères, sans caractère de contrôle ni URL) → 400 problem+json, aucun email. Régression :
+  7 tests dans `auth.spec.ts` vus rouges ; les 2 tests d’échappement du nom des gabarits sont
+  retirés (capacité supprimée). Limite connue : le formulaire d’inscription front ne borne pas
+  encore la longueur (un nom > 60 reçoit le message générique de refus).
+- **axe et contraste** : `color-contrast` désactivée explicitement dans les `axe.run` (jsdom ne
+  calcule pas le contraste ; la règle finissait en `incomplete`) ; le contraste est vérifié au
+  navigateur (`## Verify`).
+- `parseSetCookie` (`server/testing/cookies.ts`) n’est plus exporté.
+- Écart tracé : `server/auth/session.spec.ts` (prévu au plan § 2) n’a pas été créé ;
+  `requireUser`/`loadViewer` sont couverts par `server/app.spec.ts`.
 
 ## Journal des tranches
 
@@ -3200,3 +3216,68 @@ Steps (mêmes serveurs que ci-dessus, `ng serve` sur 4300 pointé sur un proxy l
 Captures : état des boutons (`aria-pressed`) relevé par script au navigateur intégré pendant et après chaque lecture
 retardée. Console navigateur : non relue pendant cette reprise (aucune exception remontée par les scripts) ; dernière lecture, au premier Verify de la tranche, sans exception Angular.
 Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 535/535 front, 341/341 serveur, build).
+
+Revue de PR (T1–T13, HEAD `7c48676`) — re-run par `code-reviewer` : la preuve de la reprise T13 ne relisait pas
+la console et précédait les compléments (535 → 540 tests front). Verdict : **PASS**.
+
+Steps (`DATABASE_URL= PORT=3998 ALLOWED_ORIGINS=http://localhost:4310 BETTER_AUTH_URL=http://localhost:4310 pnpm exec tsx server/index.ts` ;
+`pnpm exec ng serve --port 4310` avec proxy `/api` → 3998 ; compte `revue@example.test` créé par `POST /sign-up/email`, vérifié
+par le lien journalisé → 302 `/`) :
+
+| Étape | Action                                    | Observé                                                                                                                                                                      |
+| ----- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `/` en visiteur, « Ma liste : Tiramisu… » | clé locale `["recette-5"]`, aucune requête `/api/me/*`                                                                                                                       |
+| 2     | « Créer Recette »                         | redirection `/connexion?returnUrl=%2Frecettes%2Fnouvelle`                                                                                                                    |
+| 3     | connexion email + mot de passe            | `sign-in` 200, `get-session`, **un** `POST /api/me/favorites/merge` 200 ; retour sur `/recettes/nouvelle` (dialogue) ; clé locale `null` ; `document.cookie` vide (HttpOnly) |
+| 4     | Échap, puis lecture des boutons           | `/` ; Tiramisu `aria-pressed="true"`                                                                                                                                         |
+| 5     | « Se déconnecter »                        | aucun bouton pressé, lien « Se connecter » présent                                                                                                                           |
+
+Captures (navigateur intégré) : catalogue visiteur, `/connexion` avec `returnUrl`, dialogue d'ajout après connexion, catalogue
+après déconnexion. Console navigateur : aucune erreur ni warning (seuls `[vite] connected` et « Angular is running in development mode »).
+
+## Review code
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `DATABASE_URL= pnpm check` exit 0 (prettier OK ; `tsc --noEmit` app + spec + server ; `eslint .` muet ; `ng test` 28 fichiers / 540 tests ; `vitest` serveur 13 fichiers / 341 tests ; `ng build` OK, initial 899 kB brut / 187 kB transfert, aucun dépassement de budget)
+**Checks mécaniques** : 16 hit(s) — export-default immutabilite altitude presenter irreversible. Triés : `export-default` `vitest.server.config.ts:4` pré-existant + convention d'outil (levé) ; `immutabilite` `add-recipe-modal.ts:574-593` pré-existants (lignes déplacées seulement), `recipe.service.ts:106` faux positif (tri d'une copie), `recording-email-sender.ts:11` tableau privé d'un double de test exposé en `readonly` (levé) ; `irreversible` `local-favorites.storage.ts:27` voulu (CA6, vidage après fusion réussie) ; altitude/presenter advisory ci-dessous
+**Warnings de gate** : (a) nouveau, induit par le diff — `ng test` émet 10× « Not implemented: HTMLCanvasElement's getContext() » : `axe-core` (ajouté par le diff) ne peut pas évaluer `color-contrast` sous jsdom ; la règle finit en `incomplete`, donc les tests axe « sans violation » ne prouvent rien sur le contraste (point 2)
+**Rendu compilé** : ✅ (aucun composant à sélecteur attribut porteur de style ; `FavoriteToggle` est une directive sans style)
+**Preuve de verify runtime** : ✅ (re-run par la revue ci-dessus, PASS, console propre)
+**Score de mutation** : N/A (profil sans outil — commande de mutation à câbler)
+**Conventions Angular 20+** : ❌ (point 3)
+**Cross-platform** : ✅
+**Tests** : ❌ (point 2)
+**Sécurité** : ❌ (point 1)
+**Alignement spec** : ✅ (écarts tracés dans `## Implémentation` ; deux imprécisions mineures ci-dessous)
+
+**Tests notables** :
+
+- ✨ `server/auth/auth-routes.spec.ts` — budgets de débit testés par route et par IP ; sonde de la revue : `/sign-in/email/`, `//sign-in/email`, casse modifiée, `%2F` ne contournent pas le limiteur (404 Better Auth), `?x=1` et `/./` restent limités.
+- ✨ `server/db/migrations.spec.ts:146-254` — migrations jouées depuis le schéma déployé avec données, colonne `is_favorite` vérifiée intacte (expand réel).
+- ⚠️ `src/app/app.spec.ts:198,281,515`, `src/app/features/recipes/ui/catalog-page.spec.ts:274` — `axe.run` sur les tags WCAG 2.2 AA sans traiter `incomplete` : le contraste n'est pas couvert (point 2).
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/features/auth/ui/sign-in-page.ts` — 256 LOC, franchit le seuil de 250 dans ce diff ; dérivation (3) × DOM (3) — candidat : sortir l'orchestration des trois méthodes de connexion (gardes de double clic, choix de l'alerte) dans une fonction pure à côté de `sign-in-failure.ts`.
+- ⚠️ `add-recipe-modal.ts` (656 LOC / 436 l.), `recipe-detail-modal.ts` (420 / 333), `navbar.ts` (336 / 248), `row-slider.ts` (186 l.) — déjà au-dessus avant le diff, aggravés ou touchés ; découpe à planifier avec la phase UI (`<dialog>`, menu compte).
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : code `continu` ; migrations Neon `irréversible` · monitoring : Vercel Observability « à mettre en place » — une régression qui passe les gates ne sera signalée que par un utilisateur.
+- ⚠️ `server/db/migrations/0002_auth_tables.sql`, `0003_recipes_owner.sql`, `0004_favorites.sql` — additives (revert du code sans perte), mais jamais jouées sur une branche Neon jetable (dette connue) ; `0003` crée l'index sans `CONCURRENTLY` (verrou bref). Un revert du code après T13 ne restaure pas les favoris globaux : `is_favorite` n'est plus écrite depuis T4.
+- ⚠️ `src/app/features/favorites/infra/local-favorites.storage.ts:27` — la clé locale est supprimée après fusion : un revert du front ne rend pas ces favoris à l'appareil (ils sont dans le compte).
+- non couvert par les gates : Google de bout en bout (identifiants absents), envoi Resend réel, contraste WCAG.
+
+**Mineurs (non bloquants)** :
+
+- `src/app/features/recipes/domain/models/recipe.model.ts:5` — ré-export `RecipeContent` ajouté sans consommateur (barrel, toléré).
+- Spec `## Implémentation` T13 : « plus de 500 favoris locaux → la fusion est refusée (422) » ; le serveur répond **400** (`validate('json', MergeFavoritesSchema)`), le front affiche le même message. Corriger le texte.
+- `server/auth/session.spec.ts` prévu au plan (§ 2), non créé et non tracé ; `loadViewer`/`requireUser` sont couverts par `server/app.spec.ts`. Tracer l'écart.
+- `pnpm audit --prod` : 1 moderate, `esbuild ≤ 0.24.2` via `better-auth > drizzle-kit > @esbuild-kit/*` (serveur de dev seulement) ; chemin ajouté par le diff, sans impact runtime.
+- Dettes connues rappelées : `core/` → `features/` (`RecipeService`), modales sans piège à focus, toasts sans fermeture, catalogue vide pendant le rechargement de session, menu compte tablette, migrations non jouées sur Neon, identifiants Resend/Google et domaine de prod absents.
+
+**Points à corriger** :
+
+1. `server/auth/email-templates.ts:30` et `:55` (bloquant, sécurité, chemin critique) — le `name` saisi à l'inscription (`z.string()` sans borne côté Better Auth) est inséré tel quel dans la partie texte des emails de vérification et de réinitialisation. L'inscription envoie l'email de vérification à **n'importe quelle adresse** : un tiers fait partir, depuis le domaine de l'application, un message à une victime avec un texte libre (« Bonjour <votre compte est suspendu, allez sur https://evil.example> »). L'échappement HTML ne protège que la partie HTML. Correction : retirer le nom des gabarits envoyés avant vérification (« Bonjour, »), ou valider le nom côté serveur (longueur max, pas d'URL ni de saut de ligne) avant Better Auth, par exemple un `validate('json', …)` sur `/sign-up/email` dans `auth-routes.ts`. Test : une inscription avec un nom porteur d'URL et de sauts de ligne ne doit pas retrouver ce texte dans l'email capturé, ou doit répondre 400.
+2. `src/app/app.spec.ts:198,281,515`, `src/app/features/recipes/ui/catalog-page.spec.ts:274` (bloquant, warning (a)) — rendre le trou de couverture explicite : exclure `color-contrast` des `axe.run` (`rules: { 'color-contrast': { enabled: false } }`) et noter dans la spec que le contraste se vérifie ailleurs (navigateur, revue design). Les 10 warnings jsdom disparaissent, et un vert axe cesse de laisser croire que le contraste est vérifié.
+3. `server/testing/cookies.ts:7` (bloquant mineur, convention) — `parseSetCookie` est exporté sans consommateur hors du fichier (seul usage : `setCookies`, l. 18). Retirer `export`.

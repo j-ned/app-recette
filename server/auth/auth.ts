@@ -105,13 +105,13 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       requireEmailVerification: true,
       minPasswordLength: 12,
       sendResetPassword: ({ user, url }) =>
-        emailSender.send({ to: user.email, ...passwordResetEmail({ name: user.name, url }) }),
+        emailSender.send({ to: user.email, ...passwordResetEmail({ url }) }),
     },
     emailVerification: {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: ({ user, url }) =>
-        emailSender.send({ to: user.email, ...verificationEmail({ name: user.name, url }) }),
+        emailSender.send({ to: user.email, ...verificationEmail({ url }) }),
     },
     socialProviders: options.google ? { google: options.google } : {},
     plugins: [

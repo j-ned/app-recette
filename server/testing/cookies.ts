@@ -4,7 +4,7 @@ export interface SetCookie {
   readonly attributes: ReadonlySet<string>;
 }
 
-export function parseSetCookie(line: string): SetCookie {
+function parseSetCookie(line: string): SetCookie {
   const [pair = '', ...attributes] = line.split(';').map((part) => part.trim());
   const separator = pair.indexOf('=');
   return {

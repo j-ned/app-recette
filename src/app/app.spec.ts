@@ -62,6 +62,12 @@ describe('App', () => {
 });
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+// jsdom ne calcule pas le contraste (pas de canvas) : la règle est coupée ici et vérifiée au
+// navigateur (cf. `## Verify` de la spec), plutôt que de laisser un « incomplete » passer pour un succès.
+const AXE_OPTIONS = {
+  runOnly: { type: 'tag', values: WCAG_22_AA },
+  rules: { 'color-contrast': { enabled: false } },
+} as const;
 const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) => ({ ...recipe, canEdit: false }));
 const heroTitle = catalogue.at(0)?.title ?? '';
 
@@ -195,7 +201,7 @@ describe('App — shell routé', () => {
 
       expect(navigation).toBe('arrivé');
       expect(pathOf(router.url)).toBe(pathOf(url));
-      const results = await axe.run(root, { runOnly: { type: 'tag', values: WCAG_22_AA } });
+      const results = await axe.run(root, AXE_OPTIONS);
       expect(
         results.violations.map(
           (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
@@ -278,7 +284,7 @@ describe('App — régions live partagées', () => {
     TestBed.inject(NotificationStore).notify('error', 'Cette action ne vous est pas autorisée.');
     await fixture.whenStable();
 
-    const results = await axe.run(root, { runOnly: { type: 'tag', values: WCAG_22_AA } });
+    const results = await axe.run(root, AXE_OPTIONS);
     expect(
       results.violations.map(
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
@@ -512,7 +518,7 @@ describe('App — fenêtre d’ajout pilotée par la route', () => {
 
     expect(router.url).toBe('/recettes/nouvelle');
     expect(studioIn(root)).not.toBeNull();
-    const results = await axe.run(root, { runOnly: { type: 'tag', values: WCAG_22_AA } });
+    const results = await axe.run(root, AXE_OPTIONS);
     expect(
       results.violations.map(
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,

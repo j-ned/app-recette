@@ -2274,6 +2274,324 @@ Verts d'emblée (comportement déjà livré) : discriminance prouvée par mutati
 | M2 — garde `event.target !== event.currentTarget` retirée | 4 failed / 50 total : clic dans le contenu + 3 tests « écritures refusées » (le clic sur l'échantillon ferme la fenêtre) | `AssertionError` `'/'` ≠ `'/recettes/nouvelle'` ; `TestingLibraryElementError` ×3 |
 | M3 — focus toujours rendu au lien « Créer Recette »       | 1 failed / 50 total : focus de l'état vide                                                                               | `AssertionError` lien « Créer Recette » ≠ lien de l'état vide                     |
 
+### Tranche 13 — « Ma Liste » suit le compte, sans perte à la connexion
+
+Harnais : vrais `SessionStore`/`HttpAuthGateway`, `RecipeService`/`HttpRecipeGateway`,
+`NotificationStore`, `sessionExpiredInterceptor` (branché par `withInterceptors` dans les specs du
+store et du catalogue) ; frontières doublées : HTTP (`HttpTestingController`) et stockage navigateur
+(`localStorage` réel de jsdom, semé **avant** le démarrage ; espions `Storage.prototype` seulement
+pour le stockage inaccessible). Zoneless : `vi.waitFor` sur la requête attendue
+(`expectOne`) ou sur l'état quand l'issue dépend d'une continuation de promesse ; `whenStable()`
+seulement quand aucune requête n'est en attente. Nouveau fichier partagé
+`features/favorites/testing/favorites-http.ts` : clé locale, correspondances HTTP
+(`ACCOUNT_FAVORITES`, `MERGE_FAVORITES`, `addFavorite(id)`, `removeFavorite(id)`),
+`FAVORITE_WRITE_FAILURES` (`WRITE_FAILURES` hors 401, + 404), `MERGE_FAILED_MESSAGE`,
+`favoriteButtonName(title)`, `storedFavoriteIds()`, `answerAccountFavorites(httpMock, ids)` (répond à
+toute `GET /api/me/favorites` en attente ; sans effet quand il n'y en a pas). Builders : `aRecipe`,
+`aSessionBody`.
+
+**Hypothèses d'API (scaffold dû au GREEN)** :
+
+- `features/favorites/domain/favorite-ids.ts` (pur) : `mergeIds(first, second): ReadonlySet<string>`
+  (union, ordre de première apparition), `toggleId(ids, id): ReadonlySet<string>` (ajout en fin /
+  retrait, nouvelle instance), `parseFavoriteIds(raw: string | null): ReadonlySet<string>` (JSON +
+  schéma d'ids 1..128 car. ; tout ou rien : un seul élément invalide ⇒ liste vide).
+- `features/favorites/domain/favorites.gateway.ts` : port abstrait `FavoritesGateway` — `list():
+Observable<readonly string[]>`, `add(id): Observable<void>`, `remove(id): Observable<void>`,
+  `merge(ids: readonly string[]): Observable<readonly string[]>`.
+- `features/favorites/infra/http-favorites.gateway.ts` : `HttpFavoritesGateway` (`GET
+/api/me/favorites`, `PUT`/`DELETE /api/me/favorites/<encodeURIComponent(id)>`, `POST
+/api/me/favorites/merge { recipeIds }`) ; `{ recipeIds }` validé par Zod (rejet `ZodError`).
+- `features/favorites/infra/local-favorites.storage.ts` : `LocalFavoritesStorage` (`providedIn:
+'root'`) — `read()`, `write(ids)`, `clear()` sur `recetteflix_favorites_v1` ; stockage inaccessible
+  ⇒ lecture vide, écriture sans exception.
+- `features/favorites/favorites.store.ts` : `FavoritesStore` (`providedIn: 'root'`) — `ids:
+Signal<ReadonlySet<string>>`, `has(id)`, `toggle(id): Promise<void>` (ne rejette jamais). Lecteur
+  inconnu (`loading`) : aucune requête. Visiteur : liste locale, bascule écrite en local, aucune
+  requête. Lecteur connecté (au démarrage ou à la transition) : local non vide ⇒ **un** `merge`
+  (clé vidée **après** succès, liste = réponse) ; local vide/corrompu ⇒ **une** `GET` ; échec du
+  merge ⇒ clé intacte, `notify('error', MERGE_FAILED_MESSAGE)`, aucune relance. Connecté : bascule
+  optimiste puis `PUT`/`DELETE` ; échec ⇒ annulation **de cette seule recette** + message d'écriture
+  (mêmes textes que T11, 404 « La recette demandée est introuvable. ») ; 401 ⇒ l'intercepteur repasse
+  en visiteur, liste = favoris locaux (les favoris du compte ne sont jamais écrits en local).
+  Déconnexion ⇒ liste locale (vide après une fusion réussie).
+- **Double clic (choix `qa`, à valider)** : tant qu'une écriture sur une recette est en cours, une
+  nouvelle bascule de **cette** recette est ignorée (aucune requête, affichage inchangé) ; les autres
+  recettes restent basculables en parallèle. Raison : un `PUT` et un `DELETE` concurrents sur la même
+  ressource peuvent être traités dans le désordre par le serveur (affichage ≠ compte), et
+  l'annulation n'a de cible bien définie que s'il n'y a qu'une écriture en vol par recette.
+- `app.config.ts` : `{ provide: FavoritesGateway, useClass: HttpFavoritesGateway }`.
+- `RecipeService` : `favoriteRecipes`, catégorie « Ma Liste » et `heroRecipe` lisent
+  `FavoritesStore.ids()` ; `heroRecipe` = favori avec bannière, sinon première recette avec bannière,
+  sinon première, sinon `null`. `isFavorite`/`toggleFavorite` et la lecture locale du service
+  disparaissent.
+- Boutons favori du héros, des rangées et du détail : `FavoritesStore.has`/`toggle` ; nom accessible
+  **stable** `Ma liste : <titre>` (**proposition `qa`**, libellé à valider ; distingue les cartes
+  d'une rangée) et `aria-pressed` `true`/`false` lié au même état.
+- `MERGE_FAILED_MESSAGE` (proposition `qa`) : « Vos favoris de cet appareil n’ont pas pu être ajoutés
+  à votre compte. Ils restent enregistrés sur cet appareil. »
+
+**`src/app/features/favorites/domain/favorite-ids.spec.ts`** (nouveau, 23 tests)
+
+- `mergeIds` : `réunit $first et $second sans doublon, dans l’ordre de première apparition` (×5) ;
+  `laisse intactes les deux listes reçues`.
+- `toggleId` : `ajoute en fin de liste une recette absente` ; `retire une recette présente` ;
+  `revient à $ids après deux bascules de $id` (×4) ; `laisse intacte la liste reçue` (nouvelle
+  instance).
+- `parseFavoriteIds` : `lit les recettes enregistrées, sans doublon` ; `ne retient aucune recette
+pour $label` (×9 : `null`, vide, JSON illisible, objet, chaîne, `null` JSON, élément numérique,
+  élément objet, identifiant vide).
+
+**`src/app/features/favorites/infra/local-favorites.storage.spec.ts`** (nouveau, 5 tests) :
+`relit les recettes qu’il a enregistrées` ; `ne retient aucune recette quand la valeur enregistrée
+est corrompue` ; `efface la clé des favoris sans toucher aux autres données de l’appareil` ; `ne
+retient aucune recette quand le stockage est inaccessible` ; `n’interrompt pas l’application quand le
+stockage refuse l’écriture`.
+
+**`src/app/features/favorites/infra/http-favorites.gateway.spec.ts`** (nouveau, 7 tests) : liste
+servie ; liste non conforme → `ZodError` ; ajout `PUT` ; retrait `DELETE` ; `encode l’identifiant de
+la recette dans l’adresse` (`../recipes/r 1` → `..%2Frecipes%2Fr%201`) ; merge (corps `{ recipeIds:
+['tatin', 'curry'] }`, renvoie l'union servie) ; union non conforme → `ZodError`.
+
+**`src/app/features/favorites/favorites.store.spec.ts`** (nouveau, 43 tests)
+
+- Visiteur : `ne demande pas les favoris du compte tant que le lecteur est inconnu` (garde) ;
+  `retrouve les favoris enregistrés sur l’appareil, sans appel au serveur` ; `enregistre sur
+l’appareil la recette ajoutée, sans appel au serveur` (clé = `["tatin"]`, `verify()`) ; `retire de
+l’appareil une recette déjà favorite…` ; `part d’une liste vide quand l’appareil contient $label`
+  (×3).
+- Connexion avec local `["tatin","curry"]` : `fusionne une seule fois les favoris de l’appareil et
+adopte la liste du compte` (corps exact, clé **intacte pendant** la requête, liste = réponse, clé
+  supprimée après, aucune seconde `merge` ni `GET`) ; `garde les favoris de l’appareil et annonce
+l’échec de la fusion ($label)` (×7 `WRITE_FAILURES` : message exact, clé intacte, aucune relance) ;
+  `lit les favoris du compte sans fusion quand l’appareil contient $label` (×3 : aucune clé, `[]`,
+  valeur corrompue).
+- Démarrage avec une session ouverte : `lit une seule fois les favoris du compte quand l’appareil
+n’en a pas` ; `fusionne une seule fois, sans autre lecture, quand l’appareil a des favoris`
+  (`verify()` après stabilité).
+- Connecté : `ajoute la recette au compte et l’affiche sans attendre la réponse` ; `retire la recette
+du compte et l’efface sans attendre la réponse` ; `annule l’ajout affiché et annonce le refus
+($label)` et `annule le retrait affiché…` (×7 chacun : 403, 429 ±`Retry-After`, 500, 503, réseau, 404) ; `repasse en visiteur sans recopier les favoris du compte quand la session a expiré` (401 →
+  message de session expirée, `anonymous`, liste vide, clé absente) ; `n’envoie qu’une écriture quand
+la même recette est basculée deux fois avant la réponse` ; `accepte une nouvelle bascule de la recette
+une fois l’écriture terminée` ; `n’annule que la recette refusée quand deux bascules se croisent`.
+- Déconnexion : `vide la liste sans recopier les favoris du compte sur l’appareil` ; `garde sur
+l’appareil, sans appel au serveur, les bascules faites après la déconnexion`.
+- `est branché dans la configuration de l’application` (`appConfig.providers`).
+
+**`src/app/core/services/recipe.service.spec.ts`** (+8, « « Ma Liste » et recette mise en avant ») :
+`met en avant $cas` (×4 : favori avec bannière même s'il vient après ; première avec bannière quand
+aucun favori n'en a ; première avec bannière sans favori ; première quand aucune n'a de bannière) ;
+`ne met rien en avant quand le catalogue est vide` ; `montre dans « Ma Liste » la recette que le
+visiteur vient d’ajouter` et `retire de « Ma Liste » la recette que le visiteur enlève`
+(`favoriteRecipes()` et `filteredRecipes()` sous « Ma Liste ») ; `remplit « Ma Liste » avec les
+favoris du compte après la connexion`.
+
+**`src/app/features/recipes/ui/catalog-page.spec.ts`** (+4, « boutons « Ma liste » ») : `ajoute la
+recette du héros à « Ma Liste » et toutes ses cartes l’indiquent` (`aria-pressed` de chaque bouton
+`Ma liste : Tarte Tatin`, rangée « Ma Liste » apparue, clé locale, aucune requête) ; `retire la
+recette de « Ma Liste » depuis une carte…` ; `montre les favoris du compte et annule l’ajout que le
+serveur refuse` (pressé pendant la requête, dépressé après 500 partout, message, clé absente) ; `ne
+présente aucune violation axe avec des favoris affichés` (garde).
+
+**`src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts`** (+2) : `indique que la
+recette est dans les favoris du compte` ; `retire la recette des favoris du compte, sous le même nom
+accessible` (`DELETE`, `aria-pressed="false"`, `FavoritesStore.has` faux).
+
+**Adaptations de tests existants (même RED)** — une session connectée déclenche désormais
+`GET /api/me/favorites` (état seedé dont la sémantique change), et `FavoritesStore` exige le port :
+
+- Fournisseur `{ provide: FavoritesGateway, useClass: HttpFavoritesGateway }` ajouté :
+  `app.spec.ts` (2), `navbar.spec.ts`, `recipe-detail-modal.spec.ts`, `catalog-page.spec.ts`,
+  `recipe.service.spec.ts` (4), `auth-page.harness.ts`.
+- Réponse aux favoris du compte (`answerAccountFavorites`) avant `whenStable()` : `app.spec.ts`
+  (`answerCatalogue` de `startAppAt`, devenu `async`), `navbar.spec.ts` (`answerCatalogue`, devenu
+  `async`, 2 appels), `recipe-detail-modal.spec.ts` (`openDetailOf`, qui prend la liste du compte en
+  option et renvoie `{ view, httpMock, fixture }`), `recipe.service.spec.ts` (`startAs`, `attend de
+connaître le lecteur…`, `recharge le catalogue pour l’utilisateur qui vient de se connecter`),
+  `catalog-page.spec.ts` (`openCatalog` : session et liste du compte en option, intercepteur branché,
+  renvoie aussi `httpMock`).
+- Remplacés, sans test existant à adapter : `RecipeService.isFavorite`/`toggleFavorite` et la
+  lecture locale du service n'étaient exercés par aucun spec ; l'ancienne règle du héros (favori avec
+  bannière, sinon **première** recette) n'était épinglée par aucun test (« devrait calculer le hero
+  recipe » n'asserte que la non-nullité, inchangé).
+
+Adaptation mécanique : `app.spec.ts`, `navbar.spec.ts`, `recipe-detail-modal.spec.ts`,
+`recipe.service.spec.ts`, `catalog-page.spec.ts`, `auth-page.harness.ts` — sites listés ci-dessus repointés, aucune
+valeur attendue modifiée.
+
+Sweep (`recetteflix_favorites_v1`, `isFavorite`, `toggleFavorite`, `favoriteRecipes`, `heroRecipe`,
+`Ma Liste`, `/api/me/favorites`, `aSessionBody`/`aSignInResponse`, `RecipeService`,
+`configureTestingModule`/`render(` dans `src/**/*.spec.ts` + `testing/`) : `recipe.model.spec.ts`
+(`isFavorite` éliminé par le schéma) et `session-expired.interceptor.spec.ts` (`PUT
+/api/me/favorites/r-1` par `HttpClient` brut) restent valides sans changement ; les specs de gardes,
+de session, de gateways et de profil n'instancient ni `RecipeService` ni les composants favoris.
+Serveur non concerné (341 / 341).
+
+**Contrôle sur implémentation jetable** (copies des 6 fichiers applicatifs touchés dans un répertoire
+neuf du scratchpad, restauration `command cp -f`, md5 identiques après restauration :
+`recipe.service.ts` `99c9ca9ab52a1a2044faa0c008bb3809`, `hero-banner.ts`
+`596175e5ff650b4a5daab46dfa1b364a`, `row-slider.ts` `8cb700a181062a4d6f3d6b03fcbea993`,
+`recipe-detail-modal.ts` `7c3da4d2bbccee31940f42a55a45d9e1`, `app.config.ts`
+`4560cb5bac8ddf782d64b9c1ecc90a5b`, `favorite.model.ts` `b9a4fbae96b0341f1579872dd79f949b`) :
+store, gateway, stockage et fonctions pures réels, service et boutons branchés → `pnpm test`
+**523 / 523** verts, aucun timeout (harnais adaptés valides). Mutants sur ce store jetable, runner
+ciblé : verrou par recette retiré → `n’envoie qu’une écriture…` rouge (`AssertionError` : `DELETE`
+concurrent présent) ; annulation par restauration de l'instantané → `n’annule que la recette
+refusée…` rouge ; md5 du store jetable identique après chaque restauration.
+
+Non couvert (à arbitrer) : l'affichage pendant et après un échec de fusion (liste du compte inconnue)
+n'est pas fixé ; bascule pendant le chargement initial des favoris du compte ; nom accessible et
+`aria-pressed` contrôlés par requête, pas par lecteur d'écran réel.
+
+RED confirmé via la commande test du profil le 2026-11-07 15:39 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert ; `tsc -p tsconfig.server.json` vert ; `tsc -p tsconfig.app.json` et
+`-p tsconfig.spec.json` rouges sur le seul scaffold dû au GREEN (`TS2307` sur
+`features/favorites/{favorites.store, domain/favorite-ids, domain/favorites.gateway,
+infra/http-favorites.gateway, infra/local-favorites.storage}` — dont 2 dans
+`auth-page.harness.ts`, compilé par l'app-tsconfig —, `TS18046`/`TS2571` qui en découlent) ;
+`DATABASE_URL= pnpm test:server` → 341 / 341. Le builder compile tous les specs ensemble : preuve
+comportementale sur un squelette jetable (port et classes inertes : gateway `NEVER`, stockage vide,
+store sans effet, fonctions pures fausses), retiré ensuite (`git status` : specs et `testing/`
+seulement) : `pnpm typecheck` vert, `pnpm lint` sans erreur hors squelette,
+**74 failed / 523 total** — 449 passed = les 431 de base + 18 gardes ; les 74 échecs sont tous dans les tests neufs et
+tous des assertions comportementales (`AssertionError` sur les ids, la clé locale, la notification,
+le héros ; `TestingLibraryElementError` : boutons « Ma liste : … » introuvables ;
+`HttpTestingController` : `GET /api/me/favorites`, `POST /merge`, `PUT`/`DELETE` attendues absentes)
+— aucune erreur de harnais, aucun rejet non géré, aucun timeout.
+
+#### Compléments après GREEN
+
+Comportements livrés au GREEN sans test qui les fixe, puis deux défauts arbitrés par la session
+principale et repassés en RED. Tout se passe dans `favorites.store.spec.ts` (harnais
+`startStore`/`signInLater`/`settle` existant, 44 → 61 tests) ; aucun test antérieur aux compléments
+modifié.
+
+**Verts d'emblée (comportement livré, fixé)**
+
+- `réponse arrivée après un changement de lecteur` :
+  `n’affiche pas les favoris du compte reçus après la déconnexion` (`GET` en attente, déconnexion,
+  réponse `['risotto']` ensuite → liste `[]`, clé absente) ; `n’affiche pas les favoris d’un compte
+précédent reçus après ceux du compte courant` (`GET` de `user-ana` en attente, session rafraîchie
+  en `user-bob`, `GET` de Bob servi `['curry']`, puis celui d'Ana `['risotto']` → liste `['curry']`) ;
+  `n’affiche pas l’union reçue après la déconnexion mais vide la clé de l’appareil fusionnée`
+  (appareil `["tatin"]`, `merge` en attente, déconnexion, union servie → clé absente, liste
+  `['tatin']`).
+- `lecture des favoris du compte` : `annonce l’échec de la lecture sans la relancer ($label)` (×5 :
+  429 ±`Retry-After`, 500, 503, réseau — message exact dans `NotificationStore.current()`, liste
+  `[]`, clé absente, aucune seconde `GET`) ; `garde la recette basculée pendant la lecture quand
+celle-ci échoue` (liste `['tatin']`, message 5xx).
+- `favoris de l’appareil pendant la fusion` : `montre les favoris de l’appareil pendant puis après
+la fusion refusée à la connexion` (transition visiteur → connecté : `['curry', 'tatin']` pendant
+  la requête et après le 500, message de fusion).
+- `lecteur encore inconnu` : `ignore une bascule tant que la session n’est pas connue` (liste `[]`,
+  aucune `PUT`, clé absente, seule `GET /api/auth/get-session` ouverte).
+
+Discriminance prouvée par mutation temporaire de `favorites.store.ts` (copie dans un répertoire neuf
+du scratchpad, restauration `command cp -f`, md5 `1fc980c8ca5561f62706133d593e6503` avant et après
+chaque mutant), `ng test --include favorites.store.spec.ts` sur la suite à 56 tests ; tous les
+échecs sont des assertions :
+
+| Mutant                                                  | Rouge                                                                      | Nature                                               |
+| ------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------- |
+| M1 — réponse `GET` appliquée sans vérifier le lecteur   | 2 failed / 56 total : déconnexion, compte précédent                        | `AssertionError` `['risotto']` ≠ `[]` / `['curry']`  |
+| M2 — union `merge` appliquée sans vérifier le lecteur   | 1 failed / 56 total : union après déconnexion                              | `AssertionError` `['risotto','tatin']` ≠ `['tatin']` |
+| M3 — clé vidée seulement si le lecteur n'a pas changé   | 1 failed / 56 total : union après déconnexion                              | `AssertionError` `'["tatin"]'` ≠ `null`              |
+| M4 — échec du `GET` avalé sans message                  | 6 failed / 56 total : échec de lecture ×5, bascule pendant lecture échouée | `AssertionError` `null` ≠ notification               |
+| M5 — échec du `GET` vide la liste                       | 1 failed / 56 total : bascule pendant lecture échouée                      | `AssertionError` `[]` ≠ `['tatin']`                  |
+| M6 — garde `viewer === null` retirée de `toggle`        | 1 failed / 56 total : bascule en `loading`                                 | `AssertionError` `['tatin']` ≠ `[]`                  |
+| M11 — `loading` traité comme visiteur (écriture locale) | 1 failed / 56 total : bascule en `loading`                                 | `AssertionError` `['tatin']` ≠ `[]`                  |
+| M9 — échec de fusion vide la liste                      | 1 failed / 56 total : fusion refusée à la connexion                        | `AssertionError` `[]` ≠ `['curry','tatin']`          |
+| M10 — liste vidée avant la fusion                       | 1 failed / 56 total : fusion refusée à la connexion                        | `AssertionError` `[]` ≠ `['curry','tatin']`          |
+
+Les mutants M7/M8 (réponse fusionnée à l'affichage au lieu de le remplacer) visaient les deux tests
+« remplace la liste » ; ces tests ont été révisés sous le nouveau contrat ci-dessous et M7/M8 n'ont
+plus d'objet.
+
+**RED — défauts arbitrés (contrat décidé par la session principale)**
+
+- Bascules faites pendant la lecture ou la fusion initiale : la liste finale est la réponse du
+  serveur **sur laquelle on rejoue** les bascules en vol ou acquittées après le départ de la
+  requête. Changement de contrat (pas un relâchement) : les deux tests qui fixaient le remplacement
+  pur sont réécrits, trois cas ajoutés.
+  - `rejoue sur la liste servie l’ajout acquitté pendant la lecture` (révisé : `PUT curry` 204,
+    `GET` → `['risotto']` ⇒ `['curry', 'risotto']`, `['curry']` pendant, `verify()`).
+  - `rejoue sur la liste servie l’ajout encore en cours quand la lecture répond` (nouveau : `GET`
+    servi pendant la `PUT` ⇒ `['curry', 'risotto']`, inchangé après le 204).
+  - `rejoue sur la liste servie le retrait acquitté pendant la lecture` (nouveau : ajout puis
+    retrait de `curry` acquittés, `GET` → `['curry', 'risotto']` ⇒ `['risotto']`).
+  - `rejoue sur l’union servie l’ajout acquitté pendant la fusion` (révisé : démarrage, appareil
+    `["tatin"]`, `PUT curry` 204, union `['risotto', 'tatin']` ⇒ `['curry', 'risotto', 'tatin']`).
+  - `rejoue sur l’union servie le retrait acquitté pendant la fusion` (nouveau : connexion avec
+    appareil `["tatin","curry"]`, `DELETE tatin` 204, union `['curry', 'risotto', 'tatin']` ⇒
+    `['curry', 'risotto']`).
+- Démarrage avec une session ouverte et des favoris sur l'appareil : la liste de l'appareil est
+  affichée pendant la fusion, remplacée par l'union au succès, et reste affichée après un échec.
+  - `montre au démarrage les favoris de l’appareil pendant la fusion puis l’union servie`
+    (`['curry', 'tatin']` pendant, `['curry', 'risotto', 'tatin']` après).
+  - `garde affichés au démarrage les favoris de l’appareil quand la fusion est refusée` (500 :
+    message de fusion, liste `['curry', 'tatin']`, clé `['tatin', 'curry']`).
+
+Retirés — fonction supprimée, pas un relâchement : `favorite-ids.spec.ts` perd le `describe
+('mergeIds')` (6 tests : `réunit … sans doublon` ×5, `laisse intactes les deux listes reçues`) et
+son import. Aucune référence dans `testing/`. `mergeIds` reste dans le code à ce stade (décision de
+la session principale : il peut servir au rejeu) ; s'il est conservé, ses tests sont à rétablir.
+
+Acceptés sans test :
+
+- le son « pop » à la bascule ;
+- après une déconnexion pendant une fusion qui réussit ensuite, la clé de l'appareil est vidée mais
+  l'affichage garde la liste de l'appareil (`['tatin']`) — comportement marginal accepté tel que
+  livré, fixé par le test `n’affiche pas l’union reçue après la déconnexion…` ;
+- passage direct d'un compte A à un compte B dont la lecture échoue (A resterait affiché) :
+  impossible dans l'application, `requireAnonymous` interdit la connexion sans déconnexion
+  préalable.
+
+RED confirmé via la commande test du profil le 2026-11-07 16:04 (`pnpm ng cache clean` préalable,
+`favorites.store.ts` md5 `1fc980c8ca5561f62706133d593e6503`, `mergeIds` présent) :
+`pnpm format:check`, `pnpm typecheck`, `pnpm lint` verts ; `pnpm test` → **7 failed / 535 total**
+(528 passed, dont les 9 compléments verts ci-dessus) ; `DATABASE_URL= pnpm test:server` → 341 / 341.
+Les 7 échecs sont les 7 tests RED listés, tous des `AssertionError` sur la liste affichée
+(`['risotto']` ≠ `['curry','risotto']` ×2 ; `['curry','risotto']` ≠ `['risotto']` ;
+`['risotto','tatin']` ≠ `['curry','risotto','tatin']` ; `['curry','risotto','tatin']` ≠
+`['curry','risotto']` ; `[]` ≠ `['curry','tatin']` ×2, au démarrage pendant la fusion et après son
+refus) — aucune erreur
+de harnais, aucun timeout.
+
+**Annulation après la réponse du compte** (2026-11-07, contrat posé par la session principale,
+livré à la reprise sans test) : une bascule encore en vol qui échoue **après** l'application de la
+réponse (`GET` ou fusion) ramène la recette à l'état du serveur — liste servie + journal rejoué —,
+jamais à la valeur d'avant la réponse. `describe('bascule refusée après la réponse du compte')`,
+5 tests ajoutés (61 → 66 dans le fichier), verts d'emblée ; aucun test existant modifié. Chaque
+cas : réponse appliquée (attendue par `vi.waitFor`), puis écriture en 500 → message `Le service est
+indisponible. Réessayez plus tard.` dans `NotificationStore.current()`, liste exacte, `verify()`.
+
+- `garde l’ajout refusé que la lecture a montré déjà présent sur le compte` : `PUT curry` en vol,
+  `GET` → `['curry', 'risotto']`, `PUT` 500 ⇒ `['curry', 'risotto']`.
+- `retire l’ajout refusé que la lecture a montré absent du compte` : `PUT curry` en vol, `GET` →
+  `['risotto']`, `PUT` 500 ⇒ `['risotto']`.
+- `rétablit le retrait refusé que l’union servie a montré présent sur le compte` : connexion,
+  appareil `["tatin","curry"]`, `DELETE tatin` en vol, union `['curry', 'risotto', 'tatin']`,
+  `DELETE` 500 ⇒ `['curry', 'risotto', 'tatin']`.
+- `laisse retiré le retrait refusé que l’union servie a montré absent du compte` : même départ,
+  union `['curry', 'risotto']`, `DELETE` 500 ⇒ `['curry', 'risotto']`. Union qui omet un id de
+  l'appareil : impossible avec le serveur actuel (la fusion insère les ids envoyés), gardée comme
+  cas de contrat — c'est le seul retrait qui distingue la valeur recalée de celle capturée au clic.
+- `rétablit le retrait refusé d’une recette ajoutée pendant la lecture` : `PUT curry` 204 puis
+  `DELETE curry` en vol, `GET` → `['risotto']` (affiché `['risotto']`), `DELETE` 500 ⇒
+  `['curry', 'risotto']` (l'ajout acquitté fait partie de l'état serveur).
+
+Discriminance prouvée par mutation temporaire de `favorites.store.ts` (copie dans le répertoire neuf
+`scratchpad/t13-rollback-mutants`, restauration `command cp -f`, md5
+`0183ccc5c57360858dc36a79bde81bb6` avant et après chaque mutant), `ng test --include
+favorites.store.spec.ts` sur la suite à 66 tests ; tous les échecs sont des `AssertionError` :
+
+| Mutant                                                        | Rouge                                                                             | Nature                                                                                                                                |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| M12 — `rollbackTo` non recalé (valeur capturée au clic)       | 2 failed / 66 total : ajout présent sur le compte, retrait absent                 | `['risotto']` ≠ `['curry','risotto']` ; `['curry','risotto','tatin']` ≠ `['curry','risotto']`                                         |
+| M13 — `rollbackTo` recalé sur la valeur optimiste             | 3 failed / 66 total : ajout absent, retrait présent, retrait après ajout acquitté | `['curry','risotto']` ≠ `['risotto']` ; `['curry','risotto']` ≠ `['curry','risotto','tatin']` ; `['risotto']` ≠ `['curry','risotto']` |
+| M14 — `rollbackTo` recalé sur la liste servie sans le journal | 1 failed / 66 total : retrait après ajout acquitté                                | `['risotto']` ≠ `['curry','risotto']`                                                                                                 |
+
 ## Implémentation
 
 ### Tranche 1
@@ -2500,6 +2818,33 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
   - Pendant un rechargement sur changement de lecteur, `recipes()` est vide jusqu'à la réponse (la ressource perd sa valeur au changement de `params`).
 - À arbitrer (constaté au navigateur, hors tranche) : la fenêtre de détail ne déplace pas le focus à l'ouverture ; Échap ne la ferme que si le focus est dedans.
 
+### Tranche 13
+
+- Décision (session principale) : double clic sur la même recette pendant une écriture → la seconde bascule est ignorée (aucune requête) ; les autres recettes restent basculables (ordre serveur non garanti entre `PUT` et `DELETE` concurrents, annulation ciblée).
+- Décision (session principale) : nom accessible stable des boutons favoris « Ma liste : <titre> » + `aria-pressed`.
+- Décision (session principale) : message d’échec de fusion « Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil. »
+- Décision (session principale) : `FavoritesStore` en signals natifs (`@ngrx/signals` non installé, cohérent avec `SessionStore`) — aucune dépendance ajoutée.
+- `FavoritesStore` : `computed` `viewer` (`null` tant que la session est inconnue, sinon `viewerKey`) suivi par un `effect` unique (`followViewerEffect`) ; un lecteur inchangé ne relance rien (égalité du `computed`). Visiteur → liste de l’appareil ; connecté → `merge` si l’appareil a des favoris, sinon `GET`. Une réponse arrivée après un changement de lecteur n’est pas appliquée ; la clé locale est vidée dès que la fusion réussit, même dans ce cas (les ids sont dans le compte).
+- Bascule connectée : verrou par recette (`writing`, `ReadonlySet` réaffecté), affichage optimiste, annulation de la seule recette par `toggleId` ; pas d’annulation si le lecteur a changé entre-temps (401 : l’intercepteur a déjà repassé en visiteur, la liste devient celle de l’appareil). Message par `failureMessage`, sortie de `recipe.service.ts` vers `core/http/failure-message.ts` (2 consommateurs : `RecipeService`, `FavoritesStore`).
+- Boutons : directive `FavoriteToggle` (`features/favorites/ui/favorite-toggle.ts`, `button[appFavoriteToggle]`, `exportAs: 'favoriteToggle'`) posée sur les trois boutons existants (héros, carte du row-slider, détail) : `aria-label`, `aria-pressed` et clic sur l’hôte ; chaque site garde son icône, lue par `favorite.pressed()`.
+- Schémas : `favorite.model.ts` exporte `FavoriteIdListSchema` (ids 1..128 car., sans borne de taille, pour le stockage local) et `FavoriteIdsResponseSchema` (`{ recipeIds }`, réponses `GET` et `merge`) ; `MergeFavoritesSchema` (≤ 500) inchangé côté serveur. Plus de 500 favoris locaux → la fusion est refusée (422), clé intacte, message d’échec de fusion.
+- `RecipeService` : `favoriteRecipes`, « Ma Liste » et `heroRecipe` lisent `FavoritesStore.ids()` ; `isFavorite`/`toggleFavorite`, la lecture et l’écriture locales et le `console.error` d’écriture disparaissent.
+- Écart au plan (signalé, dette connue) : `RecipeService` (`core/`) injecte `FavoritesStore` (`features/favorites`), contre la frontière « `core/**` ne dépend pas de `features/**` » — même franchissement que `SessionStore`/`RecipeGateway`, à résoudre avec la migration de `RecipeService` vers `features/recipes`. `FavoritesStore` dépend de `core/` (`NotificationStore`, `failureMessage`, `SoundService`), sens autorisé.
+- RED réel sur signatures seules (fonctions pures neutres, gateway `NEVER`, stockage vide, store inerte, service et boutons inchangés) : **67 failed / 523** — 7 de moins que le squelette de `qa` (74), car l’ancien `RecipeService` (lecture locale, héros « favori avec bannière sinon première ») satisfait encore 7 tests du service/catalogue (« met en avant » ×3, « ne met rien en avant », stockage, axe, garde).
+- Reprise après revue (deux défauts, tests RED de `qa`) :
+  - **Rejeu des bascules** : pendant une lecture du compte (`GET` ou `merge`), les bascules acquittées sont journalisées (`acknowledged`, propre au lecteur courant) ; à la réponse, la liste affichée = liste servie + bascules acquittées rejouées dans l’ordre (ajouts et retraits), puis bascules encore en vol de ce lecteur. Une lecture en échec vide le journal sans toucher à l’affichage.
+  - **Liste de l’appareil pendant la fusion** : à chaque changement de lecteur connu, l’affichage part de la liste de l’appareil (vide pour un compte sans favoris locaux) ; elle reste affichée pendant la fusion et après un échec de fusion, remplacée par l’union au succès.
+  - **Annulation après la réponse** (contrat posé par la session principale ; couvert par 5 tests, mutants M12–M14 tués) : chaque écriture en vol garde sa valeur d’annulation (`rollbackTo`), recalée sur la liste servie (avec les bascules acquittées rejouées) quand la réponse est appliquée ; un échec ultérieur ramène la recette à cet état serveur, jamais à une valeur antérieure à la réponse.
+  - Lecture courante identifiée par un `symbol` (`pendingRead`) : une réponse obsolète (autre lecteur, ou lecture remplacée) n’est ni appliquée ni rejouée ; le journal est remis à zéro à chaque changement de lecteur. Verrou par recette désormais `ReadonlyMap<id, PendingWrite>` (`viewer`, `favorite`, `rollbackTo`), réaffectée.
+  - `mergeIds` **supprimé** de `domain/favorite-ids.ts` : le rejeu applique des choix (ajout/retrait) sur la liste servie, ce qu’une union ne sait pas faire ; il n’avait aucun autre consommateur. `toggleId` reste le seul helper pur (via `withChoice`, privé au store).
+- Non couvert (comportements livrés sans test) :
+  - Annulation d’une écriture en vol qui échoue après l’application de la réponse du compte → état serveur (contrat ci-dessus, test annoncé par la session principale).
+  - Échec de la lecture `GET /api/me/favorites` : message `failureMessage` (mêmes textes que les écritures).
+  - Bascule pendant que la session est inconnue (`loading`) : ignorée.
+  - Changement de compte A → B avec favoris locaux vides : l’affichage est vidé au départ de la lecture de B (pas de liste de A visible pendant la lecture).
+  - Bascule acquittée d’un lecteur précédent pendant la lecture du lecteur courant : non journalisée.
+  - Son « pop » à chaque bascule acceptée (comportement existant de `toggleFavorite`, déplacé dans le store).
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
@@ -2514,6 +2859,8 @@ favorites_recipe_id_idx`. Purement additive : `recipes.is_favorite` intacte (col
 - **Tranche 10 — lien magique et Google depuis l’écran de connexion** : GREEN 246 passed / 246 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — correspondance échec → message sortie de la page vers `domain/sign-in-failure.ts` (fonction pure ; page ramenée de 275 à 255 lignes) ; aucun test modifié
 - **Tranche 11 — plus aucune écriture silencieuse en local ; les refus sont montrés** : GREEN 373 passed / 373 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — écritures du service ramenées sur un seul chemin `send` (effet au succès, notification à l'échec), source du `linkedSignal` typée `ResourceStatus` ; aucun test modifié
 - **Tranche 12 — les actions réservées suivent la session** : GREEN 428 passed / 428 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — `onBackdropClick` typé `MouseEvent` (l'Échap passe directement par `close()`), `resetForm` mort retiré, `focus({ preventScroll: true })` après constat au navigateur ; aucun test modifié
+- **Tranche 13 — « Ma Liste » suit le compte, sans perte à la connexion** : GREEN 523 passed / 523 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — correspondance erreur → message sortie vers `core/http/failure-message.ts` (2 consommateurs), boutons favoris des trois composants ramenés sur une directive `FavoriteToggle`, fusion et lecture du compte séparées en deux méthodes ; aucun test modifié
+- **Tranche 13 (reprise) — rejeu des bascules et favoris de l’appareil pendant la fusion** : GREEN 535 passed / 535 total (front) + 341 / 341 (serveur, inchangé) · refactor : passe qualité manuelle (`simplify` non lancé en sous-agent) — journal porté par un champ distinct de l’identifiant de lecture (`symbol`) pour garder l’égalité d’identité, garde de lecteur sur l’acquittement, `mergeIds` supprimé (sans consommateur) ; aucun test modifié
 
 ## Verify
 
@@ -2817,3 +3164,39 @@ catalogue avec focus rendu à « Créer Recette », détail avec et sans Supprim
 Console navigateur : aucune exception Angular ; seule erreur, un 415 provoqué par l'outillage de vérification (`fetch` de
 déconnexion sans corps lancé à la main pour vider la session).
 Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 428/428 front, 341/341 serveur, build).
+
+Tranche 13 — surfaces déjà atteignables modifiées : boutons favoris du héros, des cartes et du détail, rangée « Ma Liste », recette mise en avant ; nouvelle synchronisation des favoris avec le compte. Verdict : **PASS**.
+
+Steps (`pnpm exec ng serve --port 4300 --proxy-config <proxy vers 3999>`, API `DATABASE_URL= PORT=3999
+ALLOWED_ORIGINS=http://localhost:4300 BETTER_AUTH_URL=http://localhost:4300 pnpm exec tsx server/index.ts`,
+navigateur intégré, stockage vidé ; compte `verif-t13@example.test` créé et vérifié par curl) :
+
+| Étape | Action                                                                             | Observé                                                                                                                                                            |
+| ----- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1     | 1 024 px, visiteur : bouton du héros (Smash Burger) puis d’une carte (Tiramisu)    | clé `["recette-1","recette-5"]`, toutes les cartes des deux recettes `aria-pressed="true"`, rangée « Ma Liste » apparue, **aucune** requête `/api/me/*`            |
+| 2     | `/connexion`, email + mot de passe                                                 | retour à `/` ; requêtes `sign-in`, `get-session`, **un** `POST /api/me/favorites/merge` (200), aucun `GET /api/me/favorites` ; clé locale `null` ; mêmes 2 favoris |
+| 3     | connecté : ajout Ramen, retrait Tiramisu ; puis rechargement                       | `PUT …/recette-3` 204, `DELETE …/recette-5` 204, clé toujours `null` ; après rechargement **un** `GET /api/me/favorites`, Smash Burger + Ramen pressés             |
+| 4     | API arrêtée (proxy 502), ajout Bœuf Bourguignon                                    | bouton revenu à `aria-pressed="false"`, alerte « Le service est indisponible. Réessayez plus tard. », clé `null`                                                   |
+| 5     | API relancée (store mémoire : compte recréé), connexion, ajout, « Se déconnecter » | avant : Bœuf Bourguignon pressé ; après : aucun bouton pressé, rangée « Ma Liste » absente, clé `null`, lien « Se connecter »                                      |
+| 6     | 375 × 812, visiteur : bouton du héros puis « Détails »                             | bouton 48 × 48 px, `scrollWidth` 375 ; dans le détail, « Ma liste : Smash Burger Signature & Frites Maison » `aria-pressed="true"`                                 |
+
+Captures (navigateur intégré) : catalogue à 1 024 px avec les deux favoris du visiteur ; alerte d’échec après coupure de l’API ;
+héros à 375 px avec le bouton coché. Console navigateur : aucune exception Angular ; seule erreur, le 502 provoqué volontairement
+à l’étape 4.
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 523/523 front, 341/341 serveur, build).
+
+Tranche 13 (reprise) — surface déjà atteignable modifiée : liste affichée pendant la lecture des favoris du compte (rejeu des
+bascules, favoris de l’appareil pendant la fusion). Verdict : **PASS**.
+
+Steps (mêmes serveurs que ci-dessus, `ng serve` sur 4300 pointé sur un proxy local 3998 qui retarde de 12 s
+`GET /api/me/favorites` et `POST /api/me/favorites/merge` ; compte `verif-t13@example.test` connecté, favori de compte
+`recette-3` posé par `PUT`) :
+
+| Étape | Action                                                                                                  | Observé                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | clé locale `["recette-6"]`, rechargement connecté                                                       | à 0,4 s, fusion en attente : seul « Ma liste : Bowl Thaï… » pressé, clé intacte ; à 12,4 s : union servie (5 recettes dont Bowl Thaï) pressée, clé `null`                  |
+| 2     | clé vide, rechargement connecté ; à 0,5 s (lecture en attente), clic « Ma liste : Tarte aux poireaux… » | avant le clic : rien de pressé ; après le clic : Tarte aux poireaux pressée ; après la réponse (12 s) : liste du compte **et** Tarte aux poireaux pressées (6), clé `null` |
+
+Captures : état des boutons (`aria-pressed`) relevé par script au navigateur intégré pendant et après chaque lecture
+retardée. Console navigateur : non relue pendant cette reprise (aucune exception remontée par les scripts) ; dernière lecture, au premier Verify de la tranche, sans exception Angular.
+Gate : `DATABASE_URL= pnpm check` vert (format, typecheck, lint, 535/535 front, 341/341 serveur, build).

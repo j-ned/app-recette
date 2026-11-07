@@ -23,6 +23,9 @@ import userEvent from '@testing-library/user-event';
 import { NotificationStore } from './core/notifications/notification-store';
 import { RecipeService } from './core/services/recipe.service';
 import { aCreateRecipeInput, aRecipe } from './features/recipes/testing/recipe.builder';
+import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
+import { answerAccountFavorites } from './features/favorites/testing/favorites-http';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -34,6 +37,7 @@ describe('App', () => {
         provideRouter([]),
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
         { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       ],
     }).compileComponents();
   });
@@ -69,6 +73,7 @@ const startAppAt = async (url: string, sessionBody: object | null = null) => {
       provideHttpClientTesting(),
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: AuthGateway, useClass: HttpAuthGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     ],
   });
   const fixture = TestBed.createComponent(App);
@@ -81,16 +86,17 @@ const startAppAt = async (url: string, sessionBody: object | null = null) => {
     (error: unknown) => error,
   );
   fixture.detectChanges();
-  const answerCatalogue = (): void => {
+  const answerCatalogue = async (): Promise<void> => {
     TestBed.tick();
     for (const req of httpMock.match({ method: 'GET', url: '/api/recipes' })) {
       req.flush(catalogue);
     }
+    await answerAccountFavorites(httpMock);
   };
-  answerCatalogue();
+  await answerCatalogue();
   await fixture.whenStable();
   const settle = async (): Promise<void> => {
-    answerCatalogue();
+    await answerCatalogue();
     await fixture.whenStable();
   };
 

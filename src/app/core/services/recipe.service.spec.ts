@@ -10,6 +10,8 @@ import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gate
 import { AuthGateway } from '../../features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
 import { SessionStore } from '../../features/auth/session.store';
+import { FavoritesGateway } from '../../features/favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from '../../features/favorites/infra/http-favorites.gateway';
 import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import {
   GET_SESSION,
@@ -20,6 +22,12 @@ import {
 } from '../../features/auth/testing/auth-page.harness';
 import { aCreateRecipeInput, aRecipe } from '../../features/recipes/testing/recipe.builder';
 import { browserStorageSnapshot } from '../../features/recipes/testing/browser-storage';
+import { FavoritesStore } from '../../features/favorites/favorites.store';
+import {
+  ACCOUNT_FAVORITES,
+  LOCAL_FAVORITES_KEY,
+  answerAccountFavorites,
+} from '../../features/favorites/testing/favorites-http';
 import {
   CREATE,
   IMPORT,
@@ -41,6 +49,7 @@ const startService = async (catalogue: readonly object[] = DEMO_CATALOGUE) => {
       provideHttpClientTesting(),
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: AuthGateway, useClass: HttpAuthGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
@@ -61,6 +70,7 @@ const startWithoutCatalogue = async (answerList?: Reply) => {
       provideHttpClientTesting(),
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: AuthGateway, useClass: HttpAuthGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
@@ -381,6 +391,7 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
         provideHttpClientTesting(),
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
         { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       ],
     });
     const httpMock = TestBed.inject(HttpTestingController);
@@ -390,6 +401,7 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
     await answerSession(httpMock, sessionBody);
     TestBed.tick();
     httpMock.expectOne(LIST).flush(catalogue);
+    await answerAccountFavorites(httpMock);
     await settle();
     return { httpMock, service, session, settle };
   };
@@ -406,6 +418,7 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
         provideHttpClientTesting(),
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
         { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       ],
     });
     const httpMock = TestBed.inject(HttpTestingController);
@@ -416,6 +429,7 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
     await answerSession(httpMock, aSessionBody());
     TestBed.tick();
     httpMock.expectOne(LIST).flush(SERVED_TO_ANA);
+    await answerAccountFavorites(httpMock);
     await TestBed.inject(ApplicationRef).whenStable();
 
     expect(editableBy(service)).toEqual([['recette-ana', true]]);
@@ -444,6 +458,7 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
     await refreshed;
     TestBed.tick();
     httpMock.expectOne(LIST).flush(SERVED_TO_ANA);
+    await answerAccountFavorites(httpMock);
     await settle();
 
     expect(editableBy(service)).toEqual([['recette-ana', true]]);
@@ -484,5 +499,124 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
 
     httpMock.expectNone(LIST);
     expect(editableBy(service)).toEqual([['recette-ana', true]]);
+  });
+});
+
+describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
+  const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
+  const velouteSansBanniere = aRecipe({ id: 'veloute', title: 'Velouté de potimarron' });
+  const curryAvecBanniere = aRecipe({ id: 'curry', title: 'Curry de légumes', bannerUrl: BANNER });
+  const tatinAvecBanniere = aRecipe({ id: 'tatin', title: 'Tarte Tatin', bannerUrl: BANNER });
+  const risottoSansBanniere = aRecipe({ id: 'risotto', title: 'Risotto aux cèpes' });
+
+  const startVisitor = async (catalogue: readonly object[], localFavorites: readonly string[]) => {
+    localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(localFavorites));
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      ],
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+    const service = TestBed.inject(RecipeService);
+    const favorites = TestBed.inject(FavoritesStore);
+    await answerSession(httpMock, null);
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush(catalogue);
+    await TestBed.inject(ApplicationRef).whenStable();
+    return { httpMock, service, favorites };
+  };
+
+  const idsOf = (recipes: readonly { readonly id: string }[]) => recipes.map((recipe) => recipe.id);
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      cas: 'le favori qui a une bannière, même s’il vient après d’autres',
+      catalogue: [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
+      favoris: ['tatin'],
+      hero: 'tatin',
+    },
+    {
+      cas: 'la première recette qui a une bannière quand aucun favori n’en a',
+      catalogue: [velouteSansBanniere, risottoSansBanniere, curryAvecBanniere, tatinAvecBanniere],
+      favoris: ['risotto'],
+      hero: 'curry',
+    },
+    {
+      cas: 'la première recette qui a une bannière quand il n’y a aucun favori',
+      catalogue: [velouteSansBanniere, curryAvecBanniere],
+      favoris: [],
+      hero: 'curry',
+    },
+    {
+      cas: 'la première recette quand aucune n’a de bannière',
+      catalogue: [velouteSansBanniere, risottoSansBanniere],
+      favoris: ['risotto'],
+      hero: 'veloute',
+    },
+  ])('met en avant $cas', async ({ catalogue, favoris, hero }) => {
+    const { service } = await startVisitor(catalogue, favoris);
+
+    expect(service.heroRecipe()?.id).toBe(hero);
+  });
+
+  it('ne met rien en avant quand le catalogue est vide', async () => {
+    const { service } = await startVisitor([], ['tatin']);
+
+    expect(service.heroRecipe()).toBeNull();
+  });
+
+  it('montre dans « Ma Liste » la recette que le visiteur vient d’ajouter', async () => {
+    const { service, favorites } = await startVisitor(
+      [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
+      ['tatin'],
+    );
+
+    await favorites.toggle('curry');
+    service.setActiveCategory('Ma Liste');
+
+    expect(idsOf(service.favoriteRecipes())).toEqual(['curry', 'tatin']);
+    expect(idsOf(service.filteredRecipes())).toEqual(['curry', 'tatin']);
+  });
+
+  it('retire de « Ma Liste » la recette que le visiteur enlève', async () => {
+    const { service, favorites } = await startVisitor(
+      [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
+      ['tatin', 'curry'],
+    );
+
+    await favorites.toggle('tatin');
+    service.setActiveCategory('Ma Liste');
+
+    expect(idsOf(service.favoriteRecipes())).toEqual(['curry']);
+    expect(idsOf(service.filteredRecipes())).toEqual(['curry']);
+  });
+
+  it('remplit « Ma Liste » avec les favoris du compte après la connexion', async () => {
+    const { httpMock, service } = await startVisitor(
+      [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
+      [],
+    );
+    const session = TestBed.inject(SessionStore);
+
+    const refreshed = session.refresh();
+    await answerSession(httpMock, aSessionBody());
+    await refreshed;
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush([velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere]);
+    (await vi.waitFor(() => httpMock.expectOne(ACCOUNT_FAVORITES))).flush({
+      recipeIds: ['veloute'],
+    });
+
+    await vi.waitFor(() => {
+      expect(idsOf(service.favoriteRecipes())).toEqual(['veloute']);
+    });
   });
 });

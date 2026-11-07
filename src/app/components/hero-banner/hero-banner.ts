@@ -1,9 +1,11 @@
 import { Component, inject, input } from '@angular/core';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
+import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 
 @Component({
   selector: 'app-hero-banner',
+  imports: [FavoriteToggle],
   template: `
     @if (recipe(); as r) {
       <div
@@ -105,13 +107,11 @@ import { RecipeService } from '../../core/services/recipe.service';
               <!-- Bouton Ma Liste (Favori) -->
               <button
                 type="button"
-                (click)="recipeService.toggleFavorite(r.id)"
+                [appFavoriteToggle]="r"
+                #favorite="favoriteToggle"
                 class="w-12 h-12 rounded-full border-2 border-zinc-400/60 hover:border-white bg-zinc-900/60 hover:bg-zinc-800/80 text-white flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90 cursor-pointer"
-                [attr.aria-label]="
-                  recipeService.isFavorite(r.id) ? 'Retirer de ma liste' : 'Ajouter à ma liste'
-                "
               >
-                @if (recipeService.isFavorite(r.id)) {
+                @if (favorite.pressed()) {
                   <svg class="w-6 h-6 text-red-500 fill-current" viewBox="0 0 24 24">
                     <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
                   </svg>

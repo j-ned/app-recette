@@ -12,6 +12,8 @@ import { HttpAuthGateway } from '../infra/http-auth.gateway';
 import { SessionStore } from '../session.store';
 import { RecipeGateway } from '../../recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../../recipes/infra/http-recipe.gateway';
+import { FavoritesGateway } from '../../favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from '../../favorites/infra/http-favorites.gateway';
 
 export const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 
@@ -53,6 +55,7 @@ export async function openAuthPage(url: string, providers: readonly Provider[] =
       provideHttpClientTesting(),
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       ...providers,
     ],
   });

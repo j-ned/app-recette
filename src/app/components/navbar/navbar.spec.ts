@@ -11,6 +11,9 @@ import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gat
 import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
 import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import { answerSession as answerSessionRequest } from '../../features/auth/testing/auth-page.harness';
+import { FavoritesGateway } from '../../features/favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from '../../features/favorites/infra/http-favorites.gateway';
+import { answerAccountFavorites } from '../../features/favorites/testing/favorites-http';
 
 const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -27,17 +30,19 @@ const renderNavbar = async () => {
       provideHttpClientTesting(),
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
   const view = within(result.fixture.nativeElement as HTMLElement);
-  const answerCatalogue = (): void => {
+  const answerCatalogue = async (): Promise<void> => {
     TestBed.tick();
     for (const req of httpMock.match(LIST)) req.flush([]);
+    await answerAccountFavorites(httpMock);
   };
   const answerSession = async (body: object | null): Promise<void> => {
     await answerSessionRequest(httpMock, body);
-    answerCatalogue();
+    await answerCatalogue();
     await result.fixture.whenStable();
   };
   return { ...result, httpMock, view, answerSession, answerCatalogue };
@@ -103,7 +108,7 @@ describe('NavbarComponent — session', () => {
     await userEvent.click(view.getByRole('button', { name: 'Se déconnecter' }));
     httpMock.expectOne(SIGN_OUT).flush({ success: true });
     const link = await view.findByRole('link', { name: 'Se connecter' });
-    answerCatalogue();
+    await answerCatalogue();
     await fixture.whenStable();
 
     expect(document.activeElement).toBe(link);

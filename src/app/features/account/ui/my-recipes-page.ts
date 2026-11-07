@@ -1,0 +1,100 @@
+import { Component, inject } from '@angular/core';
+import { rxResource } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import type { Recipe } from '../../../core/models/recipe.model';
+import { RecipeService } from '../../../core/services/recipe.service';
+import { SessionStore } from '../../auth/session.store';
+import { AccountGateway } from '../domain/account.gateway';
+import { FocusOnArrival } from './focus-on-arrival';
+
+@Component({
+  selector: 'app-my-recipes-page',
+  imports: [RouterLink, FocusOnArrival],
+  template: `
+    <section aria-labelledby="my-recipes-title" class="space-y-6">
+      <h2
+        id="my-recipes-title"
+        appFocusOnArrival
+        class="text-xl font-bold text-white focus:outline-none"
+      >
+        Mes recettes
+      </h2>
+
+      @if (myRecipes.error()) {
+        <p
+          role="alert"
+          class="rounded-md border border-red-500/60 bg-red-950/60 p-3 text-sm text-red-100"
+        >
+          Impossible de charger vos recettes.
+        </p>
+        <button
+          type="button"
+          (click)="myRecipes.reload()"
+          class="rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Réessayer
+        </button>
+      } @else if (myRecipes.hasValue()) {
+        @let page = myRecipes.value();
+        @if (page.recipes.length === 0) {
+          <p class="text-zinc-300">Vous n’avez encore publié aucune recette.</p>
+          <a
+            routerLink="/recettes/nouvelle"
+            class="inline-block rounded-md bg-red-600 px-4 py-2.5 font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            Créer ma première recette
+          </a>
+        } @else {
+          <ul class="divide-y divide-zinc-800">
+            @for (recipe of page.recipes; track recipe.id) {
+              <li class="flex items-center justify-between gap-4 py-3">
+                <h3 class="min-w-0 truncate text-base font-semibold text-white">
+                  <button
+                    type="button"
+                    (click)="open(recipe)"
+                    class="cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    {{ recipe.title }}
+                  </button>
+                </h3>
+                @if (recipe.canEdit) {
+                  <button
+                    type="button"
+                    (click)="remove(recipe)"
+                    class="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    Supprimer <span class="sr-only">{{ recipe.title }}</span>
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+          @if (page.hasMore) {
+            <p class="text-sm text-zinc-400">
+              Seules vos 100 recettes les plus récentes sont affichées.
+            </p>
+          }
+        }
+      }
+    </section>
+  `,
+})
+export default class MyRecipesPage {
+  private readonly gateway = inject(AccountGateway);
+  private readonly session = inject(SessionStore);
+  private readonly recipeService = inject(RecipeService);
+
+  protected readonly myRecipes = rxResource({
+    params: () => this.session.user()?.id,
+    stream: () => this.gateway.myRecipes(),
+  });
+
+  protected open(recipe: Recipe): void {
+    this.recipeService.openRecipeDetail(recipe);
+  }
+
+  protected async remove(recipe: Recipe): Promise<void> {
+    if (!confirm('Êtes-vous sûr de vouloir supprimer cette recette de votre catalogue ?')) return;
+    if (await this.recipeService.deleteRecipe(recipe.id)) this.myRecipes.reload();
+  }
+}

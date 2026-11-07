@@ -49,6 +49,10 @@ export const routes: Routes = [
         path: 'securite',
         loadComponent: () => import('./features/account/ui/security-page'),
       },
+      {
+        path: 'recettes',
+        loadComponent: () => import('./features/account/ui/my-recipes-page'),
+      },
     ],
   },
   { path: '**', redirectTo: '' },

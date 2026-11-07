@@ -11,16 +11,18 @@ import { SessionStore } from '../../auth/session.store';
       <h1 id="account-title" class="text-3xl font-black tracking-tight text-white">Mon compte</h1>
       <nav aria-label="Rubriques du compte">
         <ul class="flex flex-wrap gap-2">
-          <li>
-            <a
-              routerLink="/compte/informations"
-              routerLinkActive="bg-zinc-800 text-white"
-              ariaCurrentWhenActive="page"
-              class="block rounded-md px-3 py-2 text-sm font-semibold text-zinc-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              Informations
-            </a>
-          </li>
+          @for (section of sections; track section.path) {
+            <li>
+              <a
+                [routerLink]="section.path"
+                routerLinkActive="bg-zinc-800 text-white"
+                ariaCurrentWhenActive="page"
+                class="block rounded-md px-3 py-2 text-sm font-semibold text-zinc-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                {{ section.label }}
+              </a>
+            </li>
+          }
         </ul>
       </nav>
       <router-outlet />
@@ -28,6 +30,11 @@ import { SessionStore } from '../../auth/session.store';
   `,
 })
 export default class AccountPage {
+  protected readonly sections = [
+    { path: '/compte/informations', label: 'Informations' },
+    { path: '/compte/recettes', label: 'Mes recettes' },
+  ] as const;
+
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
 

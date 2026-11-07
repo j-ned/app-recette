@@ -15,6 +15,7 @@ import {
   type RecipeContent,
 } from '../src/app/core/models/recipe.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
+import { accountRoutes } from './account/account-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
 import type { AuthService, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
@@ -222,6 +223,8 @@ export function createApp(deps: AppDeps) {
       );
     },
   );
+
+  app.route('/api/me', accountRoutes(deps));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
     c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),

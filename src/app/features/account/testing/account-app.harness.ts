@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, vi } from 'vitest';
 import { App } from '../../../app';
 import { appConfig } from '../../../app.config';
-import { GET_SESSION, answerSession } from '../../auth/testing/auth-page.harness';
+import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-page.harness';
 import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
 
@@ -14,7 +14,22 @@ export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const LIST = { method: 'GET', url: '/api/recipes' };
 
-export async function openAccountApp(url: string, sessionBody: object | null = aSessionBody()) {
+export interface RequestMatch {
+  readonly method: string;
+  readonly url: string;
+}
+
+export interface ExpectedRequest {
+  readonly request: RequestMatch;
+  readonly reply: Reply;
+}
+
+// Une requête en vol retient la stabilité de l'application : on y répond avant d'attendre whenStable.
+export async function openAccountApp(
+  url: string,
+  sessionBody: object | null = aSessionBody(),
+  onArrival: readonly ExpectedRequest[] = [],
+) {
   TestBed.configureTestingModule({
     providers: [...appConfig.providers, provideHttpClientTesting()],
   });
@@ -35,11 +50,24 @@ export async function openAccountApp(url: string, sessionBody: object | null = a
     await fixture.whenStable();
   };
 
+  const answer = async ({ request, reply }: ExpectedRequest): Promise<void> => {
+    const pending = await vi.waitFor(() => {
+      TestBed.tick();
+      return httpMock.expectOne(request);
+    });
+    reply(pending);
+  };
+  const respond = async (...inOrder: readonly ExpectedRequest[]): Promise<void> => {
+    for (const expected of inOrder) await answer(expected);
+    await settle();
+  };
+
   await answerSession(httpMock, sessionBody);
   const navigation = await router.navigateByUrl(url).then(
     () => 'arrivé',
     (error: unknown) => error,
   );
+  for (const expected of onArrival) await answer(expected);
   await settle();
 
   const main = () => within(view.getByRole('main'));
@@ -58,5 +86,5 @@ export async function openAccountApp(url: string, sessionBody: object | null = a
     await settle();
   };
 
-  return { navigation, fixture, httpMock, router, root, view, main, settle, signInAs };
+  return { navigation, fixture, httpMock, router, root, view, main, settle, respond, signInAs };
 }

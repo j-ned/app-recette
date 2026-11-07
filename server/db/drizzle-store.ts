@@ -51,6 +51,16 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
       return row ? toStoredRecipe(row) : null;
     },
 
+    async listOwnedBy(ownerId, limit) {
+      const rows = await db
+        .select()
+        .from(recipes)
+        .where(eq(recipes.ownerId, ownerId))
+        .orderBy(desc(recipes.createdAt), desc(recipes.id))
+        .limit(limit);
+      return rows.map(toStoredRecipe);
+    },
+
     async create(data: CreateRecipeInput, ownerId: UserId) {
       const recipe = StoredRecipeSchema.parse({
         ...data,

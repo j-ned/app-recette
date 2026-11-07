@@ -1,50 +1,42 @@
 import { assert, describe, expect, it } from 'vitest';
-import { createApp, type AppDeps } from './app';
-import { createAuth } from './auth/auth';
+import { z } from 'zod';
+import type { AppDeps } from './app';
 import { createInMemoryStore } from './store';
 import { ImportFailure } from './importer';
-import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit';
-import type { CreateRecipeInput } from '../src/app/core/models/recipe.model';
-import { RecordingEmailSender } from './testing/recording-email-sender';
+import { aCreateRecipeInput } from './testing/recipe-builder';
+import { browserRequest, openSession, type TestSession } from './testing/session';
+import { buildTestApp, TEST_ORIGIN } from './testing/test-app';
 
-const validRecipe = {
-  title: 'Pizza Margherita Napolitaine',
-  synopsis: 'Tomate San Marzano, Mozzarella di Bufala et basilic frais.',
-  category: 'Tendances',
-  imageUrl: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=800',
-  prepTimeMinutes: 20,
-  cookTimeMinutes: 5,
-  servings: 2,
-  difficulty: 'Moyen',
-  tags: ['Italien'],
-  ingredients: [{ name: 'Farine', amount: '300g' }],
-  steps: [{ order: 1, instruction: 'Pétrissez et laissez lever 24h.' }],
-} satisfies CreateRecipeInput;
+const validRecipe = aCreateRecipeInput();
 
-const buildApp = (overrides: Partial<AppDeps> = {}) =>
-  createApp({
-    store: createInMemoryStore(),
-    importRecipe: () => Promise.resolve(validRecipe),
-    allowedOrigins: ['https://recette.example'],
-    rateLimiter: createInMemoryRateLimiter(),
-    clock: systemClock,
-    clientIp: forwardedClientIp,
-    auth: createAuth({
-      database: { kind: 'memory' },
-      secret: 'test-secret-9f8e7d6c5b4a39281706f5e4d3c2b1a0',
-      baseURL: 'https://recette.example',
-      trustedOrigins: ['https://recette.example'],
-      stage: 'local',
-      emailSender: new RecordingEmailSender(),
-    }),
-    ...overrides,
-  });
+const buildApp = (overrides: Partial<AppDeps> = {}) => buildTestApp(overrides).app;
+
+async function buildSignedInApp(overrides: Partial<AppDeps> = {}) {
+  const testApp = buildTestApp(overrides);
+  return { app: testApp.app, session: await openSession(testApp) };
+}
 
 const jsonRequest = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
 });
+
+const FOREIGN_ORIGIN = 'https://evil.example';
+
+const CreatedRecipeSchema = z.object({ id: z.string().min(1) });
+
+async function createOwnRecipe(session: TestSession): Promise<string> {
+  const res = await session.request('/api/recipes', jsonRequest('POST', validRecipe));
+  assert(res.status === 201, `création refusée (${String(res.status)})`);
+  return CreatedRecipeSchema.parse(await res.json()).id;
+}
+
+async function expectProblem(res: Response, status: number): Promise<void> {
+  expect(res.status).toBe(status);
+  expect(res.headers.get('content-type')).toContain('application/problem+json');
+  expect(await res.json()).toMatchObject({ type: 'about:blank', status });
+}
 
 describe('API recettes', () => {
   it('répond 404 au format problem+json sur une route inconnue', async () => {
@@ -56,7 +48,9 @@ describe('API recettes', () => {
   });
 
   it('refuse 400 une création invalide en listant les champs fautifs', async () => {
-    const res = await buildApp().request('/api/recipes', jsonRequest('POST', { title: 'X' }));
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request('/api/recipes', jsonRequest('POST', { title: 'X' }));
 
     expect(res.status).toBe(400);
     const body: unknown = await res.json();
@@ -65,7 +59,9 @@ describe('API recettes', () => {
   });
 
   it('refuse 400 un corps JSON malformé', async () => {
-    const res = await buildApp().request('/api/recipes', {
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request('/api/recipes', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: '{pas du json',
@@ -75,14 +71,18 @@ describe('API recettes', () => {
   });
 
   it('crée une recette valide et la renvoie en 201', async () => {
-    const res = await buildApp().request('/api/recipes', jsonRequest('POST', validRecipe));
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request('/api/recipes', jsonRequest('POST', validRecipe));
 
     expect(res.status).toBe(201);
     expect(await res.json()).toMatchObject({ title: validRecipe.title, isFavorite: false });
   });
 
   it('répond 404 à la mise à jour d’une recette inexistante', async () => {
-    const res = await buildApp().request(
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request(
       '/api/recipes/absente',
       jsonRequest('PUT', { title: 'Nouveau' }),
     );
@@ -106,11 +106,11 @@ describe('API recettes', () => {
   });
 
   it('renvoie 422 avec un message lisible quand l’import échoue de façon attendue', async () => {
-    const app = buildApp({
+    const { session } = await buildSignedInApp({
       importRecipe: () => Promise.reject(new ImportFailure('Impossible d’accéder au site (404)')),
     });
 
-    const res = await app.request(
+    const res = await session.request(
       '/api/recipes/import-url',
       jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
     );
@@ -120,7 +120,9 @@ describe('API recettes', () => {
   });
 
   it('refuse 400 un import dont l’URL n’est pas en http(s)', async () => {
-    const res = await buildApp().request(
+    const { session } = await buildSignedInApp();
+
+    const res = await session.request(
       '/api/recipes/import-url',
       jsonRequest('POST', { url: 'file:///etc/passwd' }),
     );
@@ -159,12 +161,177 @@ describe('API recettes', () => {
     const [first] = await store.getAll();
     assert(first);
 
-    const res = await buildApp({ store }).request(`/api/recipes/${first.id}/favorite`, {
-      method: 'PATCH',
-    });
+    const { session } = await buildSignedInApp({ store });
+
+    const res = await session.request(`/api/recipes/${first.id}/favorite`, { method: 'PATCH' });
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id: first.id, isFavorite: !first.isFavorite });
+  });
+});
+
+describe('Écritures réservées aux sessions', () => {
+  const writeRoutes = [
+    {
+      route: 'POST /api/recipes',
+      path: () => '/api/recipes',
+      init: jsonRequest('POST', validRecipe),
+    },
+    {
+      route: 'POST /api/recipes/import-url',
+      path: () => '/api/recipes/import-url',
+      init: jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
+    },
+    {
+      route: 'PUT /api/recipes/:id',
+      path: (id: string) => `/api/recipes/${id}`,
+      init: jsonRequest('PUT', { title: 'Titre détourné' }),
+    },
+    {
+      route: 'DELETE /api/recipes/:id',
+      path: (id: string) => `/api/recipes/${id}`,
+      init: { method: 'DELETE' },
+    },
+    {
+      route: 'PATCH /api/recipes/:id/favorite',
+      path: (id: string) => `/api/recipes/${id}/favorite`,
+      init: { method: 'PATCH' },
+    },
+  ];
+
+  it.each(writeRoutes)(
+    'refuse 401 $route sans session, sans rien modifier',
+    async ({ path, init }) => {
+      const store = createInMemoryStore();
+      const before = await store.getAll();
+      const [target] = before;
+      assert(target);
+
+      const res = await buildApp({ store }).request(path(target.id), browserRequest(init));
+
+      await expectProblem(res, 401);
+      expect(await store.getAll()).toEqual(before);
+    },
+  );
+
+  it.each(writeRoutes)(
+    'refuse 401 $route avec le cookie d’une session fermée, sans rien modifier',
+    async ({ path, init }) => {
+      const store = createInMemoryStore();
+      const testApp = buildTestApp({ store });
+      const session = await openSession(testApp);
+      await session.signOut();
+      const before = await store.getAll();
+      const [target] = before;
+      assert(target);
+
+      const res = await session.request(path(target.id), init);
+
+      await expectProblem(res, 401);
+      expect(await store.getAll()).toEqual(before);
+    },
+  );
+
+  it('met à jour une recette avec une session valide', async () => {
+    const { app, session } = await buildSignedInApp();
+    const id = await createOwnRecipe(session);
+
+    const res = await session.request(
+      `/api/recipes/${id}`,
+      jsonRequest('PUT', { title: 'Margherita revisitée' }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id, title: 'Margherita revisitée' });
+    expect(await (await app.request(`/api/recipes/${id}`)).json()).toMatchObject({
+      title: 'Margherita revisitée',
+    });
+  });
+
+  it('supprime une recette avec une session valide', async () => {
+    const { app, session } = await buildSignedInApp();
+    const id = await createOwnRecipe(session);
+
+    const res = await session.request(`/api/recipes/${id}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id });
+    expect((await app.request(`/api/recipes/${id}`)).status).toBe(404);
+  });
+
+  it.each([
+    { read: 'la liste', path: () => '/api/recipes' },
+    { read: 'le détail', path: (id: string) => `/api/recipes/${id}` },
+  ])('sert $read du catalogue sans session', async ({ path }) => {
+    const store = createInMemoryStore();
+    const [first] = await store.getAll();
+    assert(first);
+
+    const res = await buildApp({ store }).request(path(first.id));
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('Protection CSRF des écritures authentifiées', () => {
+  const plainTextCreation = {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: JSON.stringify(validRecipe),
+  };
+
+  it('refuse 403 une création en text/plain venue d’une origine étrangère, sans rien créer', async () => {
+    const store = createInMemoryStore();
+    const before = await store.getAll();
+    const { app, session } = await buildSignedInApp({ store });
+
+    const res = await app.request(
+      '/api/recipes',
+      browserRequest(plainTextCreation, { cookie: session.cookie, origin: FOREIGN_ORIGIN }),
+    );
+
+    await expectProblem(res, 403);
+    expect(await store.getAll()).toEqual(before);
+  });
+
+  it('refuse 403 une suppression sans content-type venue d’une origine étrangère, sans rien supprimer', async () => {
+    const { app, session } = await buildSignedInApp();
+    const id = await createOwnRecipe(session);
+
+    const res = await app.request(
+      `/api/recipes/${id}`,
+      browserRequest({ method: 'DELETE' }, { cookie: session.cookie, origin: FOREIGN_ORIGIN }),
+    );
+
+    await expectProblem(res, 403);
+    expect((await app.request(`/api/recipes/${id}`)).status).toBe(200);
+  });
+
+  it('laisse une création en text/plain de l’origine déclarée atteindre la validation JSON', async () => {
+    const store = createInMemoryStore();
+    const before = await store.getAll();
+    const { app, session } = await buildSignedInApp({ store });
+
+    const res = await app.request(
+      '/api/recipes',
+      browserRequest(plainTextCreation, { cookie: session.cookie, origin: TEST_ORIGIN }),
+    );
+
+    await expectProblem(res, 400);
+    expect(await store.getAll()).toEqual(before);
+  });
+
+  it('laisse une suppression sans content-type de l’origine déclarée aboutir', async () => {
+    const { app, session } = await buildSignedInApp();
+    const id = await createOwnRecipe(session);
+
+    const res = await app.request(
+      `/api/recipes/${id}`,
+      browserRequest({ method: 'DELETE' }, { cookie: session.cookie, origin: TEST_ORIGIN }),
+    );
+
+    expect(res.status).toBe(200);
+    expect((await app.request(`/api/recipes/${id}`)).status).toBe(404);
   });
 });
 
@@ -176,23 +343,48 @@ describe('Durcissement HTTP', () => {
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
   });
 
-  it('n’autorise en CORS que les origines déclarées', async () => {
-    const app = buildApp();
-    const allowed = await app.request('/api/health', {
-      headers: { origin: 'https://recette.example' },
-    });
-    const denied = await app.request('/api/health', {
-      headers: { origin: 'https://evil.example' },
-    });
+  const corsRequests = [
+    { kind: 'simple', path: '/api/health', init: (origin: string) => ({ headers: { origin } }) },
+    {
+      kind: 'preflight',
+      path: '/api/recipes',
+      init: (origin: string) => ({
+        method: 'OPTIONS',
+        headers: {
+          origin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type',
+        },
+      }),
+    },
+  ];
 
-    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://recette.example');
-    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
-  });
+  it.each(corsRequests)(
+    'accorde à une origine déclarée l’accès avec credentials (requête $kind)',
+    async ({ path, init }) => {
+      const res = await buildApp().request(path, init(TEST_ORIGIN));
+
+      expect(res.headers.get('access-control-allow-origin')).toBe(TEST_ORIGIN);
+      expect(res.headers.get('access-control-allow-credentials')).toBe('true');
+    },
+  );
+
+  it.each(corsRequests)(
+    'n’envoie aucun en-tête CORS à une origine inconnue (requête $kind)',
+    async ({ path, init }) => {
+      const res = await buildApp().request(path, init(FOREIGN_ORIGIN));
+
+      expect([...res.headers.keys()].filter((name) => name.startsWith('access-control-'))).toEqual(
+        [],
+      );
+    },
+  );
 
   it('refuse 413 un corps de requête trop volumineux', async () => {
-    const huge = { ...validRecipe, synopsis: 'x'.repeat(200_000) };
+    const huge = aCreateRecipeInput({ synopsis: 'x'.repeat(200_000) });
+    const { session } = await buildSignedInApp();
 
-    const res = await buildApp().request('/api/recipes', jsonRequest('POST', huge));
+    const res = await session.request('/api/recipes', jsonRequest('POST', huge));
 
     expect(res.status).toBe(413);
   });
@@ -202,9 +394,9 @@ describe('Limitation de débit', () => {
   const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
 
   it('répond 429 avec Retry-After au-delà de 10 imports par minute et par IP', async () => {
-    const app = buildApp({ clock: fixedClock });
+    const { session } = await buildSignedInApp({ clock: fixedClock });
     const importFrom = (ip: string) =>
-      app.request('/api/recipes/import-url', {
+      session.request('/api/recipes/import-url', {
         ...jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
         headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
       });

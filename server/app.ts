@@ -1,7 +1,8 @@
 import { zValidator } from '@hono/zod-validator';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
@@ -13,7 +14,9 @@ import {
   type CreateRecipeInput,
   type Recipe,
 } from '../src/app/core/models/recipe.model';
+import { authRoutes } from './auth/auth-routes';
 import type { AuthService } from './auth/auth-service';
+import { requireUser } from './auth/session';
 import type { RecipeStore } from './store';
 import { ImportFailure } from './importer';
 import { problem } from './problem';
@@ -95,17 +98,22 @@ export function createApp(deps: AppDeps) {
       windowMs: MINUTE_MS,
     });
   const writeLimit = limit('write', WRITES_PER_MINUTE);
+  const signedIn = requireUser(deps.auth);
+  const origins = [...allowedOrigins];
+  const corsWithCredentials = cors({
+    origin: origins,
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowHeaders: ['Content-Type'],
+    credentials: true,
+  });
+  // Le cors de Hono émet Allow-Credentials même pour une origine qu'il refuse.
+  const corsForAllowedOrigins: MiddlewareHandler = (c, next) =>
+    origins.includes(c.req.header('origin') ?? '') ? corsWithCredentials(c, next) : next();
 
   app.use('*', logger());
   app.use('*', secureHeaders());
-  app.use(
-    '*',
-    cors({
-      origin: (origin) => (allowedOrigins.includes(origin) ? origin : null),
-      allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-      allowHeaders: ['Content-Type'],
-    }),
-  );
+  app.use('*', corsForAllowedOrigins);
+  app.use('/api/*', csrf({ origin: origins }));
   app.use(
     '/api/*',
     bodyLimit({
@@ -116,11 +124,12 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.on(['GET', 'POST'], '/api/auth/*', (c) => deps.auth.handler(c.req.raw));
+  app.route('/api/auth', authRoutes(deps.auth, limit));
 
   app.post(
     '/api/recipes/import-url',
     limit('import', IMPORT_PER_MINUTE),
+    signedIn,
     validate('json', ImportUrlSchema),
     async (c) => {
       try {
@@ -144,13 +153,14 @@ export function createApp(deps: AppDeps) {
     return recipe ? c.json(recipe) : notFound(c);
   });
 
-  app.post('/api/recipes', writeLimit, validate('json', CreateRecipeSchema), async (c) =>
+  app.post('/api/recipes', writeLimit, signedIn, validate('json', CreateRecipeSchema), async (c) =>
     c.json(await store.create(c.req.valid('json')), 201),
   );
 
   app.put(
     '/api/recipes/:id',
     writeLimit,
+    signedIn,
     validate('param', IdParamSchema),
     validate('json', UpdateRecipeSchema),
     async (c) => {
@@ -159,14 +169,21 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.delete('/api/recipes/:id', writeLimit, validate('param', IdParamSchema), async (c) => {
-    const { id } = c.req.valid('param');
-    return (await store.delete(id)) ? c.json({ id }) : notFound(c);
-  });
+  app.delete(
+    '/api/recipes/:id',
+    writeLimit,
+    signedIn,
+    validate('param', IdParamSchema),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      return (await store.delete(id)) ? c.json({ id }) : notFound(c);
+    },
+  );
 
   app.patch(
     '/api/recipes/:id/favorite',
     writeLimit,
+    signedIn,
     validate('param', IdParamSchema),
     async (c) => {
       const updated = await store.toggleFavorite(c.req.valid('param').id);

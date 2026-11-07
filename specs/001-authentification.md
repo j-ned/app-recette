@@ -705,6 +705,97 @@ tests « n'expose pas le jeton » tombent ; retirer `disableOriginCheck: false` 
 `useSecureCookies` fait tomber les tests visés. Format vert ; lint vert une fois les modules
 présents.
 
+### Tranche 2 — les écritures exigent une session, sont protégées CSRF, et l'auth est limitée en débit
+
+Harnais partagé (nouveau, `server/testing/`) : `buildTestApp(overrides)` (`test-app.ts` : app
+complète, store et limiteur mémoire, Better Auth réel sur `memoryAdapter`, `RecordingEmailSender`,
+`TEST_ORIGIN`) ; `openSession(testApp, user?)` (`session.ts` : inscription → lien de vérification
+capturé → cookie ; `request` rejoue le cookie + `Origin` autorisée ; `signOut`) ;
+`browserRequest(init, { cookie?, origin? })` (un navigateur envoie `Origin` sur tout non-`GET`) ;
+builder `aCreateRecipeInput(overrides)` (`recipe-builder.ts`). Horloge fixe injectée
+(`12:00:30` ⇒ `Retry-After: 30`), aucune attente réelle. Seule doublure : `EmailSender`.
+
+**`server/app.spec.ts` — `Écritures réservées aux sessions`** (14 tests)
+
+- `refuse 401 $route sans session, sans rien modifier` (`it.each` × 5 : `POST /api/recipes`,
+  `POST /import-url`, `PUT /:id`, `DELETE /:id`, `PATCH /:id/favorite`, cible = recette seedée,
+  `Origin` autorisée pour isoler l'absence de session) — 401, `application/problem+json`,
+  `{ type: 'about:blank', status: 401 }`, `store.getAll()` identique avant/après.
+- `refuse 401 $route avec le cookie d'une session fermée, sans rien modifier` (`it.each` × 5) —
+  session ouverte puis `sign-out`, ancien cookie rejoué : mêmes assertions.
+- `met à jour une recette avec une session valide` — recette créée par la session, `PUT` → 200,
+  titre changé dans la réponse et dans un `GET` ultérieur.
+- `supprime une recette avec une session valide` — `DELETE` → 200 `{ id }`, `GET` ensuite → 404.
+- `sert $read du catalogue sans session` (`it.each` × 2 : liste, détail) — 200 sans cookie.
+
+**`server/app.spec.ts` — `Protection CSRF des écritures authentifiées`** (4 tests)
+
+- `refuse 403 une création en text/plain venue d'une origine étrangère, sans rien créer` — cookie
+  valide + `Origin: https://evil.example` → 403 problem+json, catalogue inchangé.
+- `refuse 403 une suppression sans content-type venue d'une origine étrangère, sans rien supprimer`
+  — 403 problem+json, la recette répond toujours 200.
+- `laisse une création en text/plain de l'origine déclarée atteindre la validation JSON` — 400
+  problem+json (CSRF franchi, corps non JSON refusé), catalogue inchangé.
+- `laisse une suppression sans content-type de l'origine déclarée aboutir` — 200, puis 404.
+
+**`server/app.spec.ts` — `Durcissement HTTP`, CORS** (4 tests, remplacent
+`n'autorise en CORS que les origines déclarées`)
+
+- `accorde à une origine déclarée l'accès avec credentials (requête simple | preflight)` —
+  `Access-Control-Allow-Origin` = origine, `Access-Control-Allow-Credentials: true`.
+- `n'envoie aucun en-tête CORS à une origine inconnue (requête simple | preflight)` — aucun en-tête
+  `access-control-*` (la variante simple est verte aujourd'hui et tombe si `credentials: true` est
+  posé sans filtrer l'origine : le `cors` de Hono émet `Allow-Credentials` inconditionnellement).
+
+**`server/auth/auth-routes.spec.ts` — `Limitation de débit des routes d'authentification`** (5 tests)
+
+- `répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP` — 10
+  × 401 (handler atteint), 11ᵉ → 429 problem+json + `Retry-After: 30`, autre IP → 401.
+- `répond 429 à la 11ᵉ inscription de la minute pour une IP` — 10 × 200, 11ᵉ → 429, autre IP → 200.
+- `partage un seul budget de 10 par minute entre connexion et inscription` — 5 × 401 + 5 × 200,
+  puis connexion → 429 (bucket `auth` commun).
+- `répond 429 au 6ᵉ renvoi d'email de vérification de la minute pour une IP` — 5 × 200, 6ᵉ → 429,
+  autre IP → 200.
+- `ne limite jamais la lecture de session, même budget de connexion épuisé` — 11 connexions puis
+  30 `get-session` depuis la même IP → 30 × 200.
+
+Non testés en T2 (endpoints absents ou inertes avant leur tranche) : `/sign-in/magic-link` et
+`/request-password-reset` (bucket `auth-email`) et `/reset-password` (bucket `auth`) → T5 ;
+`/sign-in/social` → T6. À ajouter à l'énumération des chemins limités dans ces tranches.
+
+**Tests existants adaptés (changement de contrat CA1 voulu : écrire exige une session)** — entrée
+seule changée (requête portée par `openSession`), aucune valeur attendue ni assertion modifiée :
+
+- `refuse 400 une création invalide en listant les champs fautifs` — `POST` sans session ⇒ 401.
+- `refuse 400 un corps JSON malformé` — idem.
+- `crée une recette valide et la renvoie en 201` — idem.
+- `répond 404 à la mise à jour d'une recette inexistante` — `PUT` ⇒ 401 avant le 404.
+- `renvoie 422 avec un message lisible quand l'import échoue de façon attendue` — `POST /import-url`.
+- `refuse 400 un import dont l'URL n'est pas en http(s)` — idem.
+- `bascule le favori d'une recette existante` — `PATCH /:id/favorite`.
+- `refuse 413 un corps de requête trop volumineux` — sans `content-length`, `bodyLimit` ne coupe
+  qu'à la lecture du corps par le validateur, donc après `requireUser` ⇒ 401 sans session.
+- `répond 429 avec Retry-After au-delà de 10 imports par minute et par IP` — même session pour les
+  12 imports ; le sens (budget `import` par IP, autre IP servie) est inchangé.
+- `n'autorise en CORS que les origines déclarées` — **remplacé** par les 4 tests CORS ci-dessus :
+  contrat renforcé (credentials + aucun en-tête pour l'inconnue), assertions d'origine conservées.
+- Littéral `validRecipe` remplacé par le builder `aCreateRecipeInput()` (mêmes valeurs).
+
+Sweep : `createApp`/`/api/recipes` n'apparaissent que dans `server/app.spec.ts` et
+`server/auth/auth.spec.ts` ; ce dernier n'écrit que sur `/api/auth/*` en `application/json` (non
+concerné par `csrf` ni `requireUser`, et une seule inscription par app sous le budget `auth`).
+Aucun spec front ne traverse le serveur.
+
+RED confirmé via la commande test du profil le 2026-11-07 08:21 (`pnpm ng cache clean` préalable) :
+`pnpm format:check` vert, `pnpm typecheck` vert, `pnpm lint` vert, `pnpm test` 13 / 13 verts,
+`DATABASE_URL= pnpm test:server` → **19 failed / 169 total** (150 passed : tranche 1 et tests existants
+adaptés toujours verts, plus 8 témoins verts de T2 — `PUT`/`DELETE` avec session, 2 lectures
+publiques, 2 CSRF origine autorisée, `get-session` non limité, CORS simple origine inconnue). Les 19 échecs sont tous des
+`AssertionError` comportementales : `expected 201|200 to be 401` (10, CA1), `expected 400|200 to be
+403` (2, CSRF), `expected null to be 'true'` (2, credentials), `expected [Array(2)] to deeply equal
+[]` (1, preflight origine inconnue), `expected 401|200 to be 429` (4, débit — les statuts des
+requêtes sous le budget sont déjà vérifiés verts avant l'assertion 429). Aucune erreur de harnais.
+
 ## Implémentation
 
 ### Tranche 1
@@ -721,9 +812,28 @@ présents.
   pas : `DevLogEmailSender` écrirait des liens porteurs de jetons dans les journaux d'un étage
   déployé. Conséquence : l'API ne peut pas être déployée à partir de T1 avant T6.
 
+### Tranche 2
+
+- Écarts au plan : `requireUser(auth)` interroge `auth.getViewer` lui-même et ne pose pas encore
+  `c.var.viewer` ; `loadSession` et le rétrécissement de type de `c.var.viewer` naîtront en T3,
+  premier consommateur de l'identité (`decideWrite`, `ownerId`). Ordre sur chaque écriture :
+  limiteur `write`/`import` → `requireUser` → validateurs.
+- Buckets limités : seulement les trois chemins testés en T2 (`sign-in/email`, `sign-up/email` →
+  `auth` 10/min partagé ; `send-verification-email` → `auth-email` 5/min). `sign-in/social`,
+  `reset-password`, `sign-in/magic-link`, `request-password-reset` s'ajoutent avec leurs tranches
+  (T5/T6), comme le prévoit le plan de test.
+- CORS : le middleware `cors({ credentials: true })` n'est appelé que si `Origin` figure dans
+  `allowedOrigins` ; une origine inconnue ne reçoit aucun en-tête `access-control-*` (un preflight
+  inconnu tombe donc sur le 404 problem+json, sans en-tête CORS : le navigateur bloque).
+- CSRF : `csrf({ origin: allowedOrigins })` sur `/api/*`, y compris `/api/auth/*` (Better Auth y
+  garde sa propre vérification d'origine) ; le 403 passe par l'`onError` existant
+  (`HTTPException` → problem+json `Requête refusée`).
+- `server/index.ts` inchangé : `createApp` reçoit déjà `auth`, `clock`, `clientIp`.
+
 ## Journal des tranches
 
 - **Tranche 1 — inscription email + mot de passe et session** : GREEN 141 passed / 141 total (serveur) + 13 / 13 (front) · refactor : passe qualité manuelle sur le diff, aucun changement retenu (pas de helper existant à réutiliser, pas de duplication)
+- **Tranche 2 — écritures authentifiées, CSRF, CORS credentials, débit de l'auth** : GREEN 169 passed / 169 total (serveur) + 13 / 13 (front) · refactor : liste d'origines copiée une fois et partagée par CORS et CSRF ; passe qualité manuelle sur le reste du diff, rien d'autre retenu
 
 ## Verify
 
@@ -748,3 +858,25 @@ Capture (sortie serveur) : `Store : mémoire` · `Auth : secret éphémère (auc
 `ERROR [Better Auth]: Invalid origin: https://evil.example`, attendue à l'étape 6. Console propre
 sinon : aucune erreur non gérée, aucun 500. Pas de capture navigateur : aucune surface
 front n'est atteignable dans cette tranche.
+
+Tranche 2 — API seule (surface déjà atteignable : `/api/recipes*` et `/api/auth/*` restructurés).
+Verdict : **PASS**.
+
+Steps (API locale, store mémoire) : `DATABASE_URL= PORT=3999 ALLOWED_ORIGINS=http://localhost:4200 pnpm exec tsx server/index.ts`, puis curl :
+
+| Étape | Requête                                                                                            | Observé                                                                                                       |
+| ----- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 1     | `POST /api/recipes` sans cookie, `Origin` autorisée                                                | 401 `{"type":"about:blank","title":"Authentification requise","status":401}`                                  |
+| 2     | `DELETE /api/recipes/x` sans content-type, `Origin: https://evil.example`                          | 403 `{"type":"about:blank","title":"Requête refusée","status":403}`                                           |
+| 3     | `GET /api/recipes` sans cookie                                                                     | 200                                                                                                           |
+| 4     | preflight `OPTIONS /api/recipes`, `Origin: https://evil.example`                                   | aucun en-tête `access-control-*`                                                                              |
+| 5     | preflight `OPTIONS /api/recipes`, `Origin: http://localhost:4200`                                  | 204, `access-control-allow-origin: http://localhost:4200`, `access-control-allow-credentials: true`           |
+| 6     | 12 × `POST /api/auth/sign-in/email` (mauvais identifiants), même IP                                | `401` × 10, puis `429` × 2 ; `content-type: application/problem+json`, `retry-after: 17`, corps `status: 429` |
+| 7     | `GET /api/auth/get-session` après épuisement                                                       | 200 `null` (jamais limité)                                                                                    |
+| 8     | (redémarrage) inscription → lien journalisé → cookie `rf.session_token` → `POST /api/recipes` JSON | 201                                                                                                           |
+| 9     | même cookie, `POST /api/recipes` `text/plain` avec `Origin: https://evil.example`                  | 403 problem+json, recette non créée                                                                           |
+
+Capture (sortie serveur) : `Store : mémoire` · `Auth : secret éphémère…` · `API démarrée sur
+http://localhost:3999` · journal Hono des statuts ci-dessus · `WARN [Better Auth]: User not found`
+sur chaque connexion refusée (attendu, identifiants inconnus). Console propre sinon : aucune
+erreur, aucun 500. Pas de capture navigateur : aucune surface front touchée.

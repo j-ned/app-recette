@@ -4,8 +4,7 @@ interface RefusalScope {
   userId?: string;
 }
 
-// La politique s'exécute dans Better Auth, hors de Hono : le compte refusé lui remonte par la
-// requête en cours, sans jamais sortir du serveur (ni en-tête, ni corps de réponse).
+// La politique tourne dans Better Auth, hors de Hono : le refus remonte par la requête, jamais au client.
 const scopes = new AsyncLocalStorage<RefusalScope>();
 
 /** Exécute `run` en recueillant l'identifiant du compte que la politique y refuse. */

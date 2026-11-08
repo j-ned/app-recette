@@ -1,6 +1,6 @@
 # ADR-0009 — Suppression de compte et sort des recettes publiées
 
-- Statut : proposé (spec 003) — décision 1 à valider par l'utilisateur
+- Statut : accepté (spec 003) — décision 1 validée par l'utilisateur le 2026-11-07
 - Date : 2026-11-07
 
 ## Context

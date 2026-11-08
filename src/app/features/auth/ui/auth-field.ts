@@ -15,7 +15,7 @@ import { FieldTree, FormField } from '@angular/forms/signals';
       [formField]="field()"
       [attr.aria-invalid]="error() !== null"
       [attr.aria-describedby]="error() === null ? null : errorId()"
-      class="w-full rounded-md border border-zinc-600 bg-zinc-900 px-3 py-2 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      class="w-full rounded-md border border-zinc-500 bg-zinc-900 px-3 py-2 text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
     />
     @if (error(); as message) {
       <p [id]="errorId()" class="text-sm text-red-300">{{ message }}</p>

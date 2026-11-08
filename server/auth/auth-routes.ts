@@ -22,7 +22,7 @@ const EMAIL_SENDS_PER_MINUTE = 5;
 /** S'ajoute aux 5 essais par défi et au verrou de compte du plugin : borne le balayage par IP. */
 const SECOND_FACTOR_CHECKS_PER_MINUTE = 10;
 
-/** ADR-0008 : pas d'appareil de confiance, `trustDevice` est refusé plutôt qu'ignoré. */
+/** Pas d'appareil de confiance : `trustDevice` est refusé plutôt qu'ignoré. */
 const SecondFactorCodeSchema = z.strictObject({ code: z.string() });
 
 const SignUpNameSchema = z.object({ name: UserNameSchema });
@@ -49,7 +49,7 @@ const keepsPasswordUnderTwoFactor =
 
 const DeleteUserSchema = z.object({ password: z.string().optional() });
 
-/** ADR-0007 : un compte qui a un mot de passe le prouve, une session fraîche ne suffit pas. */
+/** Un compte qui a un mot de passe le prouve : une session fraîche ne suffit pas. */
 const requiresPasswordWhenSet =
   (
     auth: AuthService,

@@ -5,4 +5,6 @@ export abstract class AccountGateway {
   abstract updateName(name: string): Observable<void>;
   abstract changeEmail(newEmail: string): Observable<void>;
   abstract myRecipes(): Observable<MyRecipes>;
+  /** Sans mot de passe, le serveur exige une session fraîche. */
+  abstract deleteAccount(password?: string): Observable<void>;
 }

@@ -7,11 +7,14 @@ export type SecurityFailure =
   | { readonly kind: 'wrong-code'; readonly message: string }
   | { readonly kind: 'refused'; readonly message: string };
 
-const isReauthCode = (code: string | undefined): boolean =>
-  code === 'REAUTH_REQUIRED' || code === 'SESSION_NOT_FRESH';
+// Better Auth répond 400 `SESSION_EXPIRED` à une suppression de compte sur une session trop ancienne.
+const isReauthRequest = (error: AppError): boolean =>
+  (error.kind === 'forbidden' &&
+    (error.code === 'REAUTH_REQUIRED' || error.code === 'SESSION_NOT_FRESH')) ||
+  (error.kind === 'invalid' && error.code === 'SESSION_EXPIRED');
 
 export function securityFailure(error: AppError): SecurityFailure {
-  if (error.kind === 'forbidden' && isReauthCode(error.code)) {
+  if (isReauthRequest(error)) {
     return { kind: 'reauth-required' };
   }
   if (error.kind === 'invalid' && error.code === 'INVALID_PASSWORD') {

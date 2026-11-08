@@ -5,23 +5,27 @@ import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../ra
 import { createInMemoryStore } from '../store.js';
 import { aCreateRecipeInput } from './recipe-builder.js';
 import { RecordingEmailSender } from './recording-email-sender.js';
+import { RecordingSecurityLog } from './recording-security-log.js';
 
 export const TEST_ORIGIN = 'https://recette.example';
 
 export interface TestApp {
   readonly app: ReturnType<typeof createApp>;
   readonly emails: RecordingEmailSender;
+  readonly securityLog: RecordingSecurityLog;
 }
 
 interface TestAuthOptions {
   readonly google?: CreateAuthOptions['google'];
+  readonly database?: CreateAuthOptions['database'];
 }
 
 export function buildTestApp(
   overrides: Partial<AppDeps> = {},
-  { google }: TestAuthOptions = {},
+  { google, database = { kind: 'memory' } }: TestAuthOptions = {},
 ): TestApp {
   const emails = new RecordingEmailSender();
+  const securityLog = new RecordingSecurityLog();
   const store = overrides.store ?? createInMemoryStore();
   const rateLimiter = overrides.rateLimiter ?? createInMemoryRateLimiter();
   const clock = overrides.clock ?? systemClock;
@@ -33,8 +37,9 @@ export function buildTestApp(
     rateLimiter,
     clock,
     clientIp: forwardedClientIp,
+    securityLog,
     auth: createAuth({
-      database: { kind: 'memory' },
+      database,
       secret: 'test-secret-9f8e7d6c5b4a39281706f5e4d3c2b1a0',
       baseURL: TEST_ORIGIN,
       trustedOrigins: [TEST_ORIGIN],
@@ -46,5 +51,5 @@ export function buildTestApp(
     }),
     ...overrides,
   });
-  return { app, emails };
+  return { app, emails, securityLog };
 }

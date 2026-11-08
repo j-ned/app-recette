@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { randomBytes } from 'node:crypto';
+import { eraseAccountData } from './account/account-erasure.js';
 import { createApp } from './app.js';
 import { createAuth } from './auth/auth.js';
 import { emailSenderFor } from './auth/email.js';
@@ -11,6 +12,7 @@ import type { ServerEnv } from './env.js';
 import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
 import { importRecipeFromUrl } from './importer.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
+import { consoleSecurityLog } from './security-log.js';
 import { createInMemoryStore } from './store.js';
 
 export interface ComposeOptions {
@@ -25,6 +27,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
   const store = db ? createDrizzleStore(db) : createInMemoryStore();
+  const favorites = db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store);
 
   if (!env.betterAuthSecret) {
     console.warn(
@@ -42,16 +45,18 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     google: env.google,
     rateLimiter,
     clock: systemClock,
+    eraseAccountData: eraseAccountData({ recipes: store, favorites }),
   });
 
   return createApp({
     store,
-    favorites: db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store),
+    favorites,
     rateLimiter,
     importRecipe: (url) => importRecipeFromUrl(url),
     allowedOrigins: env.allowedOrigins,
     clock: systemClock,
     clientIp: env.trustProxy ? forwardedClientIp : clientIp,
+    securityLog: consoleSecurityLog,
     auth,
   });
 }

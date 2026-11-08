@@ -163,6 +163,58 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(await store.delete(created.id)).toBe(false);
   });
 
+  describe('deleteAllOwnedBy', () => {
+    const demoIds = INITIAL_RECIPES.map((recipe) => recipe.id);
+    const sortedIds = (recipes: readonly StoredRecipe[]) =>
+      recipes.map((recipe) => recipe.id).sort((a, b) => a.localeCompare(b));
+
+    it('supprime toutes les recettes de l’auteur, sans toucher à celles d’autrui ni aux démos', async () => {
+      await store.create(aCreateRecipeInput({ title: 'Tarte aux pommes' }), owner);
+      await store.create(aCreateRecipeInput({ title: 'Soupe au pistou' }), owner);
+      const others = await store.create(
+        aCreateRecipeInput({ title: 'Gratin de Bob' }),
+        otherAuthor,
+      );
+
+      await store.deleteAllOwnedBy(owner);
+
+      expect(await store.listOwnedBy(owner, 10)).toEqual([]);
+      expect(await store.listOwnedBy(otherAuthor, 10)).toEqual([others]);
+      expect(sortedIds(await store.getAll())).toEqual(
+        [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
+      );
+    });
+
+    it('termine sans erreur ni effet quand on la relance', async () => {
+      await store.create(aCreateRecipeInput({ title: 'Tarte aux pommes' }), owner);
+      const others = await store.create(
+        aCreateRecipeInput({ title: 'Gratin de Bob' }),
+        otherAuthor,
+      );
+      await store.deleteAllOwnedBy(owner);
+
+      await store.deleteAllOwnedBy(owner);
+
+      expect(await store.listOwnedBy(owner, 10)).toEqual([]);
+      expect(sortedIds(await store.getAll())).toEqual(
+        [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
+      );
+    });
+
+    it('ne supprime rien pour un auteur qui n’a rien publié', async () => {
+      const others = await store.create(
+        aCreateRecipeInput({ title: 'Gratin de Bob' }),
+        otherAuthor,
+      );
+
+      await store.deleteAllOwnedBy(owner);
+
+      expect(sortedIds(await store.getAll())).toEqual(
+        [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
+      );
+    });
+  });
+
   describe('listOwnedBy', () => {
     const createAt = async (
       iso: string,

@@ -1,10 +1,12 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
 import type { TwoFactorEnrollment } from '../../core/models/account.model';
 import { BrowserLocation } from '../auth/infra/browser-location';
 import { SessionStore } from '../auth/session.store';
+import { AccountGateway } from './domain/account.gateway';
 import { orderSessions } from './domain/device-sessions';
 import { hasPassword, isLinkedToGoogle, loginMethods } from './domain/login-methods';
 import {
@@ -25,6 +27,8 @@ export class AccountSecurityFacade {
   private readonly twoFactor = inject(TwoFactorGateway);
   private readonly session = inject(SessionStore);
   private readonly location = inject(BrowserLocation);
+  private readonly account = inject(AccountGateway);
+  private readonly router = inject(Router);
 
   private readonly accounts = rxResource({
     params: () => this.session.user()?.id,
@@ -103,6 +107,15 @@ export class AccountSecurityFacade {
 
   regenerateBackupCodes(password: string): Promise<Attempt<readonly string[]>> {
     return this.attemptFor(this.twoFactor.regenerateBackupCodes(password));
+  }
+
+  async deleteAccount(password?: string): Promise<SecurityFailure | null> {
+    const failure = await this.attempt(this.account.deleteAccount(password));
+    if (failure !== null) return failure;
+    // Quitter l'espace avant d'être anonyme : AccountPage renverrait sinon vers /connexion.
+    await this.router.navigateByUrl('/');
+    this.session.markSignedOut();
+    return null;
   }
 
   private async attemptThenRefresh(command: Observable<void>): Promise<SecurityFailure | null> {

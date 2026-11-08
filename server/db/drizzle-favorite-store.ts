@@ -54,5 +54,9 @@ export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
       if (recipeIds.length > 0) await insertExisting(userId, inArray(recipes.id, [...recipeIds]));
       return list(userId);
     },
+
+    async clear(userId) {
+      await db.delete(favorites).where(ofUser(userId));
+    },
   };
 }

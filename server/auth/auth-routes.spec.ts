@@ -145,6 +145,9 @@ const PASSWORD_CHECKED_TWO_FACTOR_PATHS = [
 const twoFactorCommandFrom = (session: TestSession, path: string, ip: string) =>
   session.request(`/api/auth${path}`, jsonFrom(ip, { password: 'pas-le-bon-mot-de-passe' }));
 
+const deleteAccountFrom = (session: TestSession, ip: string) =>
+  session.request('/api/auth/delete-user', jsonFrom(ip, { password: 'pas-le-bon-mot-de-passe' }));
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -593,6 +596,34 @@ describe('Limitation de débit des routes d’authentification', () => {
       await expectRateLimited(blocked);
     },
   );
+
+  it('répond 429 à la 11ᵉ suppression de compte de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(10).map(() => () => deleteAccountFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await deleteAccountFrom(ana, ATTACKER_IP);
+    const otherIp = await deleteAccountFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 400));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(400);
+  });
+
+  it('compte la suppression de compte dans le budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const signIns = await statusesOf(
+      times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+    );
+    const blocked = await deleteAccountFrom(ana, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
 
   it('ne compte pas les vérifications de second facteur dans le budget de connexion', async () => {
     const { app } = buildTestApp({ clock: fixedClock });

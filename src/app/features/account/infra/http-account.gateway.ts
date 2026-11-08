@@ -25,4 +25,10 @@ export class HttpAccountGateway implements AccountGateway {
       .get<unknown>('/api/me/recipes')
       .pipe(map((body) => MyRecipesResponseSchema.parse(body)));
   }
+
+  deleteAccount(password?: string): Observable<void> {
+    return this.http
+      .post<unknown>('/api/auth/delete-user', password === undefined ? {} : { password })
+      .pipe(map(() => undefined));
+  }
 }

@@ -7,6 +7,7 @@ export interface FavoriteStore {
   add(userId: UserId, recipeId: string): Promise<boolean>;
   remove(userId: UserId, recipeId: string): Promise<void>;
   merge(userId: UserId, recipeIds: readonly string[]): Promise<readonly string[]>;
+  clear(userId: UserId): Promise<void>;
 }
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
@@ -15,14 +16,18 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
 
   const idsOf = (userId: UserId): ReadonlySet<string> => byUser.get(userId) ?? new Set();
 
+  // Pas de clé étrangère en mémoire : une recette supprimée doit disparaître des favoris de tous.
+  const existingIdsOf = async (userId: UserId): Promise<readonly string[]> => {
+    const known = new Set((await recipes.getAll()).map((recipe) => recipe.id));
+    return [...idsOf(userId)].filter((id) => known.has(id));
+  };
+
   const addAll = (userId: UserId, recipeIds: Iterable<string>): void => {
     byUser = new Map(byUser).set(userId, new Set([...idsOf(userId), ...recipeIds]));
   };
 
   return {
-    list(userId) {
-      return Promise.resolve([...idsOf(userId)]);
-    },
+    list: existingIdsOf,
 
     async add(userId, recipeId) {
       if (!(await recipes.getById(recipeId))) return false;
@@ -44,7 +49,12 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
         userId,
         recipeIds.filter((id) => known.has(id)),
       );
-      return [...idsOf(userId)];
+      return existingIdsOf(userId);
+    },
+
+    clear(userId) {
+      byUser = new Map([...byUser].filter(([owner]) => owner !== userId));
+      return Promise.resolve();
     },
   };
 }

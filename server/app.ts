@@ -25,6 +25,7 @@ import type { RecipeStore } from './store.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import { securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
@@ -36,6 +37,7 @@ export interface AppDeps {
   readonly clientIp: (c: Context) => string;
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
+  readonly securityLog: SecurityLog;
 }
 
 const MINUTE_MS = 60_000;
@@ -106,6 +108,7 @@ export function createApp(deps: AppDeps) {
   const authLimit = limit('auth', AUTH_ATTEMPTS_PER_MINUTE);
   const signedIn = requireUser(deps.auth);
   const withViewer = loadViewer(deps.auth);
+  const audit = securityAudit(deps.auth, deps.securityLog);
   const origins = [...allowedOrigins];
   const corsWithCredentials = cors({
     origin: origins,
@@ -131,7 +134,7 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }));
+  app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
 
   app.post(
     '/api/recipes/import-url',
@@ -206,7 +209,7 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit }));
+  app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
     c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),

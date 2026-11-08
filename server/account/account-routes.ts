@@ -4,6 +4,7 @@ import type { AuthService } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
 import { jsonBodyMatching } from '../json-body.js';
 import { problem } from '../problem.js';
+import type { SecurityAudit } from '../security-log.js';
 import { toRecipeView } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
@@ -15,15 +16,17 @@ interface AccountDeps {
   readonly store: RecipeStore;
   readonly authLimit: MiddlewareHandler;
   readonly writeLimit: MiddlewareHandler;
+  readonly audit: SecurityAudit['audit'];
 }
 
-export function accountRoutes({ auth, store, authLimit, writeLimit }: AccountDeps) {
+export function accountRoutes({ auth, store, authLimit, writeLimit, audit }: AccountDeps) {
   return new Hono()
     .get('/sessions', requireUser(auth), async (c) =>
       c.json(await auth.listSessions(c.req.raw.headers)),
     )
     .delete(
       '/sessions/:id',
+      audit('session-revoke'),
       writeLimit,
       requireUser(auth),
       validate('param', IdParamSchema),
@@ -53,6 +56,7 @@ export function accountRoutes({ auth, store, authLimit, writeLimit }: AccountDep
     })
     .post(
       '/password',
+      audit('password-set'),
       authLimit,
       requireUser(auth),
       jsonBodyMatching(SetPasswordSchema),

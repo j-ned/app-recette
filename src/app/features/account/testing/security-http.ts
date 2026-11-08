@@ -35,3 +35,6 @@ export const TWO_FACTOR_BACKUP_CODES = {
   method: 'POST',
   url: '/api/auth/two-factor/generate-backup-codes',
 };
+
+export const MY_RECIPES = { method: 'GET', url: '/api/me/recipes' };
+export const DELETE_USER = { method: 'POST', url: '/api/auth/delete-user' };

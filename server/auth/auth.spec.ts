@@ -18,6 +18,7 @@ import {
   stubGoogleTokenEndpoint,
 } from '../testing/google.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
+import { RecordingSecurityLog } from '../testing/recording-security-log.js';
 import { totpCodeFor } from '../testing/totp.js';
 import { createAuth, type CreateAuthOptions } from './auth.js';
 import { createResendEmailSender } from './email.js';
@@ -83,6 +84,7 @@ function buildAuthApp(
     rateLimiter,
     clock: systemClock,
     clientIp: forwardedClientIp,
+    securityLog: new RecordingSecurityLog(),
     auth,
   });
   return { app, auth, emails, origin: config.origin };

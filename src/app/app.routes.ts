@@ -53,6 +53,10 @@ export const routes: Routes = [
         path: 'recettes',
         loadComponent: () => import('./features/account/ui/my-recipes-page'),
       },
+      {
+        path: 'favoris',
+        loadComponent: () => import('./features/account/ui/my-favorites-page'),
+      },
     ],
   },
   { path: '**', redirectTo: '' },

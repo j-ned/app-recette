@@ -760,10 +760,60 @@ Aucun mutant survivant parmi ceux demandés : les tests T2 existants tuent S1–
 
 RED confirmé via la commande test du profil le 2026-11-07 22:34 : `pnpm format:check`, `pnpm typecheck`, `pnpm lint` verts ; `pnpm test` (front) 616 passed / 616 total ; `pnpm test:server` **2 failed / 424 total** — uniquement « départage … par id décroissant » (mémoire + Postgres), échec d'égalité profonde sur l'ordre des ids, aucune erreur de harnais.
 
+### Tranche 3 — je retrouve et je retire mes favoris
+
+**Front — `src/app/features/account/ui/my-favorites-page.spec.ts`** (neuf ; App complète via `openAccountApp`, catalogue `GET /api/recipes` et `GET /api/me/favorites` répondus à l'arrivée, recettes construites par `aRecipe`, requêtes favoris via `features/favorites/testing/favorites-http.ts`). Catalogue servi : `[soupe, gratin, tarte]`.
+
+| Test                                                                                | Scénario                                                    | Assertions clés                                                                                                                                                    |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| mène à la rubrique depuis la navigation du compte, marquée active et titre focalisé | clic « Mes favoris » depuis `/compte/informations`          | URL `/compte/favoris` ; seuls liens `aria-current="page"` = `['Mes favoris']`, `href` `/compte/favoris` ; focus sur `h2` « Mes favoris »                           |
+| liste les seuls favoris du compte, dans l'ordre du catalogue                        | favoris `['tarte', 'recette-disparue', 'soupe']`            | `h3` des `listitem` de la `region` « Mes favoris » = `['Soupe au pistou', 'Tarte aux pommes']` (ordre de `RecipeService.favoriteRecipes`, id inconnu ignoré)       |
+| présente sur chaque favori un bouton de retrait enfoncé, nommé d'après la recette   | favoris `['tarte', 'soupe']`                                | boutons `/^Ma liste : /` = `['Ma liste : Soupe au pistou', 'Ma liste : Tarte aux pommes']`, `aria-pressed` `['true', 'true']` (directive `FavoriteToggle`)         |
+| retire un favori de la liste sans recharger la page et le retire du compte          | clic « Ma liste : Tarte aux pommes », puis `DELETE` → 204   | liste `['Soupe au pistou']` **avant** la réponse (optimiste) et après ; `DELETE /api/me/favorites/tarte` émis ; URL inchangée ; même nœud `h2` (page non remontée) |
+| rétablit le favori et annonce l'échec quand le serveur refuse le retrait            | même clic, `DELETE` → 500 problem+json                      | liste `['Soupe au pistou', 'Tarte aux pommes']` ; alertes non vides de l'app = `['Le service est indisponible. Réessayez plus tard.']` (store + `LiveRegion`)      |
+| invite à parcourir le catalogue quand le compte n'a aucun favori                    | favoris `[]`                                                | aucun `listitem` ; texte « Vous n’avez encore aucun favori. » ; lien « Parcourir le catalogue » `href="/"` ; clic → `router.url === '/'`                           |
+| aucune violation axe sur /compte/favoris                                            | WCAG 2.2 AA, `color-contrast` coupée, deux favoris affichés | URL atteinte ; violations `[]`                                                                                                                                     |
+
+**Vérifications préalables** : aucune route serveur nouvelle au plan pour T3 (`GET`/`PUT`/`DELETE /api/me/favorites` existent) → pas de test serveur. `RecipeService.favoriteRecipes` = catalogue filtré par `FavoritesStore.ids()`, donc ordre du catalogue. Échec d'écriture : `FavoritesStore.toggle` rétablit l'état et notifie `failureMessage(cause)` (500 → « Le service est indisponible. Réessayez plus tard. »), affiché par le `role="alert"` de `LiveRegion` monté dans `App`. Ouverture du détail : non prévue par le plan pour T3, non testée.
+
+**Contrat posé par ce RED (libellés non fixés au plan)** : lien de nav « Mes favoris » → `/compte/favoris` (route enfant `favoris` à ajouter) ; `section` nommée par un `h2` « Mes favoris » (focus d'arrivée) ; une liste (`ul`/`li`) dont chaque item porte un `h3` = titre ; retrait par un `button[appFavoriteToggle]` (nom « Ma liste : <titre> ») ; état vide : texte « Vous n’avez encore aucun favori. » + lien « Parcourir le catalogue » vers `/`.
+
+**Sweeps** : aucun contrat existant modifié ; `account-page.spec.ts` et `my-recipes-page.spec.ts` filtrent la nav sur `aria-current`, restent verts avec un lien de plus ; aucune occurrence préalable de `/compte/favoris` ni « Mes favoris » dans `src/**` ou `server/**`.
+
+RED confirmé via la commande test du profil le 2026-11-08 10:02 (après `pnpm ng cache clean`) : `pnpm format:check`, `pnpm typecheck`, `pnpm lint` verts ; `pnpm test` (front) **7 failed / 623 total** (les 7 nouveaux ; 616 existants verts) ; `pnpm test:server` 424 passed / 424 total. Nature des échecs : assertions comportementales uniquement — `expected '/' to be '/compte/favoris'` ×6 (route absente, repli `**`) et `Unable to find … role "link" and name "Mes favoris"` ×1 ; aucune erreur de harnais, de module ni de typage (les requêtes d'arrivée catalogue et favoris sont émises et répondues sans timeout).
+
+#### Compléments après GREEN (tranche 3)
+
+**Harnais** : `account-app.harness.ts` expose `startAccountApp(url, session)` (navigue sans attendre la stabilité, requêtes d'arrivée laissées en vol) et `answer` ; `openAccountApp` = `startAccountApp` + réponses d'arrivée + `settle`, comportement inchangé pour les suites existantes.
+
+| Fichier                     | Test                                                                                      | Scénario                                                                                                                     | Assertions clés                                                                                                                                                         | Preuve                                                                              |
+| --------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `my-favorites-page.spec.ts` | n’annonce pas l’absence de favoris tant que le catalogue charge                           | favoris `['soupe']` répondus, `GET /api/recipes` en vol (`catalogueState` = `loading`), puis catalogue servi                 | pendant le chargement : ni « Vous n’avez encore aucun favori. » ni lien « Parcourir le catalogue » ; après : titres `['Soupe au pistou']`                               | **RED — bug reproduit** : `expected [ <p …>, …(1) ] to deeply equal [ null, null ]` |
+| `my-favorites-page.spec.ts` | annonce l’échec du chargement au lieu d’un faux « aucun favori », puis réessaie           | `GET /api/recipes` → 500 (`catalogueState` = `unavailable`), clic « Réessayer », catalogue servi                             | alertes = `['Impossible de charger vos favoris.']`, pas de message vide ; « Réessayer » émet un nouveau `GET /api/recipes` ; titres `['Soupe au pistou']`, alertes `[]` | **RED — bug reproduit** : `expected [] to deeply equal [ Array(1) ]`                |
+| `my-favorites-page.spec.ts` | ne perd pas le focus au retrait de « $title » : il passe au favori $side (`it.each`)      | favoris `[soupe, gratin, tarte]` ; retrait de Gratin (suivant → Tarte) / de Tarte (dernier → précédent Gratin), `DELETE` 204 | `document.activeElement` = bouton « Ma liste : Tarte aux pommes » / « Ma liste : Gratin dauphinois »                                                                    | **RED ×2** : `expected <body> to be <button …>`                                     |
+| `my-favorites-page.spec.ts` | ne perd pas le focus quand le retrait vide la liste : il revient au titre « Mes favoris » | favoris `['soupe']`, retrait, `DELETE` 204                                                                                   | `document.activeElement` = `h2` « Mes favoris »                                                                                                                         | **RED** : `expected <body> to be <h2 tabindex="-1" …>`                              |
+
+**Contrat posé (libellés fixés)** : alerte `role="alert"` « Impossible de charger vos favoris. » + bouton « Réessayer » dans la `region` « Mes favoris », branché sur la méthode existante `RecipeService.reloadCatalogue()` (pas de nouveau contrat de service) ; pendant `catalogueState` = `loading`, aucun état vide (contenu de chargement libre, non asserté) ; état vide seulement catalogue prêt (`ready`/`empty`) sans favori. Focus au retrait : bouton de retrait de l’élément suivant, sinon du précédent, sinon `h2` « Mes favoris ». À aligner sur `catalog-page.ts`, qui pilote déjà son écran d’erreur par `catalogueUnavailable()` / `reloadCatalogue()` / `catalogueRetrying()`.
+
+**Mutants** (copie sauvegardée dans le scratchpad, mutation, `my-favorites-page.spec.ts` ciblé, restauration `command cp -f`, md5 restauré identique, `git diff --stat` applicatif identique avant/après) :
+
+| #   | Fichier                | Mutation                                       | md5 avant → mutant → restauré        | Tué par (tests T3 existants)                                               |
+| --- | ---------------------- | ---------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------- |
+| F1  | `my-favorites-page.ts` | `appFocusOnArrival` retiré du `h2`             | `1d70ea53` → `18a01d38` → `1d70ea53` | « mène à la rubrique … titre focalisé »                                    |
+| F2  | `my-favorites-page.ts` | `@if (favorites.length === 0)` → `!== 0`       | `1d70ea53` → `9c322a3a` → `1d70ea53` | 5 existants (liste, boutons, retrait, rétablissement, état vide)           |
+| F3  | `my-favorites-page.ts` | `routerLink="/"` → `"/compte"`                 | `1d70ea53` → `4cb4d588` → `1d70ea53` | « invite à parcourir le catalogue … »                                      |
+| F4  | `account-page.ts`      | entrée `/compte/favoris` retirée de `sections` | `dd1a169d` → `bb1e059d` → `dd1a169d` | « mène à la rubrique depuis la navigation du compte … »                    |
+| F5  | `my-favorites-page.ts` | `[appFavoriteToggle]` retiré (bouton inerte)   | `1d70ea53` → `d6decedb` → `1d70ea53` | 4 existants (boutons enfoncés, retrait, rétablissement, axe `button-name`) |
+
+Aucun mutant survivant : pas de test ajouté au titre des mutations.
+
+RED confirmé via la commande test du profil le 2026-11-08 10:17 (après `pnpm ng cache clean`) : `pnpm format:check`, `pnpm typecheck`, `pnpm lint` verts ; `pnpm test` (front) **5 failed / 628 total** (les 5 nouveaux ; 623 existants verts) ; `pnpm test:server` 424 passed / 424 total. Nature des échecs : assertions comportementales uniquement (égalité profonde, `Object.is` sur `document.activeElement`) ; aucune erreur de harnais, de module ni de typage.
+
 ## Journal des tranches
 
 - **Tranche 1 — l'espace personnel existe ; je vois mes informations et je change mon nom** : GREEN front 601 passed / 601 total, serveur 397 passed / 397 total · refactor : `validSignUpName` généralisé en `jsonBodyMatching(schema)` (inscription + `update-user`), bucket `write` passé à `authRoutes` au lieu d'une constante dupliquée ; focus d'arrivée sans défilement (`preventScroll`) après verify. Intersection de type de `session-body.builder.ts` laissée en l'état (fichier de test, hors périmètre GREEN).
 - **Tranche 2 — je retrouve les recettes que j'ai publiées** : GREEN front 614 passed / 614 total, serveur 422 passed / 422 total · refactor : liens de la navigation du compte générés par un `@for` sur la liste des rubriques (deux liens identiques au balisage près).
+- **Tranche 3 — je retrouve et je retire mes favoris** : GREEN front 623 passed / 623 total, serveur 424 passed / 424 total · refactor : la page n’expose plus `RecipeService` au template, seulement le signal `favoriteRecipes`.
 
 ## Verify
 
@@ -786,3 +836,14 @@ Captures : rendu 800 px après renommage et rendu 375 px (session de l'agent, do
 6. Console : aucune erreur (lecture `onlyErrors` vide après les étapes 4 et 5).
 
 Captures : rendu 800 px de la liste avant et après suppression, fiche détail, rendu 375 px (session de l'agent, dossier `tool-results`). Non vérifié au navigateur : état d'erreur + « Réessayer » et message `hasMore` (couverts par les tests front) ; contraste non mesuré.
+
+**Tranche 3 — PASS** (2026-11-08, `ng serve --port 4201` + API mémoire `tsx server/index.ts` sur 3001, proxy dédié ; processus arrêtés après vérification, `ss -ltnp` sans écouteur 3001/4201).
+
+1. Compte de test créé par `POST /api/auth/sign-up/email` (`callbackURL: /compte/favoris`), lien de vérification ouvert → `/compte/favoris` : focus sur le `h2` « Mes favoris », état vide « Vous n’avez encore aucun favori. » + lien « Parcourir le catalogue ».
+2. Clic « Parcourir le catalogue » → `/` ; ajout de « Tiramisu Vénitien… » puis « Bœuf Bourguignon… » par leurs boutons « Ma liste : … » du catalogue → `GET /api/me/favorites` = `['recette-5', 'recette-2']`.
+3. Navbar « Mon compte » → `/compte/informations`, puis nav « Mes favoris » → URL `/compte/favoris`, seul lien `aria-current="page"` = « Mes favoris », focus sur le `h2`, liste `['Bœuf Bourguignon Traditionnel', 'Tiramisu Vénitien au Mascarpone & Espresso']` (ordre du catalogue), boutons `aria-pressed="true"`.
+4. Clic sur le bouton « Ma liste : Tiramisu… » → liste `['Bœuf Bourguignon Traditionnel']`, URL inchangée ; `GET /api/me/favorites` = `['recette-2']`.
+5. 375 × 812 : rendu sans défilement horizontal (`scrollWidth` 375).
+6. Console : aucune erreur (lecture `onlyErrors` vide après les étapes 4 et 5).
+
+Captures : rendu 800 px de l’état vide et de la liste avant retrait, rendu 375 px après retrait (session de l'agent, dossier `tool-results`). Non vérifié au navigateur : rollback sur échec serveur (couvert par les tests front) ; contraste non mesuré.

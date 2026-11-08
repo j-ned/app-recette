@@ -33,6 +33,7 @@ export default class AccountPage {
   protected readonly sections = [
     { path: '/compte/informations', label: 'Informations' },
     { path: '/compte/recettes', label: 'Mes recettes' },
+    { path: '/compte/favoris', label: 'Mes favoris' },
   ] as const;
 
   private readonly session = inject(SessionStore);

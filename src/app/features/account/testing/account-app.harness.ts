@@ -30,6 +30,14 @@ export async function openAccountApp(
   sessionBody: object | null = aSessionBody(),
   onArrival: readonly ExpectedRequest[] = [],
 ) {
+  const app = await startAccountApp(url, sessionBody);
+  for (const expected of onArrival) await app.answer(expected);
+  await app.settle();
+  return app;
+}
+
+// Navigue sans attendre la stabilité : les requêtes d'arrivée restent en vol.
+export async function startAccountApp(url: string, sessionBody: object | null = aSessionBody()) {
   TestBed.configureTestingModule({
     providers: [...appConfig.providers, provideHttpClientTesting()],
   });
@@ -67,8 +75,6 @@ export async function openAccountApp(
     () => 'arrivé',
     (error: unknown) => error,
   );
-  for (const expected of onArrival) await answer(expected);
-  await settle();
 
   const main = () => within(view.getByRole('main'));
 
@@ -86,5 +92,17 @@ export async function openAccountApp(
     await settle();
   };
 
-  return { navigation, fixture, httpMock, router, root, view, main, settle, respond, signInAs };
+  return {
+    navigation,
+    fixture,
+    httpMock,
+    router,
+    root,
+    view,
+    main,
+    answer,
+    settle,
+    respond,
+    signInAs,
+  };
 }

@@ -1,0 +1,94 @@
+import { Component, ElementRef, Injector, afterNextRender, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import type { Recipe } from '../../../core/models/recipe.model';
+import { RecipeService } from '../../../core/services/recipe.service';
+import { FavoriteToggle } from '../../favorites/ui/favorite-toggle';
+import { FocusOnArrival } from './focus-on-arrival';
+
+@Component({
+  selector: 'app-my-favorites-page',
+  imports: [RouterLink, FavoriteToggle, FocusOnArrival],
+  template: `
+    <section aria-labelledby="my-favorites-title" class="space-y-6">
+      <h2
+        id="my-favorites-title"
+        appFocusOnArrival
+        class="text-xl font-bold text-white focus:outline-none"
+      >
+        Mes favoris
+      </h2>
+
+      @let state = recipes.catalogueState().status;
+      @if (state === 'unavailable') {
+        <p
+          role="alert"
+          class="rounded-md border border-red-500/60 bg-red-950/60 p-3 text-sm text-red-100"
+        >
+          Impossible de charger vos favoris.
+        </p>
+        <button
+          type="button"
+          (click)="recipes.reloadCatalogue()"
+          [attr.aria-busy]="recipes.catalogueRetrying()"
+          class="rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Réessayer
+        </button>
+      } @else if (state !== 'loading') {
+        @let favorites = recipes.favoriteRecipes();
+        @if (favorites.length === 0) {
+          <p class="text-zinc-300">Vous n’avez encore aucun favori.</p>
+          <a
+            routerLink="/"
+            class="inline-block rounded-md bg-red-600 px-4 py-2.5 font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          >
+            Parcourir le catalogue
+          </a>
+        } @else {
+          <ul class="divide-y divide-zinc-800">
+            @for (recipe of favorites; track recipe.id; let i = $index) {
+              <li class="flex items-center justify-between gap-4 py-3">
+                <h3 class="min-w-0 truncate text-base font-semibold text-white">
+                  {{ recipe.title }}
+                </h3>
+                <button
+                  type="button"
+                  [appFavoriteToggle]="recipe"
+                  [attr.data-favorite-id]="recipe.id"
+                  (click)="keepFocusAfterRemoving(favorites, i)"
+                  class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-zinc-700 text-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                >
+                  <svg class="size-5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+                  </svg>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      }
+    </section>
+  `,
+})
+export default class MyFavoritesPage {
+  protected readonly recipes = inject(RecipeService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+
+  /** La ligne retirée disparaît avec son bouton : le focus irait sinon sur `body` (WCAG 2.4.3). */
+  protected keepFocusAfterRemoving(favorites: readonly Recipe[], index: number): void {
+    const neighbour = favorites[index + 1] ?? favorites[index - 1];
+    afterNextRender(
+      () => {
+        const target =
+          neighbour === undefined
+            ? this.host.nativeElement.querySelector<HTMLElement>('#my-favorites-title')
+            : this.host.nativeElement.querySelector<HTMLElement>(
+                `[data-favorite-id="${CSS.escape(neighbour.id)}"]`,
+              );
+        target?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+}

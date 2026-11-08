@@ -1,6 +1,4 @@
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
@@ -10,6 +8,7 @@ import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
 import { createInMemoryStore, type RecipeStore, type StoredRecipe } from './store.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
+import { migratedPglite } from './testing/pglite.js';
 
 const pizza = {
   title: 'Pizza Margherita Napolitaine',
@@ -34,9 +33,8 @@ interface StoreHarness {
 }
 
 async function pgliteHarness(): Promise<StoreHarness> {
-  const client = new PGlite();
+  const client = await migratedPglite();
   const db = drizzle({ client, schema });
-  await migrate(db, { migrationsFolder: 'server/db/migrations' });
   await seedRecipes(db, INITIAL_RECIPES);
   await db.insert(schema.users).values([
     { id: owner, name: 'Ana', email: 'ana@famille.example' },

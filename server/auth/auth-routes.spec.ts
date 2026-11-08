@@ -1,12 +1,12 @@
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter.js';
 import * as schema from '../db/schema.js';
 import { GOOGLE } from '../testing/google.js';
 import { browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp } from '../testing/test-app.js';
+import { migratedPglite } from '../testing/pglite.js';
 
 const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
 
@@ -744,11 +744,12 @@ describe('Limite d’envois d’emails par adresse cible', () => {
 });
 
 describe('Limite d’envois par adresse — compteur Postgres', () => {
-  const client = new PGlite();
-  const db = drizzle({ client, schema });
+  let client: PGlite;
+  let db: ReturnType<typeof drizzle<typeof schema>>;
 
   beforeEach(async () => {
-    await migrate(db, { migrationsFolder: 'server/db/migrations' });
+    client = await migratedPglite();
+    db = drizzle({ client, schema });
   });
 
   afterEach(async () => {

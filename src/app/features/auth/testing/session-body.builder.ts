@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { GetSessionResponseSchema } from '../../../core/models/session.model';
 
 type SessionBody = NonNullable<z.infer<typeof GetSessionResponseSchema>>;
-type SessionBodyUser = SessionBody['user'];
+type SessionBodyUser = SessionBody['user'] & { readonly twoFactorEnabled: boolean };
 
 export function aSessionUser(overrides: Partial<SessionBodyUser> = {}): SessionBodyUser {
   return {
@@ -12,6 +12,7 @@ export function aSessionUser(overrides: Partial<SessionBodyUser> = {}): SessionB
     emailVerified: true,
     image: null,
     createdAt: '2026-03-11T23:30:00.000Z',
+    twoFactorEnabled: false,
     ...overrides,
   };
 }
@@ -29,4 +30,12 @@ export function aSessionBody(user: Partial<SessionBodyUser> = {}): SessionBody {
 
 export function aSignUpResponse(user: Partial<SessionBodyUser> = {}) {
   return { token: null, user: aSessionUser({ emailVerified: false, ...user }) };
+}
+
+export function aTwoFactorChallenge() {
+  return { twoFactorRedirect: true, twoFactorMethods: ['totp'] };
+}
+
+export function aSecondFactorResponse(user: Partial<SessionBodyUser> = {}) {
+  return { user: aSessionUser({ twoFactorEnabled: true, ...user }) };
 }

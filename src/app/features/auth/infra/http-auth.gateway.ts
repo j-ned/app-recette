@@ -2,13 +2,18 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
 import { z } from 'zod';
-import { GetSessionResponse, GetSessionResponseSchema } from '../../../core/models/session.model';
+import {
+  GetSessionResponse,
+  GetSessionResponseSchema,
+  SignInResponseSchema,
+} from '../../../core/models/session.model';
 import {
   AuthGateway,
   EmailCredentials,
   MagicLinkRequest,
   NewPasswordRequest,
   PasswordResetRequest,
+  SignInOutcome,
   SignUpRequest,
   SocialSignInRequest,
   VerificationEmailRequest,
@@ -29,12 +34,30 @@ export class HttpAuthGateway implements AuthGateway {
       .pipe(map((body) => GetSessionResponseSchema.parse(body)));
   }
 
-  signInWithEmail(credentials: EmailCredentials): Observable<void> {
+  signInWithEmail(credentials: EmailCredentials): Observable<SignInOutcome> {
     return this.http
       .post<unknown>('/api/auth/sign-in/email', {
         email: credentials.email,
         password: credentials.password,
       })
+      .pipe(
+        map((body) =>
+          'twoFactorRedirect' in SignInResponseSchema.parse(body)
+            ? { kind: 'second-factor' }
+            : { kind: 'signed-in' },
+        ),
+      );
+  }
+
+  verifyTotp(code: string): Observable<void> {
+    return this.http
+      .post<unknown>('/api/auth/two-factor/verify-totp', { code })
+      .pipe(map(() => undefined));
+  }
+
+  verifyBackupCode(code: string): Observable<void> {
+    return this.http
+      .post<unknown>('/api/auth/two-factor/verify-backup-code', { code })
       .pipe(map(() => undefined));
   }
 

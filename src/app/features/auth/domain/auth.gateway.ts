@@ -39,9 +39,13 @@ export interface SocialSignInRequest {
   readonly errorCallbackURL: string;
 }
 
+export type SignInOutcome = { readonly kind: 'signed-in' } | { readonly kind: 'second-factor' };
+
 export abstract class AuthGateway {
   abstract getSession(): Observable<GetSessionResponse>;
-  abstract signInWithEmail(credentials: EmailCredentials): Observable<void>;
+  abstract signInWithEmail(credentials: EmailCredentials): Observable<SignInOutcome>;
+  abstract verifyTotp(code: string): Observable<void>;
+  abstract verifyBackupCode(code: string): Observable<void>;
   abstract sendVerificationEmail(request: VerificationEmailRequest): Observable<void>;
   abstract requestMagicLink(request: MagicLinkRequest): Observable<void>;
   abstract googleSignInUrl(request: SocialSignInRequest): Observable<string>;

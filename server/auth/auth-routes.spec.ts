@@ -132,6 +132,9 @@ const changeEmailFrom = (session: TestSession, ip: string, newEmail: string) =>
     jsonFrom(ip, { newEmail, callbackURL: '/compte/securite' }),
   );
 
+const verifySecondFactorFrom = (app: TestApp, ip: string, path = '/two-factor/verify-totp') =>
+  postFrom(app, `/api/auth${path}`, ip, { code: '000000' });
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -513,6 +516,48 @@ describe('Limitation de débit des routes d’authentification', () => {
 
     expect(sends).toEqual(times(5).map(() => 200));
     await expectRateLimited(blocked);
+  });
+
+  it.each(['/two-factor/verify-totp', '/two-factor/verify-backup-code'])(
+    'répond 429 à la 11ᵉ vérification de second facteur de la minute pour une IP (%s)',
+    async (path) => {
+      const { app } = buildTestApp({ clock: fixedClock });
+
+      const allowed = await statusesOf(
+        times(10).map(() => () => verifySecondFactorFrom(app, ATTACKER_IP, path)),
+      );
+      const blocked = await verifySecondFactorFrom(app, ATTACKER_IP, path);
+      const otherIp = await verifySecondFactorFrom(app, OTHER_IP, path);
+
+      expect(allowed).toEqual(times(10).map(() => 401));
+      await expectRateLimited(blocked);
+      expect(otherIp.status).toBe(401);
+    },
+  );
+
+  it.each(['/two-factor/verify-backup-code', '/two-factor/verify-otp', '/two-factor/send-otp'])(
+    'compte %s dans le budget du second facteur',
+    async (path) => {
+      const { app } = buildTestApp({ clock: fixedClock });
+
+      const totps = await statusesOf(
+        times(10).map(() => () => verifySecondFactorFrom(app, ATTACKER_IP)),
+      );
+      const blocked = await verifySecondFactorFrom(app, ATTACKER_IP, path);
+
+      expect(totps).toEqual(times(10).map(() => 401));
+      await expectRateLimited(blocked);
+    },
+  );
+
+  it('ne compte pas les vérifications de second facteur dans le budget de connexion', async () => {
+    const { app } = buildTestApp({ clock: fixedClock });
+
+    const signIns = await statusesOf(times(10).map(() => () => signInFrom(app, ATTACKER_IP)));
+    const verification = await verifySecondFactorFrom(app, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    expect(verification.status).toBe(401);
   });
 
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {

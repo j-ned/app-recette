@@ -30,7 +30,11 @@ export function toAppError(err: unknown): AppError {
     case 409:
       return { kind: 'conflict', ...codeOf(err.error) };
     case 429:
-      return { kind: 'rate-limited', retryAfterSeconds: retryAfterSeconds(err) };
+      return {
+        kind: 'rate-limited',
+        retryAfterSeconds: retryAfterSeconds(err),
+        ...codeOf(err.error),
+      };
     default:
       return { kind: 'server' };
   }

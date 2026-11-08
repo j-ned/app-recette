@@ -81,6 +81,35 @@ async function columnsOf(client: PGlite, table: string) {
   return rows;
 }
 
+interface ColumnDetails {
+  readonly column_name: string;
+  readonly data_type: string;
+  readonly is_nullable: 'YES' | 'NO';
+  readonly column_default: string | null;
+}
+
+async function columnDetailsOf(client: PGlite, table: string) {
+  const { rows } = await client.query<ColumnDetails>(
+    `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+     WHERE table_name = $1 ORDER BY column_name`,
+    [table],
+  );
+  return rows;
+}
+
+async function uniqueIndexesOf(client: PGlite, table: string): Promise<readonly string[]> {
+  const { rows } = await client.query<{ indexname: string }>(
+    `SELECT i.relname AS indexname
+     FROM pg_index x
+     JOIN pg_class i ON i.oid = x.indexrelid
+     JOIN pg_class t ON t.oid = x.indrelid
+     WHERE t.relname = $1 AND x.indisunique AND NOT x.indisprimary
+     ORDER BY i.relname`,
+    [table],
+  );
+  return rows.map((row) => row.indexname);
+}
+
 async function migrateFrom(client: PGlite, lastTag: string): Promise<void> {
   const deployed = await migrationsUpTo(lastTag);
   try {
@@ -276,5 +305,171 @@ describe('migrations', () => {
     ]);
     expect(await publicTables(client)).toContain('favorites');
     expect((await client.query(`SELECT * FROM favorites`)).rows).toEqual([]);
+  });
+  it('ajoutent la double authentification depuis zéro : drapeau du compte et table du second facteur', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(
+      (await columnDetailsOf(client, 'users')).filter(
+        (column) => column.column_name === 'two_factor_enabled',
+      ),
+    ).toEqual([
+      {
+        column_name: 'two_factor_enabled',
+        data_type: 'boolean',
+        is_nullable: 'NO',
+        column_default: 'false',
+      },
+    ]);
+    expect(await columnDetailsOf(client, 'two_factors')).toEqual([
+      { column_name: 'backup_codes', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'failed_verification_count',
+        data_type: 'integer',
+        is_nullable: 'NO',
+        column_default: '0',
+      },
+      { column_name: 'id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'locked_until',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      { column_name: 'secret', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'user_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'verified', data_type: 'boolean', is_nullable: 'NO', column_default: 'true' },
+    ]);
+    expect(await primaryKeyOf(client, 'two_factors')).toEqual(['id']);
+    expect(await foreignKeysOf(client, 'two_factors')).toEqual([
+      {
+        column_name: 'user_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await uniqueIndexesOf(client, 'two_factors')).toEqual(['two_factors_user_id_idx']);
+  });
+
+  it('refusent un second facteur en double pour le même compte', async () => {
+    client = new PGlite();
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    expect(await publicTables(client)).toContain('two_factors');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO two_factors (id, secret, backup_codes, user_id)
+      VALUES ('tf-1', 'secret-chiffre', 'codes-chiffres', 'user-ana');
+    `);
+
+    await expect(
+      client.exec(`
+        INSERT INTO two_factors (id, secret, backup_codes, user_id)
+        VALUES ('tf-2', 'autre-secret', 'autres-codes', 'user-ana');
+      `),
+    ).rejects.toThrow('two_factors_user_id_idx');
+  });
+
+  it('gardent comptes, sessions, recettes et favoris du schéma déployé (0000 → 0004), 2FA inactive', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0004_favorites');
+    await client.exec(`
+      INSERT INTO users (id, name, email, email_verified)
+      VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
+      INSERT INTO sessions (id, token, expires_at, user_id)
+      VALUES ('session-ana', 'jeton-ana', '2026-12-01T10:00:00Z', 'user-ana');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana');
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'soupe');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnsOf(client, 'users')).toContainEqual({
+      column_name: 'two_factor_enabled',
+      is_nullable: 'NO',
+    });
+    const users = await client.query(
+      `SELECT id, email, email_verified, two_factor_enabled FROM users`,
+    );
+    expect(users.rows).toEqual([
+      {
+        id: 'user-ana',
+        email: 'ana@famille.example',
+        email_verified: true,
+        two_factor_enabled: false,
+      },
+    ]);
+    expect((await client.query(`SELECT id, user_id FROM sessions`)).rows).toEqual([
+      { id: 'session-ana', user_id: 'user-ana' },
+    ]);
+    expect((await client.query(`SELECT id, owner_id FROM recipes`)).rows).toEqual([
+      { id: 'soupe', owner_id: 'user-ana' },
+    ]);
+    expect((await client.query(`SELECT user_id, recipe_id FROM favorites`)).rows).toEqual([
+      { user_id: 'user-ana', recipe_id: 'soupe' },
+    ]);
+    expect((await client.query(`SELECT * FROM two_factors`)).rows).toEqual([]);
+  });
+
+  it('effacent le second facteur et les favoris avec le compte, sur le schéma migré depuis 0004', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0004_favorites');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty)
+      VALUES ('demo', 'Recette de démonstration', 'Sans auteur.', 'Tendances',
+        'https://images.unsplash.com/d.jpg', 5, 5, 2, 'Facile');
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'demo');
+    `);
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    expect(await publicTables(client)).toContain('two_factors');
+    await client.exec(`
+      INSERT INTO two_factors (id, secret, backup_codes, user_id)
+      VALUES ('tf-ana', 'secret-chiffre', 'codes-chiffres', 'user-ana');
+    `);
+
+    await client.exec(`DELETE FROM users WHERE id = 'user-ana'`);
+
+    expect((await client.query(`SELECT * FROM two_factors`)).rows).toEqual([]);
+    expect((await client.query(`SELECT * FROM favorites`)).rows).toEqual([]);
+    expect((await client.query(`SELECT id FROM recipes`)).rows).toEqual([{ id: 'demo' }]);
+  });
+
+  it('ne changent rien à une seconde application', async () => {
+    client = new PGlite();
+    const db = drizzle({ client, schema });
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+    expect(await publicTables(client)).toContain('two_factors');
+    await client.exec(`
+      INSERT INTO users (id, name, email, two_factor_enabled)
+      VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
+      INSERT INTO two_factors (id, secret, backup_codes, user_id, verified)
+      VALUES ('tf-ana', 'secret-chiffre', 'codes-chiffres', 'user-ana', TRUE);
+    `);
+    const tablesBefore = await publicTables(client);
+    const indexesBefore = await publicIndexes(client);
+
+    await migrate(db, { migrationsFolder: MIGRATIONS });
+
+    expect(await publicTables(client)).toEqual(tablesBefore);
+    expect(await publicIndexes(client)).toEqual(indexesBefore);
+    expect((await client.query(`SELECT id, two_factor_enabled FROM users`)).rows).toEqual([
+      { id: 'user-ana', two_factor_enabled: true },
+    ]);
+    expect(
+      (
+        await client.query(
+          `SELECT id, user_id, verified, failed_verification_count FROM two_factors`,
+        )
+      ).rows,
+    ).toEqual([
+      { id: 'tf-ana', user_id: 'user-ana', verified: true, failed_verification_count: 0 },
+    ]);
   });
 });

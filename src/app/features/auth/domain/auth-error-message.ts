@@ -1,12 +1,13 @@
 import type { AppError } from '../../../core/http/app-error';
 
-export type AuthAction = 'sign-in' | 'sign-up' | 'send' | 'update';
+export type AuthAction = 'sign-in' | 'sign-up' | 'send' | 'update' | 'verify';
 
 const GENERIC_FAILURE: Readonly<Record<AuthAction, string>> = {
   'sign-in': 'La connexion a échoué. Réessayez plus tard.',
   'sign-up': 'L’inscription a échoué. Réessayez plus tard.',
   send: 'L’envoi a échoué. Réessayez plus tard.',
   update: 'La modification a échoué. Réessayez plus tard.',
+  verify: 'La vérification a échoué. Réessayez plus tard.',
 };
 
 export function authErrorMessage(error: AppError, action: AuthAction): string {

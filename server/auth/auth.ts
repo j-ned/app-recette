@@ -3,10 +3,11 @@ import { isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { magicLink } from 'better-auth/plugins/magic-link';
+import { twoFactor } from 'better-auth/plugins/two-factor';
 import { createHash } from 'node:crypto';
 import { PASSWORD_LENGTH, type DeviceSession } from '../../src/app/core/models/account.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
-import { accounts, sessions, users, verifications } from '../db/schema.js';
+import { accounts, sessions, twoFactors, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
 import type { Clock, RateLimiter } from '../rate-limit.js';
 import {
@@ -23,6 +24,7 @@ import {
   passwordResetEmail,
   verificationEmail,
 } from './email-templates.js';
+import { secondFactorPolicy } from './second-factor-policy.js';
 
 export interface CreateAuthOptions {
   readonly database:
@@ -43,9 +45,15 @@ function adapterFor(database: CreateAuthOptions['database']) {
   return database.kind === 'drizzle'
     ? drizzleAdapter(database.db, {
         provider: 'pg',
-        schema: { user: users, session: sessions, account: accounts, verification: verifications },
+        schema: {
+          user: users,
+          session: sessions,
+          account: accounts,
+          verification: verifications,
+          twoFactor: twoFactors,
+        },
       })
-    : memoryAdapter({ user: [], session: [], account: [], verification: [] });
+    : memoryAdapter({ user: [], session: [], account: [], verification: [], twoFactor: [] });
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -73,6 +81,9 @@ async function stripSessionToken(response: Response): Promise<Response> {
   headers.delete('content-length');
   return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
+
+/** Nom affiché par l'application d'authentification en regard du code. */
+const TOTP_ISSUER = 'RecetteFlix';
 
 /** Au-delà, une action sensible sans mot de passe exige de se reconnecter. */
 const FRESH_SESSION_SECONDS = 600;
@@ -147,7 +158,9 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         sendMagicLink: ({ email, url }) =>
           emailSender.send({ to: email, ...magicLinkEmail({ url }) }),
       }),
+      twoFactor({ issuer: TOTP_ISSUER, allowPasswordless: false }),
     ],
+    hooks: { after: secondFactorPolicy },
     advanced: {
       useSecureCookies: options.stage !== 'local',
       cookiePrefix: 'rf',

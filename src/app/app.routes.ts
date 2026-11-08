@@ -22,6 +22,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/ui/sign-in-page'),
   },
   {
+    path: 'connexion/second-facteur',
+    canActivate: [requireAnonymous],
+    loadComponent: () => import('./features/auth/ui/second-factor-page'),
+  },
+  {
     path: 'inscription',
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/sign-up-page'),

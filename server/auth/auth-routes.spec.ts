@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter.js';
 import * as schema from '../db/schema.js';
+import { GOOGLE } from '../testing/google.js';
 import { browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp } from '../testing/test-app.js';
 
@@ -115,6 +116,15 @@ const revokeByTokenFrom = (session: TestSession, ip: string) =>
 
 const revokeAllSessionsFrom = (session: TestSession, ip: string) =>
   session.request('/api/auth/revoke-sessions', jsonFrom(ip, {}));
+
+const linkGoogleFrom = (session: TestSession, ip: string) =>
+  session.request(
+    '/api/auth/link-social',
+    jsonFrom(ip, { provider: 'google', callbackURL: '/compte/securite', disableRedirect: true }),
+  );
+
+const unlinkFrom = (session: TestSession, ip: string) =>
+  session.request('/api/auth/unlink-account', jsonFrom(ip, { accountId: 'account-inconnu' }));
 
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
@@ -417,6 +427,58 @@ describe('Limitation de débit des routes d’authentification', () => {
     expect(devices).toEqual(times(60).map(() => 404));
     await expectRateLimited(blocked);
     expect((await ana.request('/api/me/sessions')).status).toBe(200);
+  });
+
+  it('répond 429 à la 11ᵉ demande de liaison Google de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock }, { google: GOOGLE });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(times(10).map(() => () => linkGoogleFrom(ana, ATTACKER_IP)));
+    const blocked = await linkGoogleFrom(ana, ATTACKER_IP);
+    const otherIp = await linkGoogleFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('compte la demande de liaison Google dans le budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock }, { google: GOOGLE });
+    const ana = await openSession(testApp);
+
+    const signIns = await statusesOf(
+      times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+    );
+    const blocked = await linkGoogleFrom(ana, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 11ᵉ déliaison de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(times(10).map(() => () => unlinkFrom(ana, ATTACKER_IP)));
+    const blocked = await unlinkFrom(ana, ATTACKER_IP);
+    const otherIp = await unlinkFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 400));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(400);
+  });
+
+  it('compte la déliaison dans le budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const signIns = await statusesOf(
+      times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+    );
+    const blocked = await unlinkFrom(ana, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
   });
 
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {

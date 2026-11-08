@@ -7,6 +7,8 @@ export const CHANGE_PASSWORD = { method: 'POST', url: '/api/auth/change-password
 export const SET_PASSWORD = { method: 'POST', url: '/api/me/password' };
 export const MAGIC_LINK = { method: 'POST', url: '/api/auth/sign-in/magic-link' };
 export const SOCIAL_SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/social' };
+export const LINK_SOCIAL = { method: 'POST', url: '/api/auth/link-social' };
+export const UNLINK_ACCOUNT = { method: 'POST', url: '/api/auth/unlink-account' };
 
 export const linkedAccounts = (accounts: readonly LinkedAccountBody[]): ExpectedRequest => ({
   request: LIST_ACCOUNTS,

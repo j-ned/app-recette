@@ -6,8 +6,11 @@ export type SecurityFailure =
   | { readonly kind: 'wrong-current-password'; readonly message: string }
   | { readonly kind: 'refused'; readonly message: string };
 
+const isReauthCode = (code: string | undefined): boolean =>
+  code === 'REAUTH_REQUIRED' || code === 'SESSION_NOT_FRESH';
+
 export function securityFailure(error: AppError): SecurityFailure {
-  if (error.kind === 'forbidden' && error.code === 'REAUTH_REQUIRED') {
+  if (error.kind === 'forbidden' && isReauthCode(error.code)) {
     return { kind: 'reauth-required' };
   }
   if (error.kind === 'invalid' && error.code === 'INVALID_PASSWORD') {
@@ -19,6 +22,12 @@ export function securityFailure(error: AppError): SecurityFailure {
       message: 'Vous ne pouvez pas déconnecter ici l’appareil que vous utilisez.',
     };
   }
+  if (error.kind === 'invalid' && error.code === 'FAILED_TO_UNLINK_LAST_ACCOUNT') {
+    return {
+      kind: 'refused',
+      message: 'Vous ne pouvez pas délier votre dernière méthode de connexion.',
+    };
+  }
   return { kind: 'refused', message: refusalMessage(error) };
 }
 
@@ -27,4 +36,31 @@ export function refusalMessage(error: AppError): string {
     (error.kind === 'invalid' ? error.errors[0]?.message : undefined) ??
     authErrorMessage(error, 'update')
   );
+}
+
+export function googleLinkFailureMessage(error: AppError): string {
+  if (error.kind === 'not-found' && error.code === 'PROVIDER_NOT_FOUND') {
+    return 'La connexion Google est indisponible pour le moment.';
+  }
+  return error.kind === 'rate-limited'
+    ? authErrorMessage(error, 'update')
+    : 'La liaison avec Google a échoué. Réessayez plus tard.';
+}
+
+const RETURN_FAILED = 'La connexion a échoué. Réessayez plus tard.';
+const EXPIRED_LINK = 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.';
+/** Codes renvoyés en `?error=` par la liaison Google et par le lien magique de ré-authentification. */
+const RETURN_MESSAGES: ReadonlyMap<string, string> = new Map([
+  [
+    'email_does_not_match',
+    'Ce compte Google n’utilise pas la même adresse email que votre compte.',
+  ],
+  ['account_already_linked_to_different_user', 'Ce compte Google est déjà lié à un autre compte.'],
+  ['INVALID_TOKEN', EXPIRED_LINK],
+  ['EXPIRED_TOKEN', EXPIRED_LINK],
+]);
+
+/** Le code vient de l'URL : seul un message connu est affiché, jamais la valeur reçue. */
+export function returnErrorMessage(code: string): string {
+  return RETURN_MESSAGES.get(code) ?? RETURN_FAILED;
 }

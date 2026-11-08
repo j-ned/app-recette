@@ -26,6 +26,8 @@ export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: 
     .post('/sign-up/email', authLimit, jsonBodyMatching(SignUpNameSchema))
     .post('/update-user', writeLimit, jsonBodyMatching(UpdateUserSchema))
     .post('/change-password', authLimit)
+    .post('/link-social', authLimit)
+    .post('/unlink-account', authLimit)
     .post('/revoke-other-sessions', writeLimit)
     .post('/revoke-session', writeLimit)
     .post('/revoke-sessions', writeLimit)

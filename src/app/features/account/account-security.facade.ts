@@ -2,16 +2,22 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
+import { BrowserLocation } from '../auth/infra/browser-location';
 import { SessionStore } from '../auth/session.store';
 import { orderSessions } from './domain/device-sessions';
-import { hasPassword, isLinkedToGoogle } from './domain/login-methods';
-import { type SecurityFailure, securityFailure } from './domain/security-failure';
+import { hasPassword, isLinkedToGoogle, loginMethods } from './domain/login-methods';
+import {
+  type SecurityFailure,
+  googleLinkFailureMessage,
+  securityFailure,
+} from './domain/security-failure';
 import { type ChangePasswordRequest, SecurityGateway } from './domain/security.gateway';
 
 @Injectable()
 export class AccountSecurityFacade {
   private readonly gateway = inject(SecurityGateway);
   private readonly session = inject(SessionStore);
+  private readonly location = inject(BrowserLocation);
 
   private readonly accounts = rxResource({
     params: () => this.session.user()?.id,
@@ -29,6 +35,7 @@ export class AccountSecurityFacade {
   readonly methodsRetrying = computed(() => this.methodsUnavailable() && this.accounts.isLoading());
   readonly hasPassword = computed(() => hasPassword(this.linked()));
   readonly isLinkedToGoogle = computed(() => isLinkedToGoogle(this.linked()));
+  readonly loginMethods = computed(() => loginMethods(this.linked()));
   readonly reauthRequired = this.reauth.asReadonly();
   readonly deviceSessions = computed(() =>
     this.sessions.hasValue() ? orderSessions(this.sessions.value()) : [],
@@ -47,10 +54,21 @@ export class AccountSecurityFacade {
     return failure;
   }
 
-  async setPassword(newPassword: string): Promise<SecurityFailure | null> {
-    const failure = await this.attempt(this.gateway.setPassword(newPassword));
-    if (failure === null) this.accounts.reload();
-    return failure;
+  setPassword(newPassword: string): Promise<SecurityFailure | null> {
+    return this.attemptThenReload(this.gateway.setPassword(newPassword), this.accounts);
+  }
+
+  async linkGoogle(): Promise<SecurityFailure | null> {
+    try {
+      this.location.assign(await firstValueFrom(this.gateway.googleLinkUrl()));
+      return null;
+    } catch (cause) {
+      return { kind: 'refused', message: googleLinkFailureMessage(toAppError(cause)) };
+    }
+  }
+
+  unlink(accountId: string): Promise<SecurityFailure | null> {
+    return this.attemptThenReload(this.gateway.unlink(accountId), this.accounts);
   }
 
   reloadDevices(): void {
@@ -58,16 +76,19 @@ export class AccountSecurityFacade {
   }
 
   revokeSession(sessionId: string): Promise<SecurityFailure | null> {
-    return this.revokeThenReload(this.gateway.revokeSession(sessionId));
+    return this.attemptThenReload(this.gateway.revokeSession(sessionId), this.sessions);
   }
 
   revokeOtherSessions(): Promise<SecurityFailure | null> {
-    return this.revokeThenReload(this.gateway.revokeOtherSessions());
+    return this.attemptThenReload(this.gateway.revokeOtherSessions(), this.sessions);
   }
 
-  private async revokeThenReload(command: Observable<void>): Promise<SecurityFailure | null> {
+  private async attemptThenReload(
+    command: Observable<void>,
+    resource: { reload(): unknown },
+  ): Promise<SecurityFailure | null> {
     const failure = await this.attempt(command);
-    if (failure === null) this.sessions.reload();
+    if (failure === null) resource.reload();
     return failure;
   }
 

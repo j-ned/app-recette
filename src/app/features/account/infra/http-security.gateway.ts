@@ -7,7 +7,10 @@ import {
   type LinkedAccount,
   LinkedAccountsSchema,
 } from '../../../core/models/account.model';
+import { GoogleAuthorizationSchema } from '../../auth/infra/http-auth.gateway';
 import { type ChangePasswordRequest, SecurityGateway } from '../domain/security.gateway';
+
+const RETURN_TO_SECURITY = '/compte/securite';
 
 @Injectable()
 export class HttpSecurityGateway implements SecurityGateway {
@@ -31,6 +34,23 @@ export class HttpSecurityGateway implements SecurityGateway {
 
   setPassword(newPassword: string): Observable<void> {
     return this.http.post<unknown>('/api/me/password', { newPassword }).pipe(map(() => undefined));
+  }
+
+  googleLinkUrl(): Observable<string> {
+    return this.http
+      .post<unknown>('/api/auth/link-social', {
+        provider: 'google',
+        callbackURL: RETURN_TO_SECURITY,
+        errorCallbackURL: RETURN_TO_SECURITY,
+        disableRedirect: true,
+      })
+      .pipe(map((body) => GoogleAuthorizationSchema.parse(body).url));
+  }
+
+  unlink(accountId: string): Observable<void> {
+    return this.http
+      .post<unknown>('/api/auth/unlink-account', { accountId })
+      .pipe(map(() => undefined));
   }
 
   deviceSessions(): Observable<readonly DeviceSession[]> {

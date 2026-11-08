@@ -1,13 +1,14 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, input } from '@angular/core';
 import { AccountSecurityFacade } from '../account-security.facade';
 import { FocusOnArrival } from './focus-on-arrival';
+import { LinkedAccountsSection } from './linked-accounts-section';
 import { PasswordSection } from './password-section';
 import { ReauthPanel } from './reauth-panel';
 import { SessionsSection } from './sessions-section';
 
 @Component({
   selector: 'app-security-page',
-  imports: [FocusOnArrival, PasswordSection, ReauthPanel, SessionsSection],
+  imports: [FocusOnArrival, LinkedAccountsSection, PasswordSection, ReauthPanel, SessionsSection],
   providers: [AccountSecurityFacade],
   template: `
     <section aria-labelledby="security-title" class="max-w-md space-y-8">
@@ -38,6 +39,7 @@ import { SessionsSection } from './sessions-section';
         </button>
       } @else if (security.methodsLoaded()) {
         <app-password-section />
+        <app-linked-accounts-section [returnError]="error()" />
       }
       <app-sessions-section />
     </section>
@@ -45,4 +47,6 @@ import { SessionsSection } from './sessions-section';
 })
 export default class SecurityPage {
   protected readonly security = inject(AccountSecurityFacade);
+  /** Code `?error=` posé par le retour de Google (liaison ou reconnexion). */
+  readonly error = input<string>();
 }

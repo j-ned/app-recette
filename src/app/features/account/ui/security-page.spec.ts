@@ -25,11 +25,13 @@ import {
 import {
   CHANGE_PASSWORD,
   DEVICE_SESSIONS,
+  LINK_SOCIAL,
   LIST_ACCOUNTS,
   MAGIC_LINK,
   REVOKE_OTHER_SESSIONS,
   SET_PASSWORD,
   SOCIAL_SIGN_IN,
+  UNLINK_ACCOUNT,
   deviceSessions,
   linkedAccounts,
   revokeSession,
@@ -58,10 +60,11 @@ const reauthRequired = refuse(403, {
 const openSecurity = async (
   accounts: readonly LinkedAccountBody[],
   sessions: readonly DeviceSessionBody[] = [aDeviceSession()],
+  url = '/compte/securite',
 ) => {
   const assign = vi.fn<(url: string) => void>();
   const app = await openAccountApp(
-    '/compte/securite',
+    url,
     aSessionBody({ email: 'ana@example.com' }),
     [linkedAccounts(accounts), deviceSessions(sessions)],
     [{ provide: BrowserLocation, useValue: { assign } }],
@@ -74,6 +77,7 @@ const openSecurity = async (
   const reauthPanel = () =>
     within(security().getByRole('region', { name: 'Confirmez votre identité' }));
   const devices = () => within(security().getByRole('region', { name: 'Appareils connectés' }));
+  const methods = () => within(security().getByRole('region', { name: 'Méthodes de connexion' }));
   const fill = async (field: HTMLElement, value: string): Promise<void> => {
     await userEvent.click(field);
     if (value !== '') await userEvent.paste(value);
@@ -109,6 +113,7 @@ const openSecurity = async (
     defineForm,
     reauthPanel,
     devices,
+    methods,
     submitChange,
     submitDefine,
     askReauth,
@@ -497,6 +502,310 @@ describe('SecurityPage — /compte/securite', () => {
     const { httpMock } = await openSecurity([aPasswordAccount()]);
 
     expect(httpMock.match(LIST_ACCOUNTS)).toHaveLength(0);
+  });
+
+  describe('méthodes de connexion', () => {
+    const RETURN_TO_SECURITY = {
+      provider: 'google',
+      callbackURL: '/compte/securite',
+      errorCallbackURL: '/compte/securite',
+      disableRedirect: true,
+    };
+    const LINK_FAILED = 'La liaison avec Google a échoué. Réessayez plus tard.';
+    const BOTH = [aPasswordAccount(), aGoogleAccount()];
+
+    type MethodsScope = () => {
+      queryAllByRole: (role: 'listitem' | 'button', options?: { name: string }) => HTMLElement[];
+    };
+
+    const textOf = (element: HTMLElement): string =>
+      element.textContent.replace(/\s+/g, ' ').trim();
+    const rowsIn = (methods: MethodsScope) => methods().queryAllByRole('listitem');
+    const startsWith = (name: string): unknown =>
+      expect.stringMatching(new RegExp(`^${name}(\\s|$)`));
+    const rowFor = (methods: MethodsScope, name: string): HTMLElement => {
+      const row = rowsIn(methods).find((item) => textOf(item).startsWith(name));
+      if (row === undefined) throw new Error(`aucune ligne « ${name} »`);
+      return row;
+    };
+    const unlinkButtons = (methods: MethodsScope) =>
+      methods().queryAllByRole('button', { name: 'Délier' });
+
+    it.each<[string, readonly LinkedAccountBody[], readonly string[], readonly string[], boolean]>([
+      [
+        'un compte à mot de passe',
+        [aPasswordAccount()],
+        ['Mot de passe', 'Lien magique'],
+        [],
+        true,
+      ],
+      ['un compte ouvert par lien magique', [], ['Lien magique'], [], true],
+      [
+        'un compte lié à Google seulement',
+        [aGoogleAccount()],
+        ['Google', 'Lien magique'],
+        [],
+        false,
+      ],
+      [
+        'un compte à mot de passe lié à Google',
+        BOTH,
+        ['Mot de passe', 'Google', 'Lien magique'],
+        ['Mot de passe', 'Google'],
+        false,
+      ],
+    ])(
+      'liste les méthodes d’%s et ne propose de délier que s’il en reste une autre',
+      async (_cas, accounts, names, unlinkable, canLinkGoogle) => {
+        const { methods } = await openSecurity(accounts);
+
+        expect(rowsIn(methods).map(textOf)).toEqual(names.map(startsWith));
+        expect(unlinkButtons(methods).map(describedBy)).toEqual(unlinkable);
+        expect(within(rowFor(methods, 'Lien magique')).queryAllByRole('button')).toEqual([]);
+        expect(methods().queryAllByRole('button', { name: 'Lier Google' })).toHaveLength(
+          canLinkGoogle ? 1 : 0,
+        );
+        expect(alertsIn(methods())).toEqual([]);
+      },
+    );
+
+    it('lie Google en emmenant le navigateur vers Google, retour sur la rubrique Sécurité', async () => {
+      const { methods, pending, settle, assign } = await openSecurity([aPasswordAccount()]);
+
+      await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
+      const request = await pending(LINK_SOCIAL);
+      expect(request.request.body).toEqual(RETURN_TO_SECURITY);
+      request.flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
+      await settle();
+
+      expect(assign).toHaveBeenCalledExactlyOnceWith(GOOGLE_AUTHORIZATION);
+    });
+
+    it('n’émet qu’une demande de liaison sur un double clic et signale le bouton occupé', async () => {
+      const { methods, httpMock, settle, assign } = await openSecurity([aPasswordAccount()]);
+      const button = methods().getByRole('button', { name: 'Lier Google' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(LINK_SOCIAL);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
+      await settle();
+      expect(assign).toHaveBeenCalledExactlyOnceWith(GOOGLE_AUTHORIZATION);
+    });
+
+    it('garde « Lier Google » occupé une fois la navigation vers Google lancée', async () => {
+      const { methods, pending, settle, httpMock, assign } = await openSecurity([
+        aPasswordAccount(),
+      ]);
+      const button = methods().getByRole('button', { name: 'Lier Google' });
+      await userEvent.click(button);
+      (await pending(LINK_SOCIAL)).flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
+      await settle();
+
+      await userEvent.click(button);
+      TestBed.tick();
+
+      expect(httpMock.match(LINK_SOCIAL)).toHaveLength(0);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      expect(assign).toHaveBeenCalledExactlyOnceWith(GOOGLE_AUTHORIZATION);
+    });
+
+    it('efface le refus rapporté par Google dès une nouvelle demande de liaison', async () => {
+      const { methods, pending, settle, assign } = await openSecurity(
+        [aPasswordAccount()],
+        [aDeviceSession()],
+        '/compte/securite?error=email_does_not_match',
+      );
+
+      await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
+      (await pending(LINK_SOCIAL)).flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
+      await settle();
+
+      expect(alertsIn(methods())).toEqual([]);
+      expect(assign).toHaveBeenCalledExactlyOnceWith(GOOGLE_AUTHORIZATION);
+    });
+
+    it('efface le refus rapporté par Google après une déliaison réussie', async () => {
+      const { methods, pending, respond } = await openSecurity(
+        BOTH,
+        [aDeviceSession()],
+        '/compte/securite?error=email_does_not_match',
+      );
+
+      await userEvent.click(
+        within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
+      );
+      (await pending(UNLINK_ACCOUNT)).flush({ status: true });
+      await respond(linkedAccounts([aPasswordAccount()]));
+
+      expect(alertsIn(methods())).toEqual([]);
+    });
+
+    it.each<[string, Reply, string]>([
+      [
+        'Google non configuré',
+        refuse(404, { code: 'PROVIDER_NOT_FOUND', message: 'Provider not found' }),
+        'La connexion Google est indisponible pour le moment.',
+      ],
+      ['un 429', tooManyAttempts, 'Trop de tentatives. Réessayez dans 30 secondes.'],
+      ['un 500', serverDown, LINK_FAILED],
+      [
+        'une adresse hors de Google',
+        (req) => {
+          req.flush({ url: 'https://accounts.google.com.evil.example/auth', redirect: false });
+        },
+        LINK_FAILED,
+      ],
+    ])(
+      'annonce l’échec de la demande de liaison (%s) sans quitter la page',
+      async (_cas, reply, message) => {
+        const { methods, pending, settle, assign } = await openSecurity([aPasswordAccount()]);
+
+        await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
+        reply(await pending(LINK_SOCIAL));
+        await settle();
+
+        expect(alertsIn(methods())).toEqual([message]);
+        expect(assign).not.toHaveBeenCalled();
+        expect(methods().getByRole('button', { name: 'Lier Google' })).toBeTruthy();
+      },
+    );
+
+    it.each([
+      [
+        'email_does_not_match',
+        'Ce compte Google n’utilise pas la même adresse email que votre compte.',
+      ],
+      [
+        'account_already_linked_to_different_user',
+        'Ce compte Google est déjà lié à un autre compte.',
+      ],
+      ['INVALID_TOKEN', 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.'],
+      ['EXPIRED_TOKEN', 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.'],
+      ['unable_to_link_account', 'La connexion a échoué. Réessayez plus tard.'],
+      ['<script>alert(1)</script>', 'La connexion a échoué. Réessayez plus tard.'],
+    ])('explique au retour sur la rubrique le refus ?error=%s', async (code, message) => {
+      const { methods } = await openSecurity(
+        [aPasswordAccount()],
+        [aDeviceSession()],
+        `/compte/securite?error=${encodeURIComponent(code)}`,
+      );
+
+      expect(alertsIn(methods())).toEqual([message]);
+    });
+
+    it('délie Google et ne le retire de la liste qu’après la réponse', async () => {
+      const { methods, pending, respond, view } = await openSecurity(BOTH);
+
+      await userEvent.click(
+        within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
+      );
+      const request = await pending(UNLINK_ACCOUNT);
+      expect(request.request.body).toEqual({ accountId: 'account-google' });
+      const beforeAnswer = rowsIn(methods).map(textOf);
+      request.flush({ status: true });
+      await respond(linkedAccounts([aPasswordAccount()]));
+
+      expect(beforeAnswer).toEqual(['Mot de passe', 'Google', 'Lien magique'].map(startsWith));
+      expect(rowsIn(methods).map(textOf)).toEqual(['Mot de passe', 'Lien magique'].map(startsWith));
+      expect(unlinkButtons(methods)).toEqual([]);
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'La méthode de connexion a été déliée.',
+      );
+    });
+
+    it('délie le mot de passe par l’identifiant de sa ligne', async () => {
+      const { methods, pending } = await openSecurity(BOTH);
+
+      await userEvent.click(
+        within(rowFor(methods, 'Mot de passe')).getByRole('button', { name: 'Délier' }),
+      );
+
+      expect((await pending(UNLINK_ACCOUNT)).request.body).toEqual({
+        accountId: 'account-credential',
+      });
+    });
+
+    it('n’émet qu’une déliaison sur un double clic et signale le bouton occupé', async () => {
+      const { methods, httpMock, respond } = await openSecurity(BOTH);
+      const button = within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(UNLINK_ACCOUNT);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush({ status: true });
+      await respond(linkedAccounts([aPasswordAccount()]));
+      expect(alertsIn(methods())).toEqual([]);
+    });
+
+    it('propose de se reconnecter quand le serveur exige une session récente, sans rien retirer', async () => {
+      const { methods, pending, settle, reauthPanel, httpMock } = await openSecurity(BOTH);
+
+      await userEvent.click(
+        within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
+      );
+      refuse(403, { code: 'SESSION_NOT_FRESH', message: 'Session is not fresh' })(
+        await pending(UNLINK_ACCOUNT),
+      );
+      await settle();
+
+      expect(document.activeElement).toBe(
+        reauthPanel().getByRole('heading', { name: 'Confirmez votre identité' }),
+      );
+      expect(reauthPanel().getByRole('button', { name: 'Continuer avec Google' })).toBeTruthy();
+      expect(alertsIn(methods())).toEqual([]);
+      expect(rowsIn(methods).map(textOf)).toEqual(
+        ['Mot de passe', 'Google', 'Lien magique'].map(startsWith),
+      );
+      expect(httpMock.match(LIST_ACCOUNTS)).toHaveLength(0);
+    });
+
+    it.each<[string, Reply, string]>([
+      [
+        'la dernière méthode',
+        refuse(400, {
+          code: 'FAILED_TO_UNLINK_LAST_ACCOUNT',
+          message: 'You cannot unlink your last account',
+        }),
+        'Vous ne pouvez pas délier votre dernière méthode de connexion.',
+      ],
+      ['un 429', tooManyAttempts, 'Trop de tentatives. Réessayez dans 30 secondes.'],
+      ['un 500', serverDown, 'La modification a échoué. Réessayez plus tard.'],
+    ])('annonce le refus de délier (%s), méthode conservée', async (_cas, reply, message) => {
+      const { methods, pending, settle, view } = await openSecurity(BOTH);
+
+      await userEvent.click(
+        within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
+      );
+      reply(await pending(UNLINK_ACCOUNT));
+      await settle();
+
+      expect(alertsIn(methods())).toEqual([message]);
+      expect(rowsIn(methods).map(textOf)).toEqual(
+        ['Mot de passe', 'Google', 'Lien magique'].map(startsWith),
+      );
+      expect(view.queryByRole('region', { name: 'Confirmez votre identité' })).toBeNull();
+    });
+
+    it('ne présente aucune violation axe avec les méthodes et un refus de Google affichés', async () => {
+      const { methods, root } = await openSecurity(
+        BOTH,
+        [aDeviceSession()],
+        '/compte/securite?error=email_does_not_match',
+      );
+
+      const violations = await axeViolations(root);
+
+      expect(alertsIn(methods())).toHaveLength(1);
+      expect(unlinkButtons(methods)).toHaveLength(2);
+      expect(violations).toEqual([]);
+    });
   });
 
   describe('appareils connectés', () => {

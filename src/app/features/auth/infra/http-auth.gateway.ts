@@ -15,7 +15,7 @@ import {
 } from '../domain/auth.gateway';
 
 // Navigue vers cette adresse : tout autre schéma ou hôte serait un XSS (javascript:) ou une redirection ouverte.
-const GoogleAuthorizationSchema = z.object({
+export const GoogleAuthorizationSchema = z.object({
   url: z.url({ protocol: /^https$/, hostname: /^accounts\.google\.com$/ }),
 });
 

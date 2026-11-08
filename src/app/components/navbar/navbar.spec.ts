@@ -26,6 +26,7 @@ const renderNavbar = async () => {
   const result = await render(NavbarComponent, {
     providers: [
       provideRouter([
+        { path: '', pathMatch: 'full', children: [] },
         { path: 'connexion', children: [] },
         { path: 'compte', children: [] },
       ]),
@@ -204,5 +205,48 @@ describe('NavbarComponent — ajout de recette sous la largeur sm', () => {
 
     const link = view.getByRole('link', { name: 'Créer Recette' });
     expect(link.getAttribute('href')).toBe('/recettes/nouvelle');
+  });
+});
+
+describe('NavbarComponent — navigation depuis une autre page que le catalogue', () => {
+  const fromAccount = async () => {
+    const harness = await renderNavbar();
+    await harness.answerSession(aSessionBody());
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/compte');
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/compte');
+    return { ...harness, router };
+  };
+
+  it.each(['Accueil', 'Tendances', 'Ma Liste'])(
+    'ramène au catalogue quand l’onglet « %s » est cliqué depuis /compte',
+    async (tab) => {
+      const { view, router, fixture } = await fromAccount();
+
+      await userEvent.click(view.getByRole('button', { name: tab }));
+      await fixture.whenStable();
+
+      expect(router.url).toBe('/');
+    },
+  );
+
+  it('montre les résultats dans le catalogue quand une recherche est saisie depuis /compte', async () => {
+    const { view, router, fixture } = await fromAccount();
+    await userEvent.click(view.getByRole('button', { name: 'Rechercher' }));
+
+    await userEvent.type(view.getByPlaceholderText('Titres, ingrédients, saveurs...'), 'tarte');
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/');
+  });
+
+  it('ramène au catalogue quand le logo est cliqué depuis /compte', async () => {
+    const { view, router, fixture } = await fromAccount();
+
+    await userEvent.click(view.getByRole('button', { name: /RECETTEFLIX/i }));
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/');
   });
 });

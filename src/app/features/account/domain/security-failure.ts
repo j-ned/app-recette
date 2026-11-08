@@ -4,6 +4,7 @@ import { authErrorMessage } from '../../auth/domain/auth-error-message';
 export type SecurityFailure =
   | { readonly kind: 'reauth-required' }
   | { readonly kind: 'wrong-current-password'; readonly message: string }
+  | { readonly kind: 'wrong-code'; readonly message: string }
   | { readonly kind: 'refused'; readonly message: string };
 
 const isReauthCode = (code: string | undefined): boolean =>
@@ -15,6 +16,18 @@ export function securityFailure(error: AppError): SecurityFailure {
   }
   if (error.kind === 'invalid' && error.code === 'INVALID_PASSWORD') {
     return { kind: 'wrong-current-password', message: 'Le mot de passe actuel est incorrect.' };
+  }
+  if (error.kind === 'unauthenticated' && error.code === 'INVALID_CODE') {
+    return {
+      kind: 'wrong-code',
+      message: 'Code incorrect. Vérifiez votre application et réessayez.',
+    };
+  }
+  if (error.kind === 'conflict' && error.code === 'TWO_FACTOR_REQUIRES_PASSWORD') {
+    return {
+      kind: 'refused',
+      message: 'Désactivez d’abord la double authentification : elle exige votre mot de passe.',
+    };
   }
   if (error.kind === 'conflict' && error.code === 'CURRENT_SESSION') {
     return {
@@ -29,6 +42,11 @@ export function securityFailure(error: AppError): SecurityFailure {
     };
   }
   return { kind: 'refused', message: refusalMessage(error) };
+}
+
+/** Message à annoncer dans la section : la ré-authentification et les refus de champ s'affichent ailleurs. */
+export function alertMessageOf(failure: SecurityFailure): string | null {
+  return failure.kind === 'refused' ? failure.message : null;
 }
 
 export function refusalMessage(error: AppError): string {

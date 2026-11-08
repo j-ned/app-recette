@@ -7,6 +7,7 @@ import { LinkedAccountsSection } from './linked-accounts-section';
 import { PasswordSection } from './password-section';
 import { ReauthPanel } from './reauth-panel';
 import { SessionsSection } from './sessions-section';
+import { TwoFactorSection } from './two-factor-section';
 
 @Component({
   selector: 'app-security-page',
@@ -17,6 +18,7 @@ import { SessionsSection } from './sessions-section';
     PasswordSection,
     ReauthPanel,
     SessionsSection,
+    TwoFactorSection,
   ],
   providers: [AccountSecurityFacade],
   template: `
@@ -57,6 +59,7 @@ import { SessionsSection } from './sessions-section';
       } @else if (security.methodsLoaded()) {
         <app-password-section />
         <app-linked-accounts-section (acted)="returnMessage.set(null)" />
+        <app-two-factor-section />
       }
       <app-email-section />
       <app-sessions-section />

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { UpdateUserSchema } from '../../src/app/core/models/account.model.js';
 import { UserNameSchema } from '../../src/app/core/models/user-name.model.js';
 import { jsonBodyMatching } from '../json-body.js';
+import { problem } from '../problem.js';
 import type { AuthService } from './auth-service.js';
 
 type PerMinuteLimit = (bucket: string, perMinute: number) => MiddlewareHandler;
@@ -25,6 +26,26 @@ const SecondFactorCodeSchema = z.strictObject({ code: z.string() });
 
 const SignUpNameSchema = z.object({ name: UserNameSchema });
 
+const UnlinkAccountSchema = z.object({ accountId: z.string() });
+
+/** Sans mot de passe, la 2FA ne pourrait plus être désactivée : il reste lié tant qu'elle est active. */
+const keepsPasswordUnderTwoFactor =
+  (
+    auth: AuthService,
+  ): MiddlewareHandler<{ Variables: { jsonBody: z.output<typeof UnlinkAccountSchema> } }> =>
+  async (c, next) => {
+    const { twoFactorEnabled, credentialAccountId } = await auth.credentialGuard(c.req.raw.headers);
+    if (twoFactorEnabled && c.var.jsonBody.accountId === credentialAccountId) {
+      return problem(c, {
+        title: 'Double authentification active',
+        status: 409,
+        code: 'TWO_FACTOR_REQUIRES_PASSWORD',
+      });
+    }
+    await next();
+    return undefined;
+  };
+
 export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: AuthLimits) {
   const secondFactorLimit = limit('second-factor', SECOND_FACTOR_CHECKS_PER_MINUTE);
   return new Hono()
@@ -34,7 +55,16 @@ export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: 
     .post('/update-user', writeLimit, jsonBodyMatching(UpdateUserSchema))
     .post('/change-password', authLimit)
     .post('/link-social', authLimit)
-    .post('/unlink-account', authLimit)
+    .post(
+      '/unlink-account',
+      authLimit,
+      jsonBodyMatching(UnlinkAccountSchema),
+      keepsPasswordUnderTwoFactor(auth),
+    )
+    .post('/two-factor/enable', authLimit)
+    .post('/two-factor/disable', authLimit)
+    .post('/two-factor/generate-backup-codes', authLimit)
+    .post('/two-factor/get-totp-uri', authLimit)
     .post('/revoke-other-sessions', writeLimit)
     .post('/revoke-session', writeLimit)
     .post('/revoke-sessions', writeLimit)

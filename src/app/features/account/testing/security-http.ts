@@ -27,3 +27,11 @@ export const deviceSessions = (sessions: readonly DeviceSessionBody[]): Expected
     req.flush(sessions);
   },
 });
+
+export const TWO_FACTOR_ENABLE = { method: 'POST', url: '/api/auth/two-factor/enable' };
+export const TWO_FACTOR_VERIFY = { method: 'POST', url: '/api/auth/two-factor/verify-totp' };
+export const TWO_FACTOR_DISABLE = { method: 'POST', url: '/api/auth/two-factor/disable' };
+export const TWO_FACTOR_BACKUP_CODES = {
+  method: 'POST',
+  url: '/api/auth/two-factor/generate-backup-codes',
+};

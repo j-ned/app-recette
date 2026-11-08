@@ -47,3 +47,14 @@ const DeviceSessionSchema = z.object({
 export const DeviceSessionsSchema = z.array(DeviceSessionSchema);
 
 export type DeviceSession = z.infer<typeof DeviceSessionSchema>;
+
+const BackupCodesSchema = z.array(z.string().min(1)).min(1).max(20);
+
+export const TwoFactorEnableResponseSchema = z.object({
+  totpURI: z.string().startsWith('otpauth://totp/'),
+  backupCodes: BackupCodesSchema,
+});
+
+export type TwoFactorEnrollment = z.infer<typeof TwoFactorEnableResponseSchema>;
+
+export const BackupCodesResponseSchema = z.object({ backupCodes: BackupCodesSchema });

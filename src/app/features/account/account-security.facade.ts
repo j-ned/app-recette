@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
+import type { TwoFactorEnrollment } from '../../core/models/account.model';
 import { BrowserLocation } from '../auth/infra/browser-location';
 import { SessionStore } from '../auth/session.store';
 import { orderSessions } from './domain/device-sessions';
@@ -12,10 +13,16 @@ import {
   securityFailure,
 } from './domain/security-failure';
 import { type ChangePasswordRequest, SecurityGateway } from './domain/security.gateway';
+import { TwoFactorGateway } from './domain/two-factor.gateway';
+
+type Attempt<T> =
+  | { readonly kind: 'succeeded'; readonly value: T }
+  | { readonly kind: 'failed'; readonly failure: SecurityFailure };
 
 @Injectable()
 export class AccountSecurityFacade {
   private readonly gateway = inject(SecurityGateway);
+  private readonly twoFactor = inject(TwoFactorGateway);
   private readonly session = inject(SessionStore);
   private readonly location = inject(BrowserLocation);
 
@@ -37,6 +44,7 @@ export class AccountSecurityFacade {
   readonly isLinkedToGoogle = computed(() => isLinkedToGoogle(this.linked()));
   readonly loginMethods = computed(() => loginMethods(this.linked()));
   readonly reauthRequired = this.reauth.asReadonly();
+  readonly twoFactorEnabled = computed(() => this.session.user()?.twoFactorEnabled ?? false);
   readonly deviceSessions = computed(() =>
     this.sessions.hasValue() ? orderSessions(this.sessions.value()) : [],
   );
@@ -48,10 +56,8 @@ export class AccountSecurityFacade {
     this.accounts.reload();
   }
 
-  async changePassword(request: ChangePasswordRequest): Promise<SecurityFailure | null> {
-    const failure = await this.attempt(this.gateway.changePassword(request));
-    if (failure === null) await this.session.refresh();
-    return failure;
+  changePassword(request: ChangePasswordRequest): Promise<SecurityFailure | null> {
+    return this.attemptThenRefresh(this.gateway.changePassword(request));
   }
 
   setPassword(newPassword: string): Promise<SecurityFailure | null> {
@@ -83,6 +89,28 @@ export class AccountSecurityFacade {
     return this.attemptThenReload(this.gateway.revokeOtherSessions(), this.sessions);
   }
 
+  enableTwoFactor(password: string): Promise<Attempt<TwoFactorEnrollment>> {
+    return this.attemptFor(this.twoFactor.enable(password));
+  }
+
+  confirmTwoFactor(code: string): Promise<SecurityFailure | null> {
+    return this.attemptThenRefresh(this.twoFactor.confirm(code));
+  }
+
+  disableTwoFactor(password: string): Promise<SecurityFailure | null> {
+    return this.attemptThenRefresh(this.twoFactor.disable(password));
+  }
+
+  regenerateBackupCodes(password: string): Promise<Attempt<readonly string[]>> {
+    return this.attemptFor(this.twoFactor.regenerateBackupCodes(password));
+  }
+
+  private async attemptThenRefresh(command: Observable<void>): Promise<SecurityFailure | null> {
+    const failure = await this.attempt(command);
+    if (failure === null) await this.session.refresh();
+    return failure;
+  }
+
   private async attemptThenReload(
     command: Observable<void>,
     resource: { reload(): unknown },
@@ -97,9 +125,21 @@ export class AccountSecurityFacade {
       await firstValueFrom(command, { defaultValue: undefined });
       return null;
     } catch (cause) {
-      const failure = securityFailure(toAppError(cause));
-      if (failure.kind === 'reauth-required') this.reauth.set(true);
-      return failure;
+      return this.failureOf(cause);
     }
+  }
+
+  private async attemptFor<T>(command: Observable<T>): Promise<Attempt<T>> {
+    try {
+      return { kind: 'succeeded', value: await firstValueFrom(command) };
+    } catch (cause) {
+      return { kind: 'failed', failure: this.failureOf(cause) };
+    }
+  }
+
+  private failureOf(cause: unknown): SecurityFailure {
+    const failure = securityFailure(toAppError(cause));
+    if (failure.kind === 'reauth-required') this.reauth.set(true);
+    return failure;
   }
 }

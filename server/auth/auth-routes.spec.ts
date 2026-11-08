@@ -135,6 +135,16 @@ const changeEmailFrom = (session: TestSession, ip: string, newEmail: string) =>
 const verifySecondFactorFrom = (app: TestApp, ip: string, path = '/two-factor/verify-totp') =>
   postFrom(app, `/api/auth${path}`, ip, { code: '000000' });
 
+const PASSWORD_CHECKED_TWO_FACTOR_PATHS = [
+  '/two-factor/enable',
+  '/two-factor/disable',
+  '/two-factor/generate-backup-codes',
+  '/two-factor/get-totp-uri',
+];
+
+const twoFactorCommandFrom = (session: TestSession, path: string, ip: string) =>
+  session.request(`/api/auth${path}`, jsonFrom(ip, { password: 'pas-le-bon-mot-de-passe' }));
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -546,6 +556,40 @@ describe('Limitation de débit des routes d’authentification', () => {
       const blocked = await verifySecondFactorFrom(app, ATTACKER_IP, path);
 
       expect(totps).toEqual(times(10).map(() => 401));
+      await expectRateLimited(blocked);
+    },
+  );
+
+  it.each(PASSWORD_CHECKED_TWO_FACTOR_PATHS)(
+    'répond 429 au 11ᵉ essai de mot de passe de la minute pour une IP sur %s',
+    async (path) => {
+      const testApp = buildTestApp({ clock: fixedClock });
+      const ana = await openSession(testApp);
+
+      const allowed = await statusesOf(
+        times(10).map(() => () => twoFactorCommandFrom(ana, path, ATTACKER_IP)),
+      );
+      const blocked = await twoFactorCommandFrom(ana, path, ATTACKER_IP);
+      const otherIp = await twoFactorCommandFrom(ana, path, OTHER_IP);
+
+      expect(allowed).toEqual(times(10).map(() => 400));
+      await expectRateLimited(blocked);
+      expect(otherIp.status).toBe(400);
+    },
+  );
+
+  it.each(PASSWORD_CHECKED_TWO_FACTOR_PATHS)(
+    'compte %s dans le budget de connexion',
+    async (path) => {
+      const testApp = buildTestApp({ clock: fixedClock });
+      const ana = await openSession(testApp);
+
+      const signIns = await statusesOf(
+        times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+      );
+      const blocked = await twoFactorCommandFrom(ana, path, ATTACKER_IP);
+
+      expect(signIns).toEqual(times(10).map(() => 401));
       await expectRateLimited(blocked);
     },
   );

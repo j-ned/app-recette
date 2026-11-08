@@ -13,10 +13,16 @@ export type SetPasswordOutcome = 'set' | 'already-set' | 'reauth-required';
 
 export type RevokeOutcome = 'revoked' | 'not-found' | 'current';
 
+export interface CredentialGuard {
+  readonly twoFactorEnabled: boolean;
+  readonly credentialAccountId: string | null;
+}
+
 export interface AuthService {
   readonly handler: (request: Request) => Promise<Response>;
   readonly getViewer: (headers: Headers) => Promise<Viewer>;
   readonly setPassword: (headers: Headers, newPassword: string) => Promise<SetPasswordOutcome>;
   readonly listSessions: (headers: Headers) => Promise<readonly DeviceSession[]>;
   readonly revokeSession: (headers: Headers, sessionId: string) => Promise<RevokeOutcome>;
+  readonly credentialGuard: (headers: Headers) => Promise<CredentialGuard>;
 }

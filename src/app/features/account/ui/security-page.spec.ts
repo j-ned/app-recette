@@ -10,8 +10,8 @@ import {
   refuse,
   tooManyAttempts,
 } from '../../auth/testing/auth-page.harness';
-import { aSessionBody } from '../../auth/testing/session-body.builder';
-import { CHANGE_EMAIL, openAccountApp } from '../testing/account-app.harness';
+import { aSecondFactorResponse, aSessionBody } from '../../auth/testing/session-body.builder';
+import { CHANGE_EMAIL, type ExpectedRequest, openAccountApp } from '../testing/account-app.harness';
 import {
   ANDROID_CHROME,
   type DeviceSessionBody,
@@ -31,11 +31,24 @@ import {
   REVOKE_OTHER_SESSIONS,
   SET_PASSWORD,
   SOCIAL_SIGN_IN,
+  TWO_FACTOR_BACKUP_CODES,
+  TWO_FACTOR_DISABLE,
+  TWO_FACTOR_ENABLE,
+  TWO_FACTOR_VERIFY,
   UNLINK_ACCOUNT,
   deviceSessions,
   linkedAccounts,
   revokeSession,
 } from '../testing/security-http';
+import {
+  FIRST_BACKUP_CODES,
+  RENEWED_BACKUP_CODES,
+  aBackupCodesResponse,
+  TOTP_URI,
+  aTwoFactorEnableResponse,
+} from '../testing/two-factor.builder';
+import { SessionStore } from '../../auth/session.store';
+import { qrModules } from '../domain/totp-uri';
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
@@ -61,11 +74,12 @@ const openSecurity = async (
   accounts: readonly LinkedAccountBody[],
   sessions: readonly DeviceSessionBody[] = [aDeviceSession()],
   url = '/compte/securite',
+  sessionBody: object = aSessionBody({ email: 'ana@example.com' }),
 ) => {
   const assign = vi.fn<(url: string) => void>();
   const app = await openAccountApp(
     url,
-    aSessionBody({ email: 'ana@example.com' }),
+    sessionBody,
     [linkedAccounts(accounts), deviceSessions(sessions)],
     [{ provide: BrowserLocation, useValue: { assign } }],
   );
@@ -79,6 +93,8 @@ const openSecurity = async (
   const devices = () => within(security().getByRole('region', { name: 'Appareils connectés' }));
   const methods = () => within(security().getByRole('region', { name: 'Méthodes de connexion' }));
   const emailChange = () => within(security().getByRole('region', { name: 'Adresse email' }));
+  const twoFactor = () =>
+    within(security().getByRole('region', { name: 'Double authentification' }));
   const fill = async (field: HTMLElement, value: string): Promise<void> => {
     await userEvent.click(field);
     if (value !== '') await userEvent.paste(value);
@@ -120,6 +136,8 @@ const openSecurity = async (
     devices,
     methods,
     emailChange,
+    twoFactor,
+    fill,
     submitEmailChange,
     submitChange,
     submitDefine,
@@ -826,6 +844,33 @@ describe('SecurityPage — /compte/securite', () => {
       expect(view.queryByRole('region', { name: 'Confirmez votre identité' })).toBeNull();
     });
 
+    it('explique qu’un compte protégé par la double authentification garde son mot de passe', async () => {
+      const { methods, pending, settle } = await openSecurity(
+        BOTH,
+        [aDeviceSession()],
+        '/compte/securite',
+        aSessionBody({ email: 'ana@example.com', twoFactorEnabled: true }),
+      );
+
+      await userEvent.click(
+        within(rowFor(methods, 'Mot de passe')).getByRole('button', { name: 'Délier' }),
+      );
+      refuse(409, {
+        type: 'about:blank',
+        title: 'Double authentification active',
+        status: 409,
+        code: 'TWO_FACTOR_REQUIRES_PASSWORD',
+      })(await pending(UNLINK_ACCOUNT));
+      await settle();
+
+      expect(alertsIn(methods())).toEqual([
+        'Désactivez d’abord la double authentification : elle exige votre mot de passe.',
+      ]);
+      expect(rowsIn(methods).map(textOf)).toEqual(
+        ['Mot de passe', 'Google', 'Lien magique'].map(startsWith),
+      );
+    });
+
     it('ne présente aucune violation axe avec les méthodes et un refus de Google affichés', async () => {
       const { security, methods, root } = await openSecurity(
         BOTH,
@@ -1177,6 +1222,589 @@ describe('SecurityPage — /compte/securite', () => {
         emailChange().getByLabelText('Nouvelle adresse email').getAttribute('aria-invalid'),
       ).toBe('true');
       expect(violations).toEqual([]);
+    });
+  });
+  describe('double authentification', () => {
+    const MANUAL_KEY = 'JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP JBSW';
+    const QR_NAME = 'QR code à scanner avec votre application d’authentification';
+    const WRONG_PASSWORD_MESSAGE = 'Le mot de passe actuel est incorrect.';
+    const wrongPassword = refuse(400, { code: 'INVALID_PASSWORD', message: 'Invalid password' });
+    const wrongCode = refuse(401, { code: 'INVALID_CODE', message: 'Invalid code' });
+    const INACTIVE = aSessionBody({ email: 'ana@example.com' });
+    const ACTIVE = aSessionBody({ email: 'ana@example.com', twoFactorEnabled: true });
+    const sessionReread = (body: object): ExpectedRequest => ({
+      request: GET_SESSION,
+      reply: (req) => {
+        req.flush(body);
+      },
+    });
+
+    const openTwoFactor = async (
+      session: object = INACTIVE,
+      accounts: readonly LinkedAccountBody[] = [aPasswordAccount()],
+    ) => {
+      const app = await openSecurity(accounts, [aDeviceSession()], '/compte/securite', session);
+      const passwordField = () => app.twoFactor().getByLabelText('Mot de passe actuel');
+      const codeField = () => app.twoFactor().getByLabelText('Code de vérification');
+      const openStep = async (action: string): Promise<void> => {
+        await userEvent.click(app.twoFactor().getByRole('button', { name: action }));
+        await app.settle();
+      };
+      const askPassword = async (action: string, password: string, confirm: string) => {
+        await openStep(action);
+        await app.fill(passwordField(), password);
+        await userEvent.click(app.twoFactor().getByRole('button', { name: confirm }));
+      };
+      const startEnabling = (password = CURRENT_PASSWORD) =>
+        askPassword('Activer la double authentification', password, 'Continuer');
+      const scan = async (): Promise<void> => {
+        await startEnabling();
+        (await app.pending(TWO_FACTOR_ENABLE)).flush(aTwoFactorEnableResponse());
+        await app.settle();
+      };
+      const submitCode = async (code: string): Promise<void> => {
+        await app.fill(codeField(), code);
+        await userEvent.click(app.twoFactor().getByRole('button', { name: 'Vérifier le code' }));
+      };
+      const confirm = async (): Promise<void> => {
+        await scan();
+        await submitCode('123456');
+        (await app.pending(TWO_FACTOR_VERIFY)).flush(
+          aSecondFactorResponse({ email: 'ana@example.com' }),
+        );
+        await app.respond(sessionReread(ACTIVE));
+      };
+      const shownCodes = () =>
+        app
+          .twoFactor()
+          .queryAllByRole('listitem')
+          .map((item) => item.textContent.trim());
+      const refusedField = (field: () => HTMLElement) =>
+        vi.waitFor(() => {
+          TestBed.tick();
+          expect(field().getAttribute('aria-invalid')).toBe('true');
+        });
+      return {
+        ...app,
+        passwordField,
+        codeField,
+        openStep,
+        askPassword,
+        startEnabling,
+        scan,
+        submitCode,
+        confirm,
+        shownCodes,
+        refusedField,
+      };
+    };
+
+    const twoFactorEnabled = (): boolean | undefined =>
+      TestBed.inject(SessionStore).user()?.twoFactorEnabled;
+
+    it('propose d’activer la double authentification à un compte qui a un mot de passe', async () => {
+      const { twoFactor } = await openTwoFactor();
+
+      expect(
+        twoFactor().getByRole('button', { name: 'Activer la double authentification' }),
+      ).toBeTruthy();
+      expect(
+        twoFactor().queryByRole('button', { name: 'Désactiver la double authentification' }),
+      ).toBeNull();
+      expect(twoFactor().queryByRole('img')).toBeNull();
+    });
+
+    it.each<[string, readonly LinkedAccountBody[]]>([
+      ['un compte Google', [aGoogleAccount()]],
+      ['un compte ouvert par lien magique', []],
+    ])(
+      'demande à %s de définir d’abord un mot de passe, sans bouton d’activation',
+      async (_cas, accounts) => {
+        const { twoFactor } = await openTwoFactor(INACTIVE, accounts);
+
+        expect(
+          twoFactor().getByText(
+            'Définissez d’abord un mot de passe pour activer la double authentification.',
+          ),
+        ).toBeTruthy();
+        expect(
+          twoFactor().queryByRole('button', { name: 'Activer la double authentification' }),
+        ).toBeNull();
+      },
+    );
+
+    it('demande le mot de passe actuel avant toute requête, champ focalisé', async () => {
+      const { openStep, passwordField, httpMock } = await openTwoFactor();
+
+      await openStep('Activer la double authentification');
+
+      expect(passwordField().getAttribute('autocomplete')).toBe('current-password');
+      expect(document.activeElement).toBe(passwordField());
+      expect(httpMock.match(TWO_FACTOR_ENABLE)).toHaveLength(0);
+    });
+
+    it('envoie le seul mot de passe pour démarrer l’activation', async () => {
+      const { startEnabling, pending } = await openTwoFactor();
+
+      await startEnabling();
+
+      expect((await pending(TWO_FACTOR_ENABLE)).request.body).toEqual({
+        password: CURRENT_PASSWORD,
+      });
+    });
+
+    it('présente le QR code et la clé à saisir, sans les codes de secours, titre de l’étape focalisé', async () => {
+      const { scan, twoFactor, codeField, root } = await openTwoFactor();
+
+      await scan();
+
+      const qr = twoFactor().getByRole('img', { name: QR_NAME });
+      expect(qr.tagName.toLowerCase()).toBe('svg');
+      expect(qr.children.length).toBeGreaterThan(0);
+      expect(twoFactor().getByText(MANUAL_KEY)).toBeTruthy();
+      expect(codeField().getAttribute('autocomplete')).toBe('one-time-code');
+      expect(codeField().getAttribute('inputmode')).toBe('numeric');
+      expect(document.activeElement).toBe(
+        twoFactor().getByRole('heading', { level: 4, name: 'Scannez le QR code' }),
+      );
+      expect(FIRST_BACKUP_CODES.filter((code) => root.textContent.includes(code))).toEqual([]);
+    });
+
+    it('envoie le seul code saisi pour confirmer l’activation', async () => {
+      const { scan, submitCode, pending } = await openTwoFactor();
+      await scan();
+
+      await submitCode('123456');
+
+      expect((await pending(TWO_FACTOR_VERIFY)).request.body).toEqual({ code: '123456' });
+    });
+
+    it('active au code valide, relit la session puis affiche les codes de secours, titre focalisé', async () => {
+      const { confirm, twoFactor, shownCodes, view } = await openTwoFactor();
+
+      await confirm();
+
+      expect(shownCodes()).toEqual(FIRST_BACKUP_CODES);
+      expect(document.activeElement).toBe(
+        twoFactor().getByRole('heading', { level: 4, name: 'Vos codes de secours' }),
+      );
+      expect(twoFactor().queryByRole('img')).toBeNull();
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'La double authentification est activée.',
+      );
+      expect(twoFactorEnabled()).toBe(true);
+    });
+
+    it('retire les codes de secours une fois notés, sans jamais les écrire dans le navigateur', async () => {
+      const { confirm, twoFactor, root, settle } = await openTwoFactor();
+      const setItem = vi.spyOn(Storage.prototype, 'setItem');
+      await confirm();
+
+      await userEvent.click(twoFactor().getByRole('button', { name: 'J’ai noté mes codes' }));
+      await settle();
+
+      expect(FIRST_BACKUP_CODES.filter((code) => root.textContent.includes(code))).toEqual([]);
+      expect(setItem).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(
+        twoFactor().getByRole('button', { name: 'Désactiver la double authentification' }),
+      );
+    });
+
+    it('reste sur l’étape du QR code et le dit sur le champ quand le code est refusé', async () => {
+      const { scan, submitCode, pending, refusedField, codeField, twoFactor, httpMock } =
+        await openTwoFactor();
+      await scan();
+      await submitCode('000000');
+
+      wrongCode(await pending(TWO_FACTOR_VERIFY));
+      await refusedField(codeField);
+
+      expect(describedBy(codeField())).toBe(
+        'Code incorrect. Vérifiez votre application et réessayez.',
+      );
+      expect(document.activeElement).toBe(codeField());
+      expect(twoFactor().getByRole('img', { name: QR_NAME })).toBeTruthy();
+      expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+      expect(twoFactorEnabled()).toBe(false);
+    });
+
+    it('n’appelle pas le serveur sans code et le dit sur le champ, focalisé', async () => {
+      const { scan, submitCode, settle, codeField, httpMock } = await openTwoFactor();
+      await scan();
+
+      await submitCode('');
+      await settle();
+
+      expect(httpMock.match(TWO_FACTOR_VERIFY)).toHaveLength(0);
+      expect(codeField().getAttribute('aria-invalid')).toBe('true');
+      expect(describedBy(codeField())).toBe(
+        'Saisissez le code à 6 chiffres affiché par votre application.',
+      );
+      expect(document.activeElement).toBe(codeField());
+    });
+
+    it('laisse la double authentification inactive quand on renonce avant de confirmer', async () => {
+      const { scan, twoFactor, settle, httpMock, root } = await openTwoFactor();
+      await scan();
+
+      await userEvent.click(twoFactor().getByRole('button', { name: 'Annuler' }));
+      await settle();
+
+      expect(twoFactor().queryByRole('img')).toBeNull();
+      expect(root.textContent).not.toContain(MANUAL_KEY);
+      expect(document.activeElement).toBe(
+        twoFactor().getByRole('button', { name: 'Activer la double authentification' }),
+      );
+      expect(httpMock.match(TWO_FACTOR_VERIFY)).toHaveLength(0);
+      expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+      expect(twoFactorEnabled()).toBe(false);
+    });
+
+    it('rattache au champ le refus d’un mot de passe erroné, sans présenter de QR code', async () => {
+      const { startEnabling, pending, refusedField, passwordField, twoFactor } =
+        await openTwoFactor();
+      await startEnabling('pas-le-bon-mot-de-passe');
+
+      wrongPassword(await pending(TWO_FACTOR_ENABLE));
+      await refusedField(passwordField);
+
+      expect(describedBy(passwordField())).toBe(WRONG_PASSWORD_MESSAGE);
+      expect(document.activeElement).toBe(passwordField());
+      expect(twoFactor().queryByRole('img')).toBeNull();
+    });
+
+    it('n’appelle pas le serveur sans mot de passe et le dit sur le champ', async () => {
+      const { startEnabling, settle, passwordField, httpMock } = await openTwoFactor();
+
+      await startEnabling('');
+      await settle();
+
+      expect(httpMock.match(TWO_FACTOR_ENABLE)).toHaveLength(0);
+      expect(passwordField().getAttribute('aria-invalid')).toBe('true');
+      expect(describedBy(passwordField())).toBe('Saisissez votre mot de passe actuel.');
+    });
+
+    it.each(GENERIC_REFUSALS)(
+      'annonce dans la section le refus de l’activation après %s, sans QR code',
+      async (_cas, reply, message) => {
+        const { startEnabling, pending, settle, twoFactor } = await openTwoFactor();
+        await startEnabling();
+
+        reply(await pending(TWO_FACTOR_ENABLE));
+        await settle();
+
+        expect(alertsIn(twoFactor())).toEqual([message]);
+        expect(twoFactor().queryByRole('img')).toBeNull();
+      },
+    );
+
+    it('n’émet qu’une activation sur un double clic et signale le bouton occupé', async () => {
+      const { openStep, fill, passwordField, twoFactor, httpMock, settle } = await openTwoFactor();
+      await openStep('Activer la double authentification');
+      await fill(passwordField(), CURRENT_PASSWORD);
+      const button = twoFactor().getByRole('button', { name: 'Continuer' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(TWO_FACTOR_ENABLE);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush(aTwoFactorEnableResponse());
+      await settle();
+    });
+
+    it('n’émet qu’une vérification du code sur un double clic et signale le bouton occupé', async () => {
+      const { scan, fill, codeField, twoFactor, httpMock } = await openTwoFactor();
+      await scan();
+      await fill(codeField(), '123456');
+      const button = twoFactor().getByRole('button', { name: 'Vérifier le code' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(TWO_FACTOR_VERIFY);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush(aSecondFactorResponse());
+    });
+
+    it('demande le mot de passe actuel pour désactiver, champ focalisé, avant toute requête', async () => {
+      const { openStep, passwordField, httpMock } = await openTwoFactor(ACTIVE);
+
+      await openStep('Désactiver la double authentification');
+
+      expect(passwordField().getAttribute('autocomplete')).toBe('current-password');
+      expect(document.activeElement).toBe(passwordField());
+      expect(httpMock.match(TWO_FACTOR_DISABLE)).toHaveLength(0);
+    });
+
+    it('désactive avec le mot de passe, relit la session et propose de réactiver', async () => {
+      const { askPassword, pending, respond, twoFactor, view } = await openTwoFactor(ACTIVE);
+      await askPassword('Désactiver la double authentification', CURRENT_PASSWORD, 'Désactiver');
+
+      const request = await pending(TWO_FACTOR_DISABLE);
+      expect(request.request.body).toEqual({ password: CURRENT_PASSWORD });
+      request.flush({ status: true });
+      await respond(sessionReread(INACTIVE));
+
+      expect(twoFactorEnabled()).toBe(false);
+      expect(
+        twoFactor().getByRole('button', { name: 'Activer la double authentification' }),
+      ).toBeTruthy();
+      expect(
+        twoFactor().queryByRole('button', { name: 'Désactiver la double authentification' }),
+      ).toBeNull();
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'La double authentification est désactivée.',
+      );
+    });
+
+    it('garde la double authentification et le dit sur le champ quand le mot de passe est faux', async () => {
+      const { askPassword, pending, refusedField, passwordField, httpMock } =
+        await openTwoFactor(ACTIVE);
+      await askPassword('Désactiver la double authentification', 'pas-le-bon', 'Désactiver');
+
+      wrongPassword(await pending(TWO_FACTOR_DISABLE));
+      await refusedField(passwordField);
+
+      expect(describedBy(passwordField())).toBe(WRONG_PASSWORD_MESSAGE);
+      expect(document.activeElement).toBe(passwordField());
+      expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+      expect(twoFactorEnabled()).toBe(true);
+    });
+
+    it('génère de nouveaux codes de secours après le mot de passe et ne les montre qu’une fois', async () => {
+      const { askPassword, pending, settle, twoFactor, shownCodes, root, httpMock } =
+        await openTwoFactor(ACTIVE);
+      await askPassword('Générer de nouveaux codes de secours', CURRENT_PASSWORD, 'Générer');
+
+      const request = await pending(TWO_FACTOR_BACKUP_CODES);
+      expect(request.request.body).toEqual({ password: CURRENT_PASSWORD });
+      request.flush(aBackupCodesResponse());
+      await settle();
+
+      expect(shownCodes()).toEqual(RENEWED_BACKUP_CODES);
+      expect(document.activeElement).toBe(
+        twoFactor().getByRole('heading', { level: 4, name: 'Vos codes de secours' }),
+      );
+      await userEvent.click(twoFactor().getByRole('button', { name: 'J’ai noté mes codes' }));
+      await settle();
+      expect(RENEWED_BACKUP_CODES.filter((code) => root.textContent.includes(code))).toEqual([]);
+      expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+    });
+
+    it('ne présente aucune violation axe à l’étape du QR code', async () => {
+      const { scan, twoFactor, root } = await openTwoFactor();
+      await scan();
+
+      const violations = await axeViolations(root);
+
+      expect(twoFactor().getByRole('img', { name: QR_NAME })).toBeTruthy();
+      expect(violations).toEqual([]);
+    });
+
+    it('ne présente aucune violation axe avec les codes de secours affichés', async () => {
+      const { confirm, shownCodes, root } = await openTwoFactor();
+      await confirm();
+
+      const violations = await axeViolations(root);
+
+      expect(shownCodes()).toHaveLength(10);
+      expect(violations).toEqual([]);
+    });
+
+    describe('compléments', () => {
+      const regenerate = async (app: Awaited<ReturnType<typeof openTwoFactor>>) => {
+        await app.askPassword('Générer de nouveaux codes de secours', CURRENT_PASSWORD, 'Générer');
+        (await app.pending(TWO_FACTOR_BACKUP_CODES)).flush(aBackupCodesResponse());
+        await app.settle();
+      };
+      const leaveAndComeBack = async (app: Awaited<ReturnType<typeof openTwoFactor>>) => {
+        await app.router.navigateByUrl('/compte/informations');
+        await app.settle();
+        await app.router.navigateByUrl('/compte/securite');
+        await app.respond(linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()]));
+      };
+      const textOfRoot = (root: HTMLElement): string => root.textContent;
+
+      it('n’écrit jamais les codes de secours régénérés dans le stockage du navigateur', async () => {
+        const app = await openTwoFactor(ACTIVE);
+        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+        await regenerate(app);
+
+        await userEvent.click(app.twoFactor().getByRole('button', { name: 'J’ai noté mes codes' }));
+        await app.settle();
+
+        expect(setItem).not.toHaveBeenCalled();
+        expect(RENEWED_BACKUP_CODES.filter((code) => textOfRoot(app.root).includes(code))).toEqual(
+          [],
+        );
+      });
+
+      it('ne montre plus les codes de l’activation après être sorti de la rubrique puis revenu', async () => {
+        const app = await openTwoFactor();
+        await app.confirm();
+
+        await leaveAndComeBack(app);
+
+        expect(app.shownCodes()).toEqual([]);
+        expect(FIRST_BACKUP_CODES.filter((code) => textOfRoot(app.root).includes(code))).toEqual(
+          [],
+        );
+        expect(
+          app.twoFactor().getByRole('button', { name: 'Désactiver la double authentification' }),
+        ).toBeTruthy();
+      });
+
+      it('ne montre plus les codes régénérés après être sorti de la rubrique puis revenu', async () => {
+        const app = await openTwoFactor(ACTIVE);
+        await regenerate(app);
+
+        await leaveAndComeBack(app);
+
+        expect(app.shownCodes()).toEqual([]);
+        expect(RENEWED_BACKUP_CODES.filter((code) => textOfRoot(app.root).includes(code))).toEqual(
+          [],
+        );
+      });
+
+      it('dessine dans le SVG du template un module sombre par case sombre de la matrice', async () => {
+        const { scan, twoFactor } = await openTwoFactor();
+        await scan();
+
+        const path = twoFactor().getByRole('img', { name: QR_NAME }).querySelector('path');
+        const darkCells = qrModules(TOTP_URI)
+          .flat()
+          .filter((dark) => dark).length;
+
+        expect(path?.getAttribute('d')?.match(/M/g)?.length).toBe(darkCells);
+      });
+
+      it('présente le QR code sans clé à recopier quand l’URI ne porte pas de secret', async () => {
+        const { startEnabling, pending, settle, twoFactor, codeField } = await openTwoFactor();
+        await startEnabling();
+
+        (await pending(TWO_FACTOR_ENABLE)).flush(
+          aTwoFactorEnableResponse({
+            totpURI: 'otpauth://totp/RecetteFlix:ana%40example.com?issuer=RecetteFlix',
+          }),
+        );
+        await settle();
+
+        expect(twoFactor().getByRole('img', { name: QR_NAME })).toBeTruthy();
+        expect(twoFactor().queryByText(/Impossible de scanner/)).toBeNull();
+        expect(codeField()).toBeTruthy();
+      });
+
+      it('rend le focus au bouton d’activation quand on renonce au mot de passe', async () => {
+        const { openStep, twoFactor, settle, httpMock } = await openTwoFactor();
+        await openStep('Activer la double authentification');
+
+        await userEvent.click(twoFactor().getByRole('button', { name: 'Annuler' }));
+        await settle();
+
+        expect(twoFactor().queryByLabelText('Mot de passe actuel')).toBeNull();
+        expect(document.activeElement).toBe(
+          twoFactor().getByRole('button', { name: 'Activer la double authentification' }),
+        );
+        expect(httpMock.match(TWO_FACTOR_ENABLE)).toHaveLength(0);
+      });
+
+      it.each([
+        ['la désactivation', 'Désactiver la double authentification', TWO_FACTOR_DISABLE],
+        [
+          'la régénération des codes',
+          'Générer de nouveaux codes de secours',
+          TWO_FACTOR_BACKUP_CODES,
+        ],
+      ])(
+        'rend le focus au bouton principal quand on renonce à %s',
+        async (_cas, action, request) => {
+          const { openStep, twoFactor, settle, httpMock } = await openTwoFactor(ACTIVE);
+          await openStep(action);
+
+          await userEvent.click(twoFactor().getByRole('button', { name: 'Annuler' }));
+          await settle();
+
+          expect(twoFactor().queryByLabelText('Mot de passe actuel')).toBeNull();
+          expect(document.activeElement).toBe(
+            twoFactor().getByRole('button', { name: 'Désactiver la double authentification' }),
+          );
+          expect(httpMock.match(request)).toHaveLength(0);
+        },
+      );
+
+      it('ignore « Annuler » pendant la vérification du code puis affiche les codes', async () => {
+        const { scan, submitCode, pending, respond, twoFactor, shownCodes } = await openTwoFactor();
+        await scan();
+        await submitCode('123456');
+        const request = await pending(TWO_FACTOR_VERIFY);
+
+        await userEvent.click(twoFactor().getByRole('button', { name: 'Annuler' }));
+        TestBed.tick();
+
+        expect(twoFactor().getByRole('img', { name: QR_NAME })).toBeTruthy();
+        request.flush(aSecondFactorResponse({ email: 'ana@example.com' }));
+        await respond(sessionReread(ACTIVE));
+        expect(shownCodes()).toEqual(FIRST_BACKUP_CODES);
+      });
+
+      it.each(
+        GENERIC_REFUSALS.flatMap(([cas, reply, message]) => [
+          [
+            'la désactivation',
+            cas,
+            'Désactiver la double authentification',
+            'Désactiver',
+            TWO_FACTOR_DISABLE,
+            reply,
+            message,
+          ] as const,
+          [
+            'la régénération des codes',
+            cas,
+            'Générer de nouveaux codes de secours',
+            'Générer',
+            TWO_FACTOR_BACKUP_CODES,
+            reply,
+            message,
+          ] as const,
+        ]),
+      )(
+        'annonce dans la section le refus de %s après %s, mot de passe toujours demandé',
+        async (_cas, _refus, action, confirmLabel, request, reply, message) => {
+          const { askPassword, pending, settle, twoFactor, passwordField, httpMock } =
+            await openTwoFactor(ACTIVE);
+          await askPassword(action, CURRENT_PASSWORD, confirmLabel);
+
+          reply(await pending(request));
+          await settle();
+
+          expect(alertsIn(twoFactor())).toEqual([message]);
+          expect(passwordField()).toBeTruthy();
+          expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+        },
+      );
+
+      it.each(GENERIC_REFUSALS)(
+        'annonce dans la section le refus de la confirmation après %s, QR code conservé',
+        async (_cas, reply, message) => {
+          const { scan, submitCode, pending, settle, twoFactor, codeField, httpMock } =
+            await openTwoFactor();
+          await scan();
+          await submitCode('123456');
+
+          reply(await pending(TWO_FACTOR_VERIFY));
+          await settle();
+
+          expect(alertsIn(twoFactor())).toEqual([message]);
+          expect(twoFactor().getByRole('img', { name: QR_NAME })).toBeTruthy();
+          expect(codeField().getAttribute('aria-invalid')).toBe('false');
+          expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+          expect(twoFactorEnabled()).toBe(false);
+        },
+      );
     });
   });
 });

@@ -13,6 +13,7 @@ import type { Clock, RateLimiter } from '../rate-limit.js';
 import {
   UserIdSchema,
   type AuthService,
+  type CredentialGuard,
   type RevokeOutcome,
   type SetPasswordOutcome,
   type Viewer,
@@ -217,6 +218,18 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       const context = await auth.$context;
       await context.internalAdapter.deleteSession(target.token);
       return 'revoked';
+    },
+    async credentialGuard(headers): Promise<CredentialGuard> {
+      const current = await auth.api.getSession({ headers });
+      if (!current) return { twoFactorEnabled: false, credentialAccountId: null };
+      const context = await auth.$context;
+      const credential = (await context.internalAdapter.findAccounts(current.user.id)).find(
+        ({ providerId }) => providerId === 'credential',
+      );
+      return {
+        twoFactorEnabled: current.user.twoFactorEnabled === true,
+        credentialAccountId: credential?.id ?? null,
+      };
     },
   };
 }

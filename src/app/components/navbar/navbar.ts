@@ -7,7 +7,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { UserProfile } from '../../core/models/profile.model';
@@ -295,6 +295,7 @@ export class NavbarComponent {
   protected readonly isSearchOpen = signal<boolean>(false);
   protected readonly isProfileMenuOpen = signal<boolean>(false);
   private readonly injector = inject(Injector);
+  private readonly router = inject(Router);
   private readonly signInLink = viewChild<ElementRef<HTMLAnchorElement>>('signInLink');
 
   protected readonly navTabs = [
@@ -333,6 +334,7 @@ export class NavbarComponent {
   protected onSearchInput(event: Event): void {
     const input = event.target as HTMLInputElement;
     this.recipeService.setSearchQuery(input.value);
+    this.showCatalogue();
   }
 
   protected clearSearch(): void {
@@ -352,5 +354,11 @@ export class NavbarComponent {
   protected selectCategory(category: string): void {
     this.recipeService.setActiveCategory(category);
     this.recipeService.setSearchQuery('');
+    this.showCatalogue();
+  }
+
+  /** Filtres et recherche s'appliquent au catalogue : depuis une autre page, on y retourne. */
+  private showCatalogue(): void {
+    if (this.router.url.split(/[?#]/)[0] !== '/') void this.router.navigateByUrl('/');
   }
 }

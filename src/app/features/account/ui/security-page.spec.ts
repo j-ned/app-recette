@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { NavigationStart } from '@angular/router';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -11,7 +12,12 @@ import {
   tooManyAttempts,
 } from '../../auth/testing/auth-page.harness';
 import { aSecondFactorResponse, aSessionBody } from '../../auth/testing/session-body.builder';
-import { CHANGE_EMAIL, type ExpectedRequest, openAccountApp } from '../testing/account-app.harness';
+import {
+  CHANGE_EMAIL,
+  type ExpectedRequest,
+  openAccountApp,
+  startAccountApp,
+} from '../testing/account-app.harness';
 import {
   ANDROID_CHROME,
   type DeviceSessionBody,
@@ -24,10 +30,12 @@ import {
 } from '../testing/linked-account.builder';
 import {
   CHANGE_PASSWORD,
+  DELETE_USER,
   DEVICE_SESSIONS,
   LINK_SOCIAL,
   LIST_ACCOUNTS,
   MAGIC_LINK,
+  MY_RECIPES,
   REVOKE_OTHER_SESSIONS,
   SET_PASSWORD,
   SOCIAL_SIGN_IN,
@@ -48,6 +56,13 @@ import {
   aTwoFactorEnableResponse,
 } from '../testing/two-factor.builder';
 import { SessionStore } from '../../auth/session.store';
+import { FavoritesStore } from '../../favorites/favorites.store';
+import {
+  ACCOUNT_FAVORITES,
+  MERGE_FAVORITES,
+  storedFavoriteIds,
+} from '../../favorites/testing/favorites-http';
+import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { qrModules } from '../domain/totp-uri';
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -1805,6 +1820,359 @@ describe('SecurityPage — /compte/securite', () => {
           expect(twoFactorEnabled()).toBe(false);
         },
       );
+    });
+  });
+
+  describe('suppression du compte', () => {
+    const IRREVERSIBLE = 'Cette action est définitive et ne peut pas être annulée.';
+    const UNDERSTOOD = 'Je comprends que cette action est définitive';
+    const DELETED: Reply = (req) => {
+      req.flush({ success: true, message: 'User deleted' });
+    };
+    const sessionExpired = refuse(400, {
+      code: 'SESSION_EXPIRED',
+      message: 'Session expired. Re-authenticate to perform this action.',
+    });
+    const wrongPassword = refuse(400, { code: 'INVALID_PASSWORD', message: 'Invalid password' });
+    const tarte = aRecipe({ id: 'tarte', title: 'Tarte aux pommes' });
+    const soupe = aRecipe({ id: 'soupe', title: 'Soupe au pistou' });
+    const published =
+      (recipes: readonly object[], hasMore = false): Reply =>
+      (req) => {
+        req.flush({ recipes, hasMore });
+      };
+    const hundredRecipes = Array.from({ length: 100 }, (_, n) =>
+      aRecipe({ id: `recette-${String(n)}`, title: `Recette ${String(n)}` }),
+    );
+
+    type DeletionScope = Awaited<ReturnType<typeof startAccountApp>> & {
+      readonly security: Awaited<ReturnType<typeof openSecurity>>['security'];
+      readonly fill: (field: HTMLElement, value: string) => Promise<void>;
+    };
+
+    const withDeletion = <T extends DeletionScope>(app: T) => {
+      const deletion = () =>
+        within(app.security().getByRole('region', { name: 'Supprimer mon compte' }));
+      const passwordField = () => deletion().getByLabelText('Mot de passe actuel');
+      const understood = () => deletion().getByRole('checkbox', { name: UNDERSTOOD });
+      const confirmButton = () =>
+        deletion().getByRole('button', { name: 'Supprimer définitivement' });
+      const startDeletion = async (recipes: Reply = published([tarte, soupe])): Promise<void> => {
+        await userEvent.click(deletion().getByRole('button', { name: 'Supprimer mon compte' }));
+        await app.respond({ request: MY_RECIPES, reply: recipes });
+      };
+      const confirmWithPassword = async (password = CURRENT_PASSWORD): Promise<void> => {
+        await startDeletion();
+        await app.fill(passwordField(), password);
+        await userEvent.click(confirmButton());
+      };
+      const leaveAfterDeletion = async (): Promise<void> => {
+        DELETED(await app.pending(DELETE_USER));
+        await vi.waitFor(() => {
+          TestBed.tick();
+          for (const req of app.httpMock.match(GET_SESSION)) req.flush(null);
+          expect(app.router.url).toBe('/');
+        });
+        await app.settle();
+      };
+      const refusedField = () =>
+        vi.waitFor(() => {
+          TestBed.tick();
+          expect(passwordField().getAttribute('aria-invalid')).toBe('true');
+        });
+      return {
+        ...app,
+        deletion,
+        passwordField,
+        understood,
+        confirmButton,
+        startDeletion,
+        confirmWithPassword,
+        leaveAfterDeletion,
+        refusedField,
+      };
+    };
+
+    const openDeletion = async (accounts: readonly LinkedAccountBody[] = [aPasswordAccount()]) =>
+      withDeletion(await openSecurity(accounts));
+
+    const sessionStatus = () => TestBed.inject(SessionStore).state().status;
+
+    it('annonce une action définitive sans lire les recettes à l’arrivée', async () => {
+      const { deletion, httpMock } = await openDeletion();
+
+      expect(deletion().getByText(IRREVERSIBLE)).toBeTruthy();
+      expect(deletion().getByRole('button', { name: 'Supprimer mon compte' })).toBeTruthy();
+      expect(deletion().queryByRole('button', { name: 'Supprimer définitivement' })).toBeNull();
+      expect(httpMock.match(MY_RECIPES)).toHaveLength(0);
+    });
+
+    it.each<[string, Reply, string]>([
+      ['aucune recette', published([]), 'Vous n’avez publié aucune recette.'],
+      [
+        'une recette',
+        published([tarte]),
+        'Votre recette publiée sera supprimée avec votre compte.',
+      ],
+      [
+        'deux recettes',
+        published([tarte, soupe]),
+        'Vos 2 recettes publiées seront supprimées avec votre compte.',
+      ],
+      [
+        'plus de cent recettes',
+        published(hundredRecipes, true),
+        'Plus de 100 recettes publiées seront supprimées avec votre compte.',
+      ],
+    ])(
+      'annonce avant confirmation le sort de mes recettes publiées : %s',
+      async (_cas, recipes, message) => {
+        const { startDeletion, deletion } = await openDeletion();
+
+        await startDeletion(recipes);
+
+        expect(deletion().getByText(message)).toBeTruthy();
+      },
+    );
+
+    it('demande le mot de passe actuel, titre de l’étape focalisé, bouton destructif désactivé tant qu’il manque', async () => {
+      const { startDeletion, deletion, passwordField, confirmButton, httpMock } =
+        await openDeletion();
+
+      await startDeletion();
+
+      expect(document.activeElement).toBe(
+        deletion().getByRole('heading', { level: 4, name: 'Confirmer la suppression' }),
+      );
+      expect(passwordField().getAttribute('autocomplete')).toBe('current-password');
+      expect(confirmButton().hasAttribute('disabled')).toBe(true);
+      expect(deletion().queryByRole('checkbox', { name: UNDERSTOOD })).toBeNull();
+      expect(httpMock.match(DELETE_USER)).toHaveLength(0);
+    });
+
+    it('envoie le seul mot de passe saisi, bouton activé dès qu’il est rempli', async () => {
+      const { startDeletion, fill, passwordField, confirmButton, pending } = await openDeletion();
+      await startDeletion();
+
+      await fill(passwordField(), CURRENT_PASSWORD);
+      const enabled = !confirmButton().hasAttribute('disabled');
+      await userEvent.click(confirmButton());
+
+      expect(enabled).toBe(true);
+      expect((await pending(DELETE_USER)).request.body).toEqual({ password: CURRENT_PASSWORD });
+    });
+
+    it.each<[string, readonly LinkedAccountBody[]]>([
+      ['un compte Google', [aGoogleAccount()]],
+      ['un compte ouvert par lien magique', []],
+    ])(
+      'demande à %s de cocher « je comprends » avant de supprimer, sans mot de passe',
+      async (_cas, accounts) => {
+        const { startDeletion, deletion, understood, confirmButton, pending } =
+          await openDeletion(accounts);
+        await startDeletion();
+        const disabledBefore = confirmButton().hasAttribute('disabled');
+
+        await userEvent.click(understood());
+        const disabledAfter = confirmButton().hasAttribute('disabled');
+        await userEvent.click(confirmButton());
+
+        expect(deletion().queryByLabelText('Mot de passe actuel')).toBeNull();
+        expect([disabledBefore, disabledAfter]).toEqual([true, false]);
+        expect((await pending(DELETE_USER)).request.body).toEqual({});
+      },
+    );
+
+    it('déconnecte, ramène à l’accueil et annonce la suppression', async () => {
+      const { confirmWithPassword, leaveAfterDeletion, view } = await openDeletion();
+      await confirmWithPassword();
+
+      await leaveAfterDeletion();
+
+      expect(sessionStatus()).toBe('anonymous');
+      expect(view.getByRole('status').textContent.trim()).toBe('Votre compte a été supprimé.');
+    });
+
+    it('ne recrée pas sur l’appareil les favoris du compte supprimé', async () => {
+      const app = await startAccountApp(
+        '/compte/securite',
+        aSessionBody({ email: 'ana@example.com' }),
+      );
+      await app.answer({
+        request: ACCOUNT_FAVORITES,
+        reply: (req) => {
+          req.flush({ recipeIds: ['recette-1'] });
+        },
+      });
+      await app.respond(linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()]));
+      const security = () => within(app.main().getByRole('region', { name: 'Sécurité' }));
+      const { confirmWithPassword, leaveAfterDeletion } = withDeletion({
+        ...app,
+        security,
+        fill: async (field: HTMLElement, value: string) => {
+          await userEvent.click(field);
+          await userEvent.paste(value);
+        },
+      });
+      const favorites = TestBed.inject(FavoritesStore);
+      const before = [...favorites.ids()];
+      await confirmWithPassword();
+
+      await leaveAfterDeletion();
+
+      expect(before).toEqual(['recette-1']);
+      expect([...favorites.ids()]).toEqual([]);
+      expect(storedFavoriteIds()).toBeNull();
+      expect(app.httpMock.match(MERGE_FAVORITES)).toHaveLength(0);
+    });
+
+    it('propose de se reconnecter quand le serveur exige une connexion récente, compte conservé', async () => {
+      const { startDeletion, understood, confirmButton, pending, settle, reauthPanel, router } =
+        await openDeletion([]);
+      await startDeletion();
+      await userEvent.click(understood());
+      await userEvent.click(confirmButton());
+
+      sessionExpired(await pending(DELETE_USER));
+      await settle();
+
+      expect(document.activeElement).toBe(
+        reauthPanel().getByRole('heading', { name: 'Confirmez votre identité' }),
+      );
+      expect(sessionStatus()).toBe('authenticated');
+      expect(router.url).toBe('/compte/securite');
+    });
+
+    it('rattache au champ le refus d’un mot de passe erroné, compte conservé', async () => {
+      const { confirmWithPassword, pending, refusedField, passwordField, router } =
+        await openDeletion();
+      await confirmWithPassword('pas-le-bon-mot-de-passe');
+
+      wrongPassword(await pending(DELETE_USER));
+      await refusedField();
+
+      expect(describedBy(passwordField())).toBe('Le mot de passe actuel est incorrect.');
+      expect(document.activeElement).toBe(passwordField());
+      expect(sessionStatus()).toBe('authenticated');
+      expect(router.url).toBe('/compte/securite');
+    });
+
+    it.each(GENERIC_REFUSALS)(
+      'annonce dans la section le refus de la suppression après %s, compte conservé',
+      async (_cas, reply, message) => {
+        const { confirmWithPassword, pending, settle, deletion, router } = await openDeletion();
+        await confirmWithPassword();
+
+        reply(await pending(DELETE_USER));
+        await settle();
+
+        expect(alertsIn(deletion())).toEqual([message]);
+        expect(sessionStatus()).toBe('authenticated');
+        expect(router.url).toBe('/compte/securite');
+      },
+    );
+
+    it('n’émet qu’une suppression sur un double clic et signale le bouton occupé', async () => {
+      const { startDeletion, fill, passwordField, confirmButton, httpMock } = await openDeletion();
+      await startDeletion();
+      await fill(passwordField(), CURRENT_PASSWORD);
+      const button = confirmButton();
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(DELETE_USER);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) DELETED(request);
+      await vi.waitFor(() => {
+        TestBed.tick();
+        for (const req of httpMock.match(GET_SESSION)) req.flush(null);
+        expect(sessionStatus()).toBe('anonymous');
+      });
+    });
+
+    it('va directement à l’accueil après la suppression, sans passer par la connexion', async () => {
+      const { confirmWithPassword, leaveAfterDeletion, router } = await openDeletion();
+      await confirmWithPassword();
+      const started: string[] = [];
+      const subscription = router.events.subscribe((event) => {
+        if (event instanceof NavigationStart) started.push(event.url);
+      });
+
+      await leaveAfterDeletion();
+      subscription.unsubscribe();
+
+      expect(started).toEqual(['/']);
+    });
+
+    it('ne lit qu’une fois le décompte sur un double clic et signale le bouton occupé', async () => {
+      const { deletion, httpMock, settle } = await openDeletion();
+      const button = deletion().getByRole('button', { name: 'Supprimer mon compte' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(MY_RECIPES);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) published([tarte])(request);
+      await settle();
+    });
+
+    it('n’envoie rien quand on valide par Entrée sans avoir saisi le mot de passe', async () => {
+      const { startDeletion, passwordField, httpMock, settle } = await openDeletion();
+      await startDeletion();
+
+      await userEvent.click(passwordField());
+      await userEvent.keyboard('{Enter}');
+      await settle();
+
+      expect(httpMock.match(DELETE_USER)).toHaveLength(0);
+    });
+
+    it('supprime par Entrée une fois le mot de passe saisi', async () => {
+      const { startDeletion, fill, passwordField, pending } = await openDeletion();
+      await startDeletion();
+      await fill(passwordField(), CURRENT_PASSWORD);
+
+      await userEvent.keyboard('{Enter}');
+
+      expect((await pending(DELETE_USER)).request.body).toEqual({ password: CURRENT_PASSWORD });
+    });
+
+    it('rend le focus au bouton de suppression quand on renonce, sans requête', async () => {
+      const { startDeletion, deletion, httpMock } = await openDeletion();
+      await startDeletion();
+
+      await userEvent.click(deletion().getByRole('button', { name: 'Annuler' }));
+
+      expect(deletion().queryByLabelText('Mot de passe actuel')).toBeNull();
+      expect(document.activeElement).toBe(
+        deletion().getByRole('button', { name: 'Supprimer mon compte' }),
+      );
+      expect(httpMock.match(DELETE_USER)).toHaveLength(0);
+    });
+
+    it('ne propose pas de supprimer quand le nombre de recettes publiées ne peut pas être lu', async () => {
+      const { startDeletion, deletion } = await openDeletion();
+
+      await startDeletion(serverDown);
+
+      expect(alertsIn(deletion())).toEqual([
+        'Impossible de compter vos recettes publiées. Réessayez plus tard.',
+      ]);
+      expect(deletion().queryByRole('button', { name: 'Supprimer définitivement' })).toBeNull();
+    });
+
+    it('ne présente aucune violation axe à l’étape de confirmation', async () => {
+      const { startDeletion, passwordField, root } = await openDeletion();
+      await startDeletion();
+
+      const violations = await axeViolations(root);
+
+      expect(passwordField()).toBeTruthy();
+      expect(violations).toEqual([]);
     });
   });
 });

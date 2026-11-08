@@ -46,6 +46,27 @@ const keepsPasswordUnderTwoFactor =
     return undefined;
   };
 
+const DeleteUserSchema = z.object({ password: z.string().optional() });
+
+/** ADR-0007 : un compte qui a un mot de passe le prouve, une session fraîche ne suffit pas. */
+const requiresPasswordWhenSet =
+  (
+    auth: AuthService,
+  ): MiddlewareHandler<{ Variables: { jsonBody: z.output<typeof DeleteUserSchema> } }> =>
+  async (c, next) => {
+    const { credentialAccountId } = await auth.credentialGuard(c.req.raw.headers);
+    const password = c.var.jsonBody.password ?? '';
+    if (credentialAccountId !== null && password === '') {
+      return problem(c, {
+        title: 'Mot de passe requis',
+        status: 400,
+        code: 'PASSWORD_REQUIRED',
+      });
+    }
+    await next();
+    return undefined;
+  };
+
 export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: AuthLimits) {
   const secondFactorLimit = limit('second-factor', SECOND_FACTOR_CHECKS_PER_MINUTE);
   return new Hono()
@@ -60,6 +81,12 @@ export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: 
       authLimit,
       jsonBodyMatching(UnlinkAccountSchema),
       keepsPasswordUnderTwoFactor(auth),
+    )
+    .post(
+      '/delete-user',
+      authLimit,
+      jsonBodyMatching(DeleteUserSchema),
+      requiresPasswordWhenSet(auth),
     )
     .post('/two-factor/enable', authLimit)
     .post('/two-factor/disable', authLimit)

@@ -164,6 +164,40 @@ describe.each(Object.entries(harnesses))('FavoriteStore — %s', (_name, makeHar
 
     expect(await favorites.list(bob)).toEqual([third]);
   });
+
+  it('vide les favoris du seul compte visé, sans toucher aux recettes', async () => {
+    await favorites.add(ana, first);
+    await favorites.add(ana, second);
+    await favorites.add(bob, first);
+
+    await favorites.clear(ana);
+
+    expect(await favorites.list(ana)).toEqual([]);
+    expect(await favorites.list(bob)).toEqual([first]);
+    expect(await harness.recipes.getAll()).toHaveLength(INITIAL_RECIPES.length);
+  });
+
+  it('termine sans erreur ni effet quand on vide deux fois, ou un compte sans favori', async () => {
+    await favorites.add(bob, second);
+    await favorites.add(ana, first);
+    await favorites.clear(ana);
+
+    await favorites.clear(ana);
+    await favorites.clear(UserIdSchema.parse('user-sans-favori'));
+
+    expect(await favorites.list(ana)).toEqual([]);
+    expect(await favorites.list(bob)).toEqual([second]);
+  });
+
+  it('retire des favoris d’un autre compte les recettes supprimées avec leur auteur', async () => {
+    const created = await harness.recipes.create(aCreateRecipeInput(), ana);
+    await favorites.add(bob, created.id);
+    await favorites.add(bob, first);
+
+    await harness.recipes.deleteAllOwnedBy(ana);
+
+    expect(await favorites.list(bob)).toEqual([first]);
+  });
 });
 
 describe('FavoriteStore — Postgres : cycle de vie lié aux recettes et aux comptes', () => {

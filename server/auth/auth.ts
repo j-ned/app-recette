@@ -16,6 +16,7 @@ import {
   type CredentialGuard,
   type RevokeOutcome,
   type SetPasswordOutcome,
+  type UserId,
   type Viewer,
 } from './auth-service.js';
 import type { EmailSender } from './email.js';
@@ -40,6 +41,8 @@ export interface CreateAuthOptions {
   readonly google?: ServerEnv['google'];
   readonly rateLimiter: RateLimiter;
   readonly clock: Clock;
+  /** Absent : seuls le compte, ses sessions et ses comptes liés sont effacés. */
+  readonly eraseAccountData?: (userId: UserId) => Promise<void>;
 }
 
 function adapterFor(database: CreateAuthOptions['database']) {
@@ -135,6 +138,13 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         // Sans ce rappel, la nouvelle adresse est vérifiée seule et l'ancienne n'est jamais prévenue.
         sendChangeEmailConfirmation: ({ user, url }) =>
           emailSender.send({ to: user.email, ...emailChangeConfirmationEmail({ url }) }),
+      },
+      // Sans `sendDeleteAccountVerification` : la preuve est le mot de passe ou une session fraîche.
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async (user) => {
+          await options.eraseAccountData?.(UserIdSchema.parse(user.id));
+        },
       },
     },
     emailAndPassword: {

@@ -1,6 +1,7 @@
 import { Component, inject, input, linkedSignal } from '@angular/core';
 import { AccountSecurityFacade } from '../account-security.facade';
 import { returnErrorMessage } from '../domain/security-failure';
+import { DeleteAccountSection } from './delete-account-section';
 import { EmailSection } from './email-section';
 import { FocusOnArrival } from './focus-on-arrival';
 import { LinkedAccountsSection } from './linked-accounts-section';
@@ -12,6 +13,7 @@ import { TwoFactorSection } from './two-factor-section';
 @Component({
   selector: 'app-security-page',
   imports: [
+    DeleteAccountSection,
     EmailSection,
     FocusOnArrival,
     LinkedAccountsSection,
@@ -63,6 +65,9 @@ import { TwoFactorSection } from './two-factor-section';
       }
       <app-email-section />
       <app-sessions-section />
+      @if (security.methodsLoaded()) {
+        <app-delete-account-section />
+      }
     </section>
   `,
 })

@@ -84,5 +84,9 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
       const rows = await db.delete(recipes).where(eq(recipes.id, id)).returning({ id: recipes.id });
       return rows.length > 0;
     },
+
+    async deleteAllOwnedBy(ownerId) {
+      await db.delete(recipes).where(eq(recipes.ownerId, ownerId));
+    },
   };
 }

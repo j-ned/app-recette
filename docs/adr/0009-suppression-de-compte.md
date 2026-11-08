@@ -22,7 +22,9 @@ le cookie est effacé ; pas de transaction (driver `neon-http`).
 1. **Les recettes publiées sont supprimées avec le compte** (cascade conservée) — proposition à
    valider. L'écran annonce le nombre de recettes supprimées avant confirmation.
 2. `user.deleteUser.enabled: true`, **sans** `sendDeleteAccountVerification` ; confirmation par le
-   mot de passe ou une session fraîche (ADR-0007).
+   mot de passe ou une session fraîche (ADR-0007). Un compte qui a un mot de passe doit le fournir :
+   garde maison sur `/delete-user` (400 `PASSWORD_REQUIRED`), Better Auth acceptant sinon une
+   session fraîche seule.
 3. `beforeDelete` appelle `eraseAccountData(userId)`, composé des ports `RecipeStore.deleteAllOwnedBy`
    et `FavoriteStore.clear` : le comportement est le même en mémoire et en Postgres (suite de
    contrat partagée) ; en Postgres, les clés étrangères en cascade restent la défense en
@@ -32,6 +34,8 @@ le cookie est effacé ; pas de transaction (driver `neon-http`).
 5. Résidus acceptés : enregistrements `verifications` (jetons expirant en ≤ 30 jours, valeur =
    identifiant opaque), compteurs `rate_limits` (empreinte SHA-256 de l'email, fenêtre d'une
    heure), journal de sécurité (identifiant opaque).
+   En mémoire seulement (développement et tests), la ligne `twoFactor` n'est pas effacée par
+   Better Auth ; en Postgres, la cascade sur `two_factors.user_id` la supprime.
 
 ## Consequences
 

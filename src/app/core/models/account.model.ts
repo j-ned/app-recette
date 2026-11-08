@@ -33,3 +33,17 @@ export const LinkedAccountSchema = z.object({ id: z.string(), providerId: z.stri
 export const LinkedAccountsSchema = z.array(LinkedAccountSchema);
 
 export type LinkedAccount = z.infer<typeof LinkedAccountSchema>;
+
+/** Ni jeton ni adresse IP : l'écran n'affiche que l'appareil et l'activité. */
+const DeviceSessionSchema = z.object({
+  id: z.string().min(1),
+  current: z.boolean(),
+  userAgent: z.string().min(1).nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+});
+
+export const DeviceSessionsSchema = z.array(DeviceSessionSchema);
+
+export type DeviceSession = z.infer<typeof DeviceSessionSchema>;

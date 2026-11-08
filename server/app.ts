@@ -1,4 +1,3 @@
-import { zValidator } from '@hono/zod-validator';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -26,6 +25,7 @@ import type { RecipeStore } from './store.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
   readonly store: RecipeStore;
@@ -67,26 +67,6 @@ function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolea
     recipe.ingredients.some((i) => i.name.toLowerCase().includes(q)) ||
     recipe.tags.some((t) => t.toLowerCase().includes(q))
   );
-}
-
-const IdParamSchema = z.object({ id: z.string().min(1).max(128) });
-
-type ZodIssues = readonly z.core.$ZodIssue[];
-
-function invalidRequest(c: Context, issues: ZodIssues): Response {
-  return problem(c, {
-    title: 'Requête invalide',
-    status: 400,
-    errors: issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
-  });
-}
-
-/** zValidator avec réponse 400 au format problem+json. */
-function validate<T extends z.ZodType>(target: 'json' | 'param' | 'query', schema: T) {
-  return zValidator(target, schema, (result, c) => {
-    if (!result.success) return invalidRequest(c, result.error.issues);
-    return undefined;
-  });
 }
 
 function notFound(c: Context): Response {
@@ -226,7 +206,7 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.route('/api/me', accountRoutes({ ...deps, authLimit }));
+  app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
     c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),

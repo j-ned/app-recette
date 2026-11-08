@@ -3,10 +3,11 @@ import { AccountSecurityFacade } from '../account-security.facade';
 import { FocusOnArrival } from './focus-on-arrival';
 import { PasswordSection } from './password-section';
 import { ReauthPanel } from './reauth-panel';
+import { SessionsSection } from './sessions-section';
 
 @Component({
   selector: 'app-security-page',
-  imports: [FocusOnArrival, PasswordSection, ReauthPanel],
+  imports: [FocusOnArrival, PasswordSection, ReauthPanel, SessionsSection],
   providers: [AccountSecurityFacade],
   template: `
     <section aria-labelledby="security-title" class="max-w-md space-y-8">
@@ -38,6 +39,7 @@ import { ReauthPanel } from './reauth-panel';
       } @else if (security.methodsLoaded()) {
         <app-password-section />
       }
+      <app-sessions-section />
     </section>
   `,
 })

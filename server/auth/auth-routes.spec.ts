@@ -101,6 +101,21 @@ const changePasswordFrom = (session: TestSession, ip: string) =>
 const definePasswordFrom = (session: TestSession, ip: string) =>
   session.request('/api/me/password', jsonFrom(ip, { newPassword: 'nouveau-mot-de-passe-solide' }));
 
+const revokeSessionFrom = (session: TestSession, ip: string) =>
+  session.request('/api/me/sessions/session-inconnue', {
+    method: 'DELETE',
+    headers: { 'x-forwarded-for': ip },
+  });
+
+const revokeOtherSessionsFrom = (session: TestSession, ip: string) =>
+  session.request('/api/auth/revoke-other-sessions', jsonFrom(ip, {}));
+
+const revokeByTokenFrom = (session: TestSession, ip: string) =>
+  session.request('/api/auth/revoke-session', jsonFrom(ip, { token: 'jeton-inconnu' }));
+
+const revokeAllSessionsFrom = (session: TestSession, ip: string) =>
+  session.request('/api/auth/revoke-sessions', jsonFrom(ip, {}));
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -317,6 +332,91 @@ describe('Limitation de débit des routes d’authentification', () => {
 
     expect(signIns).toEqual(times(10).map(() => 401));
     await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 61ᵉ révocation d’un appareil de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(60).map(() => () => revokeSessionFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeSessionFrom(ana, ATTACKER_IP);
+    const otherIp = await revokeSessionFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(60).map(() => 404));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(404);
+  });
+
+  it('répond 429 à la 61ᵉ déconnexion des autres appareils de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(60).map(() => () => revokeOtherSessionsFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeOtherSessionsFrom(ana, ATTACKER_IP);
+    const otherIp = await revokeOtherSessionsFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(60).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('compte la révocation d’un appareil dans le budget d’écriture', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const others = await statusesOf(
+      times(60).map(() => () => revokeOtherSessionsFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeSessionFrom(ana, ATTACKER_IP);
+
+    expect(others).toEqual(times(60).map(() => 200));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 61ᵉ révocation par jeton de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(60).map(() => () => revokeByTokenFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeByTokenFrom(ana, ATTACKER_IP);
+    const otherIp = await revokeByTokenFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(60).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('compte la révocation par jeton dans le budget d’écriture des appareils', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const devices = await statusesOf(
+      times(60).map(() => () => revokeSessionFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeByTokenFrom(ana, ATTACKER_IP);
+
+    expect(devices).toEqual(times(60).map(() => 404));
+    await expectRateLimited(blocked);
+  });
+
+  it('compte la révocation de toutes les sessions dans le budget d’écriture des appareils, sans rien révoquer', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const devices = await statusesOf(
+      times(60).map(() => () => revokeSessionFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await revokeAllSessionsFrom(ana, ATTACKER_IP);
+
+    expect(devices).toEqual(times(60).map(() => 404));
+    await expectRateLimited(blocked);
+    expect((await ana.request('/api/me/sessions')).status).toBe(200);
   });
 
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {

@@ -10,5 +10,6 @@ export type AppError =
   | { readonly kind: 'rate-limited'; readonly retryAfterSeconds: number | null }
   | { readonly kind: 'invalid'; readonly errors: readonly FieldError[]; readonly code?: string }
   | { readonly kind: 'not-found'; readonly code?: string }
+  | { readonly kind: 'conflict'; readonly code?: string }
   | { readonly kind: 'network' }
   | { readonly kind: 'server' };

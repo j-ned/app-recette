@@ -6,6 +6,7 @@ import { jsonBodyMatching } from '../json-body.js';
 import { problem } from '../problem.js';
 import { toRecipeView } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
+import { IdParamSchema, validate } from '../validate.js';
 
 const MY_RECIPES_LIMIT = 100;
 
@@ -13,10 +14,35 @@ interface AccountDeps {
   readonly auth: AuthService;
   readonly store: RecipeStore;
   readonly authLimit: MiddlewareHandler;
+  readonly writeLimit: MiddlewareHandler;
 }
 
-export function accountRoutes({ auth, store, authLimit }: AccountDeps) {
+export function accountRoutes({ auth, store, authLimit, writeLimit }: AccountDeps) {
   return new Hono()
+    .get('/sessions', requireUser(auth), async (c) =>
+      c.json(await auth.listSessions(c.req.raw.headers)),
+    )
+    .delete(
+      '/sessions/:id',
+      writeLimit,
+      requireUser(auth),
+      validate('param', IdParamSchema),
+      async (c) => {
+        const outcome = await auth.revokeSession(c.req.raw.headers, c.req.valid('param').id);
+        switch (outcome) {
+          case 'revoked':
+            return c.body(null, 204);
+          case 'not-found':
+            return problem(c, { title: 'Ressource introuvable', status: 404 });
+          case 'current':
+            return problem(c, {
+              title: 'Session en cours',
+              status: 409,
+              code: 'CURRENT_SESSION',
+            });
+        }
+      },
+    )
     .get('/recipes', requireUser(auth), async (c) => {
       const { viewer } = c.var;
       const owned = await store.listOwnedBy(viewer.id, MY_RECIPES_LIMIT + 1);

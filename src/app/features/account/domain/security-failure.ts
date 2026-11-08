@@ -13,6 +13,12 @@ export function securityFailure(error: AppError): SecurityFailure {
   if (error.kind === 'invalid' && error.code === 'INVALID_PASSWORD') {
     return { kind: 'wrong-current-password', message: 'Le mot de passe actuel est incorrect.' };
   }
+  if (error.kind === 'conflict' && error.code === 'CURRENT_SESSION') {
+    return {
+      kind: 'refused',
+      message: 'Vous ne pouvez pas déconnecter ici l’appareil que vous utilisez.',
+    };
+  }
   return { kind: 'refused', message: refusalMessage(error) };
 }
 

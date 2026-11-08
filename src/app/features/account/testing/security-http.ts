@@ -1,4 +1,5 @@
 import type { ExpectedRequest } from './account-app.harness';
+import type { DeviceSessionBody } from './device-session.builder';
 import type { LinkedAccountBody } from './linked-account.builder';
 
 export const LIST_ACCOUNTS = { method: 'GET', url: '/api/auth/list-accounts' };
@@ -11,5 +12,16 @@ export const linkedAccounts = (accounts: readonly LinkedAccountBody[]): Expected
   request: LIST_ACCOUNTS,
   reply: (req) => {
     req.flush(accounts);
+  },
+});
+
+export const DEVICE_SESSIONS = { method: 'GET', url: '/api/me/sessions' };
+export const REVOKE_OTHER_SESSIONS = { method: 'POST', url: '/api/auth/revoke-other-sessions' };
+export const revokeSession = (id: string) => ({ method: 'DELETE', url: `/api/me/sessions/${id}` });
+
+export const deviceSessions = (sessions: readonly DeviceSessionBody[]): ExpectedRequest => ({
+  request: DEVICE_SESSIONS,
+  reply: (req) => {
+    req.flush(sessions);
   },
 });

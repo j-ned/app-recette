@@ -23,6 +23,7 @@ export function authErrorMessage(error: AppError, action: AuthAction): string {
         : GENERIC_FAILURE[action];
     case 'invalid':
     case 'not-found':
+    case 'conflict':
     case 'network':
     case 'server':
       return GENERIC_FAILURE[action];

@@ -1,8 +1,10 @@
 import { assert, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { RecipeSchema } from '../../src/app/core/models/recipe.model.js';
+import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import { createInMemoryStore } from '../store.js';
+import { CookieJar } from '../testing/cookies.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import {
   aTestUser,
@@ -217,5 +219,70 @@ describe('POST /api/me/password — définir un mot de passe', () => {
 
     expect(res.status).toBe(403);
     expect(await signInWith(testApp, ana.email, 'nouveau-mot-de-passe-solide')).toBe(401);
+  });
+});
+
+const MY_SESSIONS = '/api/me/sessions';
+
+const SessionRowsSchema = z.array(z.object({ id: z.string(), current: z.boolean() }));
+
+async function openSecondSession(testApp: TestApp, session: TestSession): Promise<string> {
+  const res = await testApp.app.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: session.email, password: aTestUser().password }),
+  });
+  assert(res.status === 200, `connexion refusée (${String(res.status)})`);
+  const cookie = new CookieJar();
+  cookie.store(res);
+  return cookie.header();
+}
+
+async function sessionEmailOf(testApp: TestApp, cookie: string): Promise<string | undefined> {
+  const res = await testApp.app.request('/api/auth/get-session', { headers: { cookie } });
+  return GetSessionResponseSchema.parse(await res.json())?.user.email;
+}
+
+describe('/api/me/sessions — mes appareils connectés', () => {
+  it.each([
+    ['la liste', 'GET', MY_SESSIONS],
+    ['la révocation', 'DELETE', `${MY_SESSIONS}/session-quelconque`],
+  ])('refuse 401 problem+json %s sans session', async (_cas, method, path) => {
+    const { app } = buildTestApp();
+
+    const res = await app.request(path, browserRequest({ method }));
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await res.json()).toMatchObject({ status: 401, title: 'Authentification requise' });
+  });
+
+  it('refuse 403 une révocation avec cookie venue d’une origine étrangère, sans rien révoquer', async () => {
+    const testApp = buildTestApp();
+    const ana = await openSession(testApp);
+    const otherDevice = await openSecondSession(testApp, ana);
+    const listed = await ana.request(MY_SESSIONS);
+    expect(listed.status).toBe(200);
+    const other = SessionRowsSchema.parse(await listed.json()).find((s) => !s.current);
+    assert(other, 'aucune autre session listée');
+
+    const res = await testApp.app.request(
+      `${MY_SESSIONS}/${other.id}`,
+      browserRequest({ method: 'DELETE' }, { cookie: ana.cookie, origin: 'https://evil.example' }),
+    );
+
+    expect(res.status).toBe(403);
+    expect(await sessionEmailOf(testApp, otherDevice)).toBe(ana.email);
+  });
+
+  it('refuse 400 problem+json un identifiant de plus de 128 caractères', async () => {
+    const testApp = buildTestApp();
+    const ana = await openSession(testApp);
+
+    const res = await ana.request(`${MY_SESSIONS}/${'s'.repeat(129)}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await res.json()).toMatchObject({ status: 400, errors: [{ path: 'id' }] });
   });
 });

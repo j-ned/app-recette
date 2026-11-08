@@ -3,6 +3,7 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
 import { SessionStore } from '../auth/session.store';
+import { orderSessions } from './domain/device-sessions';
 import { hasPassword, isLinkedToGoogle } from './domain/login-methods';
 import { type SecurityFailure, securityFailure } from './domain/security-failure';
 import { type ChangePasswordRequest, SecurityGateway } from './domain/security.gateway';
@@ -18,6 +19,10 @@ export class AccountSecurityFacade {
   });
   private readonly linked = computed(() => (this.accounts.hasValue() ? this.accounts.value() : []));
   private readonly reauth = signal(false);
+  private readonly sessions = rxResource({
+    params: () => this.session.user()?.id,
+    stream: () => this.gateway.deviceSessions(),
+  });
 
   readonly methodsLoaded = computed(() => this.accounts.hasValue());
   readonly methodsUnavailable = computed(() => this.accounts.error() !== undefined);
@@ -25,6 +30,12 @@ export class AccountSecurityFacade {
   readonly hasPassword = computed(() => hasPassword(this.linked()));
   readonly isLinkedToGoogle = computed(() => isLinkedToGoogle(this.linked()));
   readonly reauthRequired = this.reauth.asReadonly();
+  readonly deviceSessions = computed(() =>
+    this.sessions.hasValue() ? orderSessions(this.sessions.value()) : [],
+  );
+  readonly devicesLoaded = computed(() => this.sessions.hasValue());
+  readonly devicesUnavailable = computed(() => this.sessions.error() !== undefined);
+  readonly devicesRetrying = computed(() => this.devicesUnavailable() && this.sessions.isLoading());
 
   reloadMethods(): void {
     this.accounts.reload();
@@ -39,6 +50,24 @@ export class AccountSecurityFacade {
   async setPassword(newPassword: string): Promise<SecurityFailure | null> {
     const failure = await this.attempt(this.gateway.setPassword(newPassword));
     if (failure === null) this.accounts.reload();
+    return failure;
+  }
+
+  reloadDevices(): void {
+    this.sessions.reload();
+  }
+
+  revokeSession(sessionId: string): Promise<SecurityFailure | null> {
+    return this.revokeThenReload(this.gateway.revokeSession(sessionId));
+  }
+
+  revokeOtherSessions(): Promise<SecurityFailure | null> {
+    return this.revokeThenReload(this.gateway.revokeOtherSessions());
+  }
+
+  private async revokeThenReload(command: Observable<void>): Promise<SecurityFailure | null> {
+    const failure = await this.attempt(command);
+    if (failure === null) this.sessions.reload();
     return failure;
   }
 

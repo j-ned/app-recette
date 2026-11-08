@@ -4,7 +4,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createHash } from 'node:crypto';
-import { PASSWORD_LENGTH } from '../../src/app/core/models/account.model.js';
+import { PASSWORD_LENGTH, type DeviceSession } from '../../src/app/core/models/account.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { accounts, sessions, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
@@ -12,6 +12,7 @@ import type { Clock, RateLimiter } from '../rate-limit.js';
 import {
   UserIdSchema,
   type AuthService,
+  type RevokeOutcome,
   type SetPasswordOutcome,
   type Viewer,
 } from './auth-service.js';
@@ -142,6 +143,12 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     },
   });
 
+  // `list-sessions` exige une session fraîche et `revoke-session` le jeton visé : lecture directe.
+  async function activeSessionsOf(userId: string) {
+    const context = await auth.$context;
+    return context.internalAdapter.listSessions(userId, { onlyActiveSessions: true });
+  }
+
   return {
     handler: async (request) => stripSessionToken(await auth.handler(request)),
     async getViewer(headers): Promise<Viewer> {
@@ -162,6 +169,28 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         if (isAPIError(error) && error.body?.code === 'PASSWORD_ALREADY_SET') return 'already-set';
         throw error;
       }
+    },
+    async listSessions(headers): Promise<readonly DeviceSession[]> {
+      const current = await auth.api.getSession({ headers });
+      if (!current) return [];
+      return (await activeSessionsOf(current.user.id)).map((session) => ({
+        id: session.id,
+        current: session.id === current.session.id,
+        userAgent: session.userAgent === '' ? null : (session.userAgent ?? null),
+        createdAt: session.createdAt.toISOString(),
+        updatedAt: session.updatedAt.toISOString(),
+        expiresAt: session.expiresAt.toISOString(),
+      }));
+    },
+    async revokeSession(headers, sessionId): Promise<RevokeOutcome> {
+      const current = await auth.api.getSession({ headers });
+      if (!current) return 'not-found';
+      if (sessionId === current.session.id) return 'current';
+      const target = (await activeSessionsOf(current.user.id)).find(({ id }) => id === sessionId);
+      if (!target) return 'not-found';
+      const context = await auth.$context;
+      await context.internalAdapter.deleteSession(target.token);
+      return 'revoked';
     },
   };
 }

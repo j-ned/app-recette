@@ -1,3 +1,4 @@
+import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -12,17 +13,26 @@ import {
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { openAccountApp } from '../testing/account-app.harness';
 import {
+  ANDROID_CHROME,
+  type DeviceSessionBody,
+  aDeviceSession,
+} from '../testing/device-session.builder';
+import {
   type LinkedAccountBody,
   aGoogleAccount,
   aPasswordAccount,
 } from '../testing/linked-account.builder';
 import {
   CHANGE_PASSWORD,
+  DEVICE_SESSIONS,
   LIST_ACCOUNTS,
   MAGIC_LINK,
+  REVOKE_OTHER_SESSIONS,
   SET_PASSWORD,
   SOCIAL_SIGN_IN,
+  deviceSessions,
   linkedAccounts,
+  revokeSession,
 } from '../testing/security-http';
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -45,12 +55,15 @@ const reauthRequired = refuse(403, {
   code: 'REAUTH_REQUIRED',
 });
 
-const openSecurity = async (accounts: readonly LinkedAccountBody[]) => {
+const openSecurity = async (
+  accounts: readonly LinkedAccountBody[],
+  sessions: readonly DeviceSessionBody[] = [aDeviceSession()],
+) => {
   const assign = vi.fn<(url: string) => void>();
   const app = await openAccountApp(
     '/compte/securite',
     aSessionBody({ email: 'ana@example.com' }),
-    [linkedAccounts(accounts)],
+    [linkedAccounts(accounts), deviceSessions(sessions)],
     [{ provide: BrowserLocation, useValue: { assign } }],
   );
   const security = () => within(app.main().getByRole('region', { name: 'Sécurité' }));
@@ -60,6 +73,7 @@ const openSecurity = async (accounts: readonly LinkedAccountBody[]) => {
     within(security().getByRole('region', { name: 'Définir un mot de passe' }));
   const reauthPanel = () =>
     within(security().getByRole('region', { name: 'Confirmez votre identité' }));
+  const devices = () => within(security().getByRole('region', { name: 'Appareils connectés' }));
   const fill = async (field: HTMLElement, value: string): Promise<void> => {
     await userEvent.click(field);
     if (value !== '') await userEvent.paste(value);
@@ -94,6 +108,7 @@ const openSecurity = async (accounts: readonly LinkedAccountBody[]) => {
     changeForm,
     defineForm,
     reauthPanel,
+    devices,
     submitChange,
     submitDefine,
     askReauth,
@@ -131,7 +146,7 @@ describe('SecurityPage — /compte/securite', () => {
         name: 'Sécurité',
       }),
     );
-    await respond(linkedAccounts([aPasswordAccount()]));
+    await respond(linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()]));
 
     expect(router.url).toBe('/compte/securite');
     const current = within(main().getByRole('navigation', { name: 'Rubriques du compte' }))
@@ -466,6 +481,7 @@ describe('SecurityPage — /compte/securite', () => {
   it('annonce l’échec de la lecture des méthodes de connexion et la relance à la demande', async () => {
     const { main, respond } = await openAccountApp('/compte/securite', aSessionBody(), [
       { request: LIST_ACCOUNTS, reply: serverDown },
+      deviceSessions([aDeviceSession()]),
     ]);
     const security = () => within(main().getByRole('region', { name: 'Sécurité' }));
 
@@ -481,5 +497,196 @@ describe('SecurityPage — /compte/securite', () => {
     const { httpMock } = await openSecurity([aPasswordAccount()]);
 
     expect(httpMock.match(LIST_ACCOUNTS)).toHaveLength(0);
+  });
+
+  describe('appareils connectés', () => {
+    const THIS_LAPTOP = aDeviceSession();
+    const PHONE = aDeviceSession({
+      id: 'session-telephone',
+      current: false,
+      userAgent: ANDROID_CHROME,
+      updatedAt: '2026-11-07T18:30:00.000Z',
+    });
+    const OLD_DEVICE = aDeviceSession({
+      id: 'session-ancienne',
+      current: false,
+      userAgent: null,
+      updatedAt: '2026-11-01T09:00:00.000Z',
+    });
+    const UNORDERED = [OLD_DEVICE, THIS_LAPTOP, PHONE];
+
+    type DevicesScope = () => { queryAllByRole: (role: 'listitem') => HTMLElement[] };
+
+    const textOf = (element: HTMLElement): string =>
+      element.textContent.replace(/\s+/g, ' ').trim();
+    const rowsIn = (devices: DevicesScope) => devices().queryAllByRole('listitem');
+    const rowFor = (devices: DevicesScope, label: string): HTMLElement => {
+      const row = rowsIn(devices).find((item) => textOf(item).includes(label));
+      if (row === undefined) throw new Error(`aucune ligne « ${label} »`);
+      return row;
+    };
+
+    it('liste les appareils, celui-ci d’abord puis du plus récemment actif au plus ancien', async () => {
+      const { devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+
+      const rows = rowsIn(devices).map(textOf);
+
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toContain('Edge sur Windows');
+      expect(rows[0]).toContain('Dernière activité : 5 novembre 2026');
+      expect(rows[1]).toContain('Chrome sur Android');
+      expect(rows[1]).toContain('Dernière activité : 7 novembre 2026');
+      expect(rows[2]).toContain('Appareil inconnu');
+      expect(rows[2]).toContain('Dernière activité : 1 novembre 2026');
+    });
+
+    it('signale en texte l’appareil utilisé et ne propose de déconnecter que les autres', async () => {
+      const { devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+
+      const current = rowFor(devices, 'Edge sur Windows');
+      const others = rowsIn(devices).filter((row) => row !== current);
+
+      expect(within(current).getByText('Cet appareil')).toBeTruthy();
+      expect(within(current).queryAllByRole('button')).toEqual([]);
+      expect(
+        others.map((row) => describedBy(within(row).getByRole('button', { name: 'Déconnecter' }))),
+      ).toEqual(['Chrome sur Android', 'Appareil inconnu']);
+      expect(rowsIn(devices).filter((row) => textOf(row).includes('Cet appareil'))).toEqual([
+        current,
+      ]);
+    });
+
+    it('déconnecte un autre appareil et ne le retire de la liste qu’après la réponse', async () => {
+      const { devices, pending, respond, view } = await openSecurity(
+        [aPasswordAccount()],
+        UNORDERED,
+      );
+
+      await userEvent.click(
+        within(rowFor(devices, 'Chrome sur Android')).getByRole('button', { name: 'Déconnecter' }),
+      );
+      const request = await pending(revokeSession('session-telephone'));
+      const beforeAnswer = rowsIn(devices).map(textOf);
+      request.flush(null, { status: 204, statusText: 'No Content' });
+      await respond(deviceSessions([OLD_DEVICE, THIS_LAPTOP]));
+
+      expect(beforeAnswer.some((row) => row.includes('Chrome sur Android'))).toBe(true);
+      const after = rowsIn(devices).map(textOf);
+      expect(after).toHaveLength(2);
+      expect(after.some((row) => row.includes('Chrome sur Android'))).toBe(false);
+      expect(view.getByRole('status').textContent.trim()).toBe('L’appareil a été déconnecté.');
+    });
+
+    it('déconnecte tous les autres appareils et ne garde que celui-ci', async () => {
+      const { devices, pending, respond, view } = await openSecurity(
+        [aPasswordAccount()],
+        UNORDERED,
+      );
+
+      await userEvent.click(
+        devices().getByRole('button', { name: 'Déconnecter tous les autres appareils' }),
+      );
+      (await pending(REVOKE_OTHER_SESSIONS)).flush({ status: true });
+      await respond(deviceSessions([THIS_LAPTOP]));
+
+      const rows = rowsIn(devices).map(textOf);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toContain('Cet appareil');
+      expect(
+        devices().queryByRole('button', { name: 'Déconnecter tous les autres appareils' }),
+      ).toBeNull();
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'Vos autres appareils ont été déconnectés.',
+      );
+    });
+
+    it('n’émet qu’une révocation sur un double clic et signale le bouton occupé', async () => {
+      const { devices, httpMock, respond } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const button = within(rowFor(devices, 'Chrome sur Android')).getByRole('button', {
+        name: 'Déconnecter',
+      });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(revokeSession('session-telephone'));
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests)
+        request.flush(null, { status: 204, statusText: 'No Content' });
+      await respond(deviceSessions([OLD_DEVICE, THIS_LAPTOP]));
+      expect(alertsIn(devices())).toEqual([]);
+    });
+
+    it('n’émet qu’une déconnexion des autres appareils sur un double clic et signale le bouton occupé', async () => {
+      const { devices, httpMock, respond } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const button = devices().getByRole('button', {
+        name: 'Déconnecter tous les autres appareils',
+      });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(REVOKE_OTHER_SESSIONS);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush({ status: true });
+      await respond(deviceSessions([THIS_LAPTOP]));
+      expect(alertsIn(devices())).toEqual([]);
+    });
+
+    it('explique le refus de déconnecter l’appareil utilisé', async () => {
+      const { devices, pending, settle } = await openSecurity([aPasswordAccount()], UNORDERED);
+
+      await userEvent.click(
+        within(rowFor(devices, 'Chrome sur Android')).getByRole('button', { name: 'Déconnecter' }),
+      );
+      refuse(409, {
+        type: 'about:blank',
+        title: 'Session courante',
+        status: 409,
+        code: 'CURRENT_SESSION',
+      })(await pending(revokeSession('session-telephone')));
+      await settle();
+
+      expect(alertsIn(devices())).toEqual([
+        'Vous ne pouvez pas déconnecter ici l’appareil que vous utilisez.',
+      ]);
+    });
+
+    it('annonce l’échec de la lecture des appareils et la relance à la demande', async () => {
+      const { main, respond } = await openAccountApp('/compte/securite', aSessionBody(), [
+        linkedAccounts([aPasswordAccount()]),
+        { request: DEVICE_SESSIONS, reply: serverDown },
+      ]);
+      const devices = () =>
+        within(
+          within(main().getByRole('region', { name: 'Sécurité' })).getByRole('region', {
+            name: 'Appareils connectés',
+          }),
+        );
+
+      expect(alertsIn(devices())).toEqual(['Impossible de charger vos appareils connectés.']);
+      await userEvent.click(devices().getByRole('button', { name: 'Réessayer' }));
+      await respond(deviceSessions([THIS_LAPTOP, PHONE]));
+
+      expect(rowsIn(devices)).toHaveLength(2);
+      expect(alertsIn(devices())).toEqual([]);
+    });
+
+    it('lit les appareils du compte une seule fois à l’arrivée', async () => {
+      const { httpMock } = await openSecurity([aPasswordAccount()], UNORDERED);
+
+      expect(httpMock.match(DEVICE_SESSIONS)).toHaveLength(0);
+    });
+
+    it('ne présente aucune violation axe avec la liste des appareils affichée', async () => {
+      const { devices, root } = await openSecurity([aPasswordAccount()], UNORDERED);
+
+      const violations = await axeViolations(root);
+
+      expect(rowsIn(devices)).toHaveLength(3);
+      expect(violations).toEqual([]);
+    });
   });
 });

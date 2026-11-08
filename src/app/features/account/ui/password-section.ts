@@ -22,6 +22,7 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
 
 @Component({
   selector: 'app-password-section',
+  host: { class: 'block' },
   imports: [FormRoot, FormField, AuthField],
   template: `
     @if (security.hasPassword()) {

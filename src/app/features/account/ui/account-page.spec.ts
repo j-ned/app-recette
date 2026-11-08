@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { openAccountApp } from '../testing/account-app.harness';
+import { aPasswordAccount } from '../testing/linked-account.builder';
+import { linkedAccounts } from '../testing/security-http';
 
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
 
@@ -29,7 +31,7 @@ describe('AccountPage — /compte', () => {
   it('ramène le visiteur à l’adresse demandée une fois connecté', async () => {
     const { router, signInAs } = await openAccountApp('/compte/securite', null);
 
-    await signInAs();
+    await signInAs(aSessionBody(), [linkedAccounts([aPasswordAccount()])]);
 
     expect(router.url).toBe('/compte/securite');
   });
@@ -78,7 +80,9 @@ describe('AccountPage — /compte', () => {
   );
 
   it('place le focus sur le titre de la section Sécurité à l’arrivée par /compte/securite', async () => {
-    const { main } = await openAccountApp('/compte/securite');
+    const { main } = await openAccountApp('/compte/securite', aSessionBody(), [
+      linkedAccounts([aPasswordAccount()]),
+    ]);
 
     const heading = main().getByRole('heading', { level: 2, name: 'Sécurité' });
     expect(main().getByRole('region', { name: 'Sécurité' }).contains(heading)).toBe(true);

@@ -1,0 +1,14 @@
+import { Observable } from 'rxjs';
+import type { LinkedAccount } from '../../../core/models/account.model';
+
+export interface ChangePasswordRequest {
+  readonly currentPassword: string;
+  readonly newPassword: string;
+  readonly revokeOtherSessions: boolean;
+}
+
+export abstract class SecurityGateway {
+  abstract linkedAccounts(): Observable<readonly LinkedAccount[]>;
+  abstract changePassword(request: ChangePasswordRequest): Observable<void>;
+  abstract setPassword(newPassword: string): Observable<void>;
+}

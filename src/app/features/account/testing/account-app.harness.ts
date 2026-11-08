@@ -1,3 +1,4 @@
+import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router } from '@angular/router';
@@ -29,17 +30,22 @@ export async function openAccountApp(
   url: string,
   sessionBody: object | null = aSessionBody(),
   onArrival: readonly ExpectedRequest[] = [],
+  providers: readonly Provider[] = [],
 ) {
-  const app = await startAccountApp(url, sessionBody);
+  const app = await startAccountApp(url, sessionBody, providers);
   for (const expected of onArrival) await app.answer(expected);
   await app.settle();
   return app;
 }
 
 // Navigue sans attendre la stabilité : les requêtes d'arrivée restent en vol.
-export async function startAccountApp(url: string, sessionBody: object | null = aSessionBody()) {
+export async function startAccountApp(
+  url: string,
+  sessionBody: object | null = aSessionBody(),
+  providers: readonly Provider[] = [],
+) {
   TestBed.configureTestingModule({
-    providers: [...appConfig.providers, provideHttpClientTesting()],
+    providers: [...appConfig.providers, provideHttpClientTesting(), ...providers],
   });
   const fixture = TestBed.createComponent(App);
   const httpMock = TestBed.inject(HttpTestingController);
@@ -58,12 +64,13 @@ export async function startAccountApp(url: string, sessionBody: object | null = 
     await fixture.whenStable();
   };
 
-  const answer = async ({ request, reply }: ExpectedRequest): Promise<void> => {
-    const pending = await vi.waitFor(() => {
+  const pending = (request: RequestMatch) =>
+    vi.waitFor(() => {
       TestBed.tick();
       return httpMock.expectOne(request);
     });
-    reply(pending);
+  const answer = async ({ request, reply }: ExpectedRequest): Promise<void> => {
+    reply(await pending(request));
   };
   const respond = async (...inOrder: readonly ExpectedRequest[]): Promise<void> => {
     for (const expected of inOrder) await answer(expected);
@@ -78,7 +85,10 @@ export async function startAccountApp(url: string, sessionBody: object | null = 
 
   const main = () => within(view.getByRole('main'));
 
-  const signInAs = async (body: object = aSessionBody()): Promise<void> => {
+  const signInAs = async (
+    body: object = aSessionBody(),
+    onArrival: readonly ExpectedRequest[] = [],
+  ): Promise<void> => {
     await main().findByRole('heading', { level: 1, name: 'Connexion' });
     await userEvent.type(main().getByLabelText('Email'), 'ana@example.com');
     await userEvent.type(main().getByLabelText('Mot de passe'), 'pates-au-pistou-du-dimanche');
@@ -89,6 +99,7 @@ export async function startAccountApp(url: string, sessionBody: object | null = 
     await vi.waitFor(() => {
       expect(router.url).not.toMatch(/^\/connexion/);
     });
+    for (const expected of onArrival) await answer(expected);
     await settle();
   };
 
@@ -100,6 +111,7 @@ export async function startAccountApp(url: string, sessionBody: object | null = 
     root,
     view,
     main,
+    pending,
     answer,
     settle,
     respond,

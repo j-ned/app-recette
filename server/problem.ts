@@ -6,6 +6,7 @@ export interface Problem {
   readonly title: string;
   readonly status: ContentfulStatusCode;
   readonly detail?: string;
+  readonly code?: string;
   readonly errors?: readonly { readonly path: string; readonly message: string }[];
 }
 

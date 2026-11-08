@@ -1,13 +1,20 @@
 import { betterAuth } from 'better-auth';
+import { isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createHash } from 'node:crypto';
+import { PASSWORD_LENGTH } from '../../src/app/core/models/account.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { accounts, sessions, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
 import type { Clock, RateLimiter } from '../rate-limit.js';
-import { UserIdSchema, type AuthService, type Viewer } from './auth-service.js';
+import {
+  UserIdSchema,
+  type AuthService,
+  type SetPasswordOutcome,
+  type Viewer,
+} from './auth-service.js';
 import type { EmailSender } from './email.js';
 import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates.js';
 
@@ -61,6 +68,9 @@ async function stripSessionToken(response: Response): Promise<Response> {
   return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
 
+/** Au-delà, une action sensible sans mot de passe exige de se reconnecter. */
+const FRESH_SESSION_SECONDS = 600;
+
 const EMAILS_PER_ADDRESS_PER_HOUR = 3;
 const HOUR_MS = 60 * 60_000;
 
@@ -100,10 +110,12 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     trustedOrigins: [...options.trustedOrigins],
     telemetry: { enabled: false },
     rateLimit: { enabled: false },
+    session: { freshAge: FRESH_SESSION_SECONDS },
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
-      minPasswordLength: 12,
+      minPasswordLength: PASSWORD_LENGTH.min,
+      maxPasswordLength: PASSWORD_LENGTH.max,
       sendResetPassword: ({ user, url }) =>
         emailSender.send({ to: user.email, ...passwordResetEmail({ url }) }),
     },
@@ -137,6 +149,19 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       return session
         ? { kind: 'user', id: UserIdSchema.parse(session.user.id) }
         : { kind: 'anonymous' };
+    },
+    async setPassword(headers, newPassword): Promise<SetPasswordOutcome> {
+      const session = await auth.api.getSession({ headers });
+      const ageMs = session ? options.clock.now() - session.session.createdAt.getTime() : Infinity;
+      // `set-password` de Better Auth ne contrôle pas la fraîcheur : la preuve est faite ici.
+      if (ageMs >= FRESH_SESSION_SECONDS * 1000) return 'reauth-required';
+      try {
+        await auth.api.setPassword({ headers, body: { newPassword } });
+        return 'set';
+      } catch (error) {
+        if (isAPIError(error) && error.body?.code === 'PASSWORD_ALREADY_SET') return 'already-set';
+        throw error;
+      }
     },
   };
 }

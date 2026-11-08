@@ -11,6 +11,8 @@ import { FavoritesGateway } from './features/favorites/domain/favorites.gateway'
 import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
 import { AccountGateway } from './features/account/domain/account.gateway';
 import { HttpAccountGateway } from './features/account/infra/http-account.gateway';
+import { SecurityGateway } from './features/account/domain/security.gateway';
+import { HttpSecurityGateway } from './features/account/infra/http-security.gateway';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -21,5 +23,6 @@ export const appConfig: ApplicationConfig = {
     { provide: AuthGateway, useClass: HttpAuthGateway },
     { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     { provide: AccountGateway, useClass: HttpAccountGateway },
+    { provide: SecurityGateway, useClass: HttpSecurityGateway },
   ],
 };

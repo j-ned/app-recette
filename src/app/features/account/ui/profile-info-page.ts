@@ -1,15 +1,15 @@
 import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { FormRoot, form, validateStandardSchema } from '@angular/forms/signals';
 import { firstValueFrom } from 'rxjs';
-import { AppError, toAppError } from '../../../core/http/http-problem';
+import { toAppError } from '../../../core/http/http-problem';
 import { UserNameSchema } from '../../../core/models/user-name.model';
 import { NotificationStore } from '../../../core/notifications/notification-store';
-import { authErrorMessage } from '../../auth/domain/auth-error-message';
 import { SessionStore } from '../../auth/session.store';
 import { AuthField } from '../../auth/ui/auth-field';
 import { focusFirstInvalidField } from '../../auth/ui/auth-form-rules';
 import { AccountGateway } from '../domain/account.gateway';
 import { formatLongDate } from '../domain/format-date';
+import { refusalMessage } from '../domain/security-failure';
 import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
@@ -94,17 +94,10 @@ export default class ProfileInfoPage {
         defaultValue: undefined,
       });
     } catch (cause) {
-      this.failureMessage.set(updateFailureMessage(toAppError(cause)));
+      this.failureMessage.set(refusalMessage(toAppError(cause)));
       return;
     }
     await this.session.refresh();
     this.notifications.notify('info', 'Votre nom a été mis à jour.');
   }
-}
-
-function updateFailureMessage(error: AppError): string {
-  return (
-    (error.kind === 'invalid' ? error.errors[0]?.message : undefined) ??
-    authErrorMessage(error, 'update')
-  );
 }

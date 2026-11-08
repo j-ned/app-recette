@@ -1,11 +1,15 @@
-import { Component } from '@angular/core';
+import { Component, inject } from '@angular/core';
+import { AccountSecurityFacade } from '../account-security.facade';
 import { FocusOnArrival } from './focus-on-arrival';
+import { PasswordSection } from './password-section';
+import { ReauthPanel } from './reauth-panel';
 
 @Component({
   selector: 'app-security-page',
-  imports: [FocusOnArrival],
+  imports: [FocusOnArrival, PasswordSection, ReauthPanel],
+  providers: [AccountSecurityFacade],
   template: `
-    <section aria-labelledby="security-title">
+    <section aria-labelledby="security-title" class="max-w-md space-y-8">
       <h2
         id="security-title"
         appFocusOnArrival
@@ -13,7 +17,30 @@ import { FocusOnArrival } from './focus-on-arrival';
       >
         Sécurité
       </h2>
+      @if (security.reauthRequired()) {
+        <app-reauth-panel />
+      }
+      @if (security.methodsUnavailable()) {
+        <p
+          role="alert"
+          class="rounded-md border border-red-500/60 bg-red-950/60 p-3 text-sm text-red-100"
+        >
+          Impossible de charger vos méthodes de connexion.
+        </p>
+        <button
+          type="button"
+          (click)="security.reloadMethods()"
+          [attr.aria-busy]="security.methodsRetrying()"
+          class="rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Réessayer
+        </button>
+      } @else if (security.methodsLoaded()) {
+        <app-password-section />
+      }
     </section>
   `,
 })
-export default class SecurityPage {}
+export default class SecurityPage {
+  protected readonly security = inject(AccountSecurityFacade);
+}

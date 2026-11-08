@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from '../db/drizzle-rate-limiter.js';
 import * as schema from '../db/schema.js';
-import { browserRequest, openSession } from '../testing/session.js';
+import { browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp } from '../testing/test-app.js';
 
 const fixedClock = { now: () => Date.UTC(2026, 10, 6, 12, 0, 30) };
@@ -82,6 +82,24 @@ const memberEmail = (n: number) => `membre-${String(n)}@famille.example`;
 
 const googleSignInFrom = (app: TestApp, ip: string) =>
   postFrom(app, '/api/auth/sign-in/social', ip, { provider: 'google', callbackURL: '/' });
+
+const jsonFrom = (ip: string, body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+  body: JSON.stringify(body),
+});
+
+const changePasswordFrom = (session: TestSession, ip: string) =>
+  session.request(
+    '/api/auth/change-password',
+    jsonFrom(ip, {
+      currentPassword: 'pas-le-bon-mot-de-passe',
+      newPassword: 'nouveau-mot-de-passe-solide',
+    }),
+  );
+
+const definePasswordFrom = (session: TestSession, ip: string) =>
+  session.request('/api/me/password', jsonFrom(ip, { newPassword: 'nouveau-mot-de-passe-solide' }));
 
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
@@ -243,6 +261,62 @@ describe('Limitation de débit des routes d’authentification', () => {
     expect(allowed).toEqual(times(60).map(() => 200));
     await expectRateLimited(blocked);
     expect(otherIp.status).toBe(200);
+  });
+
+  it('répond 429 au 11ᵉ changement de mot de passe de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(10).map(() => () => changePasswordFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await changePasswordFrom(ana, ATTACKER_IP);
+    const otherIp = await changePasswordFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 400));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(400);
+  });
+
+  it('compte le changement de mot de passe dans le budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const signIns = await statusesOf(
+      times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+    );
+    const blocked = await changePasswordFrom(ana, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
+  });
+
+  it('répond 429 à la 11ᵉ définition de mot de passe de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(10).map(() => () => definePasswordFrom(ana, ATTACKER_IP)),
+    );
+    const blocked = await definePasswordFrom(ana, ATTACKER_IP);
+    const otherIp = await definePasswordFrom(ana, OTHER_IP);
+
+    expect(allowed).toEqual(times(10).map(() => 400));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(400);
+  });
+
+  it('compte la définition de mot de passe dans le budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const signIns = await statusesOf(
+      times(10).map(() => () => signInFrom(testApp.app, ATTACKER_IP)),
+    );
+    const blocked = await definePasswordFrom(ana, ATTACKER_IP);
+
+    expect(signIns).toEqual(times(10).map(() => 401));
+    await expectRateLimited(blocked);
   });
 
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {

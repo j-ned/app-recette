@@ -4,8 +4,14 @@ import { RecipeSchema } from '../../src/app/core/models/recipe.model.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import { createInMemoryStore } from '../store.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
-import { aTestUser, openSession, type TestSession } from '../testing/session.js';
-import { buildTestApp } from '../testing/test-app.js';
+import {
+  aTestUser,
+  browserRequest,
+  openMagicLinkSession,
+  openSession,
+  type TestSession,
+} from '../testing/session.js';
+import { buildTestApp, type TestApp } from '../testing/test-app.js';
 
 const MY_RECIPES = '/api/me/recipes';
 
@@ -116,4 +122,100 @@ describe('GET /api/me/recipes — mes recettes', () => {
       );
     },
   );
+});
+
+const MY_PASSWORD = '/api/me/password';
+const VALID_PASSWORD = 'pates-au-pistou-du-dimanche';
+
+async function signInWith(testApp: TestApp, email: string, password: string): Promise<number> {
+  const res = await testApp.app.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  return res.status;
+}
+
+describe('POST /api/me/password — définir un mot de passe', () => {
+  it('refuse 401 problem+json sans session', async () => {
+    const { app } = buildTestApp();
+
+    const res = await app.request(
+      MY_PASSWORD,
+      browserRequest(jsonRequest('POST', { newPassword: 'nouveau-mot-de-passe-solide' })),
+    );
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await res.json()).toMatchObject({ status: 401, title: 'Authentification requise' });
+  });
+
+  it.each([
+    ['de 11 caractères', 'pistou-1234'],
+    ['de 129 caractères', 'p'.repeat(129)],
+  ])('refuse 400 problem+json un mot de passe %s, sans le définir', async (_cas, newPassword) => {
+    const testApp = buildTestApp();
+    const ana = await openMagicLinkSession(testApp);
+
+    const res = await ana.request(MY_PASSWORD, jsonRequest('POST', { newPassword }));
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await res.json()).toMatchObject({ status: 400, errors: [{ path: 'newPassword' }] });
+    // Rien n'a été défini : un mot de passe valide serait sinon refusé (PASSWORD_ALREADY_SET).
+    const valid = await ana.request(
+      MY_PASSWORD,
+      jsonRequest('POST', { newPassword: VALID_PASSWORD }),
+    );
+    expect(valid.status).toBe(204);
+  });
+
+  it('refuse 400 problem+json un corps JSON illisible', async () => {
+    const testApp = buildTestApp();
+    const ana = await openMagicLinkSession(testApp);
+
+    const res = await ana.request(MY_PASSWORD, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"newPassword": ',
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+  });
+
+  it('refuse 415 problem+json un mot de passe envoyé en formulaire, sans le définir', async () => {
+    const testApp = buildTestApp();
+    const ana = await openMagicLinkSession(testApp);
+
+    const res = await ana.request(MY_PASSWORD, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'newPassword=nouveau-mot-de-passe-solide',
+    });
+
+    expect(res.status).toBe(415);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await signInWith(testApp, ana.email, 'nouveau-mot-de-passe-solide')).toBe(401);
+  });
+
+  it('refuse 403 une demande avec cookie venue d’une origine étrangère, sans définir le mot de passe', async () => {
+    const testApp = buildTestApp();
+    const ana = await openMagicLinkSession(testApp);
+
+    const res = await testApp.app.request(
+      MY_PASSWORD,
+      browserRequest(
+        {
+          method: 'POST',
+          headers: { 'content-type': 'text/plain' },
+          body: JSON.stringify({ newPassword: 'nouveau-mot-de-passe-solide' }),
+        },
+        { cookie: ana.cookie, origin: 'https://evil.example' },
+      ),
+    );
+
+    expect(res.status).toBe(403);
+    expect(await signInWith(testApp, ana.email, 'nouveau-mot-de-passe-solide')).toBe(401);
+  });
 });

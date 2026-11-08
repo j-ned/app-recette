@@ -42,6 +42,7 @@ const MINUTE_MS = 60_000;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
+const AUTH_ATTEMPTS_PER_MINUTE = 10;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -122,6 +123,7 @@ export function createApp(deps: AppDeps) {
       windowMs: MINUTE_MS,
     });
   const writeLimit = limit('write', WRITES_PER_MINUTE);
+  const authLimit = limit('auth', AUTH_ATTEMPTS_PER_MINUTE);
   const signedIn = requireUser(deps.auth);
   const withViewer = loadViewer(deps.auth);
   const origins = [...allowedOrigins];
@@ -149,7 +151,7 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.route('/api/auth', authRoutes(deps.auth, limit, writeLimit));
+  app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }));
 
   app.post(
     '/api/recipes/import-url',
@@ -224,7 +226,7 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.route('/api/me', accountRoutes(deps));
+  app.route('/api/me', accountRoutes({ ...deps, authLimit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
     c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),

@@ -48,6 +48,13 @@ export async function answerSession(
 }
 
 export async function openAuthPage(url: string, providers: readonly Provider[] = []) {
+  const page = await startAuthPage(url, providers);
+  await page.settle();
+  return page;
+}
+
+// Navigue sans attendre la stabilité : une page de repli peut laisser des requêtes en vol.
+export async function startAuthPage(url: string, providers: readonly Provider[] = []) {
   TestBed.configureTestingModule({
     providers: [
       provideRouter([{ path: 'recettes/nouvelle', children: [] }, ...routes]),
@@ -69,7 +76,6 @@ export async function openAuthPage(url: string, providers: readonly Provider[] =
     () => 'arrivé',
     (error: unknown) => error,
   );
-  await harness.fixture.whenStable();
 
   const router = TestBed.inject(Router);
   const view = within(harness.fixture.nativeElement as HTMLElement);

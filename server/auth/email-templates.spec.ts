@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates.js';
+import {
+  emailChangeConfirmationEmail,
+  magicLinkEmail,
+  passwordResetEmail,
+  verificationEmail,
+} from './email-templates.js';
 
 const hostileUrl =
   'https://recette.example/api/auth/verify-email?token=a.b&callbackURL=%2F"><script>alert(1)</script>';
 
 describe('verificationEmail', () => {
+  it('invite à ignorer le message sans supposer une inscription, car il sert aussi à une nouvelle adresse', () => {
+    const { text, html } = verificationEmail({
+      url: 'https://recette.example/api/auth/verify-email?token=a.b',
+    });
+
+    const neutral = "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.";
+    expect(text).toContain(neutral);
+    expect(html).toContain(neutral);
+  });
+
   it('échappe l’URL dans le HTML pour qu’elle ne puisse pas sortir de l’attribut', () => {
     const { html } = verificationEmail({ url: hostileUrl });
 
@@ -43,6 +58,16 @@ const linkTemplates = [
       'https://recette.example/api/auth/reset-password/t?callbackURL=%2F&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;',
     plainUrl:
       'https://recette.example/api/auth/reset-password/t?callbackURL=%2Freinitialiser-mot-de-passe',
+  },
+  {
+    template: 'emailChangeConfirmationEmail',
+    render: (url: string) => emailChangeConfirmationEmail({ url }),
+    hostileUrl:
+      'https://recette.example/api/auth/verify-email?token=c.d&callbackURL=%2F"><script>alert(1)</script>',
+    escapedUrl:
+      'https://recette.example/api/auth/verify-email?token=c.d&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;',
+    plainUrl:
+      'https://recette.example/api/auth/verify-email?token=c.d&callbackURL=%2Fcompte%2Fsecurite',
   },
 ];
 

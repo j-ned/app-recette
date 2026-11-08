@@ -21,8 +21,18 @@ export function verificationEmail({ url }: { readonly url: string }): EmailConte
   const safeUrl = escapeHtml(url);
   return {
     subject: 'Confirmez votre adresse email',
-    text: `Bonjour,\n\nConfirmez votre adresse email en ouvrant ce lien :\n${url}\n\nSi vous n'avez pas créé de compte, ignorez ce message.`,
-    html: `<p>Bonjour,</p><p><a href="${safeUrl}">Confirmer mon adresse email</a></p><p>Si vous n'avez pas créé de compte, ignorez ce message.</p>`,
+    text: `Bonjour,\n\nConfirmez votre adresse email en ouvrant ce lien :\n${url}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez ce message.`,
+    html: `<p>Bonjour,</p><p><a href="${safeUrl}">Confirmer mon adresse email</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>`,
+  };
+}
+
+/** Part vers l'ancienne adresse : ni la nouvelle ni le nom, qu'un voleur de session aurait choisis. */
+export function emailChangeConfirmationEmail({ url }: { readonly url: string }): EmailContent {
+  const safeUrl = escapeHtml(url);
+  return {
+    subject: 'Confirmez le changement de votre adresse email',
+    text: `Bonjour,\n\nUn changement de l'adresse email de votre compte a été demandé. Confirmez-le en ouvrant ce lien :\n${url}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre adresse reste inchangée.`,
+    html: `<p>Bonjour,</p><p>Un changement de l'adresse email de votre compte a été demandé.</p><p><a href="${safeUrl}">Confirmer le changement</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre adresse reste inchangée.</p>`,
   };
 }
 

@@ -17,6 +17,7 @@ export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 export interface RecipeStore {
   getAll(): Promise<StoredRecipe[]>;
   getById(id: string): Promise<StoredRecipe | null>;
+  listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
@@ -37,6 +38,15 @@ class InMemoryStore implements RecipeStore {
   getById(id: string): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
     return Promise.resolve(found ? { ...found } : null);
+  }
+
+  listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]> {
+    return Promise.resolve(
+      this.recipes
+        .filter((r) => r.ownerId === ownerId)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || byIdDesc(a, b))
+        .slice(0, limit),
+    );
   }
 
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe> {
@@ -75,4 +85,10 @@ class InMemoryStore implements RecipeStore {
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
 export function createInMemoryStore(): RecipeStore {
   return new InMemoryStore();
+}
+
+/** Même ordre que Postgres (`id desc`) pour départager deux recettes publiées au même instant. */
+function byIdDesc(a: StoredRecipe, b: StoredRecipe): number {
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? 1 : -1;
 }

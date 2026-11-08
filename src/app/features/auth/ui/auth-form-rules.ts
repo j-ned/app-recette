@@ -15,10 +15,14 @@ export function emailAddress(path: SchemaPath<string>): void {
   email(path, { message });
 }
 
-export function newPassword(password: SchemaPath<string>, confirmation: SchemaPath<string>): void {
+export function strongPassword(password: SchemaPath<string>): void {
   const message = `Le mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.`;
   required(password, { message });
   minLength(password, MIN_PASSWORD_LENGTH, { message });
+}
+
+export function newPassword(password: SchemaPath<string>, confirmation: SchemaPath<string>): void {
+  strongPassword(password);
   validate(confirmation, ({ value, valueOf }) =>
     value() === valueOf(password)
       ? undefined

@@ -12,6 +12,12 @@ describe('signInFailureMessage', () => {
       expect(signInFailureMessage({ source: 'return', code: 'INVALID_TOKEN' })).toBe(INVALID_LINK);
     });
 
+    it('demande la connexion par mot de passe à un compte protégé par la double authentification', () => {
+      expect(signInFailureMessage({ source: 'return', code: 'second_factor_required' })).toBe(
+        'Ce compte est protégé par la double authentification : connectez-vous avec votre email et votre mot de passe.',
+      );
+    });
+
     it.each(['', 'invalid_token', 'access_denied', '<b>pirate</b>'])(
       'annonce un échec de connexion générique pour le code « %s »',
       (code: string) => {

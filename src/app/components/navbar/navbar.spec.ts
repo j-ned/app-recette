@@ -25,7 +25,10 @@ const renderNavbar = async () => {
   localStorage.clear();
   const result = await render(NavbarComponent, {
     providers: [
-      provideRouter([{ path: 'connexion', children: [] }]),
+      provideRouter([
+        { path: 'connexion', children: [] },
+        { path: 'compte', children: [] },
+      ]),
       provideHttpClient(),
       provideHttpClientTesting(),
       { provide: AuthGateway, useClass: HttpAuthGateway },
@@ -86,6 +89,26 @@ describe('NavbarComponent — session', () => {
     expect(view.getByText('Ana Lefèvre')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy();
     expect(view.queryByRole('link', { name: 'Se connecter' })).toBeNull();
+  });
+
+  it('mène l’utilisateur connecté à son espace par le lien « Mon compte »', async () => {
+    const { view, answerSession, fixture } = await renderNavbar();
+    await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
+    const link = view.getByRole('link', { name: 'Mon compte, Ana Lefèvre' });
+
+    await userEvent.click(link);
+    await fixture.whenStable();
+
+    expect(link.getAttribute('href')).toBe('/compte');
+    expect(TestBed.inject(Router).url).toBe('/compte');
+  });
+
+  it('ne propose pas « Mon compte » à un visiteur anonyme', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(null);
+
+    expect(view.queryByRole('link', { name: /^Mon compte/ })).toBeNull();
   });
 
   it('déconnecte côté serveur puis repasse en visiteur anonyme', async () => {

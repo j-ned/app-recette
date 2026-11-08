@@ -11,6 +11,7 @@ import { FieldTree, FormField } from '@angular/forms/signals';
       [id]="inputId()"
       [type]="type()"
       [autocomplete]="autocomplete()"
+      [attr.inputmode]="inputMode()"
       [formField]="field()"
       [attr.aria-invalid]="error() !== null"
       [attr.aria-describedby]="error() === null ? null : errorId()"
@@ -27,6 +28,7 @@ export class AuthField {
   readonly label = input.required<string>();
   readonly type = input.required<'text' | 'email' | 'password'>();
   readonly autocomplete = input.required<string>();
+  readonly inputMode = input<'numeric' | null>(null);
 
   protected readonly errorId = computed(() => `${this.inputId()}-error`);
   protected readonly error = computed(() => {

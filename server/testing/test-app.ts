@@ -1,5 +1,5 @@
 import { createApp, type AppDeps } from '../app.js';
-import { createAuth } from '../auth/auth.js';
+import { type CreateAuthOptions, createAuth } from '../auth/auth.js';
 import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import { createInMemoryStore } from '../store.js';
@@ -13,7 +13,14 @@ export interface TestApp {
   readonly emails: RecordingEmailSender;
 }
 
-export function buildTestApp(overrides: Partial<AppDeps> = {}): TestApp {
+interface TestAuthOptions {
+  readonly google?: CreateAuthOptions['google'];
+}
+
+export function buildTestApp(
+  overrides: Partial<AppDeps> = {},
+  { google }: TestAuthOptions = {},
+): TestApp {
   const emails = new RecordingEmailSender();
   const store = overrides.store ?? createInMemoryStore();
   const rateLimiter = overrides.rateLimiter ?? createInMemoryRateLimiter();
@@ -35,6 +42,7 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}): TestApp {
       emailSender: emails,
       rateLimiter,
       clock,
+      ...(google === undefined ? {} : { google }),
     }),
     ...overrides,
   });

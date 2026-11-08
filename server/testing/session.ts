@@ -49,21 +49,47 @@ function verificationLinkTo(emails: RecordingEmailSender, to: string): URL {
   return new URL(match[0]);
 }
 
+function magicLinkTo(emails: RecordingEmailSender, to: string): URL {
+  const email = emails.sent.filter((message) => message.to === to).at(-1);
+  assert(email, `aucun email envoyé à ${to}`);
+  const match = /https?:\/\/\S+\/api\/auth\/magic-link\/verify\?\S+/.exec(email.text);
+  assert(match, 'aucun lien magique dans le texte de l’email');
+  return new URL(match[0]);
+}
+
 export async function openSession(
-  { app, emails }: TestApp,
+  testApp: TestApp,
   user: TestUser = aTestUser(),
 ): Promise<TestSession> {
+  const { app, emails } = testApp;
   const signUp = await app.request('/api/auth/sign-up/email', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...user, callbackURL: '/' }),
   });
   assert(signUp.status === 200, `inscription refusée (${String(signUp.status)})`);
-  const link = verificationLinkTo(emails, user.email);
+  return sessionFromLink(testApp, verificationLinkTo(emails, user.email));
+}
+
+/** Compte créé par lien magique : aucun mot de passe, aucune ligne `account`. */
+export async function openMagicLinkSession(
+  testApp: TestApp,
+  email: string = aTestUser().email,
+): Promise<TestSession> {
+  const res = await testApp.app.request('/api/auth/sign-in/magic-link', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, callbackURL: '/' }),
+  });
+  assert(res.status === 200, `lien magique refusé (${String(res.status)})`);
+  return sessionFromLink(testApp, magicLinkTo(testApp.emails, email));
+}
+
+async function sessionFromLink({ app }: TestApp, link: URL): Promise<TestSession> {
   const jar = new CookieJar();
   jar.store(await app.request(link.pathname + link.search));
   const cookie = jar.header();
-  assert(cookie !== '', 'aucune session ouverte par le lien de vérification');
+  assert(cookie !== '', 'aucune session ouverte par le lien');
   const current = GetSessionResponseSchema.parse(
     await (await app.request('/api/auth/get-session', { headers: { cookie } })).json(),
   );

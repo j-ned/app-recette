@@ -1,6 +1,11 @@
 import userEvent from '@testing-library/user-event';
 import { BrowserLocation } from '../infra/browser-location';
-import { aSessionBody, aSessionUser, aSignInResponse } from '../testing/session-body.builder';
+import {
+  aSessionBody,
+  aSessionUser,
+  aSignInResponse,
+  aTwoFactorChallenge,
+} from '../testing/session-body.builder';
 import {
   GET_SESSION,
   type Reply,
@@ -761,7 +766,52 @@ describe('SignInPage — /connexion', () => {
     });
   });
 
+  describe('quand le compte demande un second facteur', () => {
+    it('mène à la saisie du second facteur en gardant l’intention initiale, sans ouvrir de session', async () => {
+      const { submit, httpMock, session, router, view } = await openSignIn(
+        '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+      );
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aTwoFactorChallenge());
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/connexion/second-facteur?returnUrl=%2Frecettes%2Fnouvelle');
+      });
+      httpMock.expectNone(GET_SESSION);
+      expect(session.state()).toEqual({ status: 'anonymous' });
+      expect(view.queryByRole('alert')).toBeNull();
+    });
+
+    it.each([
+      ['sans returnUrl', '/connexion'],
+      ['avec un returnUrl absolu externe', '/connexion?returnUrl=https%3A%2F%2Fevil.example'],
+      ['avec un returnUrl protocol-relative', '/connexion?returnUrl=%2F%2Fevil.example'],
+      ['avec un returnUrl à antislash', '/connexion?returnUrl=%2F%5Cevil.example'],
+    ])(
+      'mène à la saisie du second facteur sans intention à transmettre %s',
+      async (_case: string, url: string) => {
+        const { submit, httpMock, router } = await openSignIn(url);
+
+        await submit();
+        httpMock.expectOne(SIGN_IN).flush(aTwoFactorChallenge());
+
+        await vi.waitFor(() => {
+          expect(router.url).toBe('/connexion/second-facteur');
+        });
+      },
+    );
+  });
+
   describe('au retour d’un lien ou d’un fournisseur en échec', () => {
+    it('demande à un compte protégé par la double authentification de se connecter par mot de passe', async () => {
+      const { view } = await openSignIn('/connexion?error=second_factor_required');
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe(
+        'Ce compte est protégé par la double authentification : connectez-vous avec votre email et votre mot de passe.',
+      );
+    });
     it('dit qu’un lien de connexion rejoué ou expiré n’est plus valide', async () => {
       const { view } = await openSignIn('/connexion?error=INVALID_TOKEN');
 

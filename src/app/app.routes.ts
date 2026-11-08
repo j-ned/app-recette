@@ -22,6 +22,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/ui/sign-in-page'),
   },
   {
+    path: 'connexion/second-facteur',
+    canActivate: [requireAnonymous],
+    loadComponent: () => import('./features/auth/ui/second-factor-page'),
+  },
+  {
     path: 'inscription',
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/sign-up-page'),
@@ -34,6 +39,30 @@ export const routes: Routes = [
   {
     path: 'reinitialiser-mot-de-passe',
     loadComponent: () => import('./features/auth/ui/reset-password-page'),
+  },
+  {
+    path: 'compte',
+    canActivate: [requireSession],
+    loadComponent: () => import('./features/account/ui/account-page'),
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'informations' },
+      {
+        path: 'informations',
+        loadComponent: () => import('./features/account/ui/profile-info-page'),
+      },
+      {
+        path: 'securite',
+        loadComponent: () => import('./features/account/ui/security-page'),
+      },
+      {
+        path: 'recettes',
+        loadComponent: () => import('./features/account/ui/my-recipes-page'),
+      },
+      {
+        path: 'favoris',
+        loadComponent: () => import('./features/account/ui/my-favorites-page'),
+      },
+    ],
   },
   { path: '**', redirectTo: '' },
 ];

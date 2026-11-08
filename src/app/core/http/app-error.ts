@@ -7,8 +7,13 @@ interface FieldError {
 export type AppError =
   | { readonly kind: 'unauthenticated'; readonly code?: string }
   | { readonly kind: 'forbidden'; readonly code?: string }
-  | { readonly kind: 'rate-limited'; readonly retryAfterSeconds: number | null }
+  | {
+      readonly kind: 'rate-limited';
+      readonly retryAfterSeconds: number | null;
+      readonly code?: string;
+    }
   | { readonly kind: 'invalid'; readonly errors: readonly FieldError[]; readonly code?: string }
   | { readonly kind: 'not-found'; readonly code?: string }
+  | { readonly kind: 'conflict'; readonly code?: string }
   | { readonly kind: 'network' }
   | { readonly kind: 'server' };

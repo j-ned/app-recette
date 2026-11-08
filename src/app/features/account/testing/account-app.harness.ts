@@ -1,0 +1,121 @@
+import type { Provider } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Router } from '@angular/router';
+import { within } from '@testing-library/angular';
+import userEvent from '@testing-library/user-event';
+import { expect, vi } from 'vitest';
+import { App } from '../../../app';
+import { appConfig } from '../../../app.config';
+import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-page.harness';
+import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
+import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
+
+export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
+export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
+const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
+const LIST = { method: 'GET', url: '/api/recipes' };
+
+export interface RequestMatch {
+  readonly method: string;
+  readonly url: string;
+}
+
+export interface ExpectedRequest {
+  readonly request: RequestMatch;
+  readonly reply: Reply;
+}
+
+// Une requête en vol retient la stabilité de l'application : on y répond avant d'attendre whenStable.
+export async function openAccountApp(
+  url: string,
+  sessionBody: object | null = aSessionBody(),
+  onArrival: readonly ExpectedRequest[] = [],
+  providers: readonly Provider[] = [],
+) {
+  const app = await startAccountApp(url, sessionBody, providers);
+  for (const expected of onArrival) await app.answer(expected);
+  await app.settle();
+  return app;
+}
+
+// Navigue sans attendre la stabilité : les requêtes d'arrivée restent en vol.
+export async function startAccountApp(
+  url: string,
+  sessionBody: object | null = aSessionBody(),
+  providers: readonly Provider[] = [],
+) {
+  TestBed.configureTestingModule({
+    providers: [...appConfig.providers, provideHttpClientTesting(), ...providers],
+  });
+  const fixture = TestBed.createComponent(App);
+  const httpMock = TestBed.inject(HttpTestingController);
+  const router = TestBed.inject(Router);
+  const root = fixture.nativeElement as HTMLElement;
+  const view = within(root);
+
+  const answerBackground = async (): Promise<void> => {
+    TestBed.tick();
+    for (const req of httpMock.match(LIST)) req.flush([]);
+    await answerAccountFavorites(httpMock);
+  };
+  const settle = async (): Promise<void> => {
+    await answerBackground();
+    await answerBackground();
+    await fixture.whenStable();
+  };
+
+  const pending = (request: RequestMatch) =>
+    vi.waitFor(() => {
+      TestBed.tick();
+      return httpMock.expectOne(request);
+    });
+  const answer = async ({ request, reply }: ExpectedRequest): Promise<void> => {
+    reply(await pending(request));
+  };
+  const respond = async (...inOrder: readonly ExpectedRequest[]): Promise<void> => {
+    for (const expected of inOrder) await answer(expected);
+    await settle();
+  };
+
+  await answerSession(httpMock, sessionBody);
+  const navigation = await router.navigateByUrl(url).then(
+    () => 'arrivé',
+    (error: unknown) => error,
+  );
+
+  const main = () => within(view.getByRole('main'));
+
+  const signInAs = async (
+    body: object = aSessionBody(),
+    onArrival: readonly ExpectedRequest[] = [],
+  ): Promise<void> => {
+    await main().findByRole('heading', { level: 1, name: 'Connexion' });
+    await userEvent.type(main().getByLabelText('Email'), 'ana@example.com');
+    await userEvent.type(main().getByLabelText('Mot de passe'), 'pates-au-pistou-du-dimanche');
+    await userEvent.click(main().getByRole('button', { name: 'Se connecter' }));
+    httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+    await fixture.whenStable();
+    httpMock.expectOne(GET_SESSION).flush(body);
+    await vi.waitFor(() => {
+      expect(router.url).not.toMatch(/^\/connexion/);
+    });
+    for (const expected of onArrival) await answer(expected);
+    await settle();
+  };
+
+  return {
+    navigation,
+    fixture,
+    httpMock,
+    router,
+    root,
+    view,
+    main,
+    pending,
+    answer,
+    settle,
+    respond,
+    signInAs,
+  };
+}

@@ -1,4 +1,3 @@
-import { zValidator } from '@hono/zod-validator';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -15,6 +14,7 @@ import {
   type RecipeContent,
 } from '../src/app/core/models/recipe.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
+import { accountRoutes } from './account/account-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
 import type { AuthService, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
@@ -25,6 +25,7 @@ import type { RecipeStore } from './store.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
   readonly store: RecipeStore;
@@ -41,6 +42,7 @@ const MINUTE_MS = 60_000;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
+const AUTH_ATTEMPTS_PER_MINUTE = 10;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -65,26 +67,6 @@ function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolea
     recipe.ingredients.some((i) => i.name.toLowerCase().includes(q)) ||
     recipe.tags.some((t) => t.toLowerCase().includes(q))
   );
-}
-
-const IdParamSchema = z.object({ id: z.string().min(1).max(128) });
-
-type ZodIssues = readonly z.core.$ZodIssue[];
-
-function invalidRequest(c: Context, issues: ZodIssues): Response {
-  return problem(c, {
-    title: 'Requête invalide',
-    status: 400,
-    errors: issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
-  });
-}
-
-/** zValidator avec réponse 400 au format problem+json. */
-function validate<T extends z.ZodType>(target: 'json' | 'param' | 'query', schema: T) {
-  return zValidator(target, schema, (result, c) => {
-    if (!result.success) return invalidRequest(c, result.error.issues);
-    return undefined;
-  });
 }
 
 function notFound(c: Context): Response {
@@ -121,6 +103,7 @@ export function createApp(deps: AppDeps) {
       windowMs: MINUTE_MS,
     });
   const writeLimit = limit('write', WRITES_PER_MINUTE);
+  const authLimit = limit('auth', AUTH_ATTEMPTS_PER_MINUTE);
   const signedIn = requireUser(deps.auth);
   const withViewer = loadViewer(deps.auth);
   const origins = [...allowedOrigins];
@@ -148,7 +131,7 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.route('/api/auth', authRoutes(deps.auth, limit));
+  app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }));
 
   app.post(
     '/api/recipes/import-url',
@@ -222,6 +205,8 @@ export function createApp(deps: AppDeps) {
       );
     },
   );
+
+  app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
     c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),

@@ -5,7 +5,7 @@ import { FormRoot, form, required } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
 import { z } from 'zod';
 import { toAppError } from '../../../core/http/http-problem';
-import { AuthGateway } from '../domain/auth.gateway';
+import { AuthGateway, type SignInOutcome } from '../domain/auth.gateway';
 import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
 import { type SignInFailure, signInFailureMessage } from '../domain/sign-in-failure';
 import { BrowserLocation } from '../infra/browser-location';
@@ -233,12 +233,17 @@ export default class SignInPage {
   private async signIn(): Promise<void> {
     this.failure.set(null);
     this.resend.set('idle');
+    let outcome: SignInOutcome;
     try {
-      await firstValueFrom(this.gateway.signInWithEmail(this.credentials()), {
-        defaultValue: undefined,
-      });
+      outcome = await firstValueFrom(this.gateway.signInWithEmail(this.credentials()));
     } catch (cause) {
       this.failure.set({ source: 'password', error: toAppError(cause) });
+      return;
+    }
+    if (outcome.kind === 'second-factor') {
+      await this.router.navigate(['/connexion/second-facteur'], {
+        queryParams: this.returnQuery(),
+      });
       return;
     }
     await this.session.refresh();

@@ -19,6 +19,8 @@ export function failureMessage(cause: unknown): string {
       return problemDetail(cause) ?? 'La demande a été refusée par le serveur.';
     case 'not-found':
       return 'La recette demandée est introuvable.';
+    case 'conflict':
+      return 'La demande est en conflit avec l’état actuel. Rechargez la page.';
     case 'network':
       return 'Connexion au serveur impossible. Vérifiez votre réseau.';
     case 'server':

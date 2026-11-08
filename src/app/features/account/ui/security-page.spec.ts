@@ -11,7 +11,7 @@ import {
   tooManyAttempts,
 } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
-import { openAccountApp } from '../testing/account-app.harness';
+import { CHANGE_EMAIL, openAccountApp } from '../testing/account-app.harness';
 import {
   ANDROID_CHROME,
   type DeviceSessionBody,
@@ -78,6 +78,7 @@ const openSecurity = async (
     within(security().getByRole('region', { name: 'Confirmez votre identité' }));
   const devices = () => within(security().getByRole('region', { name: 'Appareils connectés' }));
   const methods = () => within(security().getByRole('region', { name: 'Méthodes de connexion' }));
+  const emailChange = () => within(security().getByRole('region', { name: 'Adresse email' }));
   const fill = async (field: HTMLElement, value: string): Promise<void> => {
     await userEvent.click(field);
     if (value !== '') await userEvent.paste(value);
@@ -100,6 +101,10 @@ const openSecurity = async (
     await fill(defineForm().getByLabelText('Nouveau mot de passe'), next);
     await userEvent.click(defineForm().getByRole('button', { name: 'Définir le mot de passe' }));
   };
+  const submitEmailChange = async (newEmail: string): Promise<void> => {
+    await fill(emailChange().getByLabelText('Nouvelle adresse email'), newEmail);
+    await userEvent.click(emailChange().getByRole('button', { name: 'Changer d’adresse email' }));
+  };
   const askReauth = async (): Promise<void> => {
     await submitDefine(NEW_PASSWORD);
     reauthRequired(await app.pending(SET_PASSWORD));
@@ -114,6 +119,8 @@ const openSecurity = async (
     reauthPanel,
     devices,
     methods,
+    emailChange,
+    submitEmailChange,
     submitChange,
     submitDefine,
     askReauth,
@@ -512,6 +519,9 @@ describe('SecurityPage — /compte/securite', () => {
       disableRedirect: true,
     };
     const LINK_FAILED = 'La liaison avec Google a échoué. Réessayez plus tard.';
+    const EXPIRED_LINK = 'Ce lien n’est plus valide. Demandez-en un nouveau.';
+    const OTHER_ACCOUNT_LINK =
+      'Ce lien ne correspond pas au compte connecté. Ouvrez-le depuis le navigateur où vous êtes connecté.';
     const BOTH = [aPasswordAccount(), aGoogleAccount()];
 
     type MethodsScope = () => {
@@ -614,7 +624,7 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('efface le refus rapporté par Google dès une nouvelle demande de liaison', async () => {
-      const { methods, pending, settle, assign } = await openSecurity(
+      const { security, methods, pending, settle, assign } = await openSecurity(
         [aPasswordAccount()],
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
@@ -624,12 +634,12 @@ describe('SecurityPage — /compte/securite', () => {
       (await pending(LINK_SOCIAL)).flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
       await settle();
 
-      expect(alertsIn(methods())).toEqual([]);
+      expect(alertsIn(security())).toEqual([]);
       expect(assign).toHaveBeenCalledExactlyOnceWith(GOOGLE_AUTHORIZATION);
     });
 
     it('efface le refus rapporté par Google après une déliaison réussie', async () => {
-      const { methods, pending, respond } = await openSecurity(
+      const { security, methods, pending, respond } = await openSecurity(
         BOTH,
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
@@ -641,7 +651,7 @@ describe('SecurityPage — /compte/securite', () => {
       (await pending(UNLINK_ACCOUNT)).flush({ status: true });
       await respond(linkedAccounts([aPasswordAccount()]));
 
-      expect(alertsIn(methods())).toEqual([]);
+      expect(alertsIn(security())).toEqual([]);
     });
 
     it.each<[string, Reply, string]>([
@@ -683,18 +693,41 @@ describe('SecurityPage — /compte/securite', () => {
         'account_already_linked_to_different_user',
         'Ce compte Google est déjà lié à un autre compte.',
       ],
-      ['INVALID_TOKEN', 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.'],
-      ['EXPIRED_TOKEN', 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.'],
+      ['INVALID_TOKEN', EXPIRED_LINK],
+      ['EXPIRED_TOKEN', EXPIRED_LINK],
+      ['TOKEN_EXPIRED', EXPIRED_LINK],
+      ['INVALID_USER', OTHER_ACCOUNT_LINK],
+      ['USER_NOT_FOUND', OTHER_ACCOUNT_LINK],
       ['unable_to_link_account', 'La connexion a échoué. Réessayez plus tard.'],
       ['<script>alert(1)</script>', 'La connexion a échoué. Réessayez plus tard.'],
-    ])('explique au retour sur la rubrique le refus ?error=%s', async (code, message) => {
-      const { methods } = await openSecurity(
-        [aPasswordAccount()],
-        [aDeviceSession()],
-        `/compte/securite?error=${encodeURIComponent(code)}`,
-      );
+    ])(
+      'explique en tête de la rubrique le refus ?error=%s rapporté par un lien de retour',
+      async (code, message) => {
+        const { security, methods } = await openSecurity(
+          [aPasswordAccount()],
+          [aDeviceSession()],
+          `/compte/securite?error=${encodeURIComponent(code)}`,
+        );
 
-      expect(alertsIn(methods())).toEqual([message]);
+        expect(alertsIn(security())).toEqual([message]);
+        expect(alertsIn(methods())).toEqual([]);
+        expect(
+          security().getByRole('heading', { level: 2, name: 'Sécurité' }).nextElementSibling,
+        ).toBe(security().getByRole('alert'));
+      },
+    );
+
+    it('explique le refus ?error= en tête de la rubrique même si les méthodes de connexion sont illisibles', async () => {
+      const { main } = await openAccountApp('/compte/securite?error=INVALID_USER', aSessionBody(), [
+        { request: LIST_ACCOUNTS, reply: serverDown },
+        deviceSessions([aDeviceSession()]),
+      ]);
+      const security = within(main().getByRole('region', { name: 'Sécurité' }));
+
+      expect(alertsIn(security)).toEqual([
+        OTHER_ACCOUNT_LINK,
+        'Impossible de charger vos méthodes de connexion.',
+      ]);
     });
 
     it('délie Google et ne le retire de la liste qu’après la réponse', async () => {
@@ -794,7 +827,7 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('ne présente aucune violation axe avec les méthodes et un refus de Google affichés', async () => {
-      const { methods, root } = await openSecurity(
+      const { security, methods, root } = await openSecurity(
         BOTH,
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
@@ -802,7 +835,7 @@ describe('SecurityPage — /compte/securite', () => {
 
       const violations = await axeViolations(root);
 
-      expect(alertsIn(methods())).toHaveLength(1);
+      expect(alertsIn(security())).toHaveLength(1);
       expect(unlinkButtons(methods)).toHaveLength(2);
       expect(violations).toEqual([]);
     });
@@ -995,6 +1028,154 @@ describe('SecurityPage — /compte/securite', () => {
       const violations = await axeViolations(root);
 
       expect(rowsIn(devices)).toHaveLength(3);
+      expect(violations).toEqual([]);
+    });
+  });
+
+  describe('adresse email', () => {
+    const CURRENT_EMAIL = 'ana@example.com';
+    const NEW_EMAIL = 'ana.nouvelle@example.com';
+    const INVALID_EMAIL = 'Saisissez une adresse email valide.';
+    const SAME_EMAIL = 'Saisissez une adresse différente de votre adresse actuelle.';
+    const LINK_SENT = 'Un lien de confirmation a été envoyé à votre adresse actuelle.';
+
+    it('affiche l’adresse actuelle et demande la nouvelle avec le champ email du navigateur', async () => {
+      const { emailChange } = await openSecurity([aPasswordAccount()]);
+
+      const field = emailChange().getByLabelText('Nouvelle adresse email');
+      expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
+      expect(field.getAttribute('type')).toBe('email');
+      expect(field.getAttribute('autocomplete')).toBe('email');
+      expect(alertsIn(emailChange())).toEqual([]);
+    });
+
+    it('envoie la nouvelle adresse avec un retour sur la rubrique Sécurité', async () => {
+      const { submitEmailChange, pending } = await openSecurity([aPasswordAccount()]);
+
+      await submitEmailChange(NEW_EMAIL);
+
+      expect((await pending(CHANGE_EMAIL)).request.body).toEqual({
+        newEmail: NEW_EMAIL,
+        callbackURL: '/compte/securite',
+      });
+    });
+
+    it('annonce l’envoi du lien à l’adresse actuelle, garde l’adresse affichée et vide le champ', async () => {
+      const { submitEmailChange, pending, settle, view, emailChange, httpMock } =
+        await openSecurity([aPasswordAccount()]);
+      await submitEmailChange(NEW_EMAIL);
+
+      (await pending(CHANGE_EMAIL)).flush({ status: true });
+      await settle();
+
+      expect(view.getByRole('status').textContent.trim()).toBe(LINK_SENT);
+      expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
+      expect(emailChange().queryByText(NEW_EMAIL)).toBeNull();
+      expect(emailChange().getByLabelText('Nouvelle adresse email')).toHaveProperty('value', '');
+      expect(alertsIn(emailChange())).toEqual([]);
+      expect(httpMock.match(GET_SESSION)).toHaveLength(0);
+    });
+
+    it.each([
+      ['vide', '', INVALID_EMAIL],
+      ['invalide', 'ana.nouvelle@', INVALID_EMAIL],
+      ['identique à l’adresse actuelle', CURRENT_EMAIL, SAME_EMAIL],
+      ['identique à l’adresse actuelle à la casse près', 'Ana@Example.COM', SAME_EMAIL],
+    ])(
+      'refuse une nouvelle adresse %s sans appeler le serveur et le dit sur le champ',
+      async (_cas, newEmail, message) => {
+        const { submitEmailChange, settle, emailChange, httpMock } = await openSecurity([
+          aPasswordAccount(),
+        ]);
+
+        await submitEmailChange(newEmail);
+        await settle();
+
+        const field = emailChange().getByLabelText('Nouvelle adresse email');
+        expect(httpMock.match(CHANGE_EMAIL)).toHaveLength(0);
+        expect(field.getAttribute('aria-invalid')).toBe('true');
+        expect(describedBy(field)).toBe(message);
+        expect(document.activeElement).toBe(field);
+      },
+    );
+
+    it.each(GENERIC_REFUSALS)(
+      'annonce dans la section le refus de la demande après %s, adresse inchangée',
+      async (_cas, reply, message) => {
+        const { submitEmailChange, pending, settle, emailChange, view } = await openSecurity([
+          aPasswordAccount(),
+        ]);
+        await submitEmailChange(NEW_EMAIL);
+
+        reply(await pending(CHANGE_EMAIL));
+        await settle();
+
+        expect(alertsIn(emailChange())).toEqual([message]);
+        expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
+        expect(view.queryByText(LINK_SENT)).toBeNull();
+      },
+    );
+
+    it('n’émet qu’une demande sur un double clic et signale le bouton occupé', async () => {
+      const { emailChange, httpMock, settle, view } = await openSecurity([aPasswordAccount()]);
+      await userEvent.click(emailChange().getByLabelText('Nouvelle adresse email'));
+      await userEvent.paste(NEW_EMAIL);
+      const button = emailChange().getByRole('button', { name: 'Changer d’adresse email' });
+
+      await userEvent.dblClick(button);
+      TestBed.tick();
+      const requests = httpMock.match(CHANGE_EMAIL);
+
+      expect(requests).toHaveLength(1);
+      expect(button.getAttribute('aria-busy')).toBe('true');
+      for (const request of requests) request.flush({ status: true });
+      await settle();
+      expect(view.getByRole('status').textContent.trim()).toBe(LINK_SENT);
+    });
+
+    it('propose de changer d’adresse même si les méthodes de connexion sont illisibles', async () => {
+      const { main } = await openAccountApp('/compte/securite', aSessionBody(), [
+        { request: LIST_ACCOUNTS, reply: serverDown },
+        deviceSessions([aDeviceSession()]),
+      ]);
+      const emailChange = within(
+        within(main().getByRole('region', { name: 'Sécurité' })).getByRole('region', {
+          name: 'Adresse email',
+        }),
+      );
+
+      expect(emailChange.getByText(CURRENT_EMAIL)).toBeTruthy();
+      expect(emailChange.getByLabelText('Nouvelle adresse email')).toBeTruthy();
+    });
+
+    it('affiche la nouvelle adresse au retour du lien de vérification, lue par la session à l’arrivée', async () => {
+      const { main } = await openAccountApp(
+        '/compte/securite',
+        aSessionBody({ email: NEW_EMAIL }),
+        [linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()])],
+      );
+      const emailChange = within(
+        within(main().getByRole('region', { name: 'Sécurité' })).getByRole('region', {
+          name: 'Adresse email',
+        }),
+      );
+
+      expect(emailChange.getByText(NEW_EMAIL)).toBeTruthy();
+      expect(emailChange.queryByText(CURRENT_EMAIL)).toBeNull();
+    });
+
+    it('ne présente aucune violation axe avec une erreur affichée sur la nouvelle adresse', async () => {
+      const { submitEmailChange, settle, root, emailChange } = await openSecurity([
+        aPasswordAccount(),
+      ]);
+      await submitEmailChange('ana.nouvelle@');
+      await settle();
+
+      const violations = await axeViolations(root);
+
+      expect(
+        emailChange().getByLabelText('Nouvelle adresse email').getAttribute('aria-invalid'),
+      ).toBe('true');
       expect(violations).toEqual([]);
     });
   });

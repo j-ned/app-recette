@@ -126,6 +126,12 @@ const linkGoogleFrom = (session: TestSession, ip: string) =>
 const unlinkFrom = (session: TestSession, ip: string) =>
   session.request('/api/auth/unlink-account', jsonFrom(ip, { accountId: 'account-inconnu' }));
 
+const changeEmailFrom = (session: TestSession, ip: string, newEmail: string) =>
+  session.request(
+    '/api/auth/change-email',
+    jsonFrom(ip, { newEmail, callbackURL: '/compte/securite' }),
+  );
+
 describe('Limitation de débit des routes d’authentification', () => {
   it('répond 429 avec Retry-After à la 11ᵉ connexion par mot de passe de la minute pour une IP', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
@@ -481,6 +487,34 @@ describe('Limitation de débit des routes d’authentification', () => {
     await expectRateLimited(blocked);
   });
 
+  it('répond 429 à la 6ᵉ demande de changement d’adresse email de la minute pour une IP', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const allowed = await statusesOf(
+      times(5).map((n) => () => changeEmailFrom(ana, ATTACKER_IP, memberEmail(n))),
+    );
+    const blocked = await changeEmailFrom(ana, ATTACKER_IP, memberEmail(5));
+    const otherIp = await changeEmailFrom(ana, OTHER_IP, memberEmail(6));
+
+    expect(allowed).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('compte la demande de changement d’adresse email dans le budget des routes qui envoient un email', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const ana = await openSession(testApp);
+
+    const sends = await statusesOf(
+      times(5).map((n) => () => magicLinkFrom(testApp.app, ATTACKER_IP, memberEmail(n))),
+    );
+    const blocked = await changeEmailFrom(ana, ATTACKER_IP, memberEmail(5));
+
+    expect(sends).toEqual(times(5).map(() => 200));
+    await expectRateLimited(blocked);
+  });
+
   it('ne limite jamais la lecture de session, même budget de connexion épuisé', async () => {
     const { app } = buildTestApp({ clock: fixedClock });
     await statusesOf(times(11).map(() => () => signInFrom(app, ATTACKER_IP)));
@@ -551,6 +585,26 @@ describe('Limite d’envois d’emails par adresse cible', () => {
       await magicLinkFrom(app, ipNumber(n), spelling);
 
     expect(emails.sent).toHaveLength(3);
+  });
+
+  it('n’envoie pas de 4ᵉ confirmation de changement d’adresse dans l’heure à l’ancienne adresse, et répond pareil', async () => {
+    let now = Date.UTC(2026, 10, 6, 12, 0, 30);
+    const testApp = buildTestApp({ clock: { now: () => now } });
+    const ana = await openSession(testApp);
+    now += 60 * 60_000;
+    const before = testApp.emails.sent.length;
+
+    const responses = [];
+    for (const n of times(4))
+      responses.push(await observed(await changeEmailFrom(ana, ipNumber(n), memberEmail(n))));
+
+    expect(testApp.emails.sent.slice(before).map((email) => email.to)).toEqual([
+      ana.email,
+      ana.email,
+      ana.email,
+    ]);
+    expect(responses[3]).toEqual(responses[0]);
+    expect(responses[0]).toMatchObject({ status: 200, body: '{"status":true}' });
   });
 
   it('rouvre le budget de l’adresse à l’heure suivante, pas avant', async () => {

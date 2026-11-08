@@ -12,6 +12,7 @@ import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.b
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
 
 export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
+export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const LIST = { method: 'GET', url: '/api/recipes' };
 

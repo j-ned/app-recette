@@ -17,7 +17,12 @@ import {
   type Viewer,
 } from './auth-service.js';
 import type { EmailSender } from './email.js';
-import { magicLinkEmail, passwordResetEmail, verificationEmail } from './email-templates.js';
+import {
+  emailChangeConfirmationEmail,
+  magicLinkEmail,
+  passwordResetEmail,
+  verificationEmail,
+} from './email-templates.js';
 
 export interface CreateAuthOptions {
   readonly database:
@@ -112,6 +117,14 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     telemetry: { enabled: false },
     rateLimit: { enabled: false },
     session: { freshAge: FRESH_SESSION_SECONDS },
+    user: {
+      changeEmail: {
+        enabled: true,
+        // Sans ce rappel, la nouvelle adresse est vérifiée seule et l'ancienne n'est jamais prévenue.
+        sendChangeEmailConfirmation: ({ user, url }) =>
+          emailSender.send({ to: user.email, ...emailChangeConfirmationEmail({ url }) }),
+      },
+    },
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,

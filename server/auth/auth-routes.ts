@@ -35,5 +35,6 @@ export function authRoutes(auth: AuthService, { limit, authLimit, writeLimit }: 
     .post('/send-verification-email', limit('auth-email', EMAIL_SENDS_PER_MINUTE))
     .post('/sign-in/magic-link', limit('auth-email', EMAIL_SENDS_PER_MINUTE))
     .post('/request-password-reset', limit('auth-email', EMAIL_SENDS_PER_MINUTE))
+    .post('/change-email', limit('auth-email', EMAIL_SENDS_PER_MINUTE))
     .on(['GET', 'POST'], '*', (c) => auth.handler(c.req.raw));
 }

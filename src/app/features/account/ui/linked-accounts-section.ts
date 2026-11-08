@@ -1,7 +1,7 @@
-import { Component, inject, input, linkedSignal, signal } from '@angular/core';
+import { Component, inject, output, signal } from '@angular/core';
 import { NotificationStore } from '../../../core/notifications/notification-store';
 import { AccountSecurityFacade } from '../account-security.facade';
-import { type SecurityFailure, returnErrorMessage } from '../domain/security-failure';
+import type { SecurityFailure } from '../domain/security-failure';
 
 const LINK_GOOGLE = 'lier-google';
 
@@ -63,13 +63,11 @@ export class LinkedAccountsSection {
   protected readonly security = inject(AccountSecurityFacade);
   private readonly notifications = inject(NotificationStore);
 
-  readonly returnError = input<string>();
+  /** Une nouvelle action rend caduc le refus rapporté par un lien de retour. */
+  readonly acted = output();
 
   protected readonly LINK_GOOGLE = LINK_GOOGLE;
-  protected readonly failure = linkedSignal<string | null>(() => {
-    const code = this.returnError();
-    return code === undefined ? null : returnErrorMessage(code);
-  });
+  protected readonly failure = signal<string | null>(null);
   /** Une seule commande à la fois : un double clic redemanderait une liaison ou une déliaison déjà en cours. */
   protected readonly pending = signal<string | null>(null);
 
@@ -77,6 +75,7 @@ export class LinkedAccountsSection {
     if (this.pending() !== null) return;
     this.pending.set(LINK_GOOGLE);
     this.failure.set(null);
+    this.acted.emit();
     const failure = await this.security.linkGoogle();
     // Le navigateur quitte la page : le bouton reste occupé pour ignorer les clics d'ici là.
     if (failure === null) return;
@@ -91,6 +90,7 @@ export class LinkedAccountsSection {
       const failure = await this.security.unlink(accountId);
       if (failure === null) {
         this.failure.set(null);
+        this.acted.emit();
         this.notifications.notify('info', 'La méthode de connexion a été déliée.');
       } else {
         this.report(failure);

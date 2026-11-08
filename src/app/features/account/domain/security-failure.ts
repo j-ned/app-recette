@@ -48,8 +48,10 @@ export function googleLinkFailureMessage(error: AppError): string {
 }
 
 const RETURN_FAILED = 'La connexion a échoué. Réessayez plus tard.';
-const EXPIRED_LINK = 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.';
-/** Codes renvoyés en `?error=` par la liaison Google et par le lien magique de ré-authentification. */
+const EXPIRED_LINK = 'Ce lien n’est plus valide. Demandez-en un nouveau.';
+const OTHER_ACCOUNT_LINK =
+  'Ce lien ne correspond pas au compte connecté. Ouvrez-le depuis le navigateur où vous êtes connecté.';
+/** Codes renvoyés en `?error=` par la liaison Google et par les liens reçus par email (ré-authentification, changement d'adresse). */
 const RETURN_MESSAGES: ReadonlyMap<string, string> = new Map([
   [
     'email_does_not_match',
@@ -58,6 +60,9 @@ const RETURN_MESSAGES: ReadonlyMap<string, string> = new Map([
   ['account_already_linked_to_different_user', 'Ce compte Google est déjà lié à un autre compte.'],
   ['INVALID_TOKEN', EXPIRED_LINK],
   ['EXPIRED_TOKEN', EXPIRED_LINK],
+  ['TOKEN_EXPIRED', EXPIRED_LINK],
+  ['INVALID_USER', OTHER_ACCOUNT_LINK],
+  ['USER_NOT_FOUND', OTHER_ACCOUNT_LINK],
 ]);
 
 /** Le code vient de l'URL : seul un message connu est affiché, jamais la valeur reçue. */

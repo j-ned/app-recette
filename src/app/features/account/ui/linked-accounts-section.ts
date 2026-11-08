@@ -2,15 +2,22 @@ import { Component, inject, output, signal } from '@angular/core';
 import { NotificationStore } from '../../../core/notifications/notification-store';
 import { AccountSecurityFacade } from '../account-security.facade';
 import type { SecurityFailure } from '../domain/security-failure';
+import { CollapsibleCard } from './collapsible-card';
 
 const LINK_GOOGLE = 'lier-google';
 
 @Component({
   selector: 'app-linked-accounts-section',
   host: { class: 'block' },
+  imports: [CollapsibleCard],
   template: `
-    <section aria-labelledby="login-methods-title" class="space-y-4">
-      <h3 id="login-methods-title" class="text-lg font-bold text-white">Méthodes de connexion</h3>
+    <app-collapsible-card
+      heading="Méthodes de connexion"
+      headingId="login-methods-title"
+      description="Les façons dont vous pouvez accéder à votre compte."
+      toggleLabel="Gérer les méthodes de connexion"
+      [(open)]="open"
+    >
       @if (failure(); as message) {
         <p
           role="alert"
@@ -56,7 +63,7 @@ const LINK_GOOGLE = 'lier-google';
           Lier Google
         </button>
       }
-    </section>
+    </app-collapsible-card>
   `,
 })
 export class LinkedAccountsSection {
@@ -67,6 +74,7 @@ export class LinkedAccountsSection {
   readonly acted = output();
 
   protected readonly LINK_GOOGLE = LINK_GOOGLE;
+  protected readonly open = signal(false);
   protected readonly failure = signal<string | null>(null);
   /** Une seule commande à la fois : un double clic redemanderait une liaison ou une déliaison déjà en cours. */
   protected readonly pending = signal<string | null>(null);

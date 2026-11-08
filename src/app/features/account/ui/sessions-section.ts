@@ -1,18 +1,25 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { NotificationStore } from '../../../core/notifications/notification-store';
 import { AccountSecurityFacade } from '../account-security.facade';
 import { deviceLabel } from '../domain/device-label';
 import { formatLongDate } from '../domain/format-date';
 import type { SecurityFailure } from '../domain/security-failure';
+import { CollapsibleCard } from './collapsible-card';
 
 const OTHER_DEVICES = 'autres-appareils';
 
 @Component({
   selector: 'app-sessions-section',
   host: { class: 'block' },
+  imports: [CollapsibleCard],
   template: `
-    <section aria-labelledby="sessions-title" class="space-y-4">
-      <h3 id="sessions-title" class="text-lg font-bold text-white">Appareils connectés</h3>
+    <app-collapsible-card
+      heading="Appareils connectés"
+      headingId="sessions-title"
+      description="Les navigateurs et téléphones où votre session est ouverte."
+      toggleLabel="Gérer les appareils connectés"
+      [(open)]="open"
+    >
       @if (security.devicesUnavailable()) {
         <p
           role="alert"
@@ -73,13 +80,18 @@ const OTHER_DEVICES = 'autres-appareils';
           </button>
         }
       }
-    </section>
+    </app-collapsible-card>
   `,
 })
 export class SessionsSection {
   protected readonly security = inject(AccountSecurityFacade);
   private readonly notifications = inject(NotificationStore);
 
+  /** Un échec de lecture se lit dans le bloc : il s'ouvre et le reste après une relance réussie. */
+  protected readonly open = linkedSignal<boolean, boolean>({
+    source: () => this.security.devicesUnavailable(),
+    computation: (unavailable, previous) => unavailable || (previous?.value ?? false),
+  });
   protected readonly failure = signal<string | null>(null);
   protected readonly OTHERS = OTHER_DEVICES;
   /** Une seule révocation à la fois : un double clic renverrait un DELETE déjà traité (404). */

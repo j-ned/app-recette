@@ -1,4 +1,4 @@
-import { within } from '@testing-library/angular';
+import { isInaccessible, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
@@ -130,5 +130,71 @@ describe('AccountPage — /compte', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+
+  describe('en-tête du compte', () => {
+    const documentOrder = (root: HTMLElement, element: Element): number =>
+      Array.from(root.querySelectorAll('*')).indexOf(element);
+    const innermostWithText = (root: HTMLElement, text: string): Element => {
+      const element = Array.from(root.querySelectorAll('*'))
+        .filter((candidate) => candidate.textContent.replace(/\s+/g, ' ').trim() === text)
+        .at(-1);
+      if (element === undefined) throw new Error(`aucun élément « ${text} »`);
+      return element;
+    };
+
+    it('présente entre le titre et les rubriques le nom du membre et le mois de son inscription à l’heure de Paris', async () => {
+      const { main, view, root } = await openAccountApp(
+        '/compte/informations',
+        aSessionBody({ name: 'Ana Lefèvre', createdAt: '2026-02-28T23:30:00.000Z' }),
+      );
+
+      const positions = [
+        main().getByRole('heading', { level: 1, name: 'Mon compte' }),
+        innermostWithText(view.getByRole('main'), 'Ana Lefèvre'),
+        innermostWithText(view.getByRole('main'), 'Membre depuis mars 2026'),
+        main().getByRole('navigation', { name: 'Rubriques du compte' }),
+      ].map((element) => documentOrder(root, element));
+
+      expect(positions.every((position) => position >= 0)).toBe(true);
+      expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    });
+
+    it.each([
+      ['Ana Lefèvre', 'AL'],
+      ['ana', 'A'],
+      ['Marie Anne Dupont', 'MD'],
+    ])(
+      'montre les initiales de « %s » dans une pastille absente de l’arbre d’accessibilité',
+      async (name, initials) => {
+        const { main } = await openAccountApp('/compte/informations', aSessionBody({ name }));
+
+        const badge = main().getByText(initials);
+
+        expect(isInaccessible(badge)).toBe(true);
+      },
+    );
+  });
+
+  it('accompagne chaque rubrique d’une icône décorative sans changer le nom des liens', async () => {
+    const { main } = await openAccountApp('/compte/informations');
+    const nav = within(main().getByRole('navigation', { name: 'Rubriques du compte' }));
+
+    const links = ['Informations', 'Sécurité', 'Mes recettes', 'Mes favoris'].map((name) =>
+      nav.getByRole('link', { name }),
+    );
+
+    expect(nav.getAllByRole('link')).toHaveLength(4);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/compte/informations',
+      '/compte/securite',
+      '/compte/recettes',
+      '/compte/favoris',
+    ]);
+    expect(
+      links.map((link) =>
+        Array.from(link.querySelectorAll('svg')).map((icon) => icon.getAttribute('aria-hidden')),
+      ),
+    ).toEqual([['true'], ['true'], ['true'], ['true']]);
   });
 });

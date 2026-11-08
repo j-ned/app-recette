@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { NavigationStart } from '@angular/router';
-import { within } from '@testing-library/angular';
+import { isInaccessible, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { BrowserLocation } from '../../auth/infra/browser-location';
@@ -206,7 +206,8 @@ describe('SecurityPage — /compte/securite', () => {
 
   describe('compte avec un mot de passe', () => {
     it('propose de changer le mot de passe avec les champs du gestionnaire de mots de passe', async () => {
-      const { security, changeForm } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, security, changeForm } = await openSecurity([aPasswordAccount()]);
+      await openBlock('Gérer le mot de passe');
 
       expect(changeForm().getByLabelText('Mot de passe actuel').getAttribute('autocomplete')).toBe(
         'current-password',
@@ -223,7 +224,8 @@ describe('SecurityPage — /compte/securite', () => {
     it.each([false, true])(
       'envoie le mot de passe actuel, le nouveau et le choix de déconnecter les autres appareils (%s)',
       async (signOutOthers) => {
-        const { submitChange, pending } = await openSecurity([aPasswordAccount()]);
+        const { openBlock, submitChange, pending } = await openSecurity([aPasswordAccount()]);
+        await openBlock('Gérer le mot de passe');
 
         await submitChange(CURRENT_PASSWORD, NEW_PASSWORD, signOutOthers);
 
@@ -236,9 +238,10 @@ describe('SecurityPage — /compte/securite', () => {
     );
 
     it('annonce le changement, rafraîchit la session et vide les champs', async () => {
-      const { submitChange, pending, respond, view, changeForm } = await openSecurity([
+      const { openBlock, submitChange, pending, respond, view, changeForm } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer le mot de passe');
       await submitChange(CURRENT_PASSWORD, NEW_PASSWORD);
 
       (await pending(CHANGE_PASSWORD)).flush({ token: null, user: aSessionBody().user });
@@ -255,9 +258,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('rattache au champ du mot de passe actuel le refus d’un mot de passe erroné', async () => {
-      const { submitChange, pending, settle, changeForm, httpMock } = await openSecurity([
-        aPasswordAccount(),
-      ]);
+      const { openBlock, submitChange, pending, settle, changeForm, httpMock } = await openSecurity(
+        [aPasswordAccount()],
+      );
+      await openBlock('Gérer le mot de passe');
       await submitChange('pas-le-bon-mot-de-passe', NEW_PASSWORD);
 
       refuse(400, { code: 'INVALID_PASSWORD', message: 'Invalid password' })(
@@ -272,9 +276,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('refuse un nouveau mot de passe de 11 caractères sans appeler le serveur', async () => {
-      const { submitChange, settle, changeForm, httpMock } = await openSecurity([
+      const { openBlock, submitChange, settle, changeForm, httpMock } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer le mot de passe');
 
       await submitChange(CURRENT_PASSWORD, 'pistou-1234');
       await settle();
@@ -286,9 +291,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('refuse un mot de passe actuel vide sans appeler le serveur et le dit sur le champ', async () => {
-      const { submitChange, settle, changeForm, httpMock } = await openSecurity([
+      const { openBlock, submitChange, settle, changeForm, httpMock } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer le mot de passe');
 
       await submitChange('', NEW_PASSWORD);
       await settle();
@@ -301,9 +307,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('place le focus sur le mot de passe actuel quand le serveur le refuse', async () => {
-      const { submitChange, pending, settle, changeForm } = await openSecurity([
+      const { openBlock, submitChange, pending, settle, changeForm } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer le mot de passe');
       await submitChange('pas-le-bon-mot-de-passe', NEW_PASSWORD);
 
       refuse(400, { code: 'INVALID_PASSWORD', message: 'Invalid password' })(
@@ -317,9 +324,9 @@ describe('SecurityPage — /compte/securite', () => {
     it.each(GENERIC_REFUSALS)(
       'annonce dans la section le refus du changement après %s, sans rafraîchir la session',
       async (_cas, reply, message) => {
-        const { submitChange, pending, settle, changeForm, httpMock } = await openSecurity([
-          aPasswordAccount(),
-        ]);
+        const { openBlock, submitChange, pending, settle, changeForm, httpMock } =
+          await openSecurity([aPasswordAccount()]);
+        await openBlock('Gérer le mot de passe');
         await submitChange(CURRENT_PASSWORD, NEW_PASSWORD);
 
         reply(await pending(CHANGE_PASSWORD));
@@ -331,9 +338,10 @@ describe('SecurityPage — /compte/securite', () => {
     );
 
     it('ne présente aucune violation axe avec une erreur affichée sur le mot de passe actuel', async () => {
-      const { submitChange, pending, settle, root, changeForm } = await openSecurity([
+      const { openBlock, submitChange, pending, settle, root, changeForm } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer le mot de passe');
       await submitChange('pas-le-bon-mot-de-passe', NEW_PASSWORD);
       refuse(400, { code: 'INVALID_PASSWORD', message: 'Invalid password' })(
         await pending(CHANGE_PASSWORD),
@@ -354,7 +362,8 @@ describe('SecurityPage — /compte/securite', () => {
       ['ouvert par lien magique', []],
       ['lié à Google seulement', [aGoogleAccount()]],
     ])('propose de définir un mot de passe à un compte %s', async (_cas, accounts) => {
-      const { security, defineForm } = await openSecurity(accounts);
+      const { openBlock, security, defineForm } = await openSecurity(accounts);
+      await openBlock('Gérer le mot de passe');
 
       expect(defineForm().getByLabelText('Nouveau mot de passe').getAttribute('autocomplete')).toBe(
         'new-password',
@@ -364,7 +373,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('définit le mot de passe puis propose de le changer', async () => {
-      const { submitDefine, pending, respond, view, security } = await openSecurity([]);
+      const { openBlock, submitDefine, pending, respond, view, security } = await openSecurity([]);
+      await openBlock('Gérer le mot de passe');
       await submitDefine(NEW_PASSWORD);
 
       const request = await pending(SET_PASSWORD);
@@ -378,7 +388,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('refuse un mot de passe de 11 caractères sans appeler le serveur', async () => {
-      const { submitDefine, settle, defineForm, httpMock } = await openSecurity([]);
+      const { openBlock, submitDefine, settle, defineForm, httpMock } = await openSecurity([]);
+      await openBlock('Gérer le mot de passe');
 
       await submitDefine('pistou-1234');
       await settle();
@@ -392,7 +403,9 @@ describe('SecurityPage — /compte/securite', () => {
     it.each(GENERIC_REFUSALS)(
       'annonce dans la section le refus de la définition après %s, sans recharger les méthodes',
       async (_cas, reply, message) => {
-        const { submitDefine, pending, settle, defineForm, httpMock } = await openSecurity([]);
+        const { openBlock, submitDefine, pending, settle, defineForm, httpMock } =
+          await openSecurity([]);
+        await openBlock('Gérer le mot de passe');
         await submitDefine(NEW_PASSWORD);
 
         reply(await pending(SET_PASSWORD));
@@ -405,7 +418,8 @@ describe('SecurityPage — /compte/securite', () => {
 
     describe('quand le serveur exige une connexion récente', () => {
       it('propose de se reconnecter par lien magique, sans Google pour un compte qui n’y est pas lié', async () => {
-        const { askReauth, reauthPanel } = await openSecurity([]);
+        const { openBlock, askReauth, reauthPanel } = await openSecurity([]);
+        await openBlock('Gérer le mot de passe');
 
         await askReauth();
 
@@ -419,7 +433,8 @@ describe('SecurityPage — /compte/securite', () => {
       });
 
       it('envoie le lien de reconnexion à l’adresse du compte, avec retour sur la rubrique Sécurité', async () => {
-        const { askReauth, reauthPanel, pending, settle, view } = await openSecurity([]);
+        const { openBlock, askReauth, reauthPanel, pending, settle, view } = await openSecurity([]);
+        await openBlock('Gérer le mot de passe');
         await askReauth();
 
         await userEvent.click(
@@ -440,9 +455,10 @@ describe('SecurityPage — /compte/securite', () => {
       });
 
       it('propose Google à un compte qui y est lié et y emmène le navigateur', async () => {
-        const { askReauth, reauthPanel, pending, settle, assign } = await openSecurity([
+        const { openBlock, askReauth, reauthPanel, pending, settle, assign } = await openSecurity([
           aGoogleAccount(),
         ]);
+        await openBlock('Gérer le mot de passe');
         await askReauth();
 
         await userEvent.click(reauthPanel().getByRole('button', { name: 'Continuer avec Google' }));
@@ -465,7 +481,8 @@ describe('SecurityPage — /compte/securite', () => {
       ])(
         'annonce l’échec de l’envoi du lien de reconnexion après %s',
         async (_cas, reply, message) => {
-          const { askReauth, reauthPanel, pending, settle } = await openSecurity([]);
+          const { openBlock, askReauth, reauthPanel, pending, settle } = await openSecurity([]);
+          await openBlock('Gérer le mot de passe');
           await askReauth();
 
           await userEvent.click(
@@ -495,9 +512,10 @@ describe('SecurityPage — /compte/securite', () => {
       ])(
         'annonce l’échec de la reconnexion Google (%s) sans quitter la page',
         async (_cas, reply, message) => {
-          const { askReauth, reauthPanel, pending, settle, assign } = await openSecurity([
-            aGoogleAccount(),
-          ]);
+          const { openBlock, askReauth, reauthPanel, pending, settle, assign } = await openSecurity(
+            [aGoogleAccount()],
+          );
+          await openBlock('Gérer le mot de passe');
           await askReauth();
 
           await userEvent.click(
@@ -512,7 +530,8 @@ describe('SecurityPage — /compte/securite', () => {
       );
 
       it('ne présente aucune violation axe avec le panneau de reconnexion affiché', async () => {
-        const { askReauth, reauthPanel, root } = await openSecurity([aGoogleAccount()]);
+        const { openBlock, askReauth, reauthPanel, root } = await openSecurity([aGoogleAccount()]);
+        await openBlock('Gérer le mot de passe');
         await askReauth();
 
         const violations = await axeViolations(root);
@@ -600,7 +619,8 @@ describe('SecurityPage — /compte/securite', () => {
     ])(
       'liste les méthodes d’%s et ne propose de délier que s’il en reste une autre',
       async (_cas, accounts, names, unlinkable, canLinkGoogle) => {
-        const { methods } = await openSecurity(accounts);
+        const { openBlock, methods } = await openSecurity(accounts);
+        await openBlock('Gérer les méthodes de connexion');
 
         expect(rowsIn(methods).map(textOf)).toEqual(names.map(startsWith));
         expect(unlinkButtons(methods).map(describedBy)).toEqual(unlinkable);
@@ -613,7 +633,10 @@ describe('SecurityPage — /compte/securite', () => {
     );
 
     it('lie Google en emmenant le navigateur vers Google, retour sur la rubrique Sécurité', async () => {
-      const { methods, pending, settle, assign } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, methods, pending, settle, assign } = await openSecurity([
+        aPasswordAccount(),
+      ]);
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
       const request = await pending(LINK_SOCIAL);
@@ -625,7 +648,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('n’émet qu’une demande de liaison sur un double clic et signale le bouton occupé', async () => {
-      const { methods, httpMock, settle, assign } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, methods, httpMock, settle, assign } = await openSecurity([
+        aPasswordAccount(),
+      ]);
+      await openBlock('Gérer les méthodes de connexion');
       const button = methods().getByRole('button', { name: 'Lier Google' });
 
       await userEvent.dblClick(button);
@@ -640,9 +666,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('garde « Lier Google » occupé une fois la navigation vers Google lancée', async () => {
-      const { methods, pending, settle, httpMock, assign } = await openSecurity([
+      const { openBlock, methods, pending, settle, httpMock, assign } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer les méthodes de connexion');
       const button = methods().getByRole('button', { name: 'Lier Google' });
       await userEvent.click(button);
       (await pending(LINK_SOCIAL)).flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
@@ -657,11 +684,12 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('efface le refus rapporté par Google dès une nouvelle demande de liaison', async () => {
-      const { security, methods, pending, settle, assign } = await openSecurity(
+      const { openBlock, security, methods, pending, settle, assign } = await openSecurity(
         [aPasswordAccount()],
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
       );
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
       (await pending(LINK_SOCIAL)).flush({ url: GOOGLE_AUTHORIZATION, redirect: false });
@@ -672,11 +700,12 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('efface le refus rapporté par Google après une déliaison réussie', async () => {
-      const { security, methods, pending, respond } = await openSecurity(
+      const { openBlock, security, methods, pending, respond } = await openSecurity(
         BOTH,
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
       );
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
@@ -705,7 +734,10 @@ describe('SecurityPage — /compte/securite', () => {
     ])(
       'annonce l’échec de la demande de liaison (%s) sans quitter la page',
       async (_cas, reply, message) => {
-        const { methods, pending, settle, assign } = await openSecurity([aPasswordAccount()]);
+        const { openBlock, methods, pending, settle, assign } = await openSecurity([
+          aPasswordAccount(),
+        ]);
+        await openBlock('Gérer les méthodes de connexion');
 
         await userEvent.click(methods().getByRole('button', { name: 'Lier Google' }));
         reply(await pending(LINK_SOCIAL));
@@ -736,11 +768,12 @@ describe('SecurityPage — /compte/securite', () => {
     ])(
       'explique en tête de la rubrique le refus ?error=%s rapporté par un lien de retour',
       async (code, message) => {
-        const { security, methods } = await openSecurity(
+        const { openBlock, security, methods } = await openSecurity(
           [aPasswordAccount()],
           [aDeviceSession()],
           `/compte/securite?error=${encodeURIComponent(code)}`,
         );
+        await openBlock('Gérer les méthodes de connexion');
 
         expect(alertsIn(security())).toEqual([message]);
         expect(alertsIn(methods())).toEqual([]);
@@ -764,7 +797,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('délie Google et ne le retire de la liste qu’après la réponse', async () => {
-      const { methods, pending, respond, view } = await openSecurity(BOTH);
+      const { openBlock, methods, pending, respond, view } = await openSecurity(BOTH);
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
@@ -784,7 +818,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('délie le mot de passe par l’identifiant de sa ligne', async () => {
-      const { methods, pending } = await openSecurity(BOTH);
+      const { openBlock, methods, pending } = await openSecurity(BOTH);
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Mot de passe')).getByRole('button', { name: 'Délier' }),
@@ -796,7 +831,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('n’émet qu’une déliaison sur un double clic et signale le bouton occupé', async () => {
-      const { methods, httpMock, respond } = await openSecurity(BOTH);
+      const { openBlock, methods, httpMock, respond } = await openSecurity(BOTH);
+      await openBlock('Gérer les méthodes de connexion');
       const button = within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' });
 
       await userEvent.dblClick(button);
@@ -811,7 +847,9 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('propose de se reconnecter quand le serveur exige une session récente, sans rien retirer', async () => {
-      const { methods, pending, settle, reauthPanel, httpMock } = await openSecurity(BOTH);
+      const { openBlock, methods, pending, settle, reauthPanel, httpMock } =
+        await openSecurity(BOTH);
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
@@ -844,7 +882,8 @@ describe('SecurityPage — /compte/securite', () => {
       ['un 429', tooManyAttempts, 'Trop de tentatives. Réessayez dans 30 secondes.'],
       ['un 500', serverDown, 'La modification a échoué. Réessayez plus tard.'],
     ])('annonce le refus de délier (%s), méthode conservée', async (_cas, reply, message) => {
-      const { methods, pending, settle, view } = await openSecurity(BOTH);
+      const { openBlock, methods, pending, settle, view } = await openSecurity(BOTH);
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Google')).getByRole('button', { name: 'Délier' }),
@@ -860,12 +899,13 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('explique qu’un compte protégé par la double authentification garde son mot de passe', async () => {
-      const { methods, pending, settle } = await openSecurity(
+      const { openBlock, methods, pending, settle } = await openSecurity(
         BOTH,
         [aDeviceSession()],
         '/compte/securite',
         aSessionBody({ email: 'ana@example.com', twoFactorEnabled: true }),
       );
+      await openBlock('Gérer les méthodes de connexion');
 
       await userEvent.click(
         within(rowFor(methods, 'Mot de passe')).getByRole('button', { name: 'Délier' }),
@@ -887,11 +927,12 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('ne présente aucune violation axe avec les méthodes et un refus de Google affichés', async () => {
-      const { security, methods, root } = await openSecurity(
+      const { openBlock, security, methods, root } = await openSecurity(
         BOTH,
         [aDeviceSession()],
         '/compte/securite?error=email_does_not_match',
       );
+      await openBlock('Gérer les méthodes de connexion');
 
       const violations = await axeViolations(root);
 
@@ -929,7 +970,8 @@ describe('SecurityPage — /compte/securite', () => {
     };
 
     it('liste les appareils, celui-ci d’abord puis du plus récemment actif au plus ancien', async () => {
-      const { devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+      await openBlock('Gérer les appareils connectés');
 
       const rows = rowsIn(devices).map(textOf);
 
@@ -943,7 +985,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('signale en texte l’appareil utilisé et ne propose de déconnecter que les autres', async () => {
-      const { devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices } = await openSecurity([aPasswordAccount()], UNORDERED);
+      await openBlock('Gérer les appareils connectés');
 
       const current = rowFor(devices, 'Edge sur Windows');
       const others = rowsIn(devices).filter((row) => row !== current);
@@ -959,10 +1002,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('déconnecte un autre appareil et ne le retire de la liste qu’après la réponse', async () => {
-      const { devices, pending, respond, view } = await openSecurity(
+      const { openBlock, devices, pending, respond, view } = await openSecurity(
         [aPasswordAccount()],
         UNORDERED,
       );
+      await openBlock('Gérer les appareils connectés');
 
       await userEvent.click(
         within(rowFor(devices, 'Chrome sur Android')).getByRole('button', { name: 'Déconnecter' }),
@@ -980,10 +1024,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('déconnecte tous les autres appareils et ne garde que celui-ci', async () => {
-      const { devices, pending, respond, view } = await openSecurity(
+      const { openBlock, devices, pending, respond, view } = await openSecurity(
         [aPasswordAccount()],
         UNORDERED,
       );
+      await openBlock('Gérer les appareils connectés');
 
       await userEvent.click(
         devices().getByRole('button', { name: 'Déconnecter tous les autres appareils' }),
@@ -1003,7 +1048,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('n’émet qu’une révocation sur un double clic et signale le bouton occupé', async () => {
-      const { devices, httpMock, respond } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices, httpMock, respond } = await openSecurity(
+        [aPasswordAccount()],
+        UNORDERED,
+      );
+      await openBlock('Gérer les appareils connectés');
       const button = within(rowFor(devices, 'Chrome sur Android')).getByRole('button', {
         name: 'Déconnecter',
       });
@@ -1021,7 +1070,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('n’émet qu’une déconnexion des autres appareils sur un double clic et signale le bouton occupé', async () => {
-      const { devices, httpMock, respond } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices, httpMock, respond } = await openSecurity(
+        [aPasswordAccount()],
+        UNORDERED,
+      );
+      await openBlock('Gérer les appareils connectés');
       const button = devices().getByRole('button', {
         name: 'Déconnecter tous les autres appareils',
       });
@@ -1038,7 +1091,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('explique le refus de déconnecter l’appareil utilisé', async () => {
-      const { devices, pending, settle } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices, pending, settle } = await openSecurity(
+        [aPasswordAccount()],
+        UNORDERED,
+      );
+      await openBlock('Gérer les appareils connectés');
 
       await userEvent.click(
         within(rowFor(devices, 'Chrome sur Android')).getByRole('button', { name: 'Déconnecter' }),
@@ -1083,7 +1140,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('ne présente aucune violation axe avec la liste des appareils affichée', async () => {
-      const { devices, root } = await openSecurity([aPasswordAccount()], UNORDERED);
+      const { openBlock, devices, root } = await openSecurity([aPasswordAccount()], UNORDERED);
+      await openBlock('Gérer les appareils connectés');
 
       const violations = await axeViolations(root);
 
@@ -1100,7 +1158,8 @@ describe('SecurityPage — /compte/securite', () => {
     const LINK_SENT = 'Un lien de confirmation a été envoyé à votre adresse actuelle.';
 
     it('affiche l’adresse actuelle et demande la nouvelle avec le champ email du navigateur', async () => {
-      const { emailChange } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, emailChange } = await openSecurity([aPasswordAccount()]);
+      await openBlock('Gérer l’adresse email');
 
       const field = emailChange().getByLabelText('Nouvelle adresse email');
       expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
@@ -1110,7 +1169,8 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('envoie la nouvelle adresse avec un retour sur la rubrique Sécurité', async () => {
-      const { submitEmailChange, pending } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, submitEmailChange, pending } = await openSecurity([aPasswordAccount()]);
+      await openBlock('Gérer l’adresse email');
 
       await submitEmailChange(NEW_EMAIL);
 
@@ -1121,8 +1181,9 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('annonce l’envoi du lien à l’adresse actuelle, garde l’adresse affichée et vide le champ', async () => {
-      const { submitEmailChange, pending, settle, view, emailChange, httpMock } =
+      const { openBlock, submitEmailChange, pending, settle, view, emailChange, httpMock } =
         await openSecurity([aPasswordAccount()]);
+      await openBlock('Gérer l’adresse email');
       await submitEmailChange(NEW_EMAIL);
 
       (await pending(CHANGE_EMAIL)).flush({ status: true });
@@ -1144,9 +1205,10 @@ describe('SecurityPage — /compte/securite', () => {
     ])(
       'refuse une nouvelle adresse %s sans appeler le serveur et le dit sur le champ',
       async (_cas, newEmail, message) => {
-        const { submitEmailChange, settle, emailChange, httpMock } = await openSecurity([
+        const { openBlock, submitEmailChange, settle, emailChange, httpMock } = await openSecurity([
           aPasswordAccount(),
         ]);
+        await openBlock('Gérer l’adresse email');
 
         await submitEmailChange(newEmail);
         await settle();
@@ -1162,9 +1224,9 @@ describe('SecurityPage — /compte/securite', () => {
     it.each(GENERIC_REFUSALS)(
       'annonce dans la section le refus de la demande après %s, adresse inchangée',
       async (_cas, reply, message) => {
-        const { submitEmailChange, pending, settle, emailChange, view } = await openSecurity([
-          aPasswordAccount(),
-        ]);
+        const { openBlock, submitEmailChange, pending, settle, emailChange, view } =
+          await openSecurity([aPasswordAccount()]);
+        await openBlock('Gérer l’adresse email');
         await submitEmailChange(NEW_EMAIL);
 
         reply(await pending(CHANGE_EMAIL));
@@ -1177,7 +1239,10 @@ describe('SecurityPage — /compte/securite', () => {
     );
 
     it('n’émet qu’une demande sur un double clic et signale le bouton occupé', async () => {
-      const { emailChange, httpMock, settle, view } = await openSecurity([aPasswordAccount()]);
+      const { openBlock, emailChange, httpMock, settle, view } = await openSecurity([
+        aPasswordAccount(),
+      ]);
+      await openBlock('Gérer l’adresse email');
       await userEvent.click(emailChange().getByLabelText('Nouvelle adresse email'));
       await userEvent.paste(NEW_EMAIL);
       const button = emailChange().getByRole('button', { name: 'Changer d’adresse email' });
@@ -1194,10 +1259,11 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('propose de changer d’adresse même si les méthodes de connexion sont illisibles', async () => {
-      const { main } = await openAccountApp('/compte/securite', aSessionBody(), [
+      const { openBlock, main } = await openAccountApp('/compte/securite', aSessionBody(), [
         { request: LIST_ACCOUNTS, reply: serverDown },
         deviceSessions([aDeviceSession()]),
       ]);
+      await openBlock('Gérer l’adresse email');
       const emailChange = within(
         within(main().getByRole('region', { name: 'Sécurité' })).getByRole('region', {
           name: 'Adresse email',
@@ -1209,11 +1275,12 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('affiche la nouvelle adresse au retour du lien de vérification, lue par la session à l’arrivée', async () => {
-      const { main } = await openAccountApp(
+      const { openBlock, main } = await openAccountApp(
         '/compte/securite',
         aSessionBody({ email: NEW_EMAIL }),
         [linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()])],
       );
+      await openBlock('Gérer l’adresse email');
       const emailChange = within(
         within(main().getByRole('region', { name: 'Sécurité' })).getByRole('region', {
           name: 'Adresse email',
@@ -1225,9 +1292,10 @@ describe('SecurityPage — /compte/securite', () => {
     });
 
     it('ne présente aucune violation axe avec une erreur affichée sur la nouvelle adresse', async () => {
-      const { submitEmailChange, settle, root, emailChange } = await openSecurity([
+      const { openBlock, submitEmailChange, settle, root, emailChange } = await openSecurity([
         aPasswordAccount(),
       ]);
+      await openBlock('Gérer l’adresse email');
       await submitEmailChange('ana.nouvelle@');
       await settle();
 
@@ -1259,6 +1327,7 @@ describe('SecurityPage — /compte/securite', () => {
       accounts: readonly LinkedAccountBody[] = [aPasswordAccount()],
     ) => {
       const app = await openSecurity(accounts, [aDeviceSession()], '/compte/securite', session);
+      await app.openBlock('Gérer la double authentification');
       const passwordField = () => app.twoFactor().getByLabelText('Mot de passe actuel');
       const codeField = () => app.twoFactor().getByLabelText('Code de vérification');
       const openStep = async (action: string): Promise<void> => {
@@ -1640,6 +1709,7 @@ describe('SecurityPage — /compte/securite', () => {
         await app.settle();
         await app.router.navigateByUrl('/compte/securite');
         await app.respond(linkedAccounts([aPasswordAccount()]), deviceSessions([aDeviceSession()]));
+        await app.openBlock('Gérer la double authentification');
       };
       const textOfRoot = (root: HTMLElement): string => root.textContent;
 
@@ -2172,6 +2242,258 @@ describe('SecurityPage — /compte/securite', () => {
       const violations = await axeViolations(root);
 
       expect(passwordField()).toBeTruthy();
+      expect(violations).toEqual([]);
+    });
+  });
+
+  describe('résumé et blocs repliables', () => {
+    const INACTIVE = aSessionBody({ email: 'ana@example.com' });
+    const ACTIVE = aSessionBody({ email: 'ana@example.com', twoFactorEnabled: true });
+    const BOTH = [aPasswordAccount(), aGoogleAccount()];
+    const PHONE = aDeviceSession({
+      id: 'session-telephone',
+      current: false,
+      userAgent: ANDROID_CHROME,
+    });
+    const OLD_DEVICE = aDeviceSession({ id: 'session-ancienne', current: false, userAgent: null });
+
+    const textOf = (element: Element): string => element.textContent.replace(/\s+/g, ' ').trim();
+    const summaryIn = (security: Awaited<ReturnType<typeof openSecurity>>['security']): string[] =>
+      within(security().getByRole('list', { name: 'État de la sécurité' }))
+        .getAllByRole('listitem')
+        .map(textOf);
+    const panelOf = (toggle: HTMLElement): HTMLElement | null =>
+      document.getElementById(toggle.getAttribute('aria-controls') ?? '');
+    const hiddenFromAssistiveTech = (panel: HTMLElement | null): boolean =>
+      panel === null || isInaccessible(panel);
+
+    const BLOCKS: readonly [string, string, (panel: HTMLElement) => HTMLElement[], number][] = [
+      [
+        'Changer mon mot de passe',
+        'Gérer le mot de passe',
+        (panel) => within(panel).queryAllByLabelText('Mot de passe actuel'),
+        1,
+      ],
+      [
+        'Méthodes de connexion',
+        'Gérer les méthodes de connexion',
+        (panel) => within(panel).queryAllByRole('button', { name: 'Délier' }),
+        2,
+      ],
+      [
+        'Double authentification',
+        'Gérer la double authentification',
+        (panel) =>
+          within(panel).queryAllByRole('button', { name: 'Activer la double authentification' }),
+        1,
+      ],
+      [
+        'Adresse email',
+        'Gérer l’adresse email',
+        (panel) => within(panel).queryAllByLabelText('Nouvelle adresse email'),
+        1,
+      ],
+      [
+        'Appareils connectés',
+        'Gérer les appareils connectés',
+        (panel) => within(panel).queryAllByRole('listitem'),
+        1,
+      ],
+    ];
+    const TOGGLES = BLOCKS.map(([, toggle]) => toggle);
+
+    it.each<[string, readonly LinkedAccountBody[], object, readonly DeviceSessionBody[], string[]]>(
+      [
+        [
+          'un compte à mot de passe sur deux appareils',
+          [aPasswordAccount()],
+          INACTIVE,
+          [aDeviceSession(), PHONE],
+          [
+            'Mot de passe : défini',
+            'Double authentification : désactivée',
+            'Google : non lié',
+            'Appareils connectés : 2',
+          ],
+        ],
+        [
+          'un compte Google seul sur un appareil',
+          [aGoogleAccount()],
+          INACTIVE,
+          [aDeviceSession()],
+          [
+            'Mot de passe : non défini',
+            'Double authentification : désactivée',
+            'Google : lié',
+            'Appareils connectés : 1',
+          ],
+        ],
+        [
+          'un compte protégé et lié à Google sur trois appareils',
+          BOTH,
+          ACTIVE,
+          [aDeviceSession(), PHONE, OLD_DEVICE],
+          [
+            'Mot de passe : défini',
+            'Double authentification : activée',
+            'Google : lié',
+            'Appareils connectés : 3',
+          ],
+        ],
+      ],
+    )(
+      'résume en texte l’état de la sécurité pour %s',
+      async (_cas, accounts, session, sessions, summary) => {
+        const { security } = await openSecurity(accounts, sessions, '/compte/securite', session);
+
+        expect(summaryIn(security)).toEqual(summary);
+      },
+    );
+
+    it('place le résumé avant le premier bloc de la rubrique', async () => {
+      const { security, root } = await openSecurity([aPasswordAccount()]);
+      const order = (element: HTMLElement): number =>
+        Array.from(root.querySelectorAll('*')).indexOf(element);
+
+      const summary = security().getByRole('list', { name: 'État de la sécurité' });
+      const firstToggle = security().getByRole('button', { name: 'Gérer le mot de passe' });
+
+      expect(order(summary)).toBeGreaterThanOrEqual(0);
+      expect(order(summary)).toBeLessThan(order(firstToggle));
+    });
+
+    it('met à jour le nombre d’appareils du résumé après une déconnexion', async () => {
+      const { security, devices, openBlock, pending, respond } = await openSecurity(
+        [aPasswordAccount()],
+        [aDeviceSession(), PHONE],
+      );
+      await openBlock('Gérer les appareils connectés');
+
+      await userEvent.click(devices().getByRole('button', { name: 'Déconnecter' }));
+      (await pending(revokeSession('session-telephone'))).flush(null, {
+        status: 204,
+        statusText: 'No Content',
+      });
+      await respond(deviceSessions([aDeviceSession()]));
+
+      expect(summaryIn(security).at(-1)).toBe('Appareils connectés : 1');
+    });
+
+    it.each(BLOCKS)(
+      'replie « %s » à l’arrivée derrière un bouton « %s » qui en masque le contenu',
+      async (region, toggleName) => {
+        const { security } = await openSecurity(BOTH);
+        const block = within(security().getByRole('region', { name: region }));
+
+        const toggle = block.getByRole('button', { name: toggleName });
+
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        expect(toggle.getAttribute('aria-controls')).toMatch(/\S/);
+        expect(hiddenFromAssistiveTech(panelOf(toggle))).toBe(true);
+        expect(block.getAllByRole('button')).toEqual([toggle]);
+      },
+    );
+
+    it.each(BLOCKS)(
+      'déplie « %s » avec « %s », contenu exposé et focus gardé sur le bouton',
+      async (region, toggleName, content, shown) => {
+        const { security, openBlock } = await openSecurity(BOTH);
+        const toggle = within(security().getByRole('region', { name: region })).getByRole(
+          'button',
+          { name: toggleName },
+        );
+
+        await openBlock(toggleName);
+
+        const panel = panelOf(toggle);
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        expect(panel === null ? 0 : content(panel).length).toBe(shown);
+        expect(hiddenFromAssistiveTech(panel)).toBe(false);
+        expect(document.activeElement).toBe(toggle);
+      },
+    );
+
+    it('replie un bloc ouvert d’un second clic sur son bouton', async () => {
+      const { security, openBlock } = await openSecurity(BOTH);
+      await openBlock('Gérer l’adresse email');
+      const toggle = security().getByRole('button', { name: 'Gérer l’adresse email' });
+
+      await userEvent.click(toggle);
+      TestBed.tick();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(hiddenFromAssistiveTech(panelOf(toggle))).toBe(true);
+    });
+
+    it('n’ouvre que le bloc demandé', async () => {
+      const { security, openBlock } = await openSecurity(BOTH);
+
+      await openBlock('Gérer la double authentification');
+
+      expect(
+        TOGGLES.map((name) =>
+          security().getByRole('button', { name }).getAttribute('aria-expanded'),
+        ),
+      ).toEqual(['false', 'false', 'true', 'false', 'false']);
+    });
+
+    it('replie aussi le bloc de définition d’un mot de passe, derrière le même bouton', async () => {
+      const { security } = await openSecurity([]);
+
+      const toggle = within(
+        security().getByRole('region', { name: 'Définir un mot de passe' }),
+      ).getByRole('button', { name: 'Gérer le mot de passe' });
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('ouvre de lui-même le bloc des appareils quand leur lecture a échoué', async () => {
+      const { main } = await openAccountApp('/compte/securite', INACTIVE, [
+        linkedAccounts([aPasswordAccount()]),
+        { request: DEVICE_SESSIONS, reply: serverDown },
+      ]);
+
+      const toggle = main().getByRole('button', { name: 'Gérer les appareils connectés' });
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(hiddenFromAssistiveTech(panelOf(toggle))).toBe(false);
+    });
+
+    it('garde la suppression du compte en dernière région, visible sans bouton de dépliage', async () => {
+      const { security } = await openSecurity(BOTH);
+      const deletion = security().getByRole('region', { name: 'Supprimer mon compte' });
+
+      const buttons = within(deletion).getAllByRole('button');
+
+      expect(security().getAllByRole('region').at(-1)).toBe(deletion);
+      expect(buttons.map(textOf)).toEqual(['Supprimer mon compte']);
+      expect(buttons.map((button) => button.hasAttribute('aria-expanded'))).toEqual([false]);
+    });
+
+    it('ne présente aucune violation axe avec tous les blocs repliés', async () => {
+      const { security, root } = await openSecurity(BOTH);
+
+      const violations = await axeViolations(root);
+
+      expect(
+        TOGGLES.map((name) =>
+          security().getByRole('button', { name }).getAttribute('aria-expanded'),
+        ),
+      ).toEqual(['false', 'false', 'false', 'false', 'false']);
+      expect(violations).toEqual([]);
+    });
+
+    it('ne présente aucune violation axe avec tous les blocs dépliés', async () => {
+      const { security, openBlock, root } = await openSecurity(BOTH);
+      for (const name of TOGGLES) await openBlock(name);
+
+      const violations = await axeViolations(root);
+
+      expect(
+        TOGGLES.map((name) =>
+          security().getByRole('button', { name }).getAttribute('aria-expanded'),
+        ),
+      ).toEqual(['true', 'true', 'true', 'true', 'true']);
       expect(violations).toEqual([]);
     });
   });

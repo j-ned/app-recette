@@ -7,6 +7,7 @@ import { FocusOnArrival } from './focus-on-arrival';
 import { LinkedAccountsSection } from './linked-accounts-section';
 import { PasswordSection } from './password-section';
 import { ReauthPanel } from './reauth-panel';
+import { SecuritySummary } from './security-summary';
 import { SessionsSection } from './sessions-section';
 import { TwoFactorSection } from './two-factor-section';
 
@@ -19,12 +20,13 @@ import { TwoFactorSection } from './two-factor-section';
     LinkedAccountsSection,
     PasswordSection,
     ReauthPanel,
+    SecuritySummary,
     SessionsSection,
     TwoFactorSection,
   ],
   providers: [AccountSecurityFacade],
   template: `
-    <section aria-labelledby="security-title" class="max-w-md space-y-8">
+    <section aria-labelledby="security-title" class="space-y-6">
       <h2
         id="security-title"
         appFocusOnArrival
@@ -54,11 +56,12 @@ import { TwoFactorSection } from './two-factor-section';
           type="button"
           (click)="security.reloadMethods()"
           [attr.aria-busy]="security.methodsRetrying()"
-          class="rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          class="rounded-lg bg-zinc-800 px-4 py-2 text-sm font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Réessayer
         </button>
       } @else if (security.methodsLoaded()) {
+        <app-security-summary class="pb-2" />
         <app-password-section />
         <app-linked-accounts-section (acted)="returnMessage.set(null)" />
         <app-two-factor-section />
@@ -66,7 +69,7 @@ import { TwoFactorSection } from './two-factor-section';
       <app-email-section />
       <app-sessions-section />
       @if (security.methodsLoaded()) {
-        <app-delete-account-section />
+        <app-delete-account-section class="pt-4" />
       }
     </section>
   `,

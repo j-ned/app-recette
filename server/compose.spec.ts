@@ -4,6 +4,7 @@ import { composeApp } from './compose.js';
 import { parseEnv } from './env.js';
 import { CookieJar } from './testing/cookies.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
+import { totpCodeFor } from './testing/totp.js';
 
 const refusingFetch: typeof fetch = () => Promise.reject(new Error('réseau interdit en test'));
 
@@ -98,6 +99,117 @@ describe('composeApp', () => {
         .parse(await (await app.request('/api/recipes')).json())
         .map((recipe) => recipe.title);
       expect(titles.filter((title) => title === 'Tarte de la famille Ana')).toEqual([]);
+    });
+
+    it('journalise la suppression en une ligne JSON sans donnée personnelle sur la sortie d’information', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const app = composeApp({
+        env: parseEnv({}),
+        fetch: refusingFetch,
+        clientIp: () => '127.0.0.1',
+      });
+      await postJson(app, '/api/auth/sign-up/email', {
+        name: 'Ana',
+        email: 'ana@famille.example',
+        password,
+        callbackURL: '/',
+      });
+      const link = /https?:\/\/\S+\/api\/auth\/verify-email\?\S+/.exec(
+        logged.mock.calls.map((call) => String(call[0])).join('\n'),
+      );
+      assert(link, 'aucun lien de vérification journalisé');
+      const verified = new URL(link[0]);
+      const jar = new CookieJar();
+      jar.store(await app.request(verified.pathname + verified.search));
+      const session = z
+        .object({ user: z.object({ id: z.string() }) })
+        .parse(
+          await (
+            await app.request('/api/auth/get-session', { headers: { cookie: jar.header() } })
+          ).json(),
+        );
+      const before = logged.mock.calls.length;
+
+      const deleted = await postJson(app, '/api/auth/delete-user', { password }, jar.header());
+
+      expect(deleted.status).toBe(200);
+      const lines: readonly unknown[][] = logged.mock.calls.slice(before);
+      expect(lines).toHaveLength(1);
+      const [line] = lines;
+      assert(line, 'aucune ligne journalisée');
+      expect(line).toHaveLength(1);
+      const [entry] = line;
+      assert(typeof entry === 'string', 'ligne non textuelle');
+      expect(entry).not.toContain('\n');
+      expect(JSON.parse(entry)).toStrictEqual({
+        action: 'account-delete',
+        outcome: 'succeeded',
+        userId: session.user.id,
+      });
+    });
+
+    it('journalise sous l’identifiant du compte le refus d’un lien magique pour un compte protégé par la 2FA', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+      const app = composeApp({
+        env: parseEnv({}),
+        fetch: refusingFetch,
+        clientIp: () => '127.0.0.1',
+      });
+      const linkFor = (path: string) => {
+        const match = new RegExp(`https?://\\S+/api/auth/${path}\\?\\S+`).exec(
+          logged.mock.calls.map((call) => String(call[0])).join('\n'),
+        );
+        assert(match, `aucun lien ${path} journalisé`);
+        const url = new URL(match[0]);
+        return url.pathname + url.search;
+      };
+      await postJson(app, '/api/auth/sign-up/email', {
+        name: 'Ana',
+        email: 'ana@famille.example',
+        password,
+        callbackURL: '/',
+      });
+      const jar = new CookieJar();
+      jar.store(await app.request(linkFor('verify-email')));
+      const session = z
+        .object({ user: z.object({ id: z.string() }) })
+        .parse(
+          await (
+            await app.request('/api/auth/get-session', { headers: { cookie: jar.header() } })
+          ).json(),
+        );
+      const enabled = await postJson(
+        app,
+        '/api/auth/two-factor/enable',
+        { password },
+        jar.header(),
+      );
+      jar.store(enabled);
+      const { totpURI } = z.object({ totpURI: z.string() }).parse(await enabled.json());
+      jar.store(
+        await postJson(
+          app,
+          '/api/auth/two-factor/verify-totp',
+          { code: totpCodeFor(totpURI) },
+          jar.header(),
+        ),
+      );
+      await postJson(app, '/api/auth/sign-in/magic-link', {
+        email: 'ana@famille.example',
+        callbackURL: '/',
+      });
+      const magicLink = linkFor('magic-link/verify');
+      const before = logged.mock.calls.length;
+
+      const res = await app.request(magicLink);
+
+      expect(res.status).toBe(302);
+      const lines: readonly unknown[][] = logged.mock.calls.slice(before);
+      expect(lines.map((line) => JSON.parse(String(line[0])) as unknown)).toStrictEqual([
+        { action: 'passwordless-sign-in', outcome: 'refused', userId: session.user.id },
+      ]);
     });
   });
 });

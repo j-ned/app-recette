@@ -18,6 +18,7 @@ import { createInMemoryStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
+import { RecordingSecurityLog } from '../testing/recording-security-log.js';
 import {
   aTestUser,
   browserRequest,
@@ -85,6 +86,7 @@ function assemble(
   ports: Parameters<typeof eraseAccountData>[0],
 ): TestApp {
   const emails = new RecordingEmailSender();
+  const securityLog = new RecordingSecurityLog();
   const rateLimiter = createInMemoryRateLimiter();
   const auth = createAuth({
     database,
@@ -105,9 +107,10 @@ function assemble(
     rateLimiter,
     clock: systemClock,
     clientIp: forwardedClientIp,
+    securityLog,
     auth,
   });
-  return { app, emails };
+  return { app, emails, securityLog };
 }
 
 const harnesses: Record<string, () => Promise<DeletionHarness>> = {

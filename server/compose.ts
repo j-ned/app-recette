@@ -12,6 +12,7 @@ import type { ServerEnv } from './env.js';
 import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
 import { importRecipeFromUrl } from './importer.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
+import { consoleSecurityLog } from './security-log.js';
 import { createInMemoryStore } from './store.js';
 
 export interface ComposeOptions {
@@ -55,6 +56,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     allowedOrigins: env.allowedOrigins,
     clock: systemClock,
     clientIp: env.trustProxy ? forwardedClientIp : clientIp,
+    securityLog: consoleSecurityLog,
     auth,
   });
 }

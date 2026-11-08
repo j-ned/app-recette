@@ -45,27 +45,38 @@ import { FocusOnArrival } from './focus-on-arrival';
             Créer ma première recette
           </a>
         } @else {
-          <ul class="divide-y divide-zinc-800">
-            @for (recipe of page.recipes; track recipe.id) {
-              <li class="flex items-center justify-between gap-4 py-3">
-                <h3 class="min-w-0 truncate text-base font-semibold text-white">
-                  <button
-                    type="button"
-                    (click)="open(recipe)"
-                    class="cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                  >
-                    {{ recipe.title }}
-                  </button>
-                </h3>
-                @if (recipe.canEdit) {
-                  <button
-                    type="button"
-                    (click)="remove(recipe)"
-                    class="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                  >
-                    Supprimer <span class="sr-only">{{ recipe.title }}</span>
-                  </button>
-                }
+          <ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            @for (recipe of page.recipes; track recipe.id; let i = $index) {
+              <li
+                class="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/60"
+              >
+                <img
+                  [src]="recipe.imageUrl"
+                  alt=""
+                  [loading]="i < 3 ? 'eager' : 'lazy'"
+                  decoding="async"
+                  class="aspect-video w-full bg-zinc-800 object-cover"
+                />
+                <div class="flex flex-1 items-start justify-between gap-3 p-4">
+                  <h3 class="min-w-0 text-base font-semibold text-white">
+                    <button
+                      type="button"
+                      (click)="open(recipe)"
+                      class="cursor-pointer text-left line-clamp-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      {{ recipe.title }}
+                    </button>
+                  </h3>
+                  @if (recipe.canEdit) {
+                    <button
+                      type="button"
+                      (click)="remove(recipe)"
+                      class="shrink-0 rounded-lg border border-zinc-500 px-3 py-1.5 text-sm text-zinc-200 cursor-pointer hover:border-red-400 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      Supprimer <span class="sr-only">{{ recipe.title }}</span>
+                    </button>
+                  }
+                </div>
               </li>
             }
           </ul>

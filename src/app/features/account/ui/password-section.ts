@@ -13,6 +13,7 @@ import { focusFirstInvalidField, strongPassword } from '../../auth/ui/auth-form-
 import { AccountSecurityFacade } from '../account-security.facade';
 import type { SecurityFailure } from '../domain/security-failure';
 import type { ChangePasswordRequest } from '../domain/security.gateway';
+import { CollapsibleCard } from './collapsible-card';
 
 const EMPTY_CHANGE: ChangePasswordRequest = {
   currentPassword: '',
@@ -23,13 +24,20 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
 @Component({
   selector: 'app-password-section',
   host: { class: 'block' },
-  imports: [FormRoot, FormField, AuthField],
+  imports: [FormRoot, FormField, AuthField, CollapsibleCard],
   template: `
-    @if (security.hasPassword()) {
-      <section aria-labelledby="change-password-title" class="space-y-4">
-        <h3 id="change-password-title" class="text-lg font-bold text-white">
-          Changer mon mot de passe
-        </h3>
+    <app-collapsible-card
+      [heading]="security.hasPassword() ? 'Changer mon mot de passe' : 'Définir un mot de passe'"
+      [headingId]="security.hasPassword() ? 'change-password-title' : 'set-password-title'"
+      [description]="
+        security.hasPassword()
+          ? 'Modifiez le mot de passe utilisé pour vous connecter.'
+          : 'Aucun mot de passe : vous vous connectez par Google ou par lien.'
+      "
+      toggleLabel="Gérer le mot de passe"
+      [(open)]="open"
+    >
+      @if (security.hasPassword()) {
         @if (changeFailure(); as message) {
           <p
             role="alert"
@@ -38,7 +46,7 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
             {{ message }}
           </p>
         }
-        <form [formRoot]="changeForm" class="space-y-5">
+        <form [formRoot]="changeForm" class="max-w-md space-y-5">
           <app-auth-field
             [field]="changeForm.currentPassword"
             inputId="current-password"
@@ -64,17 +72,12 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
           <button
             type="submit"
             [attr.aria-busy]="changeForm().submitting()"
-            class="rounded-md bg-red-600 px-4 py-2.5 font-bold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="rounded-lg bg-red-600 px-4 py-2.5 font-bold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             Changer le mot de passe
           </button>
         </form>
-      </section>
-    } @else {
-      <section aria-labelledby="set-password-title" class="space-y-4">
-        <h3 id="set-password-title" class="text-lg font-bold text-white">
-          Définir un mot de passe
-        </h3>
+      } @else {
         <p class="text-sm text-zinc-300">
           Vous pourrez ensuite vous connecter avec votre email et ce mot de passe.
         </p>
@@ -86,7 +89,7 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
             {{ message }}
           </p>
         }
-        <form [formRoot]="setForm" class="space-y-5">
+        <form [formRoot]="setForm" class="max-w-md space-y-5">
           <app-auth-field
             [field]="setForm.newPassword"
             inputId="defined-password"
@@ -97,13 +100,13 @@ const EMPTY_CHANGE: ChangePasswordRequest = {
           <button
             type="submit"
             [attr.aria-busy]="setForm().submitting()"
-            class="rounded-md bg-red-600 px-4 py-2.5 font-bold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="rounded-lg bg-red-600 px-4 py-2.5 font-bold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             Définir le mot de passe
           </button>
         </form>
-      </section>
-    }
+      }
+    </app-collapsible-card>
   `,
 })
 export class PasswordSection {
@@ -112,6 +115,7 @@ export class PasswordSection {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
 
+  protected readonly open = signal(false);
   protected readonly changeFailure = signal<string | null>(null);
   private readonly change = signal<ChangePasswordRequest>(EMPTY_CHANGE);
   protected readonly changeForm = form(

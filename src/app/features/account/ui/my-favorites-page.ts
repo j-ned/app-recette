@@ -45,23 +45,34 @@ import { FocusOnArrival } from './focus-on-arrival';
             Parcourir le catalogue
           </a>
         } @else {
-          <ul class="divide-y divide-zinc-800">
+          <ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             @for (recipe of favorites; track recipe.id; let i = $index) {
-              <li class="flex items-center justify-between gap-4 py-3">
-                <h3 class="min-w-0 truncate text-base font-semibold text-white">
-                  {{ recipe.title }}
-                </h3>
-                <button
-                  type="button"
-                  [appFavoriteToggle]="recipe"
-                  [attr.data-favorite-id]="recipe.id"
-                  (click)="keepFocusAfterRemoving(favorites, i)"
-                  class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-zinc-700 text-red-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  <svg class="size-5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                  </svg>
-                </button>
+              <li
+                class="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/60"
+              >
+                <img
+                  [src]="recipe.imageUrl"
+                  alt=""
+                  [loading]="i < 3 ? 'eager' : 'lazy'"
+                  decoding="async"
+                  class="aspect-video w-full bg-zinc-800 object-cover"
+                />
+                <div class="flex flex-1 items-start justify-between gap-3 p-4">
+                  <h3 class="min-w-0 line-clamp-2 text-base font-semibold text-white">
+                    {{ recipe.title }}
+                  </h3>
+                  <button
+                    type="button"
+                    [appFavoriteToggle]="recipe"
+                    [attr.data-favorite-id]="recipe.id"
+                    (click)="keepFocusAfterRemoving(favorites, i)"
+                    class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-zinc-500 text-red-500 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  >
+                    <svg class="size-5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+                    </svg>
+                  </button>
+                </div>
               </li>
             }
           </ul>

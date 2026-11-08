@@ -190,4 +190,46 @@ describe('MyRecipesPage — /compte/recettes', () => {
       ),
     ).toEqual([]);
   });
+
+  it('présente chaque recette en carte avec sa photo décorative, titre et actions conservés', async () => {
+    const withPhoto = [
+      aRecipe({
+        id: 'soupe',
+        title: 'Soupe au pistou',
+        imageUrl: 'https://images.example/soupe.jpg',
+      }),
+      aRecipe({
+        id: 'tarte',
+        title: 'Tarte aux pommes',
+        imageUrl: 'https://images.example/tarte.jpg',
+      }),
+    ];
+    const { section, titles } = await openMyRecipes(answer(page(withPhoto)));
+
+    const cards = section().getAllByRole('listitem');
+
+    expect(
+      cards.map((card) =>
+        Array.from(card.querySelectorAll('img')).map((img) => [
+          img.getAttribute('src'),
+          img.getAttribute('alt'),
+        ]),
+      ),
+    ).toEqual([
+      [['https://images.example/soupe.jpg', '']],
+      [['https://images.example/tarte.jpg', '']],
+    ]);
+    expect(cards.flatMap((card) => within(card).queryAllByRole('img'))).toEqual([]);
+    expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
+    expect(
+      cards.map((card) =>
+        within(card)
+          .getAllByRole('button')
+          .map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
+      ),
+    ).toEqual([
+      ['Soupe au pistou', 'Supprimer Soupe au pistou'],
+      ['Tarte aux pommes', 'Supprimer Tarte aux pommes'],
+    ]);
+  });
 });

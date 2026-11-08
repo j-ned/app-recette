@@ -17,6 +17,7 @@ import {
   nextSetupState,
 } from '../domain/two-factor-setup';
 import { BackupCodes } from './backup-codes';
+import { CollapsibleCard } from './collapsible-card';
 import { CurrentPasswordStep } from './current-password-step';
 import { TwoFactorWizard } from './two-factor-wizard';
 
@@ -27,11 +28,16 @@ const BUTTON_CLASS =
 
 @Component({
   selector: 'app-two-factor-section',
-  imports: [BackupCodes, CurrentPasswordStep, TwoFactorWizard],
+  imports: [BackupCodes, CollapsibleCard, CurrentPasswordStep, TwoFactorWizard],
   host: { class: 'block' },
   template: `
-    <section aria-labelledby="two-factor-title" class="space-y-4">
-      <h3 id="two-factor-title" class="text-lg font-bold text-white">Double authentification</h3>
+    <app-collapsible-card
+      heading="Double authentification"
+      headingId="two-factor-title"
+      description="Un code à usage unique en plus de votre mot de passe."
+      toggleLabel="Gérer la double authentification"
+      [(open)]="open"
+    >
       @if (failure(); as message) {
         <p
           role="alert"
@@ -84,7 +90,7 @@ const BUTTON_CLASS =
           Définissez d’abord un mot de passe pour activer la double authentification.
         </p>
       }
-    </section>
+    </app-collapsible-card>
   `,
 })
 export class TwoFactorSection {
@@ -94,6 +100,7 @@ export class TwoFactorSection {
   private readonly mainAction = viewChild<ElementRef<HTMLButtonElement>>('mainAction');
 
   protected readonly buttonClass = BUTTON_CLASS;
+  protected readonly open = signal(false);
   protected readonly setup = signal<TwoFactorSetupState>(INITIAL_SETUP);
   protected readonly wizardOpen = computed(() => {
     const { step } = this.setup();

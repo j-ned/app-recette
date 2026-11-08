@@ -8,6 +8,7 @@ import { AuthField } from '../../auth/ui/auth-field';
 import { emailAddress, focusFirstInvalidField } from '../../auth/ui/auth-form-rules';
 import { AccountGateway } from '../domain/account.gateway';
 import { refusalMessage } from '../domain/security-failure';
+import { CollapsibleCard } from './collapsible-card';
 
 interface EmailChange {
   readonly newEmail: string;
@@ -18,10 +19,15 @@ const EMPTY_CHANGE: EmailChange = { newEmail: '' };
 @Component({
   selector: 'app-email-section',
   host: { class: 'block' },
-  imports: [FormRoot, AuthField],
+  imports: [FormRoot, AuthField, CollapsibleCard],
   template: `
-    <section aria-labelledby="email-change-title" class="space-y-4">
-      <h3 id="email-change-title" class="text-lg font-bold text-white">Adresse email</h3>
+    <app-collapsible-card
+      heading="Adresse email"
+      headingId="email-change-title"
+      description="L’adresse où vous recevez vos liens de connexion."
+      toggleLabel="Gérer l’adresse email"
+      [(open)]="open"
+    >
       <dl class="text-sm">
         <dt class="text-zinc-400">Adresse actuelle</dt>
         <dd class="text-white">{{ currentEmail() }}</dd>
@@ -50,7 +56,7 @@ const EMPTY_CHANGE: EmailChange = { newEmail: '' };
           Changer d’adresse email
         </button>
       </form>
-    </section>
+    </app-collapsible-card>
   `,
 })
 export class EmailSection {
@@ -59,6 +65,7 @@ export class EmailSection {
   private readonly notifications = inject(NotificationStore);
 
   protected readonly currentEmail = computed(() => this.session.user()?.email ?? '');
+  protected readonly open = signal(false);
   protected readonly failure = signal<string | null>(null);
   private readonly change = signal<EmailChange>(EMPTY_CHANGE);
   protected readonly changeForm = form(

@@ -218,4 +218,45 @@ describe('MyFavoritesPage — /compte/favoris', () => {
       main().getByRole('heading', { level: 2, name: 'Mes favoris' }),
     );
   });
+
+  it('présente chaque favori en carte avec sa photo décorative, titre et retrait conservés', async () => {
+    const { section, titles } = await openMyFavorites(
+      ['tarte', 'soupe'],
+      answer([
+        aRecipe({
+          id: 'soupe',
+          title: 'Soupe au pistou',
+          imageUrl: 'https://images.example/soupe.jpg',
+        }),
+        aRecipe({
+          id: 'tarte',
+          title: 'Tarte aux pommes',
+          imageUrl: 'https://images.example/tarte.jpg',
+        }),
+      ]),
+    );
+
+    const cards = section().getAllByRole('listitem');
+
+    expect(
+      cards.map((card) =>
+        Array.from(card.querySelectorAll('img')).map((img) => [
+          img.getAttribute('src'),
+          img.getAttribute('alt'),
+        ]),
+      ),
+    ).toEqual([
+      [['https://images.example/soupe.jpg', '']],
+      [['https://images.example/tarte.jpg', '']],
+    ]);
+    expect(cards.flatMap((card) => within(card).queryAllByRole('img'))).toEqual([]);
+    expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
+    expect(
+      cards.map((card) =>
+        within(card)
+          .getAllByRole('button')
+          .map((b) => b.getAttribute('aria-label')),
+      ),
+    ).toEqual([[favoriteButtonName('Soupe au pistou')], [favoriteButtonName('Tarte aux pommes')]]);
+  });
 });

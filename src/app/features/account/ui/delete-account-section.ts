@@ -37,7 +37,7 @@ interface Confirmation {
 const EMPTY_CONFIRMATION: Confirmation = { password: '', understood: false };
 
 const BUTTON_CLASS =
-  'rounded-md px-4 py-2.5 font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
+  'rounded-lg px-4 py-2.5 font-semibold text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
 
 function publishedRecipesNotice({ recipes, hasMore }: MyRecipes): string {
   if (hasMore) {
@@ -53,8 +53,12 @@ function publishedRecipesNotice({ recipes, hasMore }: MyRecipes): string {
   imports: [AuthField, FocusOnArrival, FormField, FormRoot],
   host: { class: 'block' },
   template: `
-    <section aria-labelledby="delete-account-title" class="space-y-4">
-      <h3 id="delete-account-title" class="text-lg font-bold text-white">Supprimer mon compte</h3>
+    <section
+      aria-labelledby="delete-account-title"
+      class="space-y-4 rounded-2xl border border-red-500/50 bg-red-950/20 p-5 sm:p-6"
+    >
+      <p class="text-xs font-bold tracking-wider text-red-400 uppercase">Zone de danger</p>
+      <h3 id="delete-account-title" class="text-lg font-bold text-red-400">Supprimer mon compte</h3>
       <p class="text-sm text-zinc-300">
         Vos informations, vos favoris et vos recettes publiées seront effacés.
       </p>

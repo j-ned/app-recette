@@ -86,6 +86,11 @@ export async function startAccountApp(
 
   const main = () => within(view.getByRole('main'));
 
+  const openBlock = async (toggleName: string): Promise<void> => {
+    await userEvent.click(main().getByRole('button', { name: toggleName }));
+    TestBed.tick();
+  };
+
   const signInAs = async (
     body: object = aSessionBody(),
     onArrival: readonly ExpectedRequest[] = [],
@@ -112,6 +117,7 @@ export async function startAccountApp(
     root,
     view,
     main,
+    openBlock,
     pending,
     answer,
     settle,

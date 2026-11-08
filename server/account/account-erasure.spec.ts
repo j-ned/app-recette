@@ -1,6 +1,4 @@
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import { UserIdSchema } from '../auth/auth-service.js';
@@ -12,6 +10,7 @@ import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/fa
 import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { eraseAccountData } from './account-erasure.js';
+import { migratedPglite } from '../testing/pglite.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -28,9 +27,8 @@ interface ErasureHarness {
 }
 
 async function pgliteHarness(): Promise<ErasureHarness> {
-  const client = new PGlite();
+  const client = await migratedPglite();
   const db = drizzle({ client, schema });
-  await migrate(db, { migrationsFolder: 'server/db/migrations' });
   await seedRecipes(db, INITIAL_RECIPES);
   await db.insert(schema.users).values([
     { id: ana, name: 'Ana', email: 'ana@famille.example' },

@@ -1,7 +1,5 @@
-import { PGlite } from '@electric-sql/pglite';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
@@ -29,6 +27,7 @@ import {
 import { TEST_ORIGIN, type TestApp } from '../testing/test-app.js';
 import { totpCodeFor } from '../testing/totp.js';
 import { eraseAccountData } from './account-erasure.js';
+import { migratedPglite } from '../testing/pglite.js';
 
 const DELETE_USER = '/api/auth/delete-user';
 const SESSION_OPENED_AT = Date.UTC(2026, 10, 8, 12, 0, 0);
@@ -58,9 +57,8 @@ interface DeletionHarness extends TestApp {
 }
 
 async function pgliteHarness(): Promise<DeletionHarness> {
-  const client = new PGlite();
+  const client = await migratedPglite();
   const db = drizzle({ client, schema });
-  await migrate(db, { migrationsFolder: 'server/db/migrations' });
   await seedRecipes(db, INITIAL_RECIPES);
   const recipes = createDrizzleStore(db);
   const favorites = createDrizzleFavoriteStore(db);

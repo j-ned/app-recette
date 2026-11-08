@@ -1,10 +1,9 @@
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
 import * as schema from './db/schema.js';
 import { createInMemoryRateLimiter, type RateLimiter } from './rate-limit.js';
+import { migratedPglite } from './testing/pglite.js';
 
 const WINDOW_MS = 60_000;
 const T0 = Date.UTC(2026, 10, 6, 12, 0, 0);
@@ -18,9 +17,8 @@ const harnesses: Record<string, () => Promise<Harness>> = {
   mémoire: () =>
     Promise.resolve({ limiter: createInMemoryRateLimiter(), dispose: () => Promise.resolve() }),
   'Postgres (Drizzle)': async () => {
-    const client = new PGlite();
+    const client = await migratedPglite();
     const db = drizzle({ client, schema });
-    await migrate(db, { migrationsFolder: 'server/db/migrations' });
     return { limiter: createDrizzleRateLimiter(db), dispose: () => client.close() };
   },
 };

@@ -44,6 +44,15 @@ To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use th
 ng test
 ```
 
+### Vérification complète ou rapide
+
+- `pnpm check` : toutes les gates, dont les tests serveur sur Postgres (PGlite) et les
+  migrations. C'est ce que lance la CI ; obligatoire avant fusion.
+- `pnpm check:quick` : mêmes gates, mais les tests serveur ne tournent que sur la base en
+  mémoire (les tests « Postgres » et `migrations.spec.ts` sont sautés). Pour itérer en
+  local ; à compléter par `pnpm check` (ou la CI) dès qu'on touche au SQL, au schéma, aux
+  migrations ou aux stores Drizzle.
+
 ## Running end-to-end tests
 
 For end-to-end (e2e) testing, run:

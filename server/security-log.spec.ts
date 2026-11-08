@@ -1,6 +1,4 @@
-import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { migrate } from 'drizzle-orm/pglite/migrator';
 import { Hono } from 'hono';
 import { afterEach, assert, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -28,6 +26,7 @@ import {
 } from './testing/session.js';
 import { buildTestApp, TEST_ORIGIN, type TestApp } from './testing/test-app.js';
 import { totpCodeFor } from './testing/totp.js';
+import { migratedPglite } from './testing/pglite.js';
 
 const SECURITY_ACTIONS = [
   'password-change',
@@ -224,6 +223,12 @@ async function openSignedIn(testApp: TestApp, user?: TestUser): Promise<Browser>
   return browserOf(testApp, await openSession(testApp, user));
 }
 
+/** Fenêtre de limitation calée sur l'horloge : figée, une minute ne bascule pas pendant le test. */
+const frozenClock = () => {
+  const now = Date.now();
+  return { now: () => now };
+};
+
 describe('Journal de sécurité', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -263,7 +268,7 @@ describe('Journal de sécurité', () => {
     });
 
     it('trace le refus 429 d’un changement au-delà du budget de l’adresse IP', async () => {
-      const testApp = buildTestApp();
+      const testApp = buildTestApp({ clock: frozenClock() });
       const ana = await openSession(testApp);
       const attempt = () =>
         ana.request(
@@ -567,10 +572,9 @@ describe('Journal de sécurité', () => {
     });
 
     it('trace le refus de la session ouverte par la vérification de l’adresse', async () => {
-      const client = new PGlite();
+      const client = await migratedPglite();
       try {
         const db = drizzle({ client, schema });
-        await migrate(db, { migrationsFolder: 'server/db/migrations' });
         const testApp = buildTestApp({}, { database: { kind: 'drizzle', db } });
         const ana = await openSignedIn(testApp);
         await enableTwoFactor(ana);
@@ -717,7 +721,7 @@ describe('Journal de sécurité', () => {
     ] as const)(
       'trace le refus 429 de déconnecter %s au-delà du budget d’écriture',
       async (_cas, path, body, action, stillSignedIn) => {
-        const testApp = buildTestApp();
+        const testApp = buildTestApp({ clock: frozenClock() });
         const ana = await openSession(testApp);
         const attempt = () => ana.request(path, json(body, { 'x-forwarded-for': CLIENT_IP }));
         for (let n = 0; n < 60; n += 1) await attempt();

@@ -22,7 +22,7 @@ import { Icon } from '../../shared/ui/icon/icon';
               Explorer tout &rsaquo;
             </span>
           </h2>
-          <span class="text-xs text-zinc-500 font-medium">
+          <span class="text-xs text-zinc-400 font-medium">
             {{ recipes().length }} {{ recipes().length > 1 ? 'recettes' : 'recette' }}
           </span>
         </div>

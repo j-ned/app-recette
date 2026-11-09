@@ -199,7 +199,7 @@ import { Icon } from '../../shared/ui/icon/icon';
                     </div>
                     <div class="flex-1 min-w-0">
                       <p class="text-xs truncate">{{ p.name }}</p>
-                      <p class="text-[10px] text-zinc-500 truncate">{{ p.role }}</p>
+                      <p class="text-[10px] text-zinc-400 truncate">{{ p.role }}</p>
                     </div>
                     @if (profileService.activeProfile().id === p.id) {
                       <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>

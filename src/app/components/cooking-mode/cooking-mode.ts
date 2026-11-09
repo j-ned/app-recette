@@ -16,7 +16,7 @@ import { RecipeStep } from '../../core/models/recipe.model';
             <span class="text-xs font-bold uppercase tracking-widest text-red-500">
               MODE CUISINE EN DIRECT
             </span>
-            <span class="text-zinc-500">•</span>
+            <span class="text-zinc-400">•</span>
             <h2 class="text-base sm:text-xl font-bold text-zinc-100 line-clamp-1">
               {{ r.title }}
             </h2>

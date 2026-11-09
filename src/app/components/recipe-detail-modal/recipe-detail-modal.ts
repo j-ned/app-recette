@@ -129,7 +129,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 
                 <!-- Tags / Genres façon Netflix -->
                 <div class="flex flex-wrap items-center gap-2 pt-2">
-                  <span class="text-xs text-zinc-500 font-medium">Tags :</span>
+                  <span class="text-xs text-zinc-400 font-medium">Tags :</span>
                   @for (tag of r.tags; track tag) {
                     <span
                       class="text-xs bg-zinc-800 text-zinc-300 px-2.5 py-1 rounded-full border border-zinc-700/60"
@@ -167,7 +167,7 @@ import { Icon } from '../../shared/ui/icon/icon';
                     +
                   </button>
                 </div>
-                <p class="text-[11px] text-zinc-500">
+                <p class="text-[11px] text-zinc-400">
                   Les quantités d’ingrédients s’ajustent automatiquement pour
                   {{ currentServings() }} personnes.
                 </p>

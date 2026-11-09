@@ -899,10 +899,246 @@ encodée, assertion `toSatisfy` : chemin hors racine). Aucune autre suite en éc
 
 Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 19:23, 8 failed / 1088 total).
 
+### Tranche 3 — envoyer une photo depuis la fenêtre de création (CA6, CA8, CA9 côté front)
+
+Specs front (`pnpm test`, zoneless, jsdom). Frontières doublées : HTTP (`HttpTestingController`,
+API **et** PUT R2), encodage navigateur (`ImageEncoder`, absent de jsdom), URL `blob:`
+(`URL.createObjectURL`/`revokeObjectURL`, absentes de jsdom). Facade, reducer, gateway HTTP et
+composants tournent pour de vrai.
+
+**Doublures et builders partagés (neufs, `src/app/features/uploads/testing/`)** :
+
+- `fake-image-encoder.ts` — `FakeImageEncoder extends ImageEncoder` : retient chaque appel
+  (`calls: { file, target }[]`), `producing((file, target) => EncodedImage | Error)` ;
+  `encodedImage(size, contentType = 'image/webp')` ; `aPhotoFile(name, size)` (JPEG).
+- `object-urls.ts` — `fakeObjectUrls()` → `{ created, revoke (vi.fn), restore }` :
+  `blob:http://localhost/photo-<n>`.
+- `upload-http.ts` — `AVAILABILITY`, `REQUEST_TICKET`, `anUploadTicket(n, overrides)` (validé par
+  `UploadTicketSchema`, PUT vers l'hôte R2 du compte, `publicUrl = https://recetteflix.test/photos/recipes/<id>.webp`),
+  `toR2(ticket)`, `anyPutToR2`, `announcedSize(req)`.
+- `stub-image-upload.gateway.ts` — `StubImageUploadGateway` : disponibilité `{ enabled: true }`
+  immédiate, envoi en erreur ; pour les écrans qui affichent le champ sans l'exercer.
+
+**`features/uploads/domain/image-sizing.spec.ts`** (pur) :
+
+- `réduit un paysage | un portrait | un carré | une photo 4032 × 3024 | un panorama 9000 × 2000 |
+une image de 1600 × 900` → `fitWithin(w, h, 1600)` = `1600 × 1200`, `1200 × 1600`, `1600 × 1600`,
+  `1600 × 1200`, `1600 × 356` (arrondi au plus proche), inchangée.
+- `n'agrandit pas` 800 × 600, 512 × 512 ; `garde au moins un pixel` (10 000 × 1 → 1600 × 1, 3 × 20 000 →
+  1 × 1600) ; `suit la limite demandée` (512 → 512 × 384).
+- `centerSquare` : 4000 × 3000 → `{ x: 500, y: 0, size: 3000 }`, portrait, carré ; marge impaire →
+  `x` entier ∈ {0, 1}.
+- `QUALITY_STEPS` = `[0.82, 0.72, 0.6]`.
+
+**`features/uploads/domain/upload-state.spec.ts`** (pur, entrées gelées) :
+
+- 11 transitions : `chosen` depuis repos / prête / échec / envoi en cours → `preparing` ;
+  `progress(0)` depuis `preparing` → `uploading{0}` ; `progress` ; `sent` → `ready{uploadId,
+publicUrl, previewUrl, bytes}` ; `failed` depuis `preparing` / `uploading` ; `reset` → `idle`.
+- 8 événements hors séquence ignorés (même référence rendue).
+- `uploadFailureMessage` : voir libellés ci-dessous.
+
+**`features/uploads/infra/http-image-upload.gateway.spec.ts`** (intercepteur de session réel) :
+
+- disponibilité `{ enabled }` rendue telle quelle ; hors contrat → `ZodError`.
+- autorisation : `POST /api/uploads` avec `{ purpose, contentType, size }` → ticket ; `ZodError` pour
+  `uploadUrl` http, `id` non uuid, en-tête en trop (`cookie`), `publicUrl` absente ; refus 503 propagé.
+- dépôt : `PUT ticket.uploadUrl`, corps = le `Blob`, `withCredentials === false`, en-têtes **exactement**
+  `content-type`, `if-none-match` (aucun `authorization`/`cookie`) ; `reportUploadProgress === true` ;
+  événements `[{ progress 0 }, { progress 0.5 }, { sent }]` ; 401 du stockage → `HttpErrorResponse`
+  et session **toujours** `authenticated` (l'intercepteur ne la ferme pas).
+
+**`features/uploads/image-upload.facade.spec.ts`** (facade dans un `EnvironmentInjector` enfant,
+détruit pour simuler l'hôte) :
+
+- nominal : `preparing` synchrone → encodeur appelé une fois `{ fit: 'within', edge: 1600, quality:
+0.82 }` → ticket `{ recipe, image/webp, 319 488 }` → PUT du blob encodé → `uploading{0}`,
+  `uploading{0.5}` → `ready` (`uploadId`, `publicUrl` du ticket, `previewUrl` = une URL `blob:` créée,
+  `bytes`).
+- repli JPEG : type annoncé = celui rendu par l'encodeur.
+- paliers : 0,82 trop lourd, 0,72 = 1 572 864 o pile → envoyé, 0,6 jamais tenté ; trop lourd aux
+  trois paliers → `failed{ too-large, bytes: 1 699 840, maxBytes: 1 572 864 }`, aucun ticket ni PUT.
+- encodeur qui rejette → `failed{ unreadable }`, aucun appel HTTP.
+- refus du ticket : 503 → `unavailable`, 429 / 400 → `rejected`, réseau → `network` (aucun PUT) ;
+  refus du dépôt : 403 / 412 → `rejected`, réseau → `network`.
+- seconde photo pendant le PUT → PUT précédent `cancelled`, `ready` sur le second ticket ; deux choix
+  coup sur coup → seul le second aboutit (`ready`, 300 000 o), tout PUT du premier annulé.
+- `blob:` : remplacé → révoqué, courant gardé, aucune autre URL créée non révoquée ; `reset()` →
+  `idle` + révocation ; destruction de l'hôte → toutes les URL créées révoquées.
+
+**`shared/ui/image-picker.spec.ts`** (entrées `state`, `label`, `previewAlt`, `available` ; sorties
+`fileChosen`, `cleared` ; axe WCAG 2.2 AA sans contraste) :
+
+- champ `type="file"`, `accept="image/*"`, nommé par `label`, premier arrêt de tabulation ; fichier
+  choisi → `fileChosen(file)` une fois.
+- `preparing` → « Préparation de la photo… » ; `uploading` → `progressbar` « Envoi de la photo »,
+  `aria-valuenow="42"`, texte « Envoi : 42 % » ; mise à jour 0 → 50.
+- `ready` → `img` nommée `previewAlt`, `src` = aperçu, « 312 Ko », bouton « Retirer la photo » →
+  `cleared`.
+- `failed` → une seule alerte (`role="alert"`, rendue seulement en échec) au texte du message, champ
+  toujours présent ; `available = false` → message d'indisponibilité, aucun `input[type=file]`.
+- axe sans violation au repos / en envoi / avec aperçu / après échec (élément attendu présent).
+
+**`features/uploads/ui/photo-upload-field.spec.ts`** (facade, gateway HTTP et picker réels) :
+
+- disponible → champ « Envoyer une photo » ; `{ enabled: false }`, 500 ou panne réseau sur
+  `availability` → message d'indisponibilité, aucun champ.
+- envoi : barre à 42 % pendant le PUT, `uploaded` non émis avant la fin puis émis une fois
+  `{ uploadId, publicUrl }` ; aperçu `alt` « Aperçu de la photo choisie », « 312 Ko ».
+- trop lourde → alerte, aucun ticket ni PUT, `uploaded` jamais émis.
+- « Retirer la photo » → `cleared`, aperçu retiré, URL révoquée, champ de nouveau proposé ;
+  destruction du champ → URL révoquée ; axe sans violation photo envoyée.
+
+**`components/add-recipe-modal/add-recipe-modal.spec.ts`** (neuf ; app entière par
+`openAccountApp` — `appConfig.providers` + `ImageEncoder` doublé ; la disponibilité est répondue à
+l'arrivée) :
+
+- `publie la recette avec l'adresse définitive de la photo envoyée` — import Marmiton, envoi, publication :
+  `imageUrl` du `POST /api/recipes` = `ticket.publicUrl`.
+- `montre l'aperçu local…` — images du dialogue : contient l'URL `blob:`, jamais `publicUrl`.
+- `publie l'adresse saisie à la main à la place de la photo envoyée` — URL externe tapée → postée.
+- `garde la saisie d'adresse seule quand l'envoi de photo est indisponible` — message, pas de champ
+  photo, champ URL présent.
+- `explique le refus <code> et garde la fenêtre remplie` — 422 `IMAGE_TOO_LARGE | IMAGE_REJECTED |
+UPLOAD_NOT_FOUND | UPLOAD_INCOMPLETE` → alertes globales = `[message]`, dialogue ouvert, titre
+  conservé.
+
+**Libellés fixés par ce RED** :
+
+| Cas                                   | Texte                                                                       |
+| ------------------------------------- | --------------------------------------------------------------------------- |
+| trop lourde (navigateur)              | `Photo trop lourde : <Ko> Ko après optimisation, la limite est de <Ko> Ko.` |
+| illisible                             | `Format de photo illisible. Choisissez une image JPEG, PNG ou WebP.`        |
+| indisponible                          | `L’envoi de photo est indisponible, collez une URL.`                        |
+| refus (ticket 400/429, dépôt 403/412) | `La photo a été refusée. Réessayez avec une autre image.`                   |
+| réseau                                | `L’envoi de la photo a échoué. Vérifiez votre réseau et réessayez.`         |
+| 422 `IMAGE_TOO_LARGE`                 | `La photo reçue ne correspond pas à celle envoyée.`                         |
+| 422 `IMAGE_REJECTED`                  | `La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.`      |
+| 422 `UPLOAD_NOT_FOUND`                | `La photo envoyée n’est plus disponible. Envoyez-la à nouveau.`             |
+| 422 `UPLOAD_INCOMPLETE`               | `La photo n’a pas fini d’arriver. Réessayez dans un instant.`               |
+
+Ko = octets / 1024 (cas testés : multiples exacts). Autres libellés : champ « Envoyer une photo »,
+barre « Envoi de la photo » + « Envoi : N % », « Préparation de la photo… », « N Ko », bouton
+« Retirer la photo », aperçu « Aperçu de la photo choisie ».
+
+**Contrats fixés (scaffold dû au GREEN)** — seuls symboles manquants à `pnpm typecheck` / `pnpm lint` :
+
+- `features/uploads/domain/image-encoder.ts` : `abstract class ImageEncoder { encode(file: File,
+target: EncodeTarget): Promise<EncodedImage> }`, `EncodeTarget { fit: 'within' | 'square'; edge;
+quality }`, `EncodedImage { blob: Blob; contentType: UploadContentType }`.
+- `features/uploads/domain/image-upload.gateway.ts` : `abstract class ImageUploadGateway {
+availability(): Observable<UploadAvailability>; requestTicket(input: CreateUploadInput):
+Observable<UploadTicket>; send(ticket, blob: Blob): Observable<UploadProgress> }`, `UploadProgress`.
+- `features/uploads/infra/http-image-upload.gateway.ts` : `HttpImageUploadGateway` (option
+  `reportUploadProgress: true` — `reportProgress` est déprécié en Angular 22).
+- `features/uploads/domain/image-sizing.ts` : `fitWithin` → `{ width, height }`, `centerSquare` →
+  `{ x, y, size }`, `QUALITY_STEPS`.
+- `features/uploads/domain/upload-state.ts` : `UploadState` (discriminant `status`), `UploadFailure`
+  (discriminant `kind` ; `too-large` porte `bytes`, `maxBytes`), `UploadEvent` (discriminant `type` :
+  `chosen | progress | sent | failed | reset`), `INITIAL_UPLOAD`, `nextUploadState`,
+  `uploadFailureMessage`.
+- `features/uploads/image-upload.facade.ts` : `@Injectable()` `ImageUploadFacade` — `state`,
+  `choose(file, purpose): void`, `reset(): void`, disponibilité lue par `GET /api/uploads/availability`.
+- `features/uploads/ui/photo-upload-field.ts` : `PhotoUploadField` — entrées `purpose`, `label` ;
+  sorties `uploaded({ uploadId, publicUrl })`, `cleared`.
+- `shared/ui/image-picker.ts` : `ImagePicker` — entrées `state`, `label`, `previewAlt`, `available`
+  (défaut `true`) ; sorties `fileChosen(File)`, `cleared`. Il dérive lui-même les textes (progression,
+  poids, message) de `state` : les `computed` d'affichage du plan (§ 4) passent du champ au picker.
+- `app.config.ts`, `add-recipe-modal.ts` (champ « Envoyer une photo » au-dessus de l'URL),
+  `failureMessage` (422 par `code`).
+
+**Sweep états seedés** : la fenêtre d'ajout monte désormais le champ photo, qui exige
+`ImageUploadGateway` et `ImageEncoder` et lit la disponibilité. `grep` des suites qui montent la
+vraie fenêtre (`/recettes/nouvelle` avec `app.routes`) : `app.spec.ts` seulement (les gardes et
+`navbar`/`catalog-page`/`empty-catalogue` n'y testent que des liens ou une route factice). Les
+suites sur `appConfig.providers` (`account-*`, `security-page`, `session-expired.interceptor`,
+`favorites.store`) n'ouvrent pas la fenêtre. Aucune suite n'asserte un 422 avec `code` sur la création
+(`recipe.service.spec.ts` : 422 sans corps → message générique, inchangé).
+
+Adaptation mécanique : `src/app/app.spec.ts` — `bootAppAt` reçoit `StubImageUploadGateway` et
+`FakeImageEncoder` (1 site, 4 imports), aucune valeur attendue modifiée, aucune assertion ajoutée ni
+retirée. Le stub rend la disponibilité sans requête : aucune requête en vol ne retient `whenStable()`.
+
+**Preuve** — le builder Angular refuse de compiler la suite tant qu'un module manque. Le RED est donc
+pris avec un scaffold **inerte** posé temporairement (types et classes du contrat ci-dessus, méthodes
+sans effet : gateway `NEVER`, reducer identité, messages vides, composants à gabarit vide), puis
+retiré (fichiers supprimés, `git status` = seuls les fichiers de test). Avec le scaffold :
+`pnpm typecheck`, `pnpm lint`, `pnpm format:check` verts. Sans le scaffold : `tsc -p
+tsconfig.spec.json` 23 erreurs, toutes `TS2307 Cannot find module` sur ces 8 modules ou `TS4112`
+qui en dérive (doublures `override` sur une classe non résolue) ; `pnpm lint` 156 erreurs
+`no-unsafe-*` dérivées ; `tsconfig.server.json` vert ; serveur non touché.
+
+`pnpm test` (front, après `pnpm ng cache clean`, scaffold posé) : `Test Files 7 failed | 41 passed
+(48)`, `Tests 94 failed | 946 passed (1040)` — 104 tests neufs dont 94 rouges : `image-sizing` 16,
+`upload-state` 17, `facade` 17, `gateway` 12, `photo-upload-field` 9, `image-picker` 15,
+`add-recipe-modal` 8. Nature : uniquement des assertions — `Expected one matching request for
+criteria … found none` (gateway, facade, champ, fenêtre : disponibilité / ticket / PUT non émis),
+`expected { … } to strictly equal { … }`, `expected '' to be '<libellé>'`, `Unable to find … label
+"Envoyer une photo"` / `role "progressbar"…` ; aucune expiration de test, aucune erreur de zone ni
+d'injection. Verts par construction (10) : les 8 événements ignorés et l'état initial du reducer, et
+« part du repos » de la facade. Existants : 936 / 936 verts (`app.spec.ts` adapté compris).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 19:47, 94 failed / 1040 total).
+
+#### Compléments après GREEN (tranche 3)
+
+**Adaptation mécanique (état seedé)** : `features/account/testing/account-app.harness.ts` répond à
+toute `GET /api/uploads/availability` en vol par `{ enabled: false }` dans `answerBackground`, à côté de
+`LIST` et des favoris (1 site, 1 import). Cause : `my-recipes-page.spec.ts › invite à créer une
+première recette…` ouvre la vraie fenêtre d'ajout, dont le champ photo lit la disponibilité ; la
+requête en vol retenait `settle()` au-delà de 5 s. Aucune valeur attendue modifiée, aucune
+assertion ajoutée ni retirée. Balayage des suites qui ouvrent la vraie fenêtre : `app.spec.ts`
+(stub, déjà adapté), `add-recipe-modal.spec.ts` (répond lui-même à l'arrivée, avant `settle`),
+`my-recipes-page.spec.ts` (harnais). Les suites d'authentification remplacent
+`recettes/nouvelle` par une route vide (`auth-page.harness.ts`, gardes) ; `navbar`, `catalog-page`,
+`empty-catalogue`, `return-url` n'assertent que des liens.
+
+**Régression `withXhr()`** — `src/app/app.config.spec.ts` (neuf) : `envoie les requêtes par XHR pour
+pouvoir suivre la progression du dépôt d'une photo` — `HttpBackend` résolu depuis
+`appConfig.providers` est un `HttpXhrBackend` et pas un `FetchBackend`. Observable choisi : le
+backend injecté, sans réseau et déterministe. Faire passer réellement un envoi à progression par le
+backend de l'application exigerait un vrai XHR jsdom vers l'hôte R2 (réseau), et sous
+`HttpTestingController` le backend est remplacé, ce qui masque justement `NG02824`.
+
+**Tests ajoutés** :
+
+- `add-recipe-modal.spec.ts` : `vide l'adresse de l'image quand on retire la photo envoyée` (URL
+  = `''`) ; `garde l'adresse saisie à la main quand on retire ensuite la photo envoyée` (URL externe
+  conservée).
+- `image-upload.facade.spec.ts` : dépôt refusé `503 stockage indisponible` → `failed{ unavailable }`.
+- `image-picker.spec.ts` : `transmet de nouveau le même fichier choisi une seconde fois` (champ vidé
+  après chaque choix ; `userEvent.upload` ne redéclenche pas `change` pour une sélection identique,
+  comme un navigateur).
+
+**Mutations** : un fichier applicatif muté à la fois, suite ciblée `pnpm test --include …`, puis
+restauration depuis une copie (script Python, chemins absolus). Après la campagne, `md5sum -c` des 12
+fichiers applicatifs de la tranche est OK, et le `git diff --stat` applicatif est identique à celui
+d'avant. Aucun survivant.
+
+| Mutant                            | Fichier                               | avant    | mutant   | restauré | Issue | Suite ciblée  | Tué par                                                                 |
+| --------------------------------- | ------------------------------------- | -------- | -------- | -------- | ----- | ------------- | ----------------------------------------------------------------------- |
+| M1 `withXhr()` retiré             | `app.config.ts`                       | de0b20d2 | 95a9ef35 | de0b20d2 | tué   | 1 failed (1)  | envoie les requêtes par XHR…                                            |
+| M2a `forgetPhoto` sans effet      | `add-recipe-modal.ts`                 | 040e79cc | 358baa02 | 040e79cc | tué   | 1 failed / 10 | vide l'adresse de l'image quand on retire la photo envoyée              |
+| M2b `forgetPhoto` vide toute URL  | `add-recipe-modal.ts`                 | 040e79cc | 183dc517 | 040e79cc | tué   | 1 failed / 10 | garde l'adresse saisie à la main…                                       |
+| M3 503 → `rejected`               | `image-upload.facade.ts`              | bedf38a2 | b0da9414 | bedf38a2 | tué   | 2 failed / 19 | autorisation 503 ; dépôt 503                                            |
+| M4 champ fichier non vidé         | `shared/ui/image-picker.ts`           | 6c57f929 | 2a566baf | 6c57f929 | tué   | 1 failed / 16 | transmet de nouveau le même fichier…                                    |
+| M5 `alt` de l'aperçu retiré       | `shared/ui/image-picker.ts`           | 6c57f929 | 37adbb1b | 6c57f929 | tué   | 4 failed / 25 | montre l'aperçu… ; envoie la photo choisie… ; retire la photo envoyée…  |
+| M6 `withCredentials: true`        | `infra/http-image-upload.gateway.ts`  | 77b567e3 | d5b6309c | 77b567e3 | tué   | 1 failed / 12 | dépose la photo… sans cookie                                            |
+| M7 en-tête `authorization` au PUT | `infra/http-image-upload.gateway.ts`  | 77b567e3 | de83ce29 | 77b567e3 | tué   | 1 failed / 12 | dépose la photo… avec ses seuls en-têtes signés                         |
+| M8 révocation `blob:` retirée     | `image-upload.facade.ts`              | bedf38a2 | 1c8d96b7 | bedf38a2 | tué   | 5 failed / 28 | retire la photo… ; révoque l'aperçu quand le champ disparaît ; remplacé |
+| M9 premier envoi non annulé       | `image-upload.facade.ts` (`mergeMap`) | bedf38a2 | 5fe50068 | bedf38a2 | tué   | 2 failed / 19 | abandonne l'envoi en cours… ; ne retient que la dernière…               |
+| M10 palier 0,72 supprimé          | `domain/image-sizing.ts`              | 61e40c80 | 5bf23a56 | 61e40c80 | tué   | 3 failed / 35 | `QUALITY_STEPS` ; baisse la qualité palier par palier ; dernier palier  |
+| M11 422 photo → message générique | `core/http/failure-message.ts`        | 29b42017 | ad85e167 | 29b42017 | tué   | 4 failed / 10 | explique le refus IMAGE_TOO_LARGE / IMAGE_REJECTED / UPLOAD_NOT_FOUND…  |
+
+Gates finales (2026-11-09 20:13, après `pnpm ng cache clean`) : `pnpm test` 1045 passed / 1045
+total (49 fichiers) ; `pnpm test:server:quick` 850 passed / 218 skipped (1068) ; `pnpm typecheck`,
+`pnpm lint`, `pnpm format:check` verts.
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
 - **Tranche 2 — une recette créée avec une photo envoyée l'affiche depuis R2 + diffusion `GET /photos/:kind/:file`** : GREEN 1063 passed / 1063 total (`pnpm test:server`), front 936 / 936 · refactor : `ImageUrlKind` désexporté (aucun consommateur hors `photo-keys.ts`), commentaire inexact retiré de `attach` · choix : lecture du ticket par `listOwnedBy` (filtre propriétaire) sans étendre le port `UploadStore` ; `PhotoLibrary.attachImageUrl` (classification + association) et `release` (compensation) ; `photoAt(key)` valide la clé par `parseFinalKey` avant toute lecture R2 ; réécriture Vercel `/photos/:path*` → `/api?__photo=:path*`, reconstruite par `restoreApiPath` ; échec de compensation → `AggregateError` (cause = l'échec de libération), jamais avalé.
+- **Tranche 3 — envoyer une photo depuis la fenêtre de création** : GREEN partiel 1039 passed / 1040 total (`pnpm test`) — les 104 tests de la tranche verts ; reste rouge `my-recipes-page.spec.ts › invite à créer une première recette…` (existant : il navigue vers `/recettes/nouvelle` avec la vraie fenêtre, la requête de disponibilité de la photo reste sans réponse et retient `whenStable` → expiration 5 s ; adaptation mécanique due par `qa`, test non modifié) ; serveur 850 passed / 218 skipped (`test:server:quick`) · refactor : disponibilité sortie de l'état de la facade vers `availability()` liée au contexte d'injection de l'appelant (une facade détruite n'annule plus une lecture qui ne lui appartient pas), émission `uploaded` gardée par le changement d'état · choix : **`withXhr()` dans `app.config.ts`** — `FetchBackend` est le défaut d'Angular 22 et lève `NG02824` sur `reportUploadProgress` (vu au navigateur, invisible aux tests qui doublent le backend) ; le plan supposait XHR par défaut ; `UPLOAD_LIMITS` exporté avec `edge` (1600 / 512) ; avatar encodé en carré (`fit: 'square'`, non exercé avant T5) ; refus non HTTP (ticket hors contrat) → `rejected` ; `forgetPhoto` vide l'URL de la fenêtre si elle était celle de la photo retirée.
 
 ### Décision (2026-11-09) — URL hébergée sans R2
 
@@ -911,3 +1147,35 @@ Le cas « URL hébergée sans `photos` → 422 » est **retiré** du plan T2 : s
 l'environnement, et une telle URL est traitée comme externe (elle n'affiche rien, sans risque).
 Une photo plus légère qu'annoncé reste refusée `IMAGE_TOO_LARGE` (règle `size === byte_size` du
 plan) ; le libellé côté front sera neutre (« La photo reçue ne correspond pas à celle envoyée »).
+
+## Verify
+
+Tranche 3 — steps (API mémoire `PORT=3001`, sans R2, `ALLOWED_ORIGINS=http://localhost:4201` ;
+`ng serve --port 4201`, proxy `/api` → 3001 ; compte de test créé et vérifié par le lien journalisé ;
+navigateur de l'app) :
+
+1. `/recettes/nouvelle` (API réelle, R2 non configuré) : message « L’envoi de photo est
+   indisponible, collez une URL. », aucun champ fichier, champ URL et aperçu d'URL présents.
+2. Même fenêtre, disponibilité, ticket et PUT R2 simulés dans la page (réécriture de
+   `XMLHttpRequest.open` vers des URL `data:` — aucun bucket accessible sans réseau) ; l'encodeur
+   **réel** (`CanvasImageEncoder`) reçoit un JPEG 3000 × 2000 généré (337 051 o).
+3. « Retirer la photo » ; puis un faux JPEG (contenu HTML).
+
+Résultat : **PASS**.
+
+- Étape 2 : ticket demandé `{ purpose: 'recipe', contentType: 'image/webp', size: 42860 }` (WebP
+  natif de Chromium, palier 0,82) ; PUT vers l'URL du ticket, corps `image/webp` 42 860 o,
+  `withCredentials: false` ; aperçu `blob:` 1600 × 1067 nommé « Aperçu de la photo choisie »,
+  « 42 Ko », bouton « Retirer la photo » ; champ URL = `publicUrl` du ticket, l'aperçu d'URL de la
+  fenêtre est masqué.
+- Étape 3 : aperçu retiré, champ URL vidé, champ fichier de nouveau proposé ; faux JPEG → alerte
+  « Format de photo illisible. Choisissez une image JPEG, PNG ou WebP. », aucune requête de ticket.
+- Avant `withXhr()`, la disponibilité simulée par XHR n'était pas prise en compte : l'app passait
+  par `fetch`, qui refuse `reportUploadProgress` (`NG02824`) — d'où le changement de `app.config.ts`.
+- Non observé au navigateur : la barre de progression pendant un vrai PUT (le PUT simulé n'a pas de
+  corps transmis, seule la progression initiale à 0 est émise) et le parcours contre un bucket R2
+  réel (CORS, signature) — à faire en preview.
+- Console : aucune erreur après le passage à `withXhr()` (seule entrée en erreur : le 403 d'une
+  première inscription avant d'autoriser l'origine 4201, sans lien avec la tranche).
+- Captures (session de vérification, hors dépôt) : `scratchpad/verify-t3-indisponible.jpg`,
+  `verify-t3-apercu.jpg`, `verify-t3-illisible.jpg`.

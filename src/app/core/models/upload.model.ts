@@ -4,9 +4,9 @@ export const UploadPurposeSchema = z.enum(['recipe', 'avatar']);
 
 export const UploadContentTypeSchema = z.enum(['image/webp', 'image/jpeg']);
 
-const UPLOAD_LIMITS = {
-  recipe: { maxBytes: 1_572_864 },
-  avatar: { maxBytes: 262_144 },
+export const UPLOAD_LIMITS = {
+  recipe: { maxBytes: 1_572_864, edge: 1600 },
+  avatar: { maxBytes: 262_144, edge: 512 },
 } as const;
 
 export const CreateUploadSchema = z

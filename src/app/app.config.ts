@@ -1,5 +1,5 @@
 import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { routes } from './app.routes';
 import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway';
@@ -15,17 +15,24 @@ import { SecurityGateway } from './features/account/domain/security.gateway';
 import { HttpSecurityGateway } from './features/account/infra/http-security.gateway';
 import { TwoFactorGateway } from './features/account/domain/two-factor.gateway';
 import { HttpTwoFactorGateway } from './features/account/infra/http-two-factor.gateway';
+import { ImageUploadGateway } from './features/uploads/domain/image-upload.gateway';
+import { HttpImageUploadGateway } from './features/uploads/infra/http-image-upload.gateway';
+import { ImageEncoder } from './features/uploads/domain/image-encoder';
+import { CanvasImageEncoder } from './features/uploads/infra/canvas-image-encoder';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes, withComponentInputBinding()),
-    provideHttpClient(withInterceptors([sessionExpiredInterceptor])),
+    // FetchBackend refuse le suivi de progression d'un envoi : la barre de dépôt de photo l'exige.
+    provideHttpClient(withInterceptors([sessionExpiredInterceptor]), withXhr()),
     { provide: RecipeGateway, useClass: HttpRecipeGateway },
     { provide: AuthGateway, useClass: HttpAuthGateway },
     { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
     { provide: AccountGateway, useClass: HttpAccountGateway },
     { provide: SecurityGateway, useClass: HttpSecurityGateway },
     { provide: TwoFactorGateway, useClass: HttpTwoFactorGateway },
+    { provide: ImageUploadGateway, useClass: HttpImageUploadGateway },
+    { provide: ImageEncoder, useClass: CanvasImageEncoder },
   ],
 };

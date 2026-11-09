@@ -1134,11 +1134,146 @@ Gates finales (2026-11-09 20:13, après `pnpm ng cache clean`) : `pnpm test` 104
 total (49 fichiers) ; `pnpm test:server:quick` 850 passed / 218 skipped (1068) ; `pnpm typecheck`,
 `pnpm lint`, `pnpm format:check` verts.
 
+### Tranche 4 — remplacer ou supprimer une recette supprime son ancienne photo (CA3, CA5 recette)
+
+Fichier neuf : `server/images/recipe-photo-lifecycle.spec.ts` (routes `PUT|DELETE /api/recipes/:id`
+par `app.request()`, `withPhotos({ clock, storage })`, store mémoire enveloppé d'une panne
+déclenchable `storeWithFailingWrite()` — locale, l'état est partagé avec les recettes publiées avant
+la panne ; doublure locale `FinalDeleteFailingStorage` qui rejette tout `delete` d'une clé
+`recipes/`). Les photos passent par le vrai parcours (ticket → PUT navigateur → `POST /api/recipes`).
+Le contrat de la fonction `PhotoLibrary.discard` n'est pas imposé : tout s'observe par la réponse,
+les clés du bucket doublé, son journal d'opérations et l'inventaire `uploads`.
+
+**Rouges (10)** :
+
+- `remplace une photo hébergée par une autre et supprime l'ancienne, objet et inventaire` — 200,
+  `imageUrl` = nouvelle adresse ; bucket = `[recipes/<nouvelle>.webp]` ; inventaire = la seule
+  nouvelle ligne `attached` (`attachedAt` = T0).
+- `remplace une photo hébergée par une adresse externe et supprime l'ancienne` — 200 ; bucket et
+  inventaire vides.
+- `remplace une adresse externe par une photo envoyée, sans rien supprimer d'autre` — 200 ; seule
+  suppression R2 de l'écriture = `tmp/<nouvelle>` ; ligne `attached`.
+- `refuse une nouvelle photo non conforme en gardant l'ancienne et la recette intactes` — page HTML
+  annoncée WebP : 422 `IMAGE_REJECTED`, titre et `imageUrl` stockés inchangés, ancienne photo et sa
+  ligne conservées.
+- `422 UPLOAD_NOT_FOUND pour la photo d'une autre recette du membre, que celle-ci garde`
+  (réutilisation) — recette cible inchangée, recette d'origine et objet intacts.
+- `422 UPLOAD_NOT_FOUND pour la photo de la recette d'un autre membre, qui la garde` — idem, ligne
+  de Bob `attached`.
+- `supprime sa photo hébergée, objet et inventaire` — 200 `{ id }`, recette absente, bucket et
+  inventaire vides.
+- `libère la nouvelle photo associée et garde l'ancienne` — `store.update` en panne après
+  l'association : 500 ; bucket = `[recipes/<ancienne>.webp]`, inventaire = la seule ancienne ligne
+  (la nouvelle est supprimée, objet et ligne).
+- `le remplacement | la suppression réussit, l'échec est signalé une fois par la seule clé et la
+ligne reste` (×2) — R2 refuse la suppression : 200 (`imageUrl` externe / `{ id }` et recette
+  absente) ; `console.error` appelé **une fois**, arguments exactement `[<message>, { key:
+'recipes/<id>.webp' }]`, message sans email ni identifiant du membre ; ligne `attached` conservée.
+
+**Gardes (11, vertes dès maintenant — elles cassent si l'implémentation déborde)** :
+
+- `remplace une adresse externe par une autre sans solliciter R2` — aucune opération R2.
+- `200 pour une adresse absente du corps | adresse hébergée renvoyée telle quelle` (×2) — aucune
+  opération R2, ligne toujours `attached` (une ré-association de la photo actuelle rendrait 422).
+- `ne sollicite pas R2 pour une recette à photo externe` (suppression).
+- `ne supprime rien pour une recette de démonstration, que personne ne peut retirer` — 403, aucune
+  opération R2.
+- `403 pour le remplacement | la suppression, sans rien supprimer ni associer` (×2, Bob soumet sa
+  propre photo en attente) — aucune opération R2 (ni `head` de la photo de Bob), photo d'Ana et
+  ligne intactes, ticket de Bob `pending`.
+- `pour le remplacement | la suppression, la photo de l'autre membre n'est jamais supprimée` (×2) —
+  recette d'Ana semée par le store avec l'adresse de la photo de Bob : 200, objet et ligne de Bob
+  intacts (`discard` filtré par propriétaire).
+- `garde l'ancienne photo quand le remplacement | la suppression échoue` (×2) — `update`/`delete` en
+  panne : 500, objet et ligne conservés (suppression seulement après l'écriture réussie).
+
+**Balayage** : seules `uploads.spec.ts` et `photo-serving.spec.ts` montent l'application avec
+`photos` ; aucune n'appelle `PUT|DELETE /api/recipes`. Les tests `PUT|DELETE` de `app.spec.ts`
+tournent sans `photos` (R2 non configuré : aucune suppression, comportement inchangé). Aucune suite
+existante à adapter. Pas de suite Postgres : aucune méthode de port nouvelle n'est exigée
+(`listOwnedBy` + `remove` suffisent ; si le GREEN en ajoute une, la suite de contrat partagée
+`upload-store.spec.ts` la couvre alors).
+
+**Dette notée** : `FinalDeleteFailingStorage` existe aussi (paramétrée) dans `uploads.spec.ts` ;
+3 tests dans 2 fichiers — candidate à une promotion dans `server/testing/` (décision `architect`).
+
+**Sortie** — `pnpm test:server` le 2026-11-09 20:30 : `Test Files 1 failed | 37 passed (38)`,
+`Tests 10 failed | 1099 passed (1109)`. Les 10 échecs sont tous dans
+`recipe-photo-lifecycle.spec.ts` et sont des assertions comportementales (`expected 200 to be 422`,
+bucket/inventaire non vidés, `console.error` appelé 0 fois) ; aucune erreur de harnais ; aucune
+autre suite en échec. `pnpm typecheck`, `pnpm lint`, `pnpm format:check` verts (aucun scaffold
+nécessaire).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 20:30, 10 failed / 1109 total).
+
+#### Compléments après GREEN (tranche 4)
+
+Décisions de la session principale (2026-11-09), jouées en RED dans
+`server/images/recipe-photo-lifecycle.spec.ts` :
+
+1. **Recette disparue entre lecture et écriture** — `store.update` rend `null` après l'association :
+   `404 au remplacement, la nouvelle photo libérée et l'ancienne gardée` (bucket = l'ancienne clé,
+   inventaire = l'ancienne ligne `attached`). Garde symétrique verte : `404 à la suppression, la
+photo gardée` (`store.delete` rend `false`).
+2. **Panne de l'inventaire après une écriture réussie** — `le remplacement | la suppression réussit
+malgré la panne de listOwnedBy | remove, signalée une fois par la seule clé` (×4) : 200 / `{ id }`,
+   `console.error` une fois avec `[<message>, { key }]` ; objet resté pour `listOwnedBy`, supprimé
+   pour `remove` ; ligne `attached` conservée. Doublure locale `inventoryWithFailure()` (inventaire
+   sain pour les constats, enveloppe en panne pour la bibliothèque).
+3. **Contrat de log élargi (correction de contrat, égalité stricte conservée)** — l'assertion
+   `[<message>, { key }]` du cas « R2 refuse la suppression » devient `[<message>, { key, status }]`
+   quand R2 répond un statut, `{ key }` seul quand R2 est injoignable. La doublure
+   `FinalDeleteFailingStorage` (qui levait une `R2Failure` construite à la main) est remplacée par
+   `FinalDeleteThroughR2` : les suppressions de clés `recipes/` passent par le **vrai**
+   `createR2ImageStorage` devant un `fetch` doublé (503, ou rejet `TypeError`) — le statut vient
+   de l'adaptateur, sans imposer la forme de `R2Failure`. Cas : `{ statut 503, R2 injoignable } ×
+{ remplacement, suppression }` ; seuls les deux cas 503 sont rouges.
+
+**Tests ajoutés après mutation (survivants sans eux)** :
+
+- `photo de profil portée par une recette › n'est jamais supprimée avec la recette qui la désigne
+sous une adresse de recette` — avatar `attached` semé dans l'inventaire et le bucket, recette semée
+  par le store avec `…/recipes/<id avatar>.webp` : 200, `avatars/<id>.webp` et sa ligne intacts (tue
+  M1).
+- `… sous son adresse d'avatar` — même scène avec `…/avatars/<id>.webp` : **rouge sur le GREEN
+  livré** (`discard` supprime l'avatar, la cible ayant l'usage `avatar`). Constat hors des trois
+  décisions : une route recette ne doit retirer que des photos d'usage `recipe` (pendant de `attach`
+  à usage littéral). À trancher par la session principale ; inatteignable par l'API aujourd'hui
+  (une telle adresse est refusée 422 à la création et au remplacement), donc défense en profondeur.
+- `enregistre l'adresse canonique de la photo, quelle que soit la graphie envoyée` — hôte en
+  majuscules soumis : `imageUrl` stockée = `publicUrl` du ticket (tue M2).
+
+**Mutations** — un fichier applicatif muté à la fois (script Python, remplacement exact), suite
+ciblée `vitest run server/images/recipe-photo-lifecycle.spec.ts`, restauration `command cp -f`
+depuis une copie du scratchpad. Ligne de base de la suite : 8 failed / 32 (les RED ci-dessous).
+« Tué par » = tests rouges sous le mutant et verts sur la ligne de base. Après la campagne :
+`md5sum -c` OK sur les 2 fichiers, `git diff --stat` applicatif identique (`diff` vide).
+
+| Mutant                                       | Fichier                          | avant    | mutant   | restauré | Issue | Suite ciblée   | Tué par                                                                         |
+| -------------------------------------------- | -------------------------------- | -------- | -------- | -------- | ----- | -------------- | ------------------------------------------------------------------------------- |
+| M1 condition d'usage retirée dans `discard`  | `server/images/photo-library.ts` | 5b013470 | d9c6f421 | 5b013470 | tué   | 9 failed / 32  | … sous une adresse de recette                                                   |
+| M2 URL envoyée stockée au lieu de canonique  | `server/app.ts`                  | 91ee9710 | 84011fd1 | 91ee9710 | tué   | 9 failed / 32  | enregistre l'adresse canonique…                                                 |
+| M3 `discard` avant la mise à jour            | `server/app.ts`                  | 91ee9710 | e13f4e77 | 91ee9710 | tué   | 10 failed / 32 | garde l'ancienne photo quand le remplacement échoue ; libère la nouvelle photo… |
+| M4 `discard` sans filtre propriétaire        | `server/images/photo-library.ts` | 5b013470 | 28371006 | 5b013470 | tué   | 11 failed / 32 | photo de l'autre membre (×2) ; … sous une adresse de recette                    |
+| M5 `attach` avant le contrôle d'auteur       | `server/app.ts`                  | 91ee9710 | 241b8912 | 91ee9710 | tué   | 14 failed / 32 | 403 pour le remplacement… ; refuse une nouvelle photo non conforme… ; +4        |
+| M6 `DELETE` : `discard` avant `store.delete` | `server/app.ts`                  | 91ee9710 | 3cc0c263 | 91ee9710 | tué   | 10 failed / 32 | garde l'ancienne photo quand la suppression échoue ; 404 à la suppression…      |
+
+**Sortie** — `pnpm test:server` le 2026-11-09 20:44 : `Test Files 1 failed | 37 passed (38)`,
+`Tests 8 failed | 1112 passed (1120)`. Les 8 échecs sont dans `recipe-photo-lifecycle.spec.ts`,
+tous des assertions : décision 1 (1, `expected [ …(2) ] to deeply equal [ Array(1) ]`), décision 2
+(4, `expected 500 to be 200`), décision 3 (2, `[<message>, { key }]` reçu au lieu de `{ key,
+status: 503 }`), avatar sous son adresse (1, bucket vidé). Toutes les autres suites vertes.
+`pnpm typecheck`, `pnpm lint`, `pnpm format:check` verts ; grep d'archéologie : 0.
+
+Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 20:44, 8 failed / 1120 total).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
 - **Tranche 2 — une recette créée avec une photo envoyée l'affiche depuis R2 + diffusion `GET /photos/:kind/:file`** : GREEN 1063 passed / 1063 total (`pnpm test:server`), front 936 / 936 · refactor : `ImageUrlKind` désexporté (aucun consommateur hors `photo-keys.ts`), commentaire inexact retiré de `attach` · choix : lecture du ticket par `listOwnedBy` (filtre propriétaire) sans étendre le port `UploadStore` ; `PhotoLibrary.attachImageUrl` (classification + association) et `release` (compensation) ; `photoAt(key)` valide la clé par `parseFinalKey` avant toute lecture R2 ; réécriture Vercel `/photos/:path*` → `/api?__photo=:path*`, reconstruite par `restoreApiPath` ; échec de compensation → `AggregateError` (cause = l'échec de libération), jamais avalé.
 - **Tranche 3 — envoyer une photo depuis la fenêtre de création** : GREEN partiel 1039 passed / 1040 total (`pnpm test`) — les 104 tests de la tranche verts ; reste rouge `my-recipes-page.spec.ts › invite à créer une première recette…` (existant : il navigue vers `/recettes/nouvelle` avec la vraie fenêtre, la requête de disponibilité de la photo reste sans réponse et retient `whenStable` → expiration 5 s ; adaptation mécanique due par `qa`, test non modifié) ; serveur 850 passed / 218 skipped (`test:server:quick`) · refactor : disponibilité sortie de l'état de la facade vers `availability()` liée au contexte d'injection de l'appelant (une facade détruite n'annule plus une lecture qui ne lui appartient pas), émission `uploaded` gardée par le changement d'état · choix : **`withXhr()` dans `app.config.ts`** — `FetchBackend` est le défaut d'Angular 22 et lève `NG02824` sur `reportUploadProgress` (vu au navigateur, invisible aux tests qui doublent le backend) ; le plan supposait XHR par défaut ; `UPLOAD_LIMITS` exporté avec `edge` (1600 / 512) ; avatar encodé en carré (`fit: 'square'`, non exercé avant T5) ; refus non HTTP (ticket hors contrat) → `rejected` ; `forgetPhoto` vide l'URL de la fenêtre si elle était celle de la photo retirée.
+- **Tranche 4 — remplacer ou supprimer une recette supprime son ancienne photo** : GREEN 1109 passed / 1109 total (`pnpm test:server`), front 1045 / 1045 · refactor : aucun · choix : `writeAsAuthor` passe la recette lue au rappel (l'ancienne `imageUrl` sans seconde lecture) ; `PUT` court-circuite toute opération R2 quand `imageUrl` est absente ou identique, sinon `attachImageUrl` (après le contrôle d'auteur) puis mise à jour sous `withPhotoReleasedOnFailure`, puis `discard` de l'ancienne ; `PhotoLibrary.discard(ownerId, url)` ne vise qu'une ligne `attached` du membre de même usage que l'adresse, sans extension du port `UploadStore`.
+- **Tranche 4 — compléments après GREEN** : GREEN 1120 passed / 1120 total (`pnpm test:server`) · refactor : classification d'adresse hébergée factorisée (`locateUnderBase`, privée) entre `classifyImageUrl` et `hostedPhotoAt` · choix : `withPhotoReleasedOnFailure` libère aussi quand l'écriture rend `null` (recette disparue) ; `discard(ownerId, purpose, url)` — l'usage vient de la route (`'recipe'`), la clé de l'adresse, la ligne doit correspondre en id, usage, type et statut `attached` ; toute panne (inventaire ou R2) est signalée par `{ key }` ou `{ key, status }` et absorbée ; `R2Failure.status` (`number | null`) renseigné par l'adaptateur sur réponse HTTP en erreur.
 
 ### Décision (2026-11-09) — URL hébergée sans R2
 

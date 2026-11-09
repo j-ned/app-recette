@@ -93,15 +93,16 @@ const PHOTO_REFUSALS = {
   'not-an-image': { title: 'Photo refusée', code: 'IMAGE_REJECTED' },
 } as const satisfies Record<PhotoRefusal, { title: string; code: string }>;
 
-/** Enregistre l'usage d'une photo associée ; en cas d'échec, l'association est défaite. */
+/**
+ * Enregistre l'usage d'une photo associée ; s'il échoue ou ne trouve plus sa cible (`null`),
+ * l'association est défaite.
+ */
 async function withPhotoReleasedOnFailure<T>(
   photos: PhotoLibrary,
   photo: Parameters<PhotoLibrary['release']>[0],
   record: () => Promise<T>,
 ): Promise<T> {
-  try {
-    return await record();
-  } catch (error) {
+  const recorded = await record().catch(async (error: unknown) => {
     try {
       await photos.release(photo);
     } catch (releaseError) {
@@ -110,7 +111,9 @@ async function withPhotoReleasedOnFailure<T>(
       });
     }
     throw error;
-  }
+  });
+  if (recorded === null) await photos.release(photo);
+  return recorded;
 }
 
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
@@ -121,7 +124,7 @@ async function writeAsAuthor(
   c: Context,
   store: RecipeStore,
   { id, viewer }: { readonly id: string; readonly viewer: Viewer },
-  write: () => Promise<Response>,
+  write: (current: StoredRecipe) => Promise<Response>,
 ): Promise<Response> {
   const decision = decideWrite(await store.getById(id), viewer);
   switch (decision.kind) {
@@ -130,7 +133,7 @@ async function writeAsAuthor(
     case 'forbidden':
       return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
     case 'allowed':
-      return write();
+      return write(decision.recipe);
   }
 }
 
@@ -254,9 +257,25 @@ export function createApp(deps: AppDeps) {
     async (c) => {
       const { id } = c.req.valid('param');
       const { viewer } = c.var;
-      return writeAsAuthor(c, store, { id, viewer }, async () => {
-        const updated = await store.update(id, c.req.valid('json'));
-        return updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+      const patch = c.req.valid('json');
+      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
+        const updatedView = (updated: StoredRecipe | null) =>
+          updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+        if (!photos || patch.imageUrl === undefined || patch.imageUrl === current.imageUrl) {
+          return updatedView(await store.update(id, patch));
+        }
+        const photo = await photos.attachImageUrl(viewer.id, 'recipe', patch.imageUrl);
+        if (photo.kind === 'rejected') {
+          return problem(c, { ...PHOTO_REFUSALS[photo.reason], status: 422 });
+        }
+        const updated =
+          photo.kind === 'attached'
+            ? await withPhotoReleasedOnFailure(photos, photo, () =>
+                store.update(id, { ...patch, imageUrl: photo.publicUrl }),
+              )
+            : await store.update(id, patch);
+        if (updated) await photos.discard(viewer.id, 'recipe', current.imageUrl);
+        return updatedView(updated);
       });
     },
   );
@@ -268,9 +287,12 @@ export function createApp(deps: AppDeps) {
     validate('param', IdParamSchema),
     async (c) => {
       const { id } = c.req.valid('param');
-      return writeAsAuthor(c, store, { id, viewer: c.var.viewer }, async () =>
-        (await store.delete(id)) ? c.json({ id }) : notFound(c),
-      );
+      const { viewer } = c.var;
+      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
+        if (!(await store.delete(id))) return notFound(c);
+        await photos?.discard(viewer.id, 'recipe', current.imageUrl);
+        return c.json({ id });
+      });
     },
   );
 

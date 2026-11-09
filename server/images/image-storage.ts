@@ -23,6 +23,13 @@ export interface StoredObject {
 /** Panne du stockage d'objets ; le message ne porte que l'opération et le statut. */
 export class R2Failure extends Error {
   override readonly name = 'R2Failure';
+  /** Statut HTTP rendu par le stockage ; `null` s'il n'a pas répondu ou a répondu sans erreur. */
+  readonly status: number | null;
+
+  constructor(message: string, { status, ...options }: ErrorOptions & { status?: number } = {}) {
+    super(message, options);
+    this.status = status ?? null;
+  }
 }
 
 /** Frontière d'I/O vers le stockage d'objets des photos. */

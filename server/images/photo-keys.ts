@@ -31,6 +31,13 @@ interface FinalKeyParts {
   readonly contentType: UploadContentType;
 }
 
+type HostedPhoto = FinalKeyParts & { readonly key: string };
+
+type HostedLocation =
+  | { readonly kind: 'external' }
+  | { readonly kind: 'hosted'; readonly photo: HostedPhoto }
+  | { readonly kind: 'hosted-unknown' };
+
 type ImageUrlKind =
   | { readonly kind: 'external' }
   | { readonly kind: 'hosted'; readonly purpose: UploadPurpose; readonly id: UploadId }
@@ -59,7 +66,7 @@ export function parseFinalKey(key: string): FinalKeyParts | null {
  * Compare l'adresse analysée (origine normalisée, chemin résolu) à la base publique :
  * un préfixe textuel laisserait passer `<base>.evil.example` ou `<base>@evil.example`.
  */
-export function classifyImageUrl(url: string, base: string): ImageUrlKind {
+function locateUnderBase(url: string, base: string): HostedLocation {
   if (!URL.canParse(url)) return { kind: 'external' };
   const target = new URL(url);
   const root = new URL(base);
@@ -69,8 +76,24 @@ export function classifyImageUrl(url: string, base: string): ImageUrlKind {
   }
   const decorated =
     target.search !== '' || target.hash !== '' || target.username !== '' || target.password !== '';
-  const parts = decorated ? null : parseFinalKey(target.pathname.slice(basePath.length + 1));
-  return parts
-    ? { kind: 'hosted', purpose: parts.purpose, id: parts.id }
-    : { kind: 'hosted-unknown' };
+  const photo = decorated ? null : finalPhotoAt(target.pathname.slice(basePath.length + 1));
+  return photo ? { kind: 'hosted', photo } : { kind: 'hosted-unknown' };
+}
+
+const finalPhotoAt = (key: string): HostedPhoto | null => {
+  const parts = parseFinalKey(key);
+  return parts ? { ...parts, key } : null;
+};
+
+export function classifyImageUrl(url: string, base: string): ImageUrlKind {
+  const location = locateUnderBase(url, base);
+  return location.kind === 'hosted'
+    ? { kind: 'hosted', purpose: location.photo.purpose, id: location.photo.id }
+    : location;
+}
+
+/** Photo définitive désignée par une adresse hébergée valide ; `null` pour toute autre. */
+export function hostedPhotoAt(url: string, base: string): HostedPhoto | null {
+  const location = locateUnderBase(url, base);
+  return location.kind === 'hosted' ? location.photo : null;
 }

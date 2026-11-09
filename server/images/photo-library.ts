@@ -6,8 +6,8 @@ import type {
 import type { UserId } from '../auth/auth-service.js';
 import type { Clock } from '../rate-limit.js';
 import { sniffImageType } from './image-format.js';
-import type { ImageStorage, StoredObject } from './image-storage.js';
-import { classifyImageUrl, finalKey, parseFinalKey, tmpKey } from './photo-keys.js';
+import { type ImageStorage, R2Failure, type StoredObject } from './image-storage.js';
+import { classifyImageUrl, finalKey, hostedPhotoAt, parseFinalKey, tmpKey } from './photo-keys.js';
 import { type UploadId, UploadIdSchema, type UploadStore } from './upload-store.js';
 
 /** Le temps de remplir la fiche après l'envoi. */
@@ -55,6 +55,12 @@ export interface PhotoLibrary {
   ): Promise<AttachImageUrlResult>;
   /** Défait une association dont l'usage n'a pas pu être enregistré. */
   release(photo: AttachedPhoto): Promise<void>;
+  /**
+   * Supprime la photo hébergée que le membre n'utilise plus, seulement si elle lui appartient
+   * pour cet usage. Une panne est signalée sans être relancée : l'écriture qui l'a remplacée a eu
+   * lieu, et la ligne conservée la fait effacer au plus tard avec le compte.
+   */
+  discard(ownerId: UserId, purpose: UploadPurpose, url: string): Promise<void>;
   /** Photo définitive à cette clé ; `null` sans lire le stockage si la clé n'en est pas une. */
   photoAt(key: string): Promise<StoredObject | null>;
 }
@@ -153,6 +159,27 @@ export function createPhotoLibrary({
     async release({ id, key }) {
       await storage.delete(key);
       await uploads.remove(id);
+    },
+
+    async discard(ownerId, purpose, url) {
+      const photo = hostedPhotoAt(url, publicBaseUrl);
+      if (photo?.purpose !== purpose) return;
+      const { key } = photo;
+      try {
+        const owned = (await uploads.listOwnedBy(ownerId)).some(
+          (upload) =>
+            upload.id === photo.id &&
+            upload.purpose === purpose &&
+            upload.contentType === photo.contentType &&
+            upload.status === 'attached',
+        );
+        if (!owned) return;
+        await storage.delete(key);
+        await uploads.remove(photo.id);
+      } catch (error) {
+        const status = error instanceof R2Failure ? error.status : null;
+        console.error('Photo retirée non supprimée', status === null ? { key } : { key, status });
+      }
     },
 
     photoAt(key) {

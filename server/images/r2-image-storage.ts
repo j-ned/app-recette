@@ -34,7 +34,9 @@ export function createR2ImageStorage({ r2, fetch }: R2ImageStorageOptions): Imag
 
   const failure = async (operation: string, response: Response): Promise<R2Failure> => {
     await response.body?.cancel();
-    return new R2Failure(`R2 ${operation} : statut ${String(response.status)}`);
+    return new R2Failure(`R2 ${operation} : statut ${String(response.status)}`, {
+      status: response.status,
+    });
   };
 
   /** `null` pour un objet absent ; toute autre réponse non réussie est une panne. */

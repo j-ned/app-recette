@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   UploadAvailabilitySchema,
   UploadTicketSchema,
@@ -12,7 +12,12 @@ import { aTestUser, browserRequest, openSession, type TestSession } from '../tes
 import { buildTestApp, type TestApp } from '../testing/test-app.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
-import { aCreateUploadInput, anUploadId, photoBytes } from '../testing/upload-builder.js';
+import {
+  aCreateUploadInput,
+  aNewUpload,
+  anUploadId,
+  photoBytes,
+} from '../testing/upload-builder.js';
 import { createInMemoryStore, type RecipeStore } from '../store.js';
 
 class VanishingBeforeReadStorage extends InMemoryImageStorage {
@@ -272,6 +277,77 @@ describe('Autorisation d’envoi d’une photo', () => {
       const res = await requestTicket(bob);
 
       expect(res.status).toBe(201);
+    });
+  });
+
+  describe('envois abandonnés', () => {
+    const HOUR_MS = 3_600_000;
+    const bob = UserIdSchema.parse('user-bob');
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const pendingUntil = (id: number, ownerId: typeof bob, expiresAt: number) =>
+      photos.uploads.create(
+        aNewUpload({
+          id: anUploadId(id),
+          ownerId,
+          createdAt: new Date(T0),
+          expiresAt: new Date(expiresAt),
+        }),
+      );
+
+    const inventoryOf = async (...owners: readonly (typeof bob)[]) =>
+      (await Promise.all(owners.map((owner) => photos.uploads.listOwnedBy(owner))))
+        .flat()
+        .map((upload) => [upload.id, upload.status])
+        .sort(([a = ''], [b = '']) => a.localeCompare(b));
+
+    it('efface à chaque demande d’autorisation les envois en attente expirés de tous les membres, sans toucher aux envois associés ni aux envois encore valides', async () => {
+      const ana = UserIdSchema.parse(session.userId);
+      await pendingUntil(1, ana, T0 + HOUR_MS);
+      await pendingUntil(2, bob, T0 + HOUR_MS);
+      await pendingUntil(3, ana, T0 + 2 * HOUR_MS);
+      await pendingUntil(4, ana, T0 + HOUR_MS);
+      await photos.uploads.claim({
+        id: anUploadId(4),
+        ownerId: ana,
+        purpose: 'recipe',
+        now: new Date(T0),
+      });
+      await pendingUntil(5, ana, T0 + 5 * HOUR_MS);
+      now = T0 + 2 * HOUR_MS;
+
+      const res = await requestTicket(session);
+
+      expect(res.status).toBe(201);
+      const ticket = UploadTicketSchema.parse(await res.json());
+      expect(await inventoryOf(ana, bob)).toEqual(
+        [
+          [anUploadId(4), 'attached'],
+          [anUploadId(5), 'pending'],
+          [ticket.id, 'pending'],
+        ].sort(([a = ''], [b = '']) => a.localeCompare(b)),
+      );
+    });
+
+    it('n’efface qu’un nombre borné d’envois expirés par demande', async () => {
+      const purge = vi.spyOn(photos.uploads, 'purgeExpiredPending');
+      expect((await requestTicket(session)).status).toBe(201);
+      const [call] = purge.mock.calls;
+      assert(call, 'aucune purge à la demande d’autorisation');
+      const [at, limit] = call;
+      expect(at).toEqual(new Date(T0));
+      expect(Number.isSafeInteger(limit)).toBe(true);
+      expect(limit).toBeGreaterThanOrEqual(1);
+      expect(limit).toBeLessThanOrEqual(1_000);
+      for (let i = 0; i < limit + 2; i++) await pendingUntil(100 + i, bob, T0 + HOUR_MS);
+      now = T0 + 2 * HOUR_MS;
+
+      expect((await requestTicket(session)).status).toBe(201);
+
+      expect(await inventoryOf(bob)).toHaveLength(2);
     });
   });
 

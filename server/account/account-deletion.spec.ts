@@ -4,16 +4,23 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
+import { type UploadPurpose, UploadTicketSchema } from '../../src/app/core/models/upload.model.js';
 import { createApp } from '../app.js';
+import { UserIdSchema } from '../auth/auth-service.js';
 import { createAuth } from '../auth/auth.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
+import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import * as schema from '../db/schema.js';
 import { seedRecipes } from '../db/seed-data.js';
-import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
+import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
+import { R2Failure } from '../images/image-storage.js';
+import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
+import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
-import { createInMemoryStore } from '../store.js';
+import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
+import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -25,7 +32,9 @@ import {
   type TestSession,
 } from '../testing/session.js';
 import { TEST_ORIGIN, type TestApp } from '../testing/test-app.js';
+import { TEST_PHOTOS_BASE_URL } from '../testing/test-photos.js';
 import { totpCodeFor } from '../testing/totp.js';
+import { aCreateUploadInput, photoBytes } from '../testing/upload-builder.js';
 import { eraseAccountData } from './account-erasure.js';
 import { migratedPglite } from '../testing/pglite.js';
 
@@ -79,9 +88,15 @@ function memoryHarness(): Promise<DeletionHarness> {
   });
 }
 
+interface AccountData {
+  readonly recipes: RecipeStore;
+  readonly favorites: FavoriteStore;
+  readonly photos?: PhotoLibrary;
+}
+
 function assemble(
   database: Parameters<typeof createAuth>[0]['database'],
-  ports: Parameters<typeof eraseAccountData>[0],
+  ports: AccountData,
 ): TestApp {
   const emails = new RecordingEmailSender();
   const securityLog = new RecordingSecurityLog();
@@ -107,6 +122,7 @@ function assemble(
     clientIp: forwardedClientIp,
     securityLog,
     auth,
+    photos: ports.photos,
   });
   return { app, emails, securityLog };
 }
@@ -468,3 +484,190 @@ describe('Suppression du compte — Postgres : lignes effacées en base', () => 
     });
   });
 });
+
+class ObservedImageStorage extends InMemoryImageStorage {
+  failsOn: ((key: string) => boolean) | null = null;
+  maxDeletesInFlight = 0;
+  private deletesInFlight = 0;
+
+  override async delete(key: string): Promise<void> {
+    if (this.failsOn?.(key)) throw new R2Failure('R2 delete : statut 503', { status: 503 });
+    this.deletesInFlight += 1;
+    this.maxDeletesInFlight = Math.max(this.maxDeletesInFlight, this.deletesInFlight);
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await super.delete(key);
+    } finally {
+      this.deletesInFlight -= 1;
+    }
+  }
+}
+
+interface PhotoDeletionHarness extends DeletionHarness {
+  readonly storage: ObservedImageStorage;
+  readonly uploads: UploadStore;
+}
+
+function withPhotoLibrary(
+  database: Parameters<typeof createAuth>[0]['database'],
+  stores: Omit<AccountData, 'photos'>,
+  uploads: UploadStore,
+) {
+  const storage = new ObservedImageStorage();
+  const photos = createPhotoLibrary({
+    storage,
+    uploads,
+    clock: systemClock,
+    publicBaseUrl: TEST_PHOTOS_BASE_URL,
+  });
+  return { ...assemble(database, { ...stores, photos }), storage, uploads };
+}
+
+const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
+  mémoire: () => {
+    const recipes = createInMemoryStore();
+    const favorites = createInMemoryFavoriteStore(recipes);
+    return Promise.resolve({
+      ...withPhotoLibrary({ kind: 'memory' }, { recipes, favorites }, createInMemoryUploadStore()),
+      db: null,
+      dispose: () => Promise.resolve(),
+    });
+  },
+  'Postgres (Drizzle + migrations)': async () => {
+    const client = await migratedPglite();
+    const db = drizzle({ client, schema });
+    await seedRecipes(db, INITIAL_RECIPES);
+    return {
+      ...withPhotoLibrary(
+        { kind: 'drizzle', db },
+        { recipes: createDrizzleStore(db), favorites: createDrizzleFavoriteStore(db) },
+        createDrizzleUploadStore(db),
+      ),
+      db,
+      dispose: () => client.close(),
+    };
+  },
+};
+
+describe.each(Object.entries(photoHarnesses))(
+  'Suppression du compte avec ses photos — %s',
+  (_name, makeHarness) => {
+    let harness: PhotoDeletionHarness;
+
+    beforeEach(async () => {
+      harness = await makeHarness();
+    });
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await harness.dispose();
+    });
+
+    const sendPhoto = async (
+      member: TestSession,
+      purpose: UploadPurpose,
+      { deposited = true }: { readonly deposited?: boolean } = {},
+    ) => {
+      const bytes = photoBytes('webp', purpose === 'avatar' ? 100_000 : 245_760);
+      const res = await member.request(
+        '/api/uploads',
+        json(aCreateUploadInput({ purpose, size: bytes.byteLength })),
+      );
+      assert(res.status === 201, `autorisation refusée (${String(res.status)})`);
+      const ticket = UploadTicketSchema.parse(await res.json());
+      if (deposited) {
+        assert(harness.storage.receiveBrowserPut(ticket, bytes) === 'stored', 'dépôt refusé');
+      }
+      return ticket;
+    };
+
+    const publishWithPhoto = async (member: TestSession, title: string) => {
+      const ticket = await sendPhoto(member, 'recipe');
+      const res = await member.request(
+        '/api/recipes',
+        json(aCreateRecipeInput({ title, imageUrl: ticket.publicUrl })),
+      );
+      assert(res.status === 201, `création refusée (${String(res.status)})`);
+      return { ticket, recipeId: CreatedRecipeSchema.parse(await res.json()).id };
+    };
+
+    const setAvatar = async (member: TestSession) => {
+      const ticket = await sendPhoto(member, 'avatar');
+      const res = await member.request('/api/me/avatar', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ uploadId: ticket.id }),
+      });
+      assert(res.status === 204, `photo de profil refusée (${String(res.status)})`);
+      return ticket;
+    };
+
+    const ticketsOf = async (member: TestSession) =>
+      (await harness.uploads.listOwnedBy(UserIdSchema.parse(member.userId)))
+        .map((upload) => [upload.id, upload.status])
+        .sort(([a = ''], [b = '']) => a.localeCompare(b));
+
+    it('efface avec le compte ses photos de recette, sa photo de profil et ses envois en attente, sans toucher aux photos d’un autre membre', async () => {
+      const session = await openSession(harness, ana);
+      const other = await openSession(harness, bob);
+      await publishWithPhoto(session, 'Tarte aux pommes');
+      await setAvatar(session);
+      const deposited = await sendPhoto(session, 'recipe');
+      await sendPhoto(session, 'recipe', { deposited: false });
+      const bobRecipe = await publishWithPhoto(other, 'Gratin de Bob');
+      const bobAvatar = await setAvatar(other);
+      assert(harness.storage.keys.includes(`tmp/${deposited.id}`), 'envoi en attente déposé');
+
+      const res = await deleteAccount(session, { password: ana.password });
+
+      expect(res.status).toBe(200);
+      expect(harness.storage.keys).toEqual(
+        sorted([`avatars/${bobAvatar.id}.webp`, `recipes/${bobRecipe.ticket.id}.webp`]),
+      );
+      expect(await ticketsOf(session)).toEqual([]);
+      expect(await ticketsOf(other)).toEqual(
+        sorted([bobAvatar.id, bobRecipe.ticket.id]).map((id) => [id, 'attached']),
+      );
+    });
+
+    it('refuse la suppression quand R2 est en panne en gardant le compte et ses recettes, puis la termine à la demande suivante', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const session = await openSession(harness, ana);
+      const { recipeId } = await publishWithPhoto(session, 'Tarte aux pommes');
+      await setAvatar(session);
+      await sendPhoto(session, 'recipe');
+      harness.storage.failsOn = (key) => key.startsWith('avatars/');
+
+      const failed = await deleteAccount(session, { password: ana.password });
+
+      expect(failed.status).toBe(500);
+      expect(await sessionEmailOf(harness, session.cookie)).toBe(ana.email);
+      expect(await signInStatus(harness)).toBe(200);
+      expect(await catalogueIds(harness)).toEqual(sorted([...demoIds, recipeId]));
+
+      harness.storage.failsOn = null;
+      const retried = await deleteAccount(session, { password: ana.password });
+
+      expect(retried.status).toBe(200);
+      expect(await sessionEmailOf(harness, session.cookie)).toBeNull();
+      expect(harness.storage.keys).toEqual([]);
+      expect(await ticketsOf(session)).toEqual([]);
+      expect(await catalogueIds(harness)).toEqual(sorted(demoIds));
+    });
+
+    it('supprime les photos du compte dix à la fois au plus', async () => {
+      const session = await openSession(harness, ana);
+      for (const title of ['Tarte aux pommes', 'Soupe au pistou', 'Gratin dauphinois']) {
+        await publishWithPhoto(session, title);
+      }
+      for (let i = 0; i < 10; i++) await sendPhoto(session, 'recipe');
+      harness.storage.maxDeletesInFlight = 0;
+
+      const res = await deleteAccount(session, { password: ana.password });
+
+      expect(res.status).toBe(200);
+      expect(harness.storage.keys).toEqual([]);
+      expect(harness.storage.maxDeletesInFlight).toBe(10);
+    });
+  },
+);

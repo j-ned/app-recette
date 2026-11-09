@@ -1452,6 +1452,107 @@ identique (`diff` vide). Aucun survivant.
 
 Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 21:53, 3 failed / 1074 total).
 
+### Tranche 6 — le compte supprimé emporte ses photos ; les envois abandonnés ne restent pas (CA5)
+
+**Serveur — `server/account/account-deletion.spec.ts`** (`describe.each` neuf `Suppression du compte
+avec ses photos — mémoire | Postgres (Drizzle + migrations)` : auth + recettes + favoris + inventaire
+`uploads` sur la même base PGlite migrée, R2 doublé par une sous-classe locale
+`ObservedImageStorage` d'`InMemoryImageStorage` — panne à la demande par prédicat de clé, compteur
+de suppressions en vol, chaque suppression rendue après un tour de boucle). Photos par le vrai
+parcours (ticket → PUT navigateur → `POST /api/recipes` ou `PUT /api/me/avatar`).
+
+- `efface avec le compte ses photos de recette, sa photo de profil et ses envois en attente, sans
+toucher aux photos d’un autre membre` — Ana : recette photographiée, avatar, un envoi en attente
+  déposé (`tmp/<id>` présent), un envoi en attente non déposé ; Bob : recette photographiée + avatar.
+  `delete-user` 200 ; bucket = exactement `[avatars/<bob>.webp, recipes/<bob>.webp]` ; inventaire
+  d'Ana vide ; inventaire de Bob = ses deux lignes `attached`.
+- `refuse la suppression quand R2 est en panne en gardant le compte et ses recettes, puis la termine
+à la demande suivante` — panne R2 (`R2Failure` 503) sur les clés `avatars/` : **500**, session
+  d'Ana toujours valide, connexion 200, sa recette toujours au catalogue (photos effacées **avant**
+  recettes et favoris) ; panne levée, nouvelle demande 200 : session anonyme, bucket vide, inventaire
+  vide, catalogue = démos. (Statut 500 vérifié sur sonde jetable : un `beforeDelete` qui rejette
+  donne 500 et laisse le compte ; sonde supprimée.)
+- `supprime les photos du compte dix à la fois au plus` — 3 recettes photographiées + 10 envois en
+  attente déposés (13 objets) : 200, bucket vide, **maximum de suppressions simultanées = 10**
+  (égalité : tue aussi un plafond 9 ou 11 et une suppression séquentielle).
+- Sans `photos` : les 14 tests existants du `describe.each` d'origine (montés sans photothèque)
+  sont la garde « comportement actuel inchangé » ; ils restent verts.
+
+**Serveur — `server/images/uploads.spec.ts`** (`describe('envois abandonnés')`, inventaire mémoire,
+horloge injectée) :
+
+- `efface à chaque demande d’autorisation les envois en attente expirés de tous les membres, sans
+toucher aux envois associés ni aux envois encore valides` — inventaire semé à T0 : `pending`
+  d'Ana et de Bob expirant à T0+1 h, `pending` d'Ana expirant **exactement** à T0+2 h, ligne
+  `attached` (expiration passée), `pending` valide jusqu'à T0+5 h ; à T0+2 h, une demande 201 →
+  inventaire = `[attached, pending valide, nouveau ticket]`.
+- `n’efface qu’un nombre borné d’envois expirés par demande` — la demande appelle
+  `UploadStore.purgeExpiredPending(now, limit)` avec `now` = horloge et `limit` entier dans
+  `[1, 1000]` ; `limit + 2` lignes expirées semées, nouvelle demande → il en reste exactement 2.
+  La valeur de la borne n'est pas fixée par le plan : le test lit celle de l'implémentation.
+
+**Serveur — `server/compose.spec.ts`** (câblage, `composeApp — photos sur R2`) :
+
+- `efface sur R2 l’envoi en attente d’un compte supprimé dans l’API assemblée` — `fetch` injecté qui
+  répond 204 aux `DELETE` (refus réseau sinon) ; ticket émis puis `delete-user` 200 → appels `fetch`
+  = exactement `[DELETE https://<compte>.eu.r2.cloudflarestorage.com/recetteflix-photos/tmp/<id>]`.
+  Le helper `signedIn` reçoit le `fetch` en second paramètre (défaut inchangé : `refusingFetch`).
+
+**Front — restes de la tranche 5** :
+
+- `avatar-section.spec.ts › dit dans la section que l’envoi de photo est indisponible quand
+l’autorisation est refusée en cours d’envoi` — photo déposée, ticket refusé 503
+  `UPLOADS_UNAVAILABLE` → alertes de la section = `["L’envoi de photo est indisponible pour le
+moment."]`, aucun `PUT /api/me/avatar`, aucune photo dans l'en-tête.
+- `add-recipe-modal.spec.ts › propose de coller une URL quand l’autorisation d’envoi est refusée en
+cours d’envoi` — même refus 503 dans la fenêtre → alertes = `["L’envoi de photo est indisponible,
+collez une URL."]`, champ URL présent.
+- `avatar-section.spec.ts › place le focus sur le titre de la section une fois la photo retirée
+quand l’envoi est indisponible` — arrivée `{ enabled: false }` avec photo, retrait → `DELETE` 204
+  → relecture de session : aucun champ fichier, `document.activeElement` = titre « Photo de
+  profil » (`h3`, à rendre focalisable, p. ex. `tabindex="-1"`), jamais `body`.
+
+Les deux tests 503 sont **verts dès l'écriture** : le comportement a été livré avec les compléments
+UX de T5 sans test. Leur pouvoir de détection est prouvé par mutation de `image-picker.ts`
+(`failure`, branche `unavailable`), copie de sauvegarde dans le scratchpad, restauration vérifiée
+par `md5sum` (`873d364b…` avant/après) :
+
+| Mutant                                                | Résultat (2 suites ciblées) | Tué par                                         |
+| ----------------------------------------------------- | --------------------------- | ----------------------------------------------- |
+| M1 message par défaut au lieu de `unavailableMessage` | 2 failed / 24               | section : « … indisponible … en cours d’envoi » |
+| M2 message de la section imposé partout               | 2 failed / 24               | fenêtre : « propose de coller une URL … »       |
+
+(Le second rouge de chaque ligne est le RED focus, rouge sur la ligne de base.)
+
+**Contrats fixés par ce RED (dus au GREEN)** — aucun scaffold de type : `pnpm typecheck`,
+`pnpm lint`, `pnpm format:check` verts. Attendus : `eraseAccountData` lit `photos` sur l'objet de
+ports (le test lui passe `{ recipes, favorites, photos }` typé localement) et l'appelle avant
+favoris et recettes ; `PhotoLibrary.eraseAllOf(ownerId)` (`tmp/` des `pending`, clés définitives
+des `attached`, ≤ 10 suppressions R2 simultanées, puis lignes ; toute panne relancée) ;
+`compose.ts` transmet `photos` à `eraseAccountData` ; `issueTicket` appelle
+`purgeExpiredPending(now, limit)` ; titre `h3#avatar-title` focalisable et ciblé quand le champ
+fichier est absent.
+
+**Balayage** : `eraseAccountData` n'est appelé que par `compose.ts`, `account-deletion.spec.ts`
+(helper `assemble` : paramètre retypé en `AccountData` à `photos` facultatif et `photos` transmis à
+`createApp` — construction d'entrée seulement, aucune valeur attendue ni assertion touchée) et
+`account-erasure.spec.ts` (inchangé, ports sans photos). `purgeExpiredPending` : `upload-store.spec.ts`
+(contrat, inchangé), doublure de `recipe-photo-lifecycle.spec.ts` (délégation, inchangée).
+`buildTestApp` ne câble pas `eraseAccountData` : aucune autre suite ne supprime de compte avec photos.
+
+**Preuve** (après `pnpm ng cache clean`) :
+
+- `pnpm test:server` (2026-11-09 22:27) : `Test Files 3 failed | 36 passed (39)`, `Tests 9 failed |
+1163 passed (1172)` — `account-deletion` 6 (3 × 2 bases), `uploads` 2, `compose` 1 ; tous des
+  assertions : `expected [ …(5) ] to deeply equal [ …(2) ]`, `expected 200 to be 500`, `expected
+[ …(13) ] to deeply equal []`, `expected [] to deeply equal [ Array(1) ]`, `aucune purge à la
+demande d’autorisation` ; existants 1163 / 1163 verts, aucune expiration.
+- `pnpm test` (2026-11-09 22:25) : `Test Files 1 failed | 50 passed (51)`, `Tests 1 failed | 1076
+passed (1077)` — seul rouge : focus, `expected <body>…(1)</body> to be <h3 id="avatar-title" …>` ;
+  aucune erreur de zone, d'injection ni expiration.
+
+Tous les tests de cette tranche échouent à ce stade, hors les deux gardes 503 vertes par construction (RED confirmé via la commande test du profil le 2026-11-09 22:27, 10 failed / 2249 total — serveur 9 / 1172, front 1 / 1077).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
@@ -1461,6 +1562,7 @@ Tous les tests de ce complément échouent à ce stade (RED confirmé via la com
 - **Tranche 4 — compléments après GREEN** : GREEN 1120 passed / 1120 total (`pnpm test:server`) · refactor : classification d'adresse hébergée factorisée (`locateUnderBase`, privée) entre `classifyImageUrl` et `hostedPhotoAt` · choix : `withPhotoReleasedOnFailure` libère aussi quand l'écriture rend `null` (recette disparue) ; `discard(ownerId, purpose, url)` — l'usage vient de la route (`'recipe'`), la clé de l'adresse, la ligne doit correspondre en id, usage, type et statut `attached` ; toute panne (inventaire ou R2) est signalée par `{ key }` ou `{ key, status }` et absorbée ; `R2Failure.status` (`number | null`) renseigné par l'adaptateur sur réponse HTTP en erreur.
 - **Tranche 5 — ajouter, remplacer, retirer sa photo de profil** : GREEN partiel — serveur 1162 passed / 1162 total (`pnpm test:server`) ; front 1070 passed / 1071 total (`pnpm test`), seul rouge `avatar.spec.ts › ne présente aucune violation axe, avec ou sans photo` (`No elements found for include in page Context` : le second `TestBed.createComponent` du test détache l'hôte du premier — `DOMTestComponentRenderer.insertRootElement` retire toutes les racines précédentes — et `axe.run` reçoit un élément hors du document ; défaut du test, non modifié, à reprendre par `qa`) · refactor : refus 422, 503 `UPLOADS_UNAVAILABLE` et `withPhotoReleasedOnFailure` sortis de `app.ts` vers `server/images/photo-usage.ts` (consommés par `app.ts`, `upload-routes.ts` et `account-routes.ts`) · choix : `PhotoLibrary.attach(ownerId, purpose, id)` exposé (la route avatar reçoit un identifiant, pas une adresse) ; `AuthService.setImage` lit l'image courante puis écrit par `auth.api.updateUser` (`/update-user` reste strict) ; `DELETE` sans R2 écrit `null` sans `discard` ; `Avatar` sans entrée `size` (taille et typo portées par la classe de l'hôte) ; l'image décorative (`alt=""`) porte `aria-hidden` ; dans la barre, la photo remplace l'icône quand `image` est non nulle ; double retrait gardé par un signal `removing`.
 - **Tranche 5 — compléments UX (indisponibilité, remise à zéro, focus)** : GREEN 1074 passed / 1074 total (`pnpm test`, test axe corrigé par `qa` compris), serveur 1163 / 1163 · refactor : aucun · choix : `ImagePicker` et `PhotoUploadField` reçoivent une entrée facultative `unavailableMessage` (défaut : message existant, donc fenêtre recette inchangée), utilisée à la fois pour l'état « indisponible » et pour un échec `unavailable` (503) pendant l'envoi ; `PhotoUploadField.reset()` (sans émettre `cleared`) appelé par la section après un enregistrement réussi ; `PhotoUploadField.focus()` → `ImagePicker.focus()` (champ fichier) appelé après un retrait réussi ; `apply` de la section rend un booléen de réussite.
+- **Tranche 6 — le compte supprimé emporte ses photos ; les envois abandonnés ne restent pas (+ restes T5)** : GREEN 1172 passed / 1172 total (`pnpm test:server`), front 1077 / 1077 (`pnpm test`) · refactor : aucun · choix : `PhotoLibrary.eraseAllOf` supprime les objets (`tmp/<id>` pour `pending`, clé définitive pour `attached`) puis les lignes, chacune des deux passes par une file partagée entre 10 travailleurs au plus (`forEachAtMost`, privée) qui cesse de prendre des éléments au premier échec, attend la fin des suppressions en vol puis relance une `AggregateError` (cause : la panne R2) — le compte reste, la demande suivante termine (404 R2 = succès) ; `eraseAccountData` reçoit `photos?: Pick<PhotoLibrary, 'eraseAllOf'>` et l'appelle avant favoris et recettes ; `issueTicket` purge d'abord `EXPIRED_PURGED_PER_TICKET = 100` envois expirés ; **la purge ne supprime aucun objet `tmp/`** (ADR-0011 § 7 : cycle de vie R2 d'un jour, « ni appel R2 dans cette purge », et `purgeExpiredPending` ne rend qu'un nombre) ; `ImagePicker.focus()` et `PhotoUploadField.focus()` rendent un booléen (champ fichier présent), la section avatar met sinon le focus sur `h3#avatar-title` (`tabindex="-1"`, `focus:outline-none`).
 
 ### Décision (2026-11-09) — URL hébergée sans R2
 
@@ -1554,7 +1656,31 @@ Résultat : **PASS**.
 - Console : aucune erreur liée à la tranche (seule entrée : le 403 `sign-up/email` historique).
 - Captures (hors dépôt) : `scratchpad/verify-t5-2a-indisponible.jpg`, `verify-t5-2c-focus.jpg`.
 
-### Reste à couvrir après la tranche 5 (à traiter avec T6)
+Tranche 6 — steps (API mémoire `PORT=3001`, sans R2 ni base, variables R2/Google/Resend vidées,
+`ALLOWED_ORIGINS=http://localhost:4201` ; `ng serve --port 4201`, proxy `/api` → 3001 ; compte de
+test créé par `sign-up/email` et vérifié par le lien journalisé ; navigateur de l'app) :
+
+1. `/compte/informations` sans R2 : section en initiales, « L’envoi de photo est indisponible pour
+   le moment. », aucun champ fichier.
+2. Photo Google simulée (réponses `get-session` réécrites dans la page, relues par « Enregistrer »
+   du nom) : une `img` dans la section, bouton « Retirer ma photo », toujours aucun champ fichier.
+3. Réécriture coupée, clic « Retirer ma photo » — `DELETE /api/me/avatar` réel.
+
+Résultat : **PASS**.
+
+- Étape 3 : `DELETE /api/me/avatar` → 204 (journal API), `get-session` relu, statut « Photo de
+  profil retirée. », zéro `img` dans la section, bouton absent, 0 alerte ;
+  `document.activeElement` = `<h3 id="avatar-title" tabindex="-1">Photo de profil</h3>`, contour
+  calculé `none` (pas de contour permanent sur le titre).
+- Non observé au navigateur : l'effacement des photos avec le compte et la purge des envois
+  expirés (exigent un bucket R2 ; couverts par `account-deletion.spec.ts` mémoire + PGlite,
+  `uploads.spec.ts` et `compose.spec.ts`, qui vérifie le `DELETE` signé vers R2 dans l'API
+  assemblée).
+- Console : une seule erreur, un 403 absent du journal de cette API (toutes les requêtes de la
+  session ont répondu 2xx) — historique du panneau, sans lien avec la tranche.
+- Capture (hors dépôt) : `scratchpad/verify-t6-focus-titre.jpg`.
+
+### Reste à couvrir après la tranche 5 (traité en T6)
 
 - 503 pendant un envoi d'avatar : géré (message propre à la section) mais sans test.
 - Retrait de la photo de profil quand l'envoi est indisponible (pas de champ fichier) : le focus

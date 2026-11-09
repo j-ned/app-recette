@@ -39,8 +39,9 @@ export class PhotoUploadField {
     this.facade.reset();
   }
 
-  focus(): void {
-    this.picker()?.focus();
+  /** Rend `false` quand aucun champ fichier n'est affiché. */
+  focus(): boolean {
+    return this.picker()?.focus() ?? false;
   }
 
   protected clear(): void {

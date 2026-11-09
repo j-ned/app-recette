@@ -90,8 +90,11 @@ export class ImagePicker {
       : uploadFailureMessage(state.reason);
   });
 
-  focus(): void {
-    this.fileInput()?.nativeElement.focus();
+  /** Rend `false` quand aucun champ fichier n'est affiché. */
+  focus(): boolean {
+    const field = this.fileInput()?.nativeElement;
+    field?.focus();
+    return field !== undefined;
   }
 
   protected choose(event: Event): void {

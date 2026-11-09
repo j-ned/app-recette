@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { failureMessage } from '../../../core/http/failure-message';
 import { NotificationStore } from '../../../core/notifications/notification-store';
@@ -13,7 +13,14 @@ import { AccountGateway } from '../domain/account.gateway';
   host: { class: 'block' },
   template: `
     <section aria-labelledby="avatar-title" class="space-y-4 border-b border-white/10 pb-6">
-      <h3 id="avatar-title" class="text-sm font-semibold text-white">Photo de profil</h3>
+      <h3
+        #title
+        id="avatar-title"
+        tabindex="-1"
+        class="text-sm font-semibold text-white focus:outline-none"
+      >
+        Photo de profil
+      </h3>
       <div class="flex items-center gap-4">
         <app-avatar
           [image]="image()"
@@ -59,6 +66,7 @@ export class AvatarSection {
   protected readonly failure = signal<string | null>(null);
   protected readonly removing = signal(false);
   private readonly uploadField = viewChild.required(PhotoUploadField);
+  private readonly title = viewChild.required<ElementRef<HTMLHeadingElement>>('title');
 
   protected async save(uploadId: string): Promise<void> {
     if (await this.apply(this.gateway.setAvatar(uploadId), 'Photo de profil mise à jour.')) {
@@ -72,7 +80,7 @@ export class AvatarSection {
     try {
       // Le bouton disparaît avec la photo : le focus irait sinon au document.
       if (await this.apply(this.gateway.removeAvatar(), 'Photo de profil retirée.')) {
-        this.uploadField().focus();
+        if (!this.uploadField().focus()) this.title().nativeElement.focus();
       }
     } finally {
       this.removing.set(false);

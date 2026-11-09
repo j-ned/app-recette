@@ -8,12 +8,20 @@ import type { Clock } from '../rate-limit.js';
 import { sniffImageType } from './image-format.js';
 import { type ImageStorage, R2Failure, type StoredObject } from './image-storage.js';
 import { classifyImageUrl, finalKey, hostedPhotoAt, parseFinalKey, tmpKey } from './photo-keys.js';
-import { type UploadId, UploadIdSchema, type UploadStore } from './upload-store.js';
+import {
+  type StoredUpload,
+  type UploadId,
+  UploadIdSchema,
+  type UploadStore,
+} from './upload-store.js';
 
 /** Le temps de remplir la fiche après l'envoi. */
 const TICKET_LIFETIME_MS = 3 * 3_600_000;
 const PRESIGNED_URL_LIFETIME_MS = 300_000;
 const MAX_PENDING_PER_OWNER = 10;
+/** Garde la demande d'autorisation courte quand beaucoup d'envois ont expiré d'un coup. */
+const EXPIRED_PURGED_PER_TICKET = 100;
+const MAX_PARALLEL_DELETES = 10;
 /** Couvre l'en-tête le plus long reconnu par `sniffImageType`. */
 const SNIFFED_PREFIX_BYTES = 16;
 
@@ -63,8 +71,44 @@ export interface PhotoLibrary {
    * lieu, et la ligne conservée la fait effacer au plus tard avec le compte.
    */
   discard(ownerId: UserId, purpose: UploadPurpose, url: string): Promise<void>;
+  /**
+   * Supprime tous les objets inventoriés du membre puis leurs lignes ; toute panne est relancée,
+   * une nouvelle demande termine le travail.
+   */
+  eraseAllOf(ownerId: UserId): Promise<void>;
   /** Photo définitive à cette clé ; `null` sans lire le stockage si la clé n'en est pas une. */
   photoAt(key: string): Promise<StoredObject | null>;
+}
+
+const objectKeyOf = ({ id, status, purpose, contentType }: StoredUpload) =>
+  status === 'pending' ? tmpKey(id) : finalKey(purpose, id, contentType);
+
+/** Exécute `task` sur chaque élément, `limit` à la fois ; attend la fin de toutes avant d'échouer. */
+async function forEachAtMost<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = items.values();
+  let failed = false;
+  const worker = async () => {
+    for (const item of queue) {
+      if (failed) return;
+      try {
+        await task(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  const outcomes = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  const errors = outcomes.flatMap((outcome): unknown[] =>
+    outcome.status === 'rejected' ? [outcome.reason] : [],
+  );
+  if (errors.length > 0) throw new AggregateError(errors, 'Photos du compte non supprimées');
 }
 
 const rejected = (reason: RefusalReason) => ({ kind: 'rejected', reason }) as const;
@@ -120,6 +164,7 @@ export function createPhotoLibrary({
 
     async issueTicket(ownerId, { purpose, contentType, size }) {
       const now = new Date(clock.now());
+      await uploads.purgeExpiredPending(now, EXPIRED_PURGED_PER_TICKET);
       if ((await uploads.countPending(ownerId, now)) >= MAX_PENDING_PER_OWNER) {
         return { kind: 'too-many-pending' };
       }
@@ -184,6 +229,14 @@ export function createPhotoLibrary({
         const status = error instanceof R2Failure ? error.status : null;
         console.error('Photo retirée non supprimée', status === null ? { key } : { key, status });
       }
+    },
+
+    async eraseAllOf(ownerId) {
+      const owned = await uploads.listOwnedBy(ownerId);
+      await forEachAtMost(owned, MAX_PARALLEL_DELETES, (upload) =>
+        storage.delete(objectKeyOf(upload)),
+      );
+      await forEachAtMost(owned, MAX_PARALLEL_DELETES, ({ id }) => uploads.remove(id));
     },
 
     photoAt(key) {

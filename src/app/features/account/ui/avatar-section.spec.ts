@@ -30,6 +30,7 @@ const CURRENT_PHOTO = 'Photo de profil actuelle';
 const PREVIEW = 'Aperçu de la photo choisie';
 const HEADER_PHOTO = 'Photo de profil de Ana Lefèvre';
 const AVATAR_BYTES = 40_960;
+const UNAVAILABLE = 'L’envoi de photo est indisponible pour le moment.';
 const CURRENT = `https://recetteflix.test/photos/avatars/${uploadIdOf(7)}.webp`;
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
@@ -204,6 +205,25 @@ describe('Photo de profil — /compte/informations', () => {
     });
   });
 
+  it('dit dans la section que l’envoi de photo est indisponible quand l’autorisation est refusée en cours d’envoi', async () => {
+    const app = await openPhotoSection();
+
+    await userEvent.upload(app.section().getByLabelText(PHOTO_FIELD), aPhotoFile());
+    await app.respond({
+      request: REQUEST_TICKET,
+      reply: refuse(503, {
+        type: 'about:blank',
+        title: 'Envoi de photo indisponible',
+        status: 503,
+        code: 'UPLOADS_UNAVAILABLE',
+      }),
+    });
+
+    expect(app.sectionAlerts()).toStrictEqual([UNAVAILABLE]);
+    expect(app.httpMock.match(SET_AVATAR)).toHaveLength(0);
+    expect(app.headerPhoto()).toBeNull();
+  });
+
   describe('retrait', () => {
     it('retire la photo, relit la session et revient aux initiales', async () => {
       const app = await openPhotoSection(CURRENT);
@@ -233,6 +253,24 @@ describe('Photo de profil — /compte/informations', () => {
       expect(document.activeElement).toBe(app.section().getByLabelText(PHOTO_FIELD));
     });
 
+    it('place le focus sur le titre de la section une fois la photo retirée quand l’envoi est indisponible', async () => {
+      const app = await openAccountApp(
+        '/compte/informations',
+        aSessionBody({ name: 'Ana Lefèvre', image: CURRENT }),
+        [availability(false)],
+      );
+      const section = () => within(app.main().getByRole('region', { name: SECTION }));
+
+      await userEvent.click(section().getByRole('button', { name: REMOVE }));
+      await app.respond(
+        { request: REMOVE_AVATAR, reply: noContent },
+        { request: GET_SESSION, reply: sessionWith(null) },
+      );
+
+      expect(section().queryByLabelText(PHOTO_FIELD)).toBeNull();
+      expect(document.activeElement).toBe(section().getByRole('heading', { name: SECTION }));
+    });
+
     it('n’envoie qu’une demande de retrait quand on clique deux fois de suite', async () => {
       const app = await openPhotoSection(CURRENT);
 
@@ -255,7 +293,7 @@ describe('Photo de profil — /compte/informations', () => {
     );
     const section = within(app.main().getByRole('region', { name: SECTION }));
 
-    expect(section.getByText('L’envoi de photo est indisponible pour le moment.')).toBeTruthy();
+    expect(section.getByText(UNAVAILABLE)).toBeTruthy();
     expect(section.queryByLabelText(PHOTO_FIELD)).toBeNull();
   });
 

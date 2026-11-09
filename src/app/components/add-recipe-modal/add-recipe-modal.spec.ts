@@ -178,6 +178,25 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
     expect(studio.dialog.getByLabelText(URL_FIELD)).toBeTruthy();
   });
 
+  it('propose de coller une URL quand l’autorisation d’envoi est refusée en cours d’envoi', async () => {
+    const studio = await openStudio();
+
+    await userEvent.upload(studio.dialog.getByLabelText(PHOTO_FIELD), aPhotoFile());
+    await studio.answer({
+      request: REQUEST_TICKET,
+      reply: refuse(503, {
+        type: 'about:blank',
+        title: 'Envoi de photo indisponible',
+        status: 503,
+        code: 'UPLOADS_UNAVAILABLE',
+      }),
+    });
+    await studio.settle();
+
+    expect(studio.alerts()).toStrictEqual([UNAVAILABLE]);
+    expect(studio.dialog.getByLabelText(URL_FIELD)).toBeTruthy();
+  });
+
   it.each([
     ['IMAGE_TOO_LARGE', 'La photo reçue ne correspond pas à celle envoyée.'],
     ['IMAGE_REJECTED', 'La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.'],

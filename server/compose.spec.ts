@@ -230,10 +230,10 @@ describe('composeApp — photos sur R2', () => {
     vi.restoreAllMocks();
   });
 
-  async function signedIn(raw: Record<string, string>) {
+  async function signedIn(raw: Record<string, string>, r2: typeof fetch = refusingFetch) {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
-    const fetch = vi.fn(refusingFetch);
+    const fetch = vi.fn(r2);
     const app = composeApp({ env: parseEnv(raw), fetch, clientIp: () => '127.0.0.1' });
     await app.request('/api/auth/sign-up/email', {
       method: 'POST',
@@ -283,6 +283,35 @@ describe('composeApp — photos sur R2', () => {
       `https://recetteflix.nedellec-julien.fr/photos/recipes/${ticket.id}.webp`,
     );
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('efface sur R2 l’envoi en attente d’un compte supprimé dans l’API assemblée', async () => {
+    const answeringDeletes: typeof globalThis.fetch = (input, init) =>
+      input instanceof Request && input.method === 'DELETE'
+        ? Promise.resolve(new Response(null, { status: 204 }))
+        : refusingFetch(input, init);
+    const { request, fetch } = await signedIn(r2Env, answeringDeletes);
+    const issued = await request('/api/uploads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ purpose: 'recipe', contentType: 'image/webp', size: 245_760 }),
+    });
+    const ticket = z.object({ id: z.uuid() }).parse(await issued.json());
+
+    const deleted = await request('/api/auth/delete-user', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+
+    expect(deleted.status).toBe(200);
+    expect(
+      fetch.mock.calls.map(([input]) =>
+        input instanceof Request ? `${input.method} ${input.url}` : String(input),
+      ),
+    ).toEqual([
+      `DELETE https://${ACCOUNT_ID}.eu.r2.cloudflarestorage.com/recetteflix-photos/tmp/${ticket.id}`,
+    ]);
   });
 
   it.each([

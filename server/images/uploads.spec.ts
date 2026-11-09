@@ -1,15 +1,59 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   UploadAvailabilitySchema,
   UploadTicketSchema,
 } from '../../src/app/core/models/upload.model.js';
+import { RecipeSchema } from '../../src/app/core/models/recipe.model.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import type { Clock } from '../rate-limit.js';
-import { presignedUrlOf } from '../testing/in-memory-image-storage.js';
+import { type ImageStorage, R2Failure } from './image-storage.js';
+import { InMemoryImageStorage, presignedUrlOf } from '../testing/in-memory-image-storage.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp, type TestApp } from '../testing/test-app.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
-import { aCreateUploadInput } from '../testing/upload-builder.js';
+import { aCreateRecipeInput } from '../testing/recipe-builder.js';
+import { aCreateUploadInput, anUploadId, photoBytes } from '../testing/upload-builder.js';
+import { createInMemoryStore, type RecipeStore } from '../store.js';
+
+class VanishingBeforeReadStorage extends InMemoryImageStorage {
+  override async readPrefix(key: string, length: number) {
+    await this.delete(key);
+    return super.readPrefix(key, length);
+  }
+}
+
+class CopyRefusingStorage extends InMemoryImageStorage {
+  constructor(private readonly outcome: 'source-changed' | 'source-missing') {
+    super();
+  }
+
+  override copy(): ReturnType<ImageStorage['copy']> {
+    return Promise.resolve(this.outcome);
+  }
+}
+
+class FinalDeleteFailingStorage extends InMemoryImageStorage {
+  constructor(private readonly failure: R2Failure) {
+    super();
+  }
+
+  override delete(key: string) {
+    return key.startsWith('recipes/') ? Promise.reject(this.failure) : super.delete(key);
+  }
+}
+
+const storeFailingOnCreate = (failure: Error): RecipeStore => {
+  const healthy = createInMemoryStore();
+  return {
+    getAll: () => healthy.getAll(),
+    getById: (id) => healthy.getById(id),
+    listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
+    create: () => Promise.reject(failure),
+    update: (id, data) => healthy.update(id, data),
+    delete: (id) => healthy.delete(id),
+    deleteAllOwnedBy: (ownerId) => healthy.deleteAllOwnedBy(ownerId),
+  };
+};
 
 const UPLOADS = '/api/uploads';
 const AVAILABILITY = '/api/uploads/availability';
@@ -295,5 +339,289 @@ describe('Autorisation d’envoi sans R2 configuré', () => {
 
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ status: 400 });
+  });
+});
+
+describe('Création d’une recette avec une photo envoyée', () => {
+  const RECIPES = '/api/recipes';
+  const UNSPLASH = 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=800';
+  let now: number;
+  const clock: Clock = { now: () => now };
+  let photos: ReturnType<typeof withPhotos>;
+  let store: RecipeStore;
+  let testApp: TestApp;
+  let ana: TestSession;
+
+  const build = async (recipeStore: RecipeStore = createInMemoryStore()) => {
+    store = recipeStore;
+    testApp = buildTestApp({ clock, store, photos: photos.photos });
+    ana = await openSession(testApp);
+  };
+
+  const ticketFor = async (
+    member: TestSession,
+    input: Parameters<typeof aCreateUploadInput>[0] = {},
+  ) => {
+    const res = await requestTicket(member, aCreateUploadInput(input));
+    expect(res.status).toBe(201);
+    return UploadTicketSchema.parse(await res.json());
+  };
+
+  const uploadPhoto = async (
+    member: TestSession,
+    bytes: Uint8Array = photoBytes('webp'),
+    input: Parameters<typeof aCreateUploadInput>[0] = {},
+  ) => {
+    const ticket = await ticketFor(member, { size: bytes.byteLength, ...input });
+    expect(photos.storage.receiveBrowserPut(ticket, bytes)).toBe('stored');
+    return ticket;
+  };
+
+  const createRecipe = (member: TestSession, imageUrl: string) =>
+    member.request(RECIPES, postJson(aCreateRecipeInput({ imageUrl })));
+
+  const ticketsOf = (member: TestSession) =>
+    photos.uploads.listOwnedBy(UserIdSchema.parse(member.userId));
+
+  const recipesOf = (member: TestSession) =>
+    store.listOwnedBy(UserIdSchema.parse(member.userId), 10);
+
+  beforeEach(async () => {
+    now = T0;
+    photos = withPhotos({ clock });
+    await build();
+  });
+
+  it.each([
+    ['WebP', 'image/webp', photoBytes('webp'), 'webp'],
+    ['JPEG', 'image/jpeg', photoBytes('jpeg'), 'jpg'],
+  ] as const)(
+    'publie la recette avec sa photo %s copiée à son adresse définitive',
+    async (_format, contentType, bytes, extension) => {
+      const ticket = await uploadPhoto(ana, bytes, { contentType });
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      expect(res.status).toBe(201);
+      const recipe = RecipeSchema.parse(await res.json());
+      expect(recipe.imageUrl).toBe(`${TEST_PHOTOS_BASE_URL}/recipes/${ticket.id}.${extension}`);
+      expect(photos.storage.objectAt(`recipes/${ticket.id}.${extension}`)).toEqual({
+        bytes,
+        contentType,
+      });
+      expect(await ticketsOf(ana)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'attached', attachedAt: new Date(T0) }),
+      ]);
+    },
+  );
+
+  it('publie une recette à photo externe comme avant, sans solliciter R2', async () => {
+    const res = await createRecipe(ana, UNSPLASH);
+
+    expect(res.status).toBe(201);
+    expect(RecipeSchema.parse(await res.json()).imageUrl).toBe(UNSPLASH);
+    expect(photos.storage.operations).toEqual([]);
+  });
+
+  describe('refus d’une photo non conforme, objet temporaire et autorisation supprimés', () => {
+    it.each([
+      ['plus lourde qu’annoncé', photoBytes('webp', 245_761), 245_760, 'IMAGE_TOO_LARGE'],
+      ['plus légère qu’annoncé', photoBytes('webp', 245_759), 245_760, 'IMAGE_TOO_LARGE'],
+      ['une page HTML annoncée WebP', photoBytes('html', 245_760), 245_760, 'IMAGE_REJECTED'],
+      ['un JPEG annoncé WebP', photoBytes('jpeg', 245_760), 245_760, 'IMAGE_REJECTED'],
+      ['un PNG annoncé WebP', photoBytes('png', 245_760), 245_760, 'IMAGE_REJECTED'],
+    ] as const)('422 pour %s', async (_case, bytes, announced, code) => {
+      const ticket = await ticketFor(ana, { size: announced });
+      photos.storage.receiveBrowserPut(ticket, bytes);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, code);
+      expect(photos.storage.keys).toEqual([]);
+      expect(await ticketsOf(ana)).toEqual([]);
+      expect(await recipesOf(ana)).toEqual([]);
+    });
+  });
+
+  describe('photo pas encore envoyée', () => {
+    it('422 UPLOAD_INCOMPLETE en gardant l’autorisation en attente', async () => {
+      const ticket = await ticketFor(ana);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_INCOMPLETE');
+      expect(await ticketsOf(ana)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'pending' }),
+      ]);
+      expect(await recipesOf(ana)).toEqual([]);
+    });
+
+    it('accepte la recette une fois la photo envoyée', async () => {
+      const ticket = await ticketFor(ana);
+      await expectProblem(await createRecipe(ana, ticket.publicUrl), 422, 'UPLOAD_INCOMPLETE');
+      photos.storage.receiveBrowserPut(ticket, photoBytes('webp'));
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      expect(res.status).toBe(201);
+      expect(photos.storage.objectAt(`recipes/${ticket.id}.webp`)).toBeDefined();
+    });
+  });
+
+  describe('422 UPLOAD_NOT_FOUND, sans rien associer', () => {
+    it('pour la photo envoyée par un autre membre, laissée intacte', async () => {
+      const bob = await openSession(
+        testApp,
+        aTestUser({ name: 'Bob', email: 'bob@famille.example' }),
+      );
+      const ticket = await uploadPhoto(bob);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(photos.storage.keys).toEqual([`tmp/${ticket.id}`]);
+      expect(await ticketsOf(bob)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'pending' }),
+      ]);
+    });
+
+    it('pour une autorisation expirée', async () => {
+      const ticket = await uploadPhoto(ana);
+      now = T0 + TICKET_LIFETIME_MS;
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(await recipesOf(ana)).toEqual([]);
+    });
+
+    it('pour une photo envoyée comme avatar', async () => {
+      const ticket = await uploadPhoto(ana, photoBytes('webp', 100_000), { purpose: 'avatar' });
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(await ticketsOf(ana)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'pending' }),
+      ]);
+    });
+
+    it('pour un avatar présenté sous une adresse de recette', async () => {
+      const ticket = await uploadPhoto(ana, photoBytes('webp', 100_000), { purpose: 'avatar' });
+
+      const res = await createRecipe(ana, `${TEST_PHOTOS_BASE_URL}/recipes/${ticket.id}.webp`);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(photos.storage.keys).toEqual([`tmp/${ticket.id}`]);
+    });
+
+    it('pour l’adresse temporaire collée telle quelle', async () => {
+      const ticket = await uploadPhoto(ana);
+
+      const res = await createRecipe(ana, `${TEST_PHOTOS_BASE_URL}/tmp/${ticket.id}`);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(photos.storage.operations).toEqual([]);
+    });
+
+    it('pour une adresse hébergée qui ne désigne aucun envoi', async () => {
+      const res = await createRecipe(ana, `${TEST_PHOTOS_BASE_URL}/recipes/${anUploadId(99)}.webp`);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(await recipesOf(ana)).toEqual([]);
+    });
+
+    it('pour la photo d’une recette déjà publiée par un autre membre, qui la garde', async () => {
+      const ticket = await uploadPhoto(ana);
+      expect((await createRecipe(ana, ticket.publicUrl)).status).toBe(201);
+      const bob = await openSession(
+        testApp,
+        aTestUser({ name: 'Bob', email: 'bob@famille.example' }),
+      );
+
+      const res = await createRecipe(bob, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(await recipesOf(bob)).toEqual([]);
+      expect(photos.storage.objectAt(`recipes/${ticket.id}.webp`)).toBeDefined();
+    });
+
+    it('pour une seconde recette avec la même photo, la première la gardant', async () => {
+      const ticket = await uploadPhoto(ana);
+      expect((await createRecipe(ana, ticket.publicUrl)).status).toBe(201);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+      expect(await recipesOf(ana)).toHaveLength(1);
+      expect(photos.storage.objectAt(`recipes/${ticket.id}.webp`)).toBeDefined();
+      expect(await ticketsOf(ana)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'attached' }),
+      ]);
+    });
+  });
+
+  describe('quand l’enregistrement de la recette échoue après l’association', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('500, photo définitive et autorisation supprimées', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await build(storeFailingOnCreate(new Error('Panne simulée de la base')));
+      const ticket = await uploadPhoto(ana);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 500);
+      expect(photos.storage.objectAt(`recipes/${ticket.id}.webp`)).toBeUndefined();
+      expect(await ticketsOf(ana)).toEqual([]);
+    });
+
+    it('signale l’échec de la libération avec celui de l’enregistrement, sans l’avaler', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const storeFailure = new Error('Panne simulée de la base');
+      const releaseFailure = new R2Failure('R2 delete : statut 503');
+      photos = withPhotos({ clock, storage: new FinalDeleteFailingStorage(releaseFailure) });
+      await build(storeFailingOnCreate(storeFailure));
+      const ticket = await uploadPhoto(ana);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 500);
+      const logged = consoleError.mock.calls.find(([message]) => message === 'Erreur non gérée');
+      expect(logged?.[1]).toMatchObject({ error: { errors: [storeFailure, releaseFailure] } });
+    });
+  });
+
+  describe('objet qui change sous la vérification', () => {
+    it('422 UPLOAD_INCOMPLETE si l’objet disparaît entre son examen et sa lecture', async () => {
+      photos = withPhotos({ clock, storage: new VanishingBeforeReadStorage() });
+      await build();
+      const ticket = await uploadPhoto(ana);
+
+      const res = await createRecipe(ana, ticket.publicUrl);
+
+      await expectProblem(res, 422, 'UPLOAD_INCOMPLETE');
+      expect(await ticketsOf(ana)).toEqual([
+        expect.objectContaining({ id: ticket.id, status: 'pending' }),
+      ]);
+    });
+
+    it.each(['source-changed', 'source-missing'] as const)(
+      '422 UPLOAD_NOT_FOUND quand la copie rend %s, objet temporaire et autorisation supprimés',
+      async (outcome) => {
+        photos = withPhotos({ clock, storage: new CopyRefusingStorage(outcome) });
+        await build();
+        const ticket = await uploadPhoto(ana);
+
+        const res = await createRecipe(ana, ticket.publicUrl);
+
+        await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+        expect(photos.storage.keys).toEqual([]);
+        expect(await ticketsOf(ana)).toEqual([]);
+        expect(await recipesOf(ana)).toEqual([]);
+      },
+    );
   });
 });

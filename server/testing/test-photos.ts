@@ -7,8 +7,10 @@ import { TEST_ORIGIN } from './test-app.js';
 export const TEST_PHOTOS_BASE_URL = `${TEST_ORIGIN}/photos`;
 
 /** Photos configurées sur des doublures, servies sous `/photos` de l'origine de l'application. */
-export function withPhotos({ clock = systemClock }: { readonly clock?: Clock } = {}) {
-  const storage = new InMemoryImageStorage();
+export function withPhotos({
+  clock = systemClock,
+  storage = new InMemoryImageStorage(),
+}: { readonly clock?: Clock; readonly storage?: InMemoryImageStorage } = {}) {
   const uploads = createInMemoryUploadStore();
   const photos = createPhotoLibrary({
     storage,

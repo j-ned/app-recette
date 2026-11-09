@@ -46,4 +46,40 @@ describe('restoreApiPath', () => {
     expect(request.headers.get('cookie')).toBe('rf.session_token=t');
     expect(await request.json()).toEqual({ title: 'Tarte' });
   });
+
+  it.each([
+    ['/photos', '/api?__photo=recipes%2Fphoto.webp', '/photos/recipes/photo.webp'],
+    ['/api', '/api?__path=recipes%2F42', '/api/recipes/42'],
+  ])('rattache chaque réécriture à sa racine %s', (_root, rewritten, original) => {
+    const request = restoreApiPath(new Request(`${ORIGIN}${rewritten}`));
+
+    expect(new URL(request.url).pathname).toBe(original);
+  });
+
+  it('ramène à /api une réécriture de photo vide', () => {
+    const request = restoreApiPath(new Request(`${ORIGIN}/api?__photo=`));
+
+    expect(new URL(request.url).pathname).toBe('/api');
+  });
+
+  describe.each([
+    ['__photo', '/photos', 'api/recipes'],
+    ['__path', '/api', 'photos/recipes/photo.webp'],
+  ])('réécriture %s : un chemin encodé ne sort jamais de %s', (param, root, elsewhere) => {
+    const confinedTo = (pathname: string) => pathname === '/api' || pathname.startsWith(`${root}/`);
+
+    it.each([
+      ['%2e%2e encodé deux fois', '%252e%252e'],
+      ['%2E%2E encodé deux fois', '%252E%252E'],
+      ['.%2e encodé deux fois', '.%252e'],
+      ['%2e. encodé deux fois', '%252e.'],
+      ['..%2f en un seul segment', '..%252f..'],
+    ])('%s', (_case, dotDot) => {
+      const request = restoreApiPath(
+        new Request(`${ORIGIN}/api?${param}=${dotDot}%2F${elsewhere.replaceAll('/', '%2F')}`),
+      );
+
+      expect(new URL(request.url).pathname).toSatisfy(confinedTo);
+    });
+  });
 });

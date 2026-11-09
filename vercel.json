@@ -10,6 +10,7 @@
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api?__path=:path*" },
+    { "source": "/photos/:path*", "destination": "/api?__photo=:path*" },
     { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
   ],
   "headers": [

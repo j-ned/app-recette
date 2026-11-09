@@ -25,3 +25,32 @@ export const aCreateUploadInput = (
   size: 245_760,
   ...overrides,
 });
+
+type PhotoFormat = 'webp' | 'jpeg' | 'png' | 'gif' | 'svg' | 'html';
+
+const ascii = (text: string): number[] => [...new TextEncoder().encode(text)];
+
+const littleEndian32 = (value: number): number[] => [
+  value & 0xff,
+  (value >>> 8) & 0xff,
+  (value >>> 16) & 0xff,
+  (value >>> 24) & 0xff,
+];
+
+const HEADER_OF: Record<PhotoFormat, (size: number) => number[]> = {
+  webp: (size) => [...ascii('RIFF'), ...littleEndian32(size - 8), ...ascii('WEBPVP8 ')],
+  jpeg: () => [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...ascii('JFIF'), 0x00],
+  png: () => [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d],
+  gif: () => ascii('GIF89a'),
+  svg: () => ascii('<svg xmlns="http://www.w3.org/2000/svg">'),
+  html: () => ascii('<!doctype html><script>alert(1)</script>'),
+};
+
+/** Octets d'un fichier du format donné : en-tête réel puis remplissage jusqu'à `size`. */
+export function photoBytes(format: PhotoFormat, size = 245_760): Uint8Array {
+  const header = HEADER_OF[format](size);
+  if (size < header.length) throw new RangeError(`${format} : au moins ${header.length} octets`);
+  const bytes = new Uint8Array(size).fill(0x2a);
+  bytes.set(header);
+  return bytes;
+}

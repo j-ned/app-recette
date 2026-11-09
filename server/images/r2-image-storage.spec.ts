@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEnv } from '../env.js';
 import { expectedPresignature } from '../testing/sigv4.js';
+import { R2Failure } from './image-storage.js';
 import { createR2ImageStorage } from './r2-image-storage.js';
 
 type R2Config = NonNullable<ServerEnv['r2']>;
@@ -131,5 +132,239 @@ describe('createR2ImageStorage — autorisation d’envoi', () => {
     await presign();
 
     expect(requests).toEqual([]);
+  });
+});
+
+describe('createR2ImageStorage — lecture, copie et suppression d’objets', () => {
+  const FINAL_KEY = 'recipes/6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d.webp';
+  const OBJECT_URL = `${r2.endpoint}/${r2.bucket}/`;
+  let requests: Request[];
+  let respond: (request: Request) => Response | Promise<Response>;
+
+  const recordingFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    requests.push(request);
+    return respond(request);
+  };
+  const storage = () => createR2ImageStorage({ r2, fetch: recordingFetch });
+  const only = (): Request => {
+    expect(requests).toHaveLength(1);
+    const [request] = requests;
+    assert(request);
+    return request;
+  };
+  const credentialOf = (request: Request): string | null =>
+    /Credential=([^,]+)/.exec(request.headers.get('authorization') ?? '')?.[1] ??
+    new URL(request.url).searchParams.get('X-Amz-Credential');
+  const signedHeadersOf = (request: Request): readonly string[] =>
+    (
+      /SignedHeaders=([^,]+)/.exec(request.headers.get('authorization') ?? '')?.[1] ??
+      new URL(request.url).searchParams.get('X-Amz-SignedHeaders') ??
+      ''
+    ).split(';');
+  const targetOf = (request: Request): string => {
+    const url = new URL(request.url);
+    return url.origin + url.pathname;
+  };
+
+  beforeEach(() => {
+    requests = [];
+    respond = () => new Response(null, { status: 200 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('head', () => {
+    it('lit la taille, le type et l’ETag de l’objet par une requête HEAD signée', async () => {
+      respond = () =>
+        new Response(null, {
+          status: 200,
+          headers: {
+            'content-length': '1234',
+            'content-type': 'image/webp',
+            etag: '"9b2cf535f27731c974343645a3985328"',
+          },
+        });
+
+      const head = await storage().head(KEY);
+
+      expect(head).toEqual({
+        size: 1234,
+        contentType: 'image/webp',
+        etag: '"9b2cf535f27731c974343645a3985328"',
+      });
+      const request = only();
+      expect(request.method).toBe('HEAD');
+      expect(targetOf(request)).toBe(`${OBJECT_URL}${KEY}`);
+      expect(credentialOf(request)).toBe('AKIDEXAMPLE0123/20261109/auto/s3/aws4_request');
+    });
+
+    it('rend null pour un objet absent', async () => {
+      respond = () => new Response(null, { status: 404 });
+
+      expect(await storage().head(KEY)).toBeNull();
+    });
+  });
+
+  describe('head — réponse incomplète', () => {
+    it.each([
+      ['sans taille', { 'content-type': 'image/webp', etag: '"e"' }],
+      ['sans ETag', { 'content-length': '1234', 'content-type': 'image/webp' }],
+      [
+        'à la taille illisible',
+        { 'content-length': 'beaucoup', 'content-type': 'image/webp', etag: '"e"' },
+      ],
+    ])('lève R2Failure pour un objet %s', async (_case, headers) => {
+      respond = () => new Response(null, { status: 200, headers });
+
+      await expect(storage().head(KEY)).rejects.toBeInstanceOf(R2Failure);
+    });
+  });
+
+  describe('readPrefix', () => {
+    it('lit les premiers octets par une plage, sans télécharger l’objet', async () => {
+      const prefix = new Uint8Array([
+        0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50, 5, 6, 7, 8,
+      ]);
+      respond = () => new Response(prefix, { status: 206 });
+
+      const bytes = await storage().readPrefix(KEY, 16);
+
+      expect(bytes).toEqual(prefix);
+      const request = only();
+      expect(request.method).toBe('GET');
+      expect(targetOf(request)).toBe(`${OBJECT_URL}${KEY}`);
+      expect(request.headers.get('range')).toBe('bytes=0-15');
+      expect(credentialOf(request)).toBe('AKIDEXAMPLE0123/20261109/auto/s3/aws4_request');
+    });
+
+    it('rend null pour un objet absent', async () => {
+      respond = () => new Response(null, { status: 404 });
+
+      expect(await storage().readPrefix(KEY, 16)).toBeNull();
+    });
+  });
+
+  describe('copy', () => {
+    const copyRequest = { from: KEY, to: FINAL_KEY, ifMatch: '"9b2cf535f27731c974343645a3985328"' };
+
+    it('copie côté R2 l’objet vérifié vers sa clé définitive, à condition qu’il n’ait pas changé', async () => {
+      const outcome = await storage().copy(copyRequest);
+
+      expect(outcome).toBe('copied');
+      const request = only();
+      expect(request.method).toBe('PUT');
+      expect(targetOf(request)).toBe(`${OBJECT_URL}${FINAL_KEY}`);
+      expect(request.headers.get('x-amz-copy-source')).toBe(`/${r2.bucket}/${KEY}`);
+      expect(request.headers.get('x-amz-copy-source-if-match')).toBe(copyRequest.ifMatch);
+      expect(signedHeadersOf(request)).toEqual(
+        expect.arrayContaining(['host', 'x-amz-copy-source', 'x-amz-copy-source-if-match']),
+      );
+    });
+
+    it.each([
+      [412, 'source-changed'],
+      [404, 'source-missing'],
+    ] as const)('rend %s → %s', async (status, expected) => {
+      respond = () => new Response(null, { status });
+
+      expect(await storage().copy(copyRequest)).toBe(expected);
+    });
+  });
+
+  describe('delete', () => {
+    it.each([204, 404])(
+      'supprime l’objet par une requête DELETE signée, sans erreur sur %s',
+      async (status) => {
+        respond = () => new Response(null, { status });
+
+        await expect(storage().delete(FINAL_KEY)).resolves.toBeUndefined();
+        const request = only();
+        expect(request.method).toBe('DELETE');
+        expect(targetOf(request)).toBe(`${OBJECT_URL}${FINAL_KEY}`);
+        expect(credentialOf(request)).toBe('AKIDEXAMPLE0123/20261109/auto/s3/aws4_request');
+      },
+    );
+  });
+
+  describe('get', () => {
+    it('rend le contenu et le type de l’objet lu par une requête GET signée', async () => {
+      const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+      respond = () =>
+        new Response(bytes, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+
+      const object = await storage().get(FINAL_KEY);
+
+      assert(object);
+      expect(object.contentType).toBe('image/jpeg');
+      expect(new Uint8Array(await new Response(object.body).arrayBuffer())).toEqual(bytes);
+      const request = only();
+      expect(request.method).toBe('GET');
+      expect(targetOf(request)).toBe(`${OBJECT_URL}${FINAL_KEY}`);
+      expect(credentialOf(request)).toBe('AKIDEXAMPLE0123/20261109/auto/s3/aws4_request');
+    });
+
+    it('rend null pour un objet absent', async () => {
+      respond = () => new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 });
+
+      expect(await storage().get(FINAL_KEY)).toBeNull();
+    });
+  });
+
+  it('get : lève R2Failure pour une réponse réussie sans contenu', async () => {
+    respond = () => new Response(null, { status: 200, headers: { 'content-type': 'image/webp' } });
+
+    await expect(storage().get(FINAL_KEY)).rejects.toBeInstanceOf(R2Failure);
+  });
+
+  describe('panne de R2', () => {
+    const operations = [
+      ['head', (s: ReturnType<typeof storage>) => s.head(KEY)],
+      ['readPrefix', (s: ReturnType<typeof storage>) => s.readPrefix(KEY, 16)],
+      [
+        'copy',
+        (s: ReturnType<typeof storage>) => s.copy({ from: KEY, to: FINAL_KEY, ifMatch: '"e"' }),
+      ],
+      ['delete', (s: ReturnType<typeof storage>) => s.delete(FINAL_KEY)],
+      ['get', (s: ReturnType<typeof storage>) => s.get(FINAL_KEY)],
+    ] as const;
+
+    it.each(operations)(
+      '%s : une réponse 5xx lève R2Failure sans secret dans le message',
+      async (_op, run) => {
+        respond = () => new Response('<Error><Code>InternalError</Code></Error>', { status: 503 });
+
+        const error: unknown = await run(storage()).then(
+          () => undefined,
+          (rejection: unknown) => rejection,
+        );
+
+        expect(error).toBeInstanceOf(R2Failure);
+        assert(error instanceof Error);
+        expect(error.message).not.toContain(SECRET_ACCESS_KEY);
+      },
+    );
+
+    it.each(operations)(
+      '%s : une erreur réseau lève R2Failure en conservant la cause',
+      async (_op, run) => {
+        const networkError = new TypeError('fetch failed');
+        respond = () => Promise.reject(networkError);
+
+        const error: unknown = await run(storage()).then(
+          () => undefined,
+          (rejection: unknown) => rejection,
+        );
+
+        expect(error).toBeInstanceOf(R2Failure);
+        assert(error instanceof Error);
+        expect(error.cause).toBe(networkError);
+        expect(error.message).not.toContain(SECRET_ACCESS_KEY);
+      },
+    );
   });
 });

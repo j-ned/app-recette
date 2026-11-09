@@ -1,18 +1,39 @@
-import type { CreateUploadInput, UploadTicket } from '../../src/app/core/models/upload.model.js';
+import type {
+  CreateUploadInput,
+  UploadPurpose,
+  UploadTicket,
+} from '../../src/app/core/models/upload.model.js';
 import type { UserId } from '../auth/auth-service.js';
 import type { Clock } from '../rate-limit.js';
-import type { ImageStorage } from './image-storage.js';
-import { finalKey, tmpKey } from './photo-keys.js';
-import { UploadIdSchema, type UploadStore } from './upload-store.js';
+import { sniffImageType } from './image-format.js';
+import type { ImageStorage, StoredObject } from './image-storage.js';
+import { classifyImageUrl, finalKey, parseFinalKey, tmpKey } from './photo-keys.js';
+import { type UploadId, UploadIdSchema, type UploadStore } from './upload-store.js';
 
 /** Le temps de remplir la fiche après l'envoi. */
 const TICKET_LIFETIME_MS = 3 * 3_600_000;
 const PRESIGNED_URL_LIFETIME_MS = 300_000;
 const MAX_PENDING_PER_OWNER = 10;
+/** Couvre l'en-tête le plus long reconnu par `sniffImageType`. */
+const SNIFFED_PREFIX_BYTES = 16;
 
 type IssueTicketResult =
   | { readonly kind: 'issued'; readonly ticket: UploadTicket }
   | { readonly kind: 'too-many-pending' };
+
+type RefusalReason = 'not-found' | 'incomplete' | 'too-large' | 'type-mismatch' | 'not-an-image';
+
+interface AttachedPhoto {
+  readonly id: UploadId;
+  readonly key: string;
+  readonly publicUrl: string;
+}
+
+type AttachResult =
+  | ({ readonly kind: 'attached' } & AttachedPhoto)
+  | { readonly kind: 'rejected'; readonly reason: RefusalReason };
+
+type AttachImageUrlResult = AttachResult | { readonly kind: 'external' };
 
 interface PhotoLibraryDeps {
   readonly storage: ImageStorage;
@@ -23,7 +44,22 @@ interface PhotoLibraryDeps {
 
 export interface PhotoLibrary {
   issueTicket(ownerId: UserId, input: CreateUploadInput): Promise<IssueTicketResult>;
+  /**
+   * Associe la photo désignée par une adresse hébergée, après vérification de l'objet envoyé ;
+   * une adresse d'un autre site est rendue `external`, sans solliciter le stockage.
+   */
+  attachImageUrl(
+    ownerId: UserId,
+    purpose: UploadPurpose,
+    url: string,
+  ): Promise<AttachImageUrlResult>;
+  /** Défait une association dont l'usage n'a pas pu être enregistré. */
+  release(photo: AttachedPhoto): Promise<void>;
+  /** Photo définitive à cette clé ; `null` sans lire le stockage si la clé n'en est pas une. */
+  photoAt(key: string): Promise<StoredObject | null>;
 }
+
+const rejected = (reason: RefusalReason) => ({ kind: 'rejected', reason }) as const;
 
 export function createPhotoLibrary({
   storage,
@@ -31,6 +67,46 @@ export function createPhotoLibrary({
   clock,
   publicBaseUrl,
 }: PhotoLibraryDeps): PhotoLibrary {
+  const refuse = async (id: UploadId, reason: RefusalReason) => {
+    await storage.delete(tmpKey(id));
+    await uploads.remove(id);
+    return rejected(reason);
+  };
+
+  const attach = async (
+    ownerId: UserId,
+    purpose: UploadPurpose,
+    id: UploadId,
+  ): Promise<AttachResult> => {
+    const now = new Date(clock.now());
+    const ticket = (await uploads.listOwnedBy(ownerId)).find((upload) => upload.id === id);
+    if (
+      ticket?.purpose !== purpose ||
+      ticket.status !== 'pending' ||
+      ticket.expiresAt.getTime() <= now.getTime()
+    ) {
+      return rejected('not-found');
+    }
+    const source = tmpKey(id);
+    const head = await storage.head(source);
+    if (!head) return rejected('incomplete');
+    if (head.size !== ticket.byteSize) return refuse(id, 'too-large');
+    if (head.contentType !== ticket.contentType) return refuse(id, 'type-mismatch');
+    const prefix = await storage.readPrefix(source, SNIFFED_PREFIX_BYTES);
+    if (!prefix) return rejected('incomplete');
+    if (sniffImageType(prefix) !== ticket.contentType) return refuse(id, 'not-an-image');
+    if (!(await uploads.claim({ id, ownerId, purpose, now }))) return rejected('not-found');
+
+    const key = finalKey(purpose, id, ticket.contentType);
+    const copied = await storage.copy({ from: source, to: key, ifMatch: head.etag });
+    await storage.delete(source);
+    if (copied !== 'copied') {
+      await uploads.remove(id);
+      return rejected('not-found');
+    }
+    return { kind: 'attached', id, key, publicUrl: `${publicBaseUrl}/${key}` };
+  };
+
   return {
     async issueTicket(ownerId, { purpose, contentType, size }) {
       const now = new Date(clock.now());
@@ -58,6 +134,29 @@ export function createPhotoLibrary({
           expiresAt: new Date(now.getTime() + PRESIGNED_URL_LIFETIME_MS).toISOString(),
         },
       };
+    },
+
+    attachImageUrl(ownerId, purpose, url) {
+      const target = classifyImageUrl(url, publicBaseUrl);
+      switch (target.kind) {
+        case 'external':
+          return Promise.resolve(target);
+        case 'hosted-unknown':
+          return Promise.resolve(rejected('not-found'));
+        case 'hosted':
+          return target.purpose === purpose
+            ? attach(ownerId, purpose, target.id)
+            : Promise.resolve(rejected('not-found'));
+      }
+    },
+
+    async release({ id, key }) {
+      await storage.delete(key);
+      await uploads.remove(id);
+    },
+
+    photoAt(key) {
+      return parseFinalKey(key) ? storage.get(key) : Promise.resolve(null);
     },
   };
 }

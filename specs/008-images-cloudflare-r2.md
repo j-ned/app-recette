@@ -702,6 +702,212 @@ immutable` (clés jamais réécrites), `X-Content-Type-Options: nosniff`, 404 si
   pour l'envoi. La règle WAF `/tmp/` et le domaine personnalisé sortent du runbook ; le CORS du
   bucket (PUT depuis l'origine de l'app et des previews) reste nécessaire.
 
+### Tranche 2 — une recette créée avec une photo envoyée l'affiche depuis R2 (CA2, CA3 création) + diffusion `GET /photos/:kind/:file`
+
+Specs serveur (`pnpm test:server`). R2 doublé (`InMemoryImageStorage`) dans les parcours HTTP,
+`fetch` enregistreur pour l'adaptateur, horloge réglable (`Clock`).
+
+**Doublures et builders étendus (`server/testing/`)** :
+
+- `upload-builder.ts` — `photoBytes(format, size = 245 760)` : en-tête réel (`webp` RIFF/WEBP/VP8,
+  `jpeg` FF D8 FF E0/JFIF, `png`, `gif`, `svg`, `html`) puis remplissage jusqu'à `size`.
+- `in-memory-image-storage.ts` — implémente tout le port : `head`, `readPrefix`, `copy` (ETag
+  comparé, `source-missing` / `source-changed`), `delete`, `get` ; `receiveBrowserPut(ticket, bytes)`
+  impose le type signé et l'écriture unique (`precondition-failed`), **pas** la taille (R2 ne
+  documente pas son contrôle : seule la vérification serveur la garantit) ; `put(key, bytes, type)`
+  pour déposer un objet ; inspection `keys`, `objectAt(key)`, `operations` (`{ op, key }` de chaque
+  lecture/copie/suppression, présignature exclue).
+
+**`server/images/image-format.spec.ts`** (`sniffImageType`) :
+
+- `reconnaît un WebP | un JPEG | un PNG | un WebP de 12 octets tout juste | un JPEG de 12 octets tout juste`.
+- `ne reconnaît aucune image dans` GIF, SVG, HTML, fichier vide, WebP tronqué à 11 octets, JPEG
+  < 12 octets, `RIFF…WAVE`, RIFF sans `WEBP` en 8–11, `WEBP` hors position, début JPEG incomplet
+  (`FF D8 00`), signature PNG altérée → `null`.
+
+**`server/images/photo-keys.spec.ts`** :
+
+- `finalKey` : recette/avatar × WebP/JPEG → `recipes|avatars/<id>.webp|jpg` (vert, T1).
+- `classifyImageUrl(url, base)`, pour une base **sous un chemin** (`https://recetteflix.nedellec-julien.fr/photos`)
+  **et** une base **origine seule** (`https://photos.example`) :
+  - `hosted { purpose, id }` : recette/avatar × WebP/JPEG ; port 443 explicite et hôte en majuscules
+    (adresse analysée, pas le texte).
+  - `hosted-unknown` : `tmp/<id>`, `autre/x`, `recipes/pas-un-uuid.webp`, extension `.png`, sans
+    extension, sous-dossier, requête `?v=2`, `recipes/../tmp/<id>`, `recipes/%2e%2e/tmp/<id>`, `<base>/`.
+  - `external` : autre site, `<base>.evil.example/…`, `<base>@evil.example/…`, `<base>x/…`,
+    `<base>-autres/…`, même adresse en `http:`, autre origine au même chemin.
+- base sous chemin seulement : `<base>/../recipes/<id>.webp` et `<origine>/recipes/<id>.webp` → `external`.
+
+**`server/images/r2-image-storage.spec.ts`** (`lecture, copie et suppression d'objets`, `Date` figée) :
+
+- `head` : HEAD signé (`Credential=<keyId>/20261109/auto/s3/aws4_request`) sur `<endpoint>/<bucket>/<clé>`
+  → `{ size, contentType, etag }` (ETag tel que reçu, guillemets compris) ; 404 → `null`.
+- `readPrefix(key, 16)` : GET signé avec `Range: bytes=0-15` → octets reçus (206) ; 404 → `null`.
+- `copy({ from, to, ifMatch })` : PUT sur la clé définitive, `x-amz-copy-source: /<bucket>/<from>`,
+  `x-amz-copy-source-if-match`, tous deux signés → `copied` ; 412 → `source-changed` ; 404 → `source-missing`.
+- `delete` : DELETE signé, 204 et 404 → résolu.
+- `get` (diffusion) : GET signé → `{ body, contentType }` (octets intacts) ; 404 → `null`.
+- panne, pour chacune des 5 opérations : 503 → `R2Failure` sans le secret dans le message ;
+  erreur réseau → `R2Failure` avec `cause` = l'erreur d'origine.
+
+**`server/images/uploads.spec.ts`** (`Création d'une recette avec une photo envoyée`) :
+
+- `publie la recette avec sa photo WebP | JPEG copiée à son adresse définitive` — 201, `imageUrl =
+
+<base>/recipes/<id>.webp|jpg`, objet définitif = octets et type envoyés, ticket `attached` (`attachedAt = now`).
+- `publie une recette à photo externe comme avant, sans solliciter R2` — 201, `operations = []`.
+- `422 pour` plus lourde / plus légère qu'annoncé (`IMAGE_TOO_LARGE`), HTML / JPEG / PNG annoncés
+  WebP (`IMAGE_REJECTED`) — bucket vide (tmp supprimé), ticket supprimé, aucune recette.
+- `422 UPLOAD_INCOMPLETE en gardant l'autorisation en attente` ; `accepte la recette une fois la photo envoyée`.
+- `422 UPLOAD_NOT_FOUND` : photo d'un autre membre (son tmp et son ticket intacts), ticket expiré,
+  ticket avatar (resté `pending`), avatar présenté sous `/recipes/<id>.webp`, `<base>/tmp/<id>`
+  collée (aucune opération R2), adresse hébergée sans envoi, photo d'une recette publiée par un
+  autre membre (objet gardé), seconde recette avec la même photo (objet et ticket `attached` gardés).
+- `500, photo définitive et autorisation supprimées` — store dont `create` lève après association.
+
+**`server/images/photo-serving.spec.ts`** (diffusion) :
+
+- `sert, sans session, la photo d'une recette publiée à son adresse publique` — parcours complet :
+  ticket → PUT → création → `GET <pathname de imageUrl>` → 200, octets envoyés.
+- `sert une photo de recette | un avatar WebP | JPEG avec son type, en cache définitif et sans
+détection de type` — 200, `Content-Type` de l'objet, `Cache-Control: public, max-age=31536000,
+immutable`, `X-Content-Type-Options: nosniff`, octets exacts, une seule opération `get` sur la clé.
+- `404 sans cache définitif pour une photo absente du bucket` — `application/problem+json`, pas d'`immutable`.
+- `404 sans lire le bucket pour` (objets `tmp/<id>` **et** `recipes/<id>.webp` déposés, pour qu'une
+  route qui les lirait soit prise) : `tmp/<id>`, `tmp/<id>.webp`, `banners/…`, `Recipes/…`,
+  nom non uuid, `.png`, `.webp.html`, sans extension, sous-dossier, `%2e%2e%2Ftmp%2F<id>`,
+  `%2E%2E/tmp/<id>`, `..%2Ftmp%2F<id>`, `..%5Ctmp%5C<id>`, nom vide, dossier seul — `operations = []`.
+- `Diffusion des photos sans R2 configuré › 404 sans cache définitif`.
+
+**`server/vercel/vercel-routing.spec.ts`** (test de configuration lisant `vercel.json`, validé par
+schéma, + `restoreApiPath`, la fonction que `api/index.ts` applique à chaque requête) :
+
+- `envoie /photos à la fonction avant le repli sur l'application` — réécriture `source:
+'/photos/:path*'` présente, d'indice inférieur à celle vers `/index.html`, destination sous `/api`.
+- `la fonction retrouve le chemin /photos demandé à partir de la réécriture (barres encodées | telles quelles)`
+  — `:path*` de la destination remplacé par `recipes/<id>.webp`, puis `restoreApiPath` → `/photos/recipes/<id>.webp`.
+- `garde l'API hors cache` — `/api/recipes` reçoit exactement `Cache-Control: no-store` (preuve que
+  le comparateur de motifs fonctionne).
+- `ne pose sur une photo aucun Cache-Control qui contredise le cache définitif de la fonction`.
+
+**Décisions prises en RED** :
+
+- **Sans R2 → 404** (pas 503) : `photos` absent signifie qu'aucune photo hébergée n'existe dans cet
+  environnement (preview sans bucket, développement) ; c'est la même lecture que le plan pour une URL
+  hébergée sans R2 (`UPLOAD_NOT_FOUND`, « inconnue ») ; un 503 inviterait à réessayer une ressource
+  qui n'apparaîtra pas. Tout 404 de `/photos` est sans `immutable` (un 404 caché un an par le CDN
+  survivrait à la configuration de R2).
+- **Routage Vercel par test de configuration + `restoreApiPath`** plutôt qu'en étendant
+  `check:vercel-function` : sans R2, la route rend 404 comme `notFound` — le script ne distinguerait
+  pas « route atteinte » de « route absente » ; et il ne peut pas configurer R2 sans réseau. Le
+  test vérifie la chaîne observable réécriture → fonction → chemin Hono. Contrat imposé : la
+  destination `/photos` passe par `restoreApiPath` (renommable avec le test).
+- **`ImageStorage.get(key) → { body: ReadableStream<Uint8Array>, contentType } | null`** ajouté au
+  port pour la diffusion (le plan T2 ne listait que `head/readPrefix/copy/delete`).
+- **Plus légère qu'annoncé → `IMAGE_TOO_LARGE`** : suit la règle du plan (`size === byte_size`, sinon
+  `too-large`) ; libellé à revoir si le code doit dire « taille non conforme ».
+- **Non écrit** — `URL hébergée sans photos → 422` (plan T2) : sans R2, `env.r2` (donc
+  `R2_PUBLIC_BASE_URL`) est absent, l'API ne connaît aucune base et ne peut pas reconnaître une URL
+  hébergée ; elle est classée externe et acceptée. **Trou de contrat signalé** : à trancher par
+  `architect`/la session (dériver la base de l'origine de l'app même sans R2, ou retirer ce cas).
+
+**Tests verts dès le RED, assumés** (gardes qui ne discriminent qu'une fois la route posée) : les 17
+cas `404` de `photo-serving.spec.ts` (aujourd'hui `notFound`), `garde l'API hors cache` et `ne pose
+sur une photo aucun Cache-Control…` (`vercel.json` actuel), `publie une recette à photo externe…`
+(comportement inchangé), les 4 `finalKey`.
+
+**Contrats fixés par ces tests (scaffold dû au GREEN)** — vérifié : avec ces déclarations posées
+temporairement puis retirées (md5 identiques), `tsc -p tsconfig.server.json` est vert et `eslint`
+sur les 8 fichiers de la tranche est vert :
+
+- `server/images/image-storage.ts` : `ImageStorage` + `head(key) → ObjectHead | null`,
+  `readPrefix(key, length) → Uint8Array | null`, `copy({ from, to, ifMatch }) → CopyOutcome`,
+  `delete(key) → void`, `get(key) → StoredObject | null` ; types `ObjectHead { size, contentType,
+etag }`, `CopyOutcome`, `StoredObject { body, contentType }` ; classe `R2Failure extends Error`.
+- `server/images/image-format.ts` (neuf) : `sniffImageType(bytes)`.
+- `server/images/photo-keys.ts` : `classifyImageUrl(url, base)`.
+
+**Preuve RED** — `pnpm test:server` le 2026-11-09 18:54 : `Test Files 6 failed | 31 passed (37)`,
+`Tests 95 failed | 952 passed (1047)`. Échecs par fichier : `photo-keys.spec.ts` 48
+(`classifyImageUrl is not a function`, export absent), `r2-image-storage.spec.ts` 21 (méthodes du
+port absentes de l'adaptateur), `uploads.spec.ts` 18 (assertions : `expected 201 to be 422`,
+objet définitif `undefined`, ticket non supprimé), `photo-serving.spec.ts` 5 (`expected 404 to be
+200`), `vercel-routing.spec.ts` 3 (`expected -1 to be greater than or equal to 0`, `aucune
+réécriture /photos/:path*`). `image-format.spec.ts` ne se charge pas (`image-format.js` absent, 16
+tests non collectés). Aucune suite existante en échec (952 verts, dont les 924 de T1 et le front non
+touché). `pnpm typecheck` : 21 erreurs, `pnpm lint` : 43 erreurs `no-unsafe-*` /
+`no-redundant-type-constituents`, toutes dans les fichiers de la tranche et dérivées des trois
+modules ci-dessus. `pnpm format:check` vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 18:54, 95 failed / 1047 total).
+
+#### Compléments après GREEN (tranche 2)
+
+**RED — traversée encodée dans `restoreApiPath`** (`server/vercel/api-request.spec.ts`, `réécriture
+__photo | __path : un chemin encodé ne sort jamais de /photos | /api`) : le paramètre est décodé une
+fois, puis WHATWG URL normalise `%2e%2e` en `..` ; `/api?__photo=%252e%252e%2Fapi%2Frecipes` donne
+aujourd'hui `/api/recipes`, `/api?__path=%252e%252e%2Fphotos%2F…` donne `/photos/…`. Cas : `%252e%252e`,
+`%252E%252E`, `.%252e`, `%252e.` (rouges, 4 × 2 réécritures) et `..%252f..` en un seul segment (vert :
+WHATWG ne décode pas `%2f`, garde). Attendu : chemin resté sous sa racine, sinon ramené à `/api`
+(prédicat `toSatisfy`, la forme exacte du correctif n'est pas imposée).
+
+**Couverture ajoutée sur le comportement livré** (verte, prouvée par mutation ci-dessous) :
+
+- `api-request.spec.ts` : `rattache chaque réécriture à sa racine /photos | /api` ; `ramène à /api une
+réécriture de photo vide`.
+- `photo-keys.spec.ts` (×2 bases) : `hosted-unknown` pour un fragment ajouté et pour des identifiants
+  `ana:secret@` devant l'hôte.
+- `r2-image-storage.spec.ts` : `head` lève `R2Failure` pour un objet sans taille, sans ETag, à la
+  taille illisible ; `get` lève `R2Failure` pour une réponse 200 sans contenu.
+- `uploads.spec.ts` (doublures locales sous-classant `InMemoryImageStorage` ; `withPhotos` accepte
+  désormais `storage`) : `422 UPLOAD_INCOMPLETE si l'objet disparaît entre son examen et sa lecture`
+  (ticket resté `pending`) ; `422 UPLOAD_NOT_FOUND quand la copie rend source-changed | source-missing`
+  (bucket vide, ticket supprimé, aucune recette) ; `signale l'échec de la libération avec celui de
+l'enregistrement, sans l'avaler` (500, erreur journalisée portant `errors: [échec du store, échec
+R2]`). La construction du store défaillant est factorisée (`storeFailingOnCreate`), sans changer
+  d'assertion.
+
+**Mutations** : chaque fichier applicatif est muté seul, la suite ciblée est lancée, puis le fichier
+est restauré (`cp -f`). Après la campagne, les md5 des 8 fichiers applicatifs sont identiques à ceux
+d'avant (`md5sum -c`) et le `git diff --stat` applicatif est identique (`diff` vide). Aucun
+survivant. Pour M14, la suite ciblée contient aussi les 8 RED ci-dessus ; le mutant est tué par
+`ramène à /api une réécriture de photo vide`.
+
+| Mutant                                   | Fichier                             | avant    | mutant   | restauré | Issue | Suite ciblée    | Tué par (3 premiers) |
+| ---------------------------------------- | ----------------------------------- | -------- | -------- | -------- | ----- | --------------- | -------------------- |
+| M1 classifyImageUrl en startsWith        | `server/images/photo-keys.ts`       | e70cf4a9 | 86abe828 | e70cf4a9 | tué   | Tests 7 failed  | 49 passed (56)       |
+| M2 lecture R2 avant validation de la clé | `server/images/photo-library.ts`    | 47f9625a | 2b23c715 | 47f9625a | tué   | Tests 12 failed | 10 passed (22)       |
+| M3 immutable sur un 404                  | `server/app.ts`                     | eea10f88 | 0f89875c | eea10f88 | tué   | Tests 14 failed | 8 passed (22)        |
+| M4 tmp non supprimé après refus          | `server/images/photo-library.ts`    | 47f9625a | 9fa15ec3 | 47f9625a | tué   | Tests 5 failed  | 52 passed (57)       |
+| M5 réclamation avant les vérifications   | `server/images/photo-library.ts`    | 47f9625a | 77b19233 | 47f9625a | tué   | Tests 11 failed | 46 passed (57)       |
+| M6a copie sans if-match (bibliothèque)   | `server/images/photo-library.ts`    | 47f9625a | 86667b90 | 47f9625a | tué   | Tests 7 failed  | 50 passed (57)       |
+| M6b copie sans if-match (adaptateur)     | `server/images/r2-image-storage.ts` | 55606be5 | 4f977d92 | 55606be5 | tué   | Tests 1 failed  | 34 passed (35)       |
+| M7 fragment et identifiants ignorés      | `server/images/photo-keys.ts`       | e70cf4a9 | c829f40f | e70cf4a9 | tué   | Tests 4 failed  | 52 passed (56)       |
+| M8a head sans ETag toléré                | `server/images/r2-image-storage.ts` | 55606be5 | 28d5c0b6 | 55606be5 | tué   | Tests 1 failed  | 34 passed (35)       |
+| M8b head sans taille tolérée             | `server/images/r2-image-storage.ts` | 55606be5 | f0d4a886 | 55606be5 | tué   | Tests 2 failed  | 33 passed (35)       |
+| M9 get sans corps → absent               | `server/images/r2-image-storage.ts` | 55606be5 | 2a1f9b41 | 55606be5 | tué   | Tests 1 failed  | 34 passed (35)       |
+| M10 objet disparu → refus définitif      | `server/images/photo-library.ts`    | 47f9625a | 9777c48d | 47f9625a | tué   | Tests 1 failed  | 56 passed (57)       |
+| M11 ticket gardé après copie refusée     | `server/images/photo-library.ts`    | 47f9625a | 80b827b0 | 47f9625a | tué   | Tests 2 failed  | 55 passed (57)       |
+| M12 tmp gardé après copie refusée        | `server/images/photo-library.ts`    | 47f9625a | ce0d8179 | 47f9625a | tué   | Tests 2 failed  | 55 passed (57)       |
+| M13 échec de libération avalé            | `server/app.ts`                     | eea10f88 | 2f02d8ec | eea10f88 | tué   | Tests 1 failed  | 56 passed (57)       |
+| M14 réécriture vide ramenée à sa racine  | `server/vercel/api-request.ts`      | 8d087bbb | 8d641328 | 8d087bbb | tué   | Tests 9 failed  | 14 passed (23)       |
+
+**Preuve RED** — `pnpm test:server` le 2026-11-09 19:23 : `Test Files 1 failed | 36 passed (37)`,
+`Tests 8 failed | 1080 passed (1088)`. Les 8 échecs sont tous dans `api-request.spec.ts` (traversée
+encodée, assertion `toSatisfy` : chemin hors racine). Aucune autre suite en échec. `pnpm typecheck`,
+`pnpm lint` et `pnpm format:check` sont verts.
+
+Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 19:23, 8 failed / 1088 total).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
+- **Tranche 2 — une recette créée avec une photo envoyée l'affiche depuis R2 + diffusion `GET /photos/:kind/:file`** : GREEN 1063 passed / 1063 total (`pnpm test:server`), front 936 / 936 · refactor : `ImageUrlKind` désexporté (aucun consommateur hors `photo-keys.ts`), commentaire inexact retiré de `attach` · choix : lecture du ticket par `listOwnedBy` (filtre propriétaire) sans étendre le port `UploadStore` ; `PhotoLibrary.attachImageUrl` (classification + association) et `release` (compensation) ; `photoAt(key)` valide la clé par `parseFinalKey` avant toute lecture R2 ; réécriture Vercel `/photos/:path*` → `/api?__photo=:path*`, reconstruite par `restoreApiPath` ; échec de compensation → `AggregateError` (cause = l'échec de libération), jamais avalé.
+
+### Décision (2026-11-09) — URL hébergée sans R2
+
+Le cas « URL hébergée sans `photos` → 422 » est **retiré** du plan T2 : sans
+`R2_PUBLIC_BASE_URL`, l'API ne connaît aucune base, aucune photo hébergée ne peut exister dans
+l'environnement, et une telle URL est traitée comme externe (elle n'affiche rien, sans risque).
+Une photo plus légère qu'annoncé reste refusée `IMAGE_TOO_LARGE` (règle `size === byte_size` du
+plan) ; le libellé côté front sera neutre (« La photo reçue ne correspond pas à celle envoyée »).

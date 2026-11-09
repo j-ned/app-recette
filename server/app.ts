@@ -21,7 +21,7 @@ import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
 import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
-import type { RecipeStore } from './store.js';
+import type { RecipeStore, StoredRecipe } from './store.js';
 import type { PhotoLibrary } from './images/photo-library.js';
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
@@ -80,6 +80,42 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
+type PhotoRefusal = Extract<
+  Awaited<ReturnType<PhotoLibrary['attachImageUrl']>>,
+  { kind: 'rejected' }
+>['reason'];
+
+const PHOTO_REFUSALS = {
+  'not-found': { title: 'Photo introuvable', code: 'UPLOAD_NOT_FOUND' },
+  incomplete: { title: 'Photo pas encore reçue', code: 'UPLOAD_INCOMPLETE' },
+  'too-large': { title: 'Photo non conforme à l’envoi annoncé', code: 'IMAGE_TOO_LARGE' },
+  'type-mismatch': { title: 'Photo refusée', code: 'IMAGE_REJECTED' },
+  'not-an-image': { title: 'Photo refusée', code: 'IMAGE_REJECTED' },
+} as const satisfies Record<PhotoRefusal, { title: string; code: string }>;
+
+/** Enregistre l'usage d'une photo associée ; en cas d'échec, l'association est défaite. */
+async function withPhotoReleasedOnFailure<T>(
+  photos: PhotoLibrary,
+  photo: Parameters<PhotoLibrary['release']>[0],
+  record: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await record();
+  } catch (error) {
+    try {
+      await photos.release(photo);
+    } catch (releaseError) {
+      throw new AggregateError([error, releaseError], 'Usage non enregistré, photo non libérée', {
+        cause: releaseError,
+      });
+    }
+    throw error;
+  }
+}
+
+/** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
+const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
 /** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
 async function writeAsAuthor(
   c: Context,
@@ -99,7 +135,7 @@ async function writeAsAuthor(
 }
 
 export function createApp(deps: AppDeps) {
-  const { store, favorites, importRecipe, allowedOrigins } = deps;
+  const { store, favorites, importRecipe, allowedOrigins, photos } = deps;
   const app = new Hono();
   const limit = (bucket: string, perMinute: number) =>
     rateLimit({
@@ -138,6 +174,16 @@ export function createApp(deps: AppDeps) {
   );
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  app.get('/photos/:folder/:file', async (c) => {
+    const photo = await photos?.photoAt(`${c.req.param('folder')}/${c.req.param('file')}`);
+    if (!photo) return notFound(c);
+    return c.body(photo.body, 200, {
+      'content-type': photo.contentType,
+      'cache-control': PHOTO_CACHE_CONTROL,
+      'x-content-type-options': 'nosniff',
+    });
+  });
 
   app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
 
@@ -180,8 +226,22 @@ export function createApp(deps: AppDeps) {
     validate('json', CreateRecipeSchema),
     async (c) => {
       const { viewer } = c.var;
-      const created = await store.create(c.req.valid('json'), viewer.id);
-      return c.json(toRecipeView(created, viewer), 201);
+      const input = c.req.valid('json');
+      const created = (recipe: StoredRecipe) => c.json(toRecipeView(recipe, viewer), 201);
+      if (!photos) return created(await store.create(input, viewer.id));
+      const photo = await photos.attachImageUrl(viewer.id, 'recipe', input.imageUrl);
+      switch (photo.kind) {
+        case 'rejected':
+          return problem(c, { ...PHOTO_REFUSALS[photo.reason], status: 422 });
+        case 'external':
+          return created(await store.create(input, viewer.id));
+        case 'attached':
+          return created(
+            await withPhotoReleasedOnFailure(photos, photo, () =>
+              store.create({ ...input, imageUrl: photo.publicUrl }, viewer.id),
+            ),
+          );
+      }
     },
   );
 

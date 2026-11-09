@@ -462,3 +462,16 @@ publicUrl` ; la saisie d'URL reste possible et remplace la photo ; R2 indisponib
    `photos.nedellec-julien.fr`).
 3. Non bloquante : valider l'ajout de `ImageEncoder` (canvas navigateur) aux frontières doublables
    du profil, et que l'interface de modification de recette reste hors périmètre.
+
+### Réponses de l'utilisateur (2026-11-09)
+
+- Sous-domaine des photos : **`photos.nedellec-julien.fr`**.
+- Juridiction du bucket : **UE** (hôte d'envoi `<compte>.eu.r2.cloudflarestorage.com`, CSP
+  `connect-src` en conséquence ; `R2_JURISDICTION=eu`).
+- Modification de la photo d'une recette existante : **API seulement** pour cette spec (pas
+  d'écran de modification de recette).
+- DNS : `nedellec-julien.fr` est géré chez **Gandi** (hébergement Vercel, images R2 sur d'autres
+  projets) — le mode de branchement du sous-domaine sur R2 reste à préciser avant T7 ; T1 à T6 n'en
+  dépendent pas (seule `R2_PUBLIC_BASE_URL` change).
+- `ImageEncoder` (canvas navigateur) ajouté aux frontières doublables : accepté par défaut (jsdom
+  n'a pas de canvas), à rappeler en revue.

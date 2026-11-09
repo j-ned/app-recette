@@ -466,8 +466,10 @@ publicUrl` ; la saisie d'URL reste possible et remplace la photo ; R2 indisponib
 ### Réponses de l'utilisateur (2026-11-09)
 
 - Sous-domaine des photos : **`photos.nedellec-julien.fr`**.
-- Juridiction du bucket : **UE** (hôte d'envoi `<compte>.eu.r2.cloudflarestorage.com`, CSP
-  `connect-src` en conséquence ; `R2_JURISDICTION=eu`).
+- Bucket : **`recetteflix-img` existant**, juridiction **standard** avec indice d'emplacement
+  **WEUR** (Europe de l'Ouest, sans garantie contractuelle UE) — choix de l'utilisateur
+  (2026-11-09) ; hôte d'envoi `4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com`
+  (identifiant de compte, non secret), `R2_JURISDICTION` non posé, CSP `connect-src` vers cet hôte.
 - Modification de la photo d'une recette existante : **API seulement** pour cette spec (pas
   d'écran de modification de recette).
 - DNS : `nedellec-julien.fr` est géré chez **Gandi** (hébergement Vercel, images R2 sur d'autres
@@ -475,3 +477,231 @@ publicUrl` ; la saisie d'URL reste possible et remplace la photo ; R2 indisponib
   dépendent pas (seule `R2_PUBLIC_BASE_URL` change).
 - `ImageEncoder` (canvas navigateur) ajouté aux frontières doublables : accepté par défaut (jsdom
   n'a pas de canvas), à rappeler en revue.
+
+## Plan de test
+
+### Tranche 1 — un membre obtient une autorisation d'envoi bornée (CA1, CA9 côté API)
+
+Specs serveur (`pnpm test:server`). Base réelle (PGlite) pour le store Drizzle et les migrations ;
+R2 doublé (`InMemoryImageStorage`) dans les parcours HTTP, `fetch` enregistreur pour l'adaptateur ;
+horloge injectée (`Clock`) ou `Date` figée (`vi.useFakeTimers({ toFake: ['Date'] })`).
+
+**Doublures et builders partagés (neufs, `server/testing/`)** :
+
+- `upload-builder.ts` — `anUploadId(n)` (uuid déterministe), `aNewUpload(overrides)`,
+  `aCreateUploadInput(overrides)` (`recipe`, `image/webp`, 245 760 o). Les octets WebP/JPEG du plan
+  arrivent en T2.
+- `in-memory-image-storage.ts` — `InMemoryImageStorage implements ImageStorage` : retient chaque
+  demande (`presigned`) et rend `presignedUrlOf(key)` (`https://r2.test/photos/<key>?…`). Étendu en
+  T2 (`receiveBrowserPut`, `head`, `copy`…).
+- `test-photos.ts` — `withPhotos({ clock })` → `{ photos, storage, uploads }`, base publique
+  `https://photos.test`. Placé hors de `test-app.ts` : l'importer depuis `test-app.ts` ferait tomber
+  au chargement toutes les suites existantes tant que `photo-library.ts` n'existe pas.
+- `sigv4.ts` — `expectedPresignature(…)` : signature SigV4 d'une URL présignée calculée avec
+  `node:crypto` selon la spécification AWS (oracle indépendant d'`aws4fetch`). Recoupé le
+  2026-11-09 contre `aws4fetch` 1.0.20 (copie locale d'un autre projet, hors dépôt) : identique en
+  WebP 1 234 o et JPEG 1 572 864 o.
+
+**`server/env.spec.ts`** (`parseEnv — photos sur R2`, + `r2: undefined` dans le défaut local) :
+
+- `transmet le groupe R2 complet avec le point d'accès S3 du compte` — `r2` égal à
+  `{ accountId, accessKeyId, secretAccessKey, bucket, publicBaseUrl, endpoint: https://<id>.r2.cloudflarestorage.com }`.
+- `dirige vers le point d'accès européen pour un bucket de juridiction UE` — `R2_JURISDICTION=eu` →
+  `endpoint = https://<id>.eu.r2.cloudflarestorage.com`.
+- `démarre sans R2 en local | preview | production` — `r2` `undefined` (optionnel jusqu'en T7).
+- `traite un groupe R2 déclaré vide comme absent` — 5 variables `''` → `undefined`.
+- `en local | preview | production, groupe incomplet › lève en citant <variable>` — ×5 variables.
+- `ne cite pas la clé secrète quand le groupe est refusé`.
+- `refuse une base publique en http | avec un chemin | avec une barre finale | avec une requête | qui n'est pas une URL`.
+- `refuse un identifiant de compte trop court | non hexadécimal | en majuscules`.
+- `refuse le nom de bucket` `Recetteflix-Photos`, `ab`, `-photos`, `photos-`, `photos_famille`.
+- `refuse une juridiction autre que l'UE`.
+
+**`server/db/migrations.spec.ts`** :
+
+- `créent l'inventaire des envois de photos depuis zéro` — colonnes exactes (types, nullabilité,
+  défauts `'pending'::text` et `now()`), PK `id`, FK `owner_id → users(id) ON DELETE CASCADE`, index
+  `uploads_owner_id_idx` et `uploads_pending_expires_at_idx` partiel `(expires_at) WHERE (status = 'pending'::text)`.
+- `contraintes › acceptent un envoi en attente valide` ; `refusent un usage inconnu | un type PNG |
+une taille nulle | un statut inconnu` — `violates check constraint`.
+- `gardent … du schéma déployé (0000 → 0005), inventaire vide, effacé avec le compte` — données 2FA,
+  recette, favori intactes ; `uploads` vide ; une ligne insérée disparaît avec le compte.
+
+**`server/upload-store.spec.ts`** (contrat `UploadStore`, `mémoire` et `Postgres (Drizzle + migrations)`) :
+
+- `enregistre un envoi en attente, sans date d'association` — `{ ...entrée, status: 'pending', attachedAt: null }`.
+- `réclamation › associe l'envoi en attente du membre, pour son usage, avant expiration` —
+  `status: 'attached'`, `attachedAt = now`.
+- `réclamation › n'associe qu'une fois sous deux réclamations concurrentes` (`Promise.all`).
+- `réclamation › refuse une seconde réclamation d'un envoi déjà associé` ; `refuse la réclamation
+d'un autre membre | pour un autre usage | à l'instant d'expiration | après expiration, envoi laissé
+en attente` ; `refuse un identifiant inconnu`.
+- `comptage › à t+0/99/100/199/200 ms, compte 2/2/1/1/0 envois` — non expirés (`expires_at > now`),
+  du membre, en attente seulement.
+- `purge › supprime au plus la borne demandée et dit combien` (3 expirés, borne 2 → 2) ;
+  `épargne les envois associés et ceux encore valides` ; `ne supprime rien avant l'expiration`.
+- `liste tous les envois du membre, en attente comme associés, et seulement les siens`.
+- `supprime un envoi, sans erreur s'il n'existe plus`.
+
+**`server/images/r2-image-storage.spec.ts`** (`createR2ImageStorage({ r2, fetch })`, `Date` figée au
+2026-11-09T12:00:00Z) :
+
+- `vise la clé dans le bucket, en style chemin, sur le point d'accès S3 du compte` (UE) ; `suit le
+point d'accès configuré, hors juridiction UE`.
+- `expire au bout de 300 secondes` — `X-Amz-Expires=300`.
+- `signe le type, la taille, l'hôte et l'écriture unique` — `X-Amz-SignedHeaders=content-length;content-type;host;if-none-match`.
+- `signe pour R2 : région auto, service s3, à l'instant courant` — `X-Amz-Date`, `X-Amz-Credential=<keyId>/20261109/auto/s3/aws4_request`.
+- `produit la signature SigV4 attendue pour un PUT WebP | JPEG plus lourd` — égale à l'oracle `sigv4.ts`.
+- `reproduit une signature connue pour des entrées figées` — `f7f29dad…aacb9`.
+- `n'expose jamais la clé secrète dans l'autorisation rendue` ; `présigne sans aucun appel réseau`.
+
+**`server/images/uploads.spec.ts`** (`buildTestApp({ clock, photos })`, horloge réglable) :
+
+- `rend une autorisation conforme au contrat partagé, vers une clé temporaire tirée par le serveur` —
+  201, `UploadTicketSchema`, une seule présignature `{ key: tmp/<id>, contentType, byteSize }`,
+  `uploadUrl` = URL rendue par R2, `headers = { content-type, if-none-match: * }`.
+- `annonce pour une photo de recette WebP | JPEG, un avatar WebP | JPEG l'adresse publique définitive` —
+  `publicUrl = <base>/recipes|avatars/<id>.webp|jpg`.
+- `inscrit l'envoi en attente au nom du membre, valable trois heures` — ligne `pending`,
+  `createdAt = now`, `expiresAt = now + 3 h`.
+- `ne laisse fuir ni l'identifiant ni l'adresse du membre dans l'autorisation` ; `tire une clé
+différente à chaque demande`.
+- `accepte` recette à 1 572 864 o, avatar à 262 144 o, recette à 262 145 o.
+- `401 sans session` (rien présigné) ; `400 pour` PNG, GIF, taille 0 / −1 / 1024,5, recette
+  1 572 865 o, avatar 262 145 o, usage inconnu, `key` client, `ownerId` client, taille absente —
+  rien présigné ni inscrit ; `415` corps `text/plain` ; `403` origine étrangère.
+- `plafond › 429 TOO_MANY_PENDING_UPLOADS au 11ᵉ envoi en attente du membre` ; `accepte à nouveau
+une demande une fois les envois en attente expirés` (horloge + 3 h) ; `compte chaque membre à part`.
+- `429 avec Retry-After à la 21ᵉ demande de la minute depuis la même adresse` — 10 + 10 demandes
+  acceptées de deux membres, la 21ᵉ (troisième membre) → 429, `Retry-After: 60`.
+- `disponibilité › { enabled: true }` avec `photos` ; sans `photos` : `{ enabled: false }` et `503
+UPLOADS_UNAVAILABLE`.
+
+**`server/compose.spec.ts`** (`composeApp — photos sur R2`) :
+
+- `signe en local, sans réseau, une autorisation d'envoi vers le bucket R2 configuré` — env R2 (UE)
+  → 201, `uploadUrl` = `https://<id>.eu.r2.cloudflarestorage.com/recetteflix-photos/tmp/<id>`,
+  `X-Amz-Expires=300`, `publicUrl` sur le domaine configuré, `fetch` jamais appelé.
+- `annonce l'envoi de photo avec | sans R2 configuré` — `{ enabled: true | false }`.
+
+**Contrats fixés par ces tests (scaffold dû au GREEN)** — seuls symboles manquants à la gate
+typecheck/lint (vérifié : avec ces déclarations posées temporairement puis retirées, `tsc -p
+tsconfig.server.json` et `eslint` sur les fichiers de la tranche sont verts) :
+
+- `src/app/core/models/upload.model.ts` : `UploadTicketSchema`, `UploadAvailabilitySchema`,
+  `CreateUploadInput` (`{ purpose, contentType, size }`), `UploadPurpose`, `UploadContentType`.
+- `server/images/upload-store.ts` : `UploadIdSchema`/`UploadId`, `NewUpload` (`id, ownerId, purpose,
+contentType, byteSize, createdAt: Date, expiresAt: Date`), `StoredUpload` (+ `status`,
+  `attachedAt: Date | null`), `UploadStore` (`create`, `claim({ id, ownerId, purpose, now })` →
+  `StoredUpload | null`, `countPending(owner, now)`, `purgeExpiredPending(now, limit)` → nombre,
+  `listOwnedBy(owner)`, `remove(id)`), `createInMemoryUploadStore()`.
+- `server/db/drizzle-upload-store.ts` : `createDrizzleUploadStore(db: AppDatabase)`.
+- `server/images/image-storage.ts` : `ImageStorage` réduit en T1 à `presignPut({ key, contentType,
+byteSize })` → `{ url }` (la doublure l'implémente ; T2 l'élargit avec elle).
+- `server/images/r2-image-storage.ts` : `createR2ImageStorage({ r2, fetch })`, date de signature lue
+  sur `Date` (pas d'option `datetime` exposée).
+- `server/images/photo-library.ts` : `createPhotoLibrary({ storage, uploads, clock, publicBaseUrl })`.
+- `server/env.ts` : `ServerEnv.r2` ; `server/app.ts` : `AppDeps.photos` **optionnel**
+  (`photos?: PhotoLibrary | undefined`) pour que `buildTestApp`, `buildAuthApp` et `compose` restent
+  valides sans adaptation.
+- Routes : `POST /api/uploads` validé par `jsonBodyMatching` (415 hors JSON) ; `GET
+/api/uploads/availability` appelé avec session (le test ne tranche pas l'accès anonyme).
+- Non asserté : la valeur de `ticket.expiresAt` (URL à 300 s ou ticket à 3 h, le plan ne tranche pas).
+
+**Preuve RED** — `pnpm test:server` le 2026-11-09 18:11 : `Test Files 6 failed | 27 passed (33)`,
+`Tests 42 failed | 802 passed (844)`. Échecs d'assertion : `env.spec.ts` 32 (`r2` absent, aucune
+levée), `migrations.spec.ts` 7 (`uploads` absente), `compose.spec.ts` 3 (404 au lieu de 201 /
+`{ enabled }`). Trois fichiers ne se chargent pas faute des modules applicatifs ci-dessus
+(`upload-store.spec.ts` 38 tests, `r2-image-storage.spec.ts` 10, `uploads.spec.ts` 32 — 80 tests
+non collectés), qui tomberont en assertion dès le scaffold posé. Aucune suite existante en échec
+(802 verts). `pnpm test:server:quick` : 35 failed | 590 passed | 199 skipped (824). `pnpm
+typecheck` : 23 erreurs, `pnpm lint` : 197 erreurs `no-unsafe-*`, toutes dans les fichiers de la
+tranche et dérivées des modules absents. `pnpm format:check` vert. Front non touché.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 18:11, 42 failed / 844 total).
+
+#### Compléments après GREEN (tranche 1)
+
+Décisions de la session principale fixées par test, sans nouveau RED attendu :
+
+- `GET /api/uploads/availability` est **public** : les deux tests `annonce sans session…`
+  (`uploads.spec.ts`, avec et sans `photos`) et `compose.spec.ts › annonce sans session l'envoi de
+photo avec | sans R2 configuré` appellent la route sans cookie.
+- `ticket.expiresAt` = expiration de l'URL présignée : `expiresAt = now + 300 s` (ISO) dans `rend une
+autorisation conforme au contrat partagé…`. La ligne `uploads` reste à now + 3 h.
+- Ordre des refus sans R2 : `401 sans session, avant de dire l'envoi indisponible` et `400 pour un
+corps invalide, avant de dire l'envoi indisponible` (session → validation → 503).
+- **Risque accepté** : le plafond de 10 envois en attente n'est pas atomique (lecture du compte puis
+  insertion) ; des demandes concurrentes d'un même membre peuvent le dépasser de quelques unités,
+  borné par le débit de 20 demandes/min/IP. Pas de test de concurrence.
+
+**Décision de diffusion — contrat changé (RED)** : avec `R2_PUBLIC_BASE_URL =
+https://recetteflix.nedellec-julien.fr/photos`, `env.ts` refusait la configuration décidée
+(« origine https seule »). Le test `refuse une base publique avec un chemin` encodait un contrat
+devenu faux : il est remplacé par `accepte une base publique sous un chemin de l'application, sans
+barre finale`. Les refus `/` final, `…/photos/`, fragment, requête, `http:` et non-URL restent.
+`withPhotos` sert désormais sous `${TEST_ORIGIN}/photos` (même origine que l'app) : les assertions
+`publicUrl = <base>/recipes|avatars/<id>.<ext>` restent vertes, la concaténation de `photo-library`
+gère la base à chemin. `compose.spec.ts` utilise la base décidée (`publicUrl =
+https://recetteflix.nedellec-julien.fr/photos/recipes/<id>.webp`).
+
+GREEN dû : `R2_PUBLIC_BASE_URL` = `https:`, chemin facultatif sans `/` final, ni requête ni
+fragment. La classification hébergée/externe de T2 devra comparer origine + chemin de base.
+
+Preuve RED — `pnpm test:server` le 2026-11-09 18:42 : 3 failed / 928 total (925 passed). Les trois
+échecs viennent de `parseEnv`, qui refuse la base décidée (`Configuration invalide —
+R2_PUBLIC_BASE_URL: origine https seule attendue`) : `env.spec.ts › accepte une base publique sous
+un chemin…`, `compose.spec.ts › signe en local…` et `› annonce sans session… avec R2 configuré`.
+`pnpm test` : 936 / 936. `pnpm typecheck`, `pnpm lint` et `pnpm format:check` sont verts.
+
+**Mutations** : chaque fichier applicatif est muté seul, la suite ciblée est lancée, puis le fichier
+est restauré (`cp -f`). Colonnes md5 : avant / mutant / restauré, 8 premiers caractères. Après la
+campagne, les md5 de tous les fichiers applicatifs sont identiques à ceux d'avant (`md5sum -c`) et
+le `git diff --stat` applicatif a les mêmes comptes. Aucun survivant. Pour M9 et M13, la liste des
+tests qui échouent contient aussi le test RED ci-dessus ; chacun a un autre test qui le tue
+(`… avec une barre finale`, `transmet le groupe R2 complet…`).
+
+| Mutant                                        | Fichier                               | avant    | mutant   | restauré | Issue | Suite ciblée    | Tué par (3 premiers) |
+| --------------------------------------------- | ------------------------------------- | -------- | -------- | -------- | ----- | --------------- | -------------------- |
+| M1 clé client acceptée (schéma non strict)    | `src/app/core/models/upload.model.ts` | 086e7e24 | 270f7c49 | 086e7e24 | tué   | Tests 2 failed  | 32 passed (34)       | × 400 pour une clé choisie par le client, sans rien autoriser 114ms ; × 400 pour un propriétaire choisi par le client, sans rien autoriser 111ms                                                                                                                                                                          |
+| M1b clé tirée sans uuid serveur (tmp/<owner>) | `server/images/photo-library.ts`      | 7683e4c3 | 58c688ab | 7683e4c3 | tué   | Tests 2 failed  | 32 passed (34)       | × rend une autorisation conforme au contrat partagé, vers une clé temporaire tirée par le serveur 186ms ; × ne laisse fuir ni l’identifiant ni l’adresse du membre dans l’autorisation 110ms                                                                                                                              |
+| M2 X-Amz-Expires absent (86400)               | `server/images/r2-image-storage.ts`   | fcd74498 | 21edd0ad | fcd74498 | tué   | Tests 4 failed  | 14 passed (18)       | × expire au bout de 300 secondes 9ms ; × reproduit une signature connue pour des entrées figées 4ms ; × signe en local, sans réseau, une autorisation d’envoi vers le bucket R2 configuré 4ms                                                                                                                             |
+| M3 allHeaders retiré                          | `server/images/r2-image-storage.ts`   | fcd74498 | 6c003f3b | fcd74498 | tué   | Tests 4 failed  | 6 passed (10)        | × signe le type, la taille, l’hôte et l’écriture unique 7ms ; × produit la signature SigV4 attendue pour un PUT WebP avec ses en-têtes signés 7ms ; × produit la signature SigV4 attendue pour un PUT JPEG plus lourd avec ses en-têtes signés 3ms                                                                        |
+| M4 secret dans la réponse                     | `server/images/r2-image-storage.ts`   | fcd74498 | 0be51e4d | fcd74498 | tué   | Tests 1 failed  | 9 passed (10)        | × n’expose jamais la clé secrète dans l’autorisation rendue 10ms                                                                                                                                                                                                                                                          |
+| M5a plafond > au lieu de >=                   | `server/images/photo-library.ts`      | 7683e4c3 | c36b2ae1 | 7683e4c3 | tué   | Tests 1 failed  | 33 passed (34)       | × 429 TOO_MANY_PENDING_UPLOADS au 11ᵉ envoi en attente du membre 114ms                                                                                                                                                                                                                                                    |
+| M5b plafond >= 9                              | `server/images/photo-library.ts`      | 7683e4c3 | 2fd7b6f5 | 7683e4c3 | tué   | Tests 4 failed  | 30 passed (34)       | × 429 TOO_MANY_PENDING_UPLOADS au 11ᵉ envoi en attente du membre 111ms ; × accepte à nouveau une demande une fois les envois en attente expirés 107ms ; × compte chaque membre à part 105ms                                                                                                                               |
+| M6 débit retiré                               | `server/images/upload-routes.ts`      | a9b7bab4 | 924289ed | a9b7bab4 | tué   | Tests 1 failed  | 33 passed (34)       | × 429 avec Retry-After à la 21ᵉ demande de la minute depuis la même adresse 305ms                                                                                                                                                                                                                                         |
+| M7 requireUser retiré                         | `server/images/upload-routes.ts`      | a9b7bab4 | 10bb1e07 | a9b7bab4 | tué   | Tests 16 failed | 18 passed (34)       | × rend une autorisation conforme au contrat partagé, vers une clé temporaire tirée par le serveur 166ms ; × annonce pour une photo de recette WebP l’adresse publique définitive sur le domaine des photos 105ms ; × annonce pour une photo de recette JPEG l’adresse publique définitive sur le domaine des photos 101ms |
+| M8a 503 avant validation                      | `server/images/upload-routes.ts`      | a9b7bab4 | ca7de057 | a9b7bab4 | tué   | Tests 1 failed  | 33 passed (34)       | × 400 pour un corps invalide, avant de dire l’envoi indisponible 99ms                                                                                                                                                                                                                                                     |
+| M8b 503 avant session                         | `server/images/upload-routes.ts`      | a9b7bab4 | 78f4e9ef | a9b7bab4 | tué   | Tests 2 failed  | 32 passed (34)       | × 401 sans session, avant de dire l’envoi indisponible 99ms ; × 400 pour un corps invalide, avant de dire l’envoi indisponible 95ms                                                                                                                                                                                       |
+| M9 base publique avec / final acceptée        | `server/env.ts`                       | 619928b0 | e6476b53 | 619928b0 | tué   | Tests 2 failed  | 93 passed (95)       | × refuse une base publique avec une barre finale 7ms ; × accepte une base publique sous un chemin de l’application, sans barre finale 1ms                                                                                                                                                                                 |
+| M10 groupe R2 partiel accepté                 | `server/env.ts`                       | 619928b0 | 126939d0 | 619928b0 | tué   | Tests 17 failed | 78 passed (95)       | × lève en citant R2_ACCOUNT_ID 7ms ; × lève en citant R2_ACCESS_KEY_ID 1ms ; × lève en citant R2_SECRET_ACCESS_KEY 0ms                                                                                                                                                                                                    |
+| M11a purge des attached (mémoire)             | `server/images/upload-store.ts`       | d45e33db | 46805786 | d45e33db | tué   | Tests 1 failed  | 37 passed (38)       | × épargne les envois associés et ceux encore valides 8ms                                                                                                                                                                                                                                                                  |
+| M11b purge des attached (Drizzle)             | `server/db/drizzle-upload-store.ts`   | ebc7589b | d7a1974b | ebc7589b | tué   | Tests 1 failed  | 37 passed (38)       | × épargne les envois associés et ceux encore valides 345ms                                                                                                                                                                                                                                                                |
+| M12a claim tout usage (mémoire)               | `server/images/upload-store.ts`       | d45e33db | 83279918 | d45e33db | tué   | Tests 1 failed  | 37 passed (38)       | × refuse la réclamation pour un autre usage, envoi laissé en attente 6ms                                                                                                                                                                                                                                                  |
+| M12b claim tout usage (Drizzle)               | `server/db/drizzle-upload-store.ts`   | ebc7589b | 7dd550b1 | ebc7589b | tué   | Tests 1 failed  | 37 passed (38)       | × refuse la réclamation pour un autre usage, envoi laissé en attente 327ms                                                                                                                                                                                                                                                |
+| M13 hôte .eu. sans R2_JURISDICTION            | `server/env.ts`                       | 619928b0 | a910dbe2 | 619928b0 | tué   | Tests 2 failed  | 93 passed (95)       | × transmet le groupe R2 complet avec le point d’accès S3 du compte 9ms ; × accepte une base publique sous un chemin de l’application, sans barre finale 1ms                                                                                                                                                               |
+
+### Décision de diffusion (2026-11-09) — amendement du plan
+
+La zone DNS `nedellec-julien.fr` est chez Gandi (aucun domaine dans le compte Cloudflare) : un
+domaine personnalisé R2 est impossible. **Les photos sont servies par l'application** :
+
+- Le bucket reste **privé** (ni domaine personnalisé ni `r2.dev`).
+- `R2_PUBLIC_BASE_URL` = `https://recetteflix.nedellec-julien.fr/photos` (même origine que l'app ;
+  en preview, l'origine de la preview). La classification « hébergée / externe » d'`imageUrl`
+  reste fondée sur ce préfixe.
+- Route **`GET /photos/:kind/:file`** (rewrite Vercel `/photos/:path*` → la fonction, avant le
+  repli SPA), ajoutée en **T2** : `kind` ∈ `recipes | avatars` uniquement (jamais `tmp/`), `file`
+  = `<uuid>.(webp|jpg)` validé par schéma ; lecture R2 par GET signé côté serveur (`aws4fetch`),
+  réponse en flux avec `Content-Type` de l'objet, `Cache-Control: public, max-age=31536000,
+immutable` (clés jamais réécrites), `X-Content-Type-Options: nosniff`, 404 si absent ; pas de
+  session requise (photos publiques comme les recettes) ; débit non limité (le CDN Vercel absorbe
+  les relectures).
+- CSP : `img-src 'self'` couvre les photos hébergées ; seul `connect-src` s'ouvre vers l'hôte R2
+  pour l'envoi. La règle WAF `/tmp/` et le domaine personnalisé sortent du runbook ; le CORS du
+  bucket (PUT depuis l'origine de l'app et des previews) reste nécessaire.
+
+## Journal des tranches
+
+- **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.

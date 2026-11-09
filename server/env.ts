@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 const DEFAULT_ORIGIN = 'http://localhost:4200';
 const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+const R2_ACCOUNT_ID = /^[0-9a-f]{32}$/;
+const R2_BUCKET = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 /** `adresse` ou `Nom <adresse>` ; aucun caractère de contrôle, qui ouvrirait une injection d'en-tête. */
 const SENDER = /^(?:[^<>\p{Cc}]+<(?<inner>[^<>\s]+)>|(?<bare>[^<>\s]+))$/u;
@@ -47,6 +49,19 @@ const RawEnvSchema = z
     EMAIL_FROM: optionalString
       .pipe(z.string().refine(isSender, 'expéditeur invalide').optional())
       .optional(),
+    R2_ACCOUNT_ID: optionalString.pipe(z.string().regex(R2_ACCOUNT_ID).optional()).optional(),
+    R2_ACCESS_KEY_ID: optionalString.optional(),
+    R2_SECRET_ACCESS_KEY: optionalString.optional(),
+    R2_BUCKET: optionalString.pipe(z.string().regex(R2_BUCKET).optional()).optional(),
+    R2_PUBLIC_BASE_URL: optionalString
+      .pipe(
+        z
+          .url({ protocol: /^https$/ })
+          .refine(isPublicBase, 'URL https sans barre finale, ni requête ni fragment')
+          .optional(),
+      )
+      .optional(),
+    R2_JURISDICTION: optionalString.pipe(z.enum(['eu']).optional()).optional(),
   })
   .superRefine((env, ctx) => {
     const stage = stageOf(env);
@@ -70,6 +85,16 @@ const RawEnvSchema = z
     requirePair(
       { RESEND_API_KEY: env.RESEND_API_KEY, EMAIL_FROM: env.EMAIL_FROM },
       stage !== 'local',
+    );
+    requirePair(
+      {
+        R2_ACCOUNT_ID: env.R2_ACCOUNT_ID,
+        R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID,
+        R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY,
+        R2_BUCKET: env.R2_BUCKET,
+        R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
+      },
+      false,
     );
     if (stage === 'local') return;
     const derived = stage === 'preview' ? previewOrigins(env) : [];
@@ -102,6 +127,19 @@ export interface ServerEnv {
   readonly google: { readonly clientId: string; readonly clientSecret: string } | undefined;
   /** Absent en local : les emails s'affichent sur la sortie du serveur. */
   readonly resend: { readonly apiKey: string; readonly from: string } | undefined;
+  /** Absent : l'envoi de photo est indisponible, la saisie d'URL reste possible. */
+  readonly r2:
+    | {
+        readonly accountId: string;
+        readonly accessKeyId: string;
+        readonly secretAccessKey: string;
+        readonly bucket: string;
+        /** Origine du domaine public des photos, sans barre finale. */
+        readonly publicBaseUrl: string;
+        /** Point d'accès de l'API S3 du compte, seul hôte qui accepte les URL présignées. */
+        readonly endpoint: string;
+      }
+    | undefined;
 }
 
 function stageOf(env: {
@@ -158,5 +196,28 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
       env.RESEND_API_KEY && env.EMAIL_FROM
         ? { apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM }
         : undefined,
+    r2:
+      env.R2_ACCOUNT_ID &&
+      env.R2_ACCESS_KEY_ID &&
+      env.R2_SECRET_ACCESS_KEY &&
+      env.R2_BUCKET &&
+      env.R2_PUBLIC_BASE_URL
+        ? {
+            accountId: env.R2_ACCOUNT_ID,
+            accessKeyId: env.R2_ACCESS_KEY_ID,
+            secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+            bucket: env.R2_BUCKET,
+            publicBaseUrl: env.R2_PUBLIC_BASE_URL,
+            endpoint: `https://${env.R2_ACCOUNT_ID}${env.R2_JURISDICTION === 'eu' ? '.eu' : ''}.r2.cloudflarestorage.com`,
+          }
+        : undefined,
   };
+}
+
+/** Base des photos : une origine, ou un chemin de l'app (`…/photos`), concaténée telle quelle. */
+function isPublicBase(url: string): boolean {
+  const parsed = URL.parse(url);
+  if (!parsed) return false;
+  if (url === parsed.origin) return true;
+  return !parsed.pathname.endsWith('/') && url === parsed.origin + parsed.pathname;
 }

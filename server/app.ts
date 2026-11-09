@@ -22,6 +22,8 @@ import type { FavoriteStore } from './favorites/favorite-store.js';
 import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore } from './store.js';
+import type { PhotoLibrary } from './images/photo-library.js';
+import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
@@ -38,6 +40,8 @@ export interface AppDeps {
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
   readonly securityLog: SecurityLog;
+  /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
+  readonly photos?: PhotoLibrary | undefined;
 }
 
 const MINUTE_MS = 60_000;
@@ -45,6 +49,7 @@ const MINUTE_MS = 60_000;
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
+const UPLOADS_PER_MINUTE = 20;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -207,6 +212,15 @@ export function createApp(deps: AppDeps) {
         (await store.delete(id)) ? c.json({ id }) : notFound(c),
       );
     },
+  );
+
+  app.route(
+    '/api/uploads',
+    uploadRoutes({
+      auth: deps.auth,
+      photos: deps.photos,
+      uploadLimit: limit('upload', UPLOADS_PER_MINUTE),
+    }),
   );
 
   app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));

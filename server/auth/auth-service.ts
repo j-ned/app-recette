@@ -25,4 +25,9 @@ export interface AuthService {
   readonly listSessions: (headers: Headers) => Promise<readonly DeviceSession[]>;
   readonly revokeSession: (headers: Headers, sessionId: string) => Promise<RevokeOutcome>;
   readonly credentialGuard: (headers: Headers) => Promise<CredentialGuard>;
+  /** Écrit l'image de profil hors de `update-user`, qui la refuse ; rend celle qu'elle remplace. */
+  readonly setImage: (
+    headers: Headers,
+    image: string | null,
+  ) => Promise<{ readonly previous: string | null }>;
 }

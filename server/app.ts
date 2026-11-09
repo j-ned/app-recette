@@ -23,6 +23,7 @@ import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
 import type { PhotoLibrary } from './images/photo-library.js';
+import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.js';
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
@@ -78,42 +79,6 @@ function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolea
 
 function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
-}
-
-type PhotoRefusal = Extract<
-  Awaited<ReturnType<PhotoLibrary['attachImageUrl']>>,
-  { kind: 'rejected' }
->['reason'];
-
-const PHOTO_REFUSALS = {
-  'not-found': { title: 'Photo introuvable', code: 'UPLOAD_NOT_FOUND' },
-  incomplete: { title: 'Photo pas encore reçue', code: 'UPLOAD_INCOMPLETE' },
-  'too-large': { title: 'Photo non conforme à l’envoi annoncé', code: 'IMAGE_TOO_LARGE' },
-  'type-mismatch': { title: 'Photo refusée', code: 'IMAGE_REJECTED' },
-  'not-an-image': { title: 'Photo refusée', code: 'IMAGE_REJECTED' },
-} as const satisfies Record<PhotoRefusal, { title: string; code: string }>;
-
-/**
- * Enregistre l'usage d'une photo associée ; s'il échoue ou ne trouve plus sa cible (`null`),
- * l'association est défaite.
- */
-async function withPhotoReleasedOnFailure<T>(
-  photos: PhotoLibrary,
-  photo: Parameters<PhotoLibrary['release']>[0],
-  record: () => Promise<T>,
-): Promise<T> {
-  const recorded = await record().catch(async (error: unknown) => {
-    try {
-      await photos.release(photo);
-    } catch (releaseError) {
-      throw new AggregateError([error, releaseError], 'Usage non enregistré, photo non libérée', {
-        cause: releaseError,
-      });
-    }
-    throw error;
-  });
-  if (recorded === null) await photos.release(photo);
-  return recorded;
 }
 
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
@@ -235,7 +200,7 @@ export function createApp(deps: AppDeps) {
       const photo = await photos.attachImageUrl(viewer.id, 'recipe', input.imageUrl);
       switch (photo.kind) {
         case 'rejected':
-          return problem(c, { ...PHOTO_REFUSALS[photo.reason], status: 422 });
+          return photoRefused(c, photo.reason);
         case 'external':
           return created(await store.create(input, viewer.id));
         case 'attached':
@@ -266,7 +231,7 @@ export function createApp(deps: AppDeps) {
         }
         const photo = await photos.attachImageUrl(viewer.id, 'recipe', patch.imageUrl);
         if (photo.kind === 'rejected') {
-          return problem(c, { ...PHOTO_REFUSALS[photo.reason], status: 422 });
+          return photoRefused(c, photo.reason);
         }
         const updated =
           photo.kind === 'attached'

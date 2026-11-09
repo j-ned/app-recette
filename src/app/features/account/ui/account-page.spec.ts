@@ -167,11 +167,32 @@ describe('AccountPage — /compte', () => {
     ])(
       'montre les initiales de « %s » dans une pastille absente de l’arbre d’accessibilité',
       async (name, initials) => {
-        const { main } = await openAccountApp('/compte/informations', aSessionBody({ name }));
+        const { main } = await openAccountApp('/compte/favoris', aSessionBody({ name }));
 
         const badge = main().getByText(initials);
 
         expect(isInaccessible(badge)).toBe(true);
+      },
+    );
+
+    it.each([
+      [
+        'hébergée',
+        'https://recetteflix.test/photos/avatars/0b9c6c1e-3f0a-4c5e-9a1b-000000000001.webp',
+      ],
+      ['Google', 'https://lh3.googleusercontent.com/a/photo-de-ana=s96-c'],
+    ])(
+      'montre la photo de profil %s sous un texte alternatif au nom du membre, à la place des initiales',
+      async (_origine, photo) => {
+        const { main } = await openAccountApp(
+          '/compte/favoris',
+          aSessionBody({ name: 'Ana Lefèvre', image: photo }),
+        );
+
+        const image = main().getByRole('img', { name: 'Photo de profil de Ana Lefèvre' });
+
+        expect(image.getAttribute('src')).toBe(photo);
+        expect(main().queryByText('AL')).toBeNull();
       },
     );
   });

@@ -42,8 +42,11 @@ export const UploadTicketSchema = z.object({
 
 export const UploadAvailabilitySchema = z.object({ enabled: z.boolean() });
 
+export const SetAvatarSchema = z.strictObject({ uploadId: z.uuid() });
+
 export type UploadPurpose = z.infer<typeof UploadPurposeSchema>;
 export type UploadContentType = z.infer<typeof UploadContentTypeSchema>;
 export type CreateUploadInput = z.infer<typeof CreateUploadSchema>;
 export type UploadTicket = z.infer<typeof UploadTicketSchema>;
 export type UploadAvailability = z.infer<typeof UploadAvailabilitySchema>;
+export type SetAvatarInput = z.infer<typeof SetAvatarSchema>;

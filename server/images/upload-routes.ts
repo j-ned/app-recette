@@ -8,6 +8,7 @@ import { requireUser } from '../auth/session.js';
 import { jsonBodyMatching } from '../json-body.js';
 import { problem } from '../problem.js';
 import type { PhotoLibrary } from './photo-library.js';
+import { photosUnavailable } from './photo-usage.js';
 
 interface UploadRoutesDeps {
   readonly auth: AuthService;
@@ -21,13 +22,7 @@ export function uploadRoutes({ auth, photos, uploadLimit }: UploadRoutesDeps) {
       c.json({ enabled: photos !== undefined } satisfies UploadAvailability),
     )
     .post('/', uploadLimit, requireUser(auth), jsonBodyMatching(CreateUploadSchema), async (c) => {
-      if (!photos) {
-        return problem(c, {
-          title: 'Envoi de photo indisponible',
-          status: 503,
-          code: 'UPLOADS_UNAVAILABLE',
-        });
-      }
+      if (!photos) return photosUnavailable(c);
       const result = await photos.issueTicket(c.var.viewer.id, c.var.jsonBody);
       switch (result.kind) {
         case 'issued':

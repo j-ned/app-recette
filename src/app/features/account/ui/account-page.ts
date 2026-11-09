@@ -11,23 +11,23 @@ import {
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { SessionStore } from '../../auth/session.store';
 import { formatMonthYear } from '../domain/format-date';
-import { initialsOf } from '../domain/initials';
+import { Avatar } from '../../../shared/ui/avatar';
 import { Icon } from '../../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-account-page',
-  imports: [RouterLink, RouterLinkActive, RouterOutlet, Icon],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, Icon, Avatar],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
     <section aria-labelledby="account-title" class="mx-auto max-w-6xl">
       <div class="flex items-center gap-4 border-b border-white/10 pb-8 sm:gap-6">
         @if (member(); as user) {
-          <p
-            aria-hidden="true"
-            class="grid size-16 shrink-0 place-items-center rounded-full bg-linear-to-br from-red-600 to-red-900 text-2xl font-black text-white shadow-lg shadow-red-950/50 ring-1 ring-white/15 sm:size-20 sm:text-3xl"
-          >
-            {{ user.initials }}
-          </p>
+          <app-avatar
+            [image]="user.image"
+            [name]="user.name"
+            [alt]="user.photoAlt"
+            class="size-16 text-2xl shadow-lg shadow-red-950/50 ring-1 ring-white/15 sm:size-20 sm:text-3xl"
+          />
         }
         <div class="min-w-0">
           <h1
@@ -119,7 +119,8 @@ export default class AccountPage {
     if (user === null) return null;
     return {
       name: user.name,
-      initials: initialsOf(user.name),
+      image: user.image,
+      photoAlt: `Photo de profil de ${user.name}`,
       since: `Membre depuis ${formatMonthYear(user.createdAt)}`,
     };
   });

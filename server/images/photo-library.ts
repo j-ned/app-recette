@@ -44,6 +44,8 @@ interface PhotoLibraryDeps {
 
 export interface PhotoLibrary {
   issueTicket(ownerId: UserId, input: CreateUploadInput): Promise<IssueTicketResult>;
+  /** Associe la photo envoyée pour cet usage, après vérification de l'objet reçu. */
+  attach(ownerId: UserId, purpose: UploadPurpose, id: UploadId): Promise<AttachResult>;
   /**
    * Associe la photo désignée par une adresse hébergée, après vérification de l'objet envoyé ;
    * une adresse d'un autre site est rendue `external`, sans solliciter le stockage.
@@ -114,6 +116,8 @@ export function createPhotoLibrary({
   };
 
   return {
+    attach,
+
     async issueTicket(ownerId, { purpose, contentType, size }) {
       const now = new Date(clock.now());
       if ((await uploads.countPending(ownerId, now)) >= MAX_PENDING_PER_OWNER) {

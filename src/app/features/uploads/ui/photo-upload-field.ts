@@ -1,7 +1,8 @@
-import { Component, inject, input, output } from '@angular/core';
+import { Component, inject, input, output, viewChild } from '@angular/core';
 import { outputFromObservable } from '@angular/core/rxjs-interop';
 import type { UploadPurpose } from '../../../core/models/upload.model';
 import { ImagePicker } from '../../../shared/ui/image-picker';
+import { uploadFailureMessage } from '../domain/upload-state';
 import { ImageUploadFacade } from '../image-upload.facade';
 
 @Component({
@@ -16,6 +17,7 @@ import { ImageUploadFacade } from '../image-upload.facade';
         [label]="label()"
         previewAlt="Aperçu de la photo choisie"
         [available]="isAvailable"
+        [unavailableMessage]="unavailableMessage()"
         (fileChosen)="facade.choose($event, purpose())"
         (cleared)="clear()"
       />
@@ -27,12 +29,22 @@ export class PhotoUploadField {
 
   readonly purpose = input.required<UploadPurpose>();
   readonly label = input.required<string>();
+  readonly unavailableMessage = input(uploadFailureMessage({ kind: 'unavailable' }));
   readonly uploaded = outputFromObservable(this.facade.uploaded);
   readonly cleared = output();
   protected readonly available = this.facade.availability();
+  private readonly picker = viewChild(ImagePicker);
+
+  reset(): void {
+    this.facade.reset();
+  }
+
+  focus(): void {
+    this.picker()?.focus();
+  }
 
   protected clear(): void {
-    this.facade.reset();
+    this.reset();
     this.cleared.emit();
   }
 }

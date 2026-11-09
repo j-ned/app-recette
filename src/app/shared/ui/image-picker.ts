@@ -1,4 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
+import { Component, type ElementRef, computed, input, output, viewChild } from '@angular/core';
 import { type UploadState, uploadFailureMessage } from '../../features/uploads/domain/upload-state';
 
 @Component({
@@ -9,6 +9,7 @@ import { type UploadState, uploadFailureMessage } from '../../features/uploads/d
       <label class="block text-xs font-semibold text-zinc-400">
         {{ label() }}
         <input
+          #fileInput
           type="file"
           accept="image/*"
           (change)="choose($event)"
@@ -53,7 +54,7 @@ import { type UploadState, uploadFailureMessage } from '../../features/uploads/d
         }
       }
     } @else {
-      <p class="text-xs text-zinc-400">{{ unavailable }}</p>
+      <p class="text-xs text-zinc-400">{{ unavailableMessage() }}</p>
     }
   `,
 })
@@ -62,10 +63,11 @@ export class ImagePicker {
   readonly label = input.required<string>();
   readonly previewAlt = input.required<string>();
   readonly available = input(true);
+  readonly unavailableMessage = input(uploadFailureMessage({ kind: 'unavailable' }));
   readonly fileChosen = output<File>();
   readonly cleared = output();
 
-  protected readonly unavailable = uploadFailureMessage({ kind: 'unavailable' });
+  private readonly fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
 
   protected readonly percent = computed(() => {
     const state = this.state();
@@ -82,8 +84,15 @@ export class ImagePicker {
   });
   protected readonly failure = computed(() => {
     const state = this.state();
-    return state.status === 'failed' ? uploadFailureMessage(state.reason) : '';
+    if (state.status !== 'failed') return '';
+    return state.reason.kind === 'unavailable'
+      ? this.unavailableMessage()
+      : uploadFailureMessage(state.reason);
   });
+
+  focus(): void {
+    this.fileInput()?.nativeElement.focus();
+  }
 
   protected choose(event: Event): void {
     if (!(event.target instanceof HTMLInputElement)) return;

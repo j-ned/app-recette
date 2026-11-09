@@ -1267,6 +1267,191 @@ status: 503 }`), avatar sous son adresse (1, bucket vidé). Toutes les autres su
 
 Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 20:44, 8 failed / 1120 total).
 
+### Tranche 5 — ajouter, remplacer, retirer sa photo de profil (CA4)
+
+**Serveur — `server/account/avatar.spec.ts`** (neuf ; `app.request()`, R2 doublé `InMemoryImageStorage`,
+horloge figée T0). `describe.each` sur `mémoire` (auth mémoire + inventaire mémoire) et `Postgres
+(Drizzle + migrations)` (auth Drizzle sur PGlite migré **et** `createDrizzleUploadStore` sur la même
+base : `users.image` et `uploads` réels). Photos par le vrai parcours (ticket `avatar` → PUT navigateur
+→ `PUT /api/me/avatar`). Compte Google : connexion par jeton d'identité signé, `picture` reprise par
+Better Auth dans `users.image` (précondition vérifiée par `get-session`).
+
+- `ajout › enregistre la photo WebP | JPEG envoyée, que la session renvoie à son adresse définitive` —
+  204 corps vide ; `get-session.user.image = <base>/avatars/<id>.webp|jpg` ; bucket = la seule clé
+  définitive, octets et type intacts ; ligne `attached` (`attachedAt = T0`).
+- `ajout › remplace une photo Google sans rien supprimer d'autre que l'envoi temporaire` — 204 ;
+  seule suppression R2 = `tmp/<id>`.
+- `remplacement › remplace la photo hébergée et supprime l'ancienne, objet et inventaire` — bucket =
+  `[avatars/<nouvelle>]`, inventaire = la seule nouvelle ligne.
+- `remplacement › refuse une nouvelle photo non conforme en gardant l'ancienne` — page HTML annoncée
+  WebP : 422 `IMAGE_REJECTED`, image, objet et ligne de l'ancienne inchangés.
+- `retrait › retire la photo hébergée : plus d'image, objet et inventaire supprimés` — 204, `image:
+null`, bucket et inventaire vides.
+- `retrait › retire une photo Google non hébergée sans solliciter R2` — 204, `null`, aucune opération R2.
+- `retrait › répond 204 sans solliciter R2 quand il n'y a aucune photo` (retrait idempotent).
+- `envoi refusé › 422 UPLOAD_NOT_FOUND pour` un ticket `recipe` (laissé `pending`, `tmp` gardé), la
+  photo d'un autre membre (la sienne intacte), un envoi inconnu ; `422 UPLOAD_INCOMPLETE` sans dépôt
+  (ticket `pending`) ; `400` uuid invalide / clé en trop (`image`) / corps vide, sans opération R2 ;
+  `415` hors JSON — image inchangée.
+- `401 pour l'ajout | le retrait sans session, sans solliciter R2`.
+- `refuse toujours qu'update-user écrive l'image, photo hébergée inchangée` — 400 (non-régression de
+  `auth-nom.spec.ts`, ici avec une adresse hébergée d'un autre envoi).
+- `sans R2 configuré` : `503 UPLOADS_UNAVAILABLE` pour l'ajout ; `400 avant 503` ; retrait d'une
+  photo Google → 204, `null`.
+- `limitation de débit` (mémoire) : 60 retraits 204 puis 429 `Retry-After: 60` à la 61ᵉ écriture de
+  la minute depuis la même IP, autre IP 204 (`writeLimit`, bucket `write` partagé).
+
+Doublure étendue : `server/testing/google.ts` — `GoogleProfile.picture` facultatif, ajouté aux
+revendications seulement s'il est fourni (suites Google existantes inchangées).
+
+**Front** (ATL + axe WCAG 2.2 AA sans contraste) :
+
+- `src/app/shared/ui/avatar.spec.ts` (neuf, entrées `image`, `name`, `alt` liées par `inputBinding`) :
+  photo `https:` avec `alt` et `referrerpolicy="no-referrer"`, sans initiales ; initiales hors de
+  l'arbre d'accessibilité sans photo ; initiales pour `http:`, `javascript:`, `data:`, adresse
+  relative, `''`, texte non URL ; initiales de « Ana Lefèvre » / « ana » / « Marie Anne Dupont » →
+  `AL` / `A` / `MD` (contenu texte exact) ; `alt=""` → image décorative inaccessible ; bascule
+  photo → initiales → photo par le signal source ; axe sans violation avec et sans photo.
+- `account-page.spec.ts` : `montre la photo de profil hébergée | Google sous un texte alternatif au
+nom du membre, à la place des initiales` — `img` « Photo de profil de Ana Lefèvre », `src` = image,
+  `AL` absent du `main`.
+- `navbar.spec.ts` (`NavbarComponent — photo de profil`) : photo décorative (`alt=""`, `src`) dans
+  le lien « Mon compte, Ana Lefèvre », aucune icône `svg` dans ce lien ; garde verte : sans photo,
+  l'icône reste et aucune `img`.
+- `features/account/ui/avatar-section.spec.ts` (neuf, par `/compte/informations` avec
+  `openAccountApp`, disponibilité `{ enabled: true }` à l'arrivée, `FakeImageEncoder` 40 960 o) :
+  initiales sans bouton « Retirer ma photo » ; photo actuelle « Photo de profil actuelle » + bouton ;
+  encodage `square` 512 et ticket `{ purpose: 'avatar', contentType: 'image/webp', size: 40960 }` ;
+  ajout → `PUT /api/me/avatar { uploadId }` → 204 → relecture `get-session` → statut « Photo de
+  profil mise à jour. », photo dans l'en-tête, la section et le lien de la barre ; refus 422
+  `UPLOAD_NOT_FOUND` → alerte dans la section, aucune relecture de session, initiales gardées ;
+  retrait → `DELETE` 204 → relecture → statut « Photo de profil retirée. », initiales, bouton
+  absent ; double clic sur « Retirer ma photo » → une seule requête ; axe sans violation (photo +
+  envoi disponible).
+
+**Libellés fixés par ce RED** :
+
+| Élément                                | Texte                                                                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| région de la section                   | `Photo de profil` (`section` nommée par son titre)                                                     |
+| champ fichier                          | `Envoyer une photo de profil`                                                                          |
+| photo dans la section                  | alt `Photo de profil actuelle`                                                                         |
+| photo de l'en-tête du compte           | alt `Photo de profil de <nom>`                                                                         |
+| photo de la barre                      | alt `""` (lien déjà nommé `Mon compte, <nom>`)                                                         |
+| bouton de retrait                      | `Retirer ma photo`                                                                                     |
+| statut après ajout / retrait           | `Photo de profil mise à jour.` / `Photo de profil retirée.`                                            |
+| refus 422 `UPLOAD_NOT_FOUND` (section) | `La photo envoyée n’est plus disponible. Envoyez-la à nouveau.` (message existant de `failureMessage`) |
+
+**Contrats fixés (scaffold dû au GREEN)** — seul module manquant à `pnpm typecheck` / `pnpm lint` :
+`src/app/shared/ui/avatar.ts` : composant `Avatar` (sélecteur `app-avatar`), entrées `image: string
+| null`, `name: string`, `alt: string`. Le reste est exigé par le DOM et le HTTP : routes `PUT|DELETE
+/api/me/avatar` (204), ordre session → validation (`jsonBodyMatching`, 415) → 503 ; ajout envoyé
+dès la photo déposée (pas de bouton de confirmation) ; section dans la page `/compte/informations`.
+
+**Balayage (états seedés / contrat)** : la section, montée dans `/compte/informations`, affiche des
+initiales et lit la disponibilité. `account-page.spec.ts › montre les initiales de « %s »…` cherchait
+`getByText(initials)` dans tout le `main` de `/compte/informations` : avec les initiales de la
+section, la requête trouverait deux éléments. **Adaptation mécanique** : `account-page.spec.ts` — 1
+site, route `/compte/informations` → `/compte/favoris` (même en-tête), aucune valeur attendue
+modifiée, aucune assertion ajoutée ni retirée. Les autres suites ouvrant `/compte/informations`
+(`profile-info-page`, `app-icons`, `my-favorites-page`, `my-recipes-page`, `security-page`, axe de
+`account-page`) : disponibilité déjà répondue `{ enabled: false }` par `settle()` du harnais, requêtes
+scopées (région « Informations », navigation, alertes du `main` seulement après refus du nom) — à
+revérifier au GREEN si la section rend une alerte vide hors refus. Serveur : aucune suite existante
+n'appelle `/api/me/avatar` ; `aSessionBody` porte déjà `image: null`.
+
+**Preuve** — scaffold **inerte** posé temporairement (`avatar.ts` à gabarit vide, entrées seules),
+puis retiré (`git status` = seuls les fichiers de test). Avec le scaffold : `pnpm typecheck`,
+`eslint` sur les fichiers de la tranche, `pnpm format:check` verts. Sans : `pnpm typecheck` 1 erreur
+`TS2307 Cannot find module './avatar'` (`avatar.spec.ts`), `pnpm lint` 1 erreur
+`no-unsafe-argument` qui en dérive ; `pnpm format:check` vert.
+
+`pnpm test:server` (2026-11-09 21:05) : `Test Files 1 failed | 38 passed (39)`, `Tests 42 failed |
+1120 passed (1162)` — les 42 dans `avatar.spec.ts` (21 × 2 bases), tous `expected 404 to be
+204|400|401|415|422|503` (route absente) ; existants 1120 / 1120 verts ; aucune expiration.
+
+`pnpm test` (après `pnpm ng cache clean`, scaffold posé, 2026-11-09 21:02) : `Test Files 4 failed |
+47 passed (51)`, `Tests 25 failed | 1046 passed (1071)` — `avatar` 14, `avatar-section` 8,
+`account-page` 2, `navbar` 1 (la garde « sans photo » est verte). Nature : assertions uniquement —
+`Unable to find … role "img" name "Photo de profil…"`, `Unable to find … text: AL`, `expected '' to
+be 'AL'`, `expected [] to deeply equal [[…]]`, et pour la section `Expected one matching request for
+criteria "GET /api/uploads/availability", found none` (champ photo absent) ; aucune expiration de
+test, aucune erreur de zone ni d'injection. Existants 1045 / 1045 verts (adaptation comprise).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 21:05, 67 failed / 2233 total — serveur 42 / 1162, front 25 / 1071).
+
+#### Compléments après GREEN (tranche 5)
+
+**Défaut de test corrigé** : `avatar.spec.ts › ne présente aucune violation axe, avec ou sans
+photo`. Le second `TestBed.createComponent` retirait du document l'hôte du premier, et `axe.run`
+levait alors `No elements found for include`. Chaque fixture est maintenant analysée avant la
+création de la suivante. Assertions inchangées : `img` nommée présente, initiales présentes, aucune
+violation dans les deux cas.
+
+**RED UX décidés par la session principale** (`features/account/ui/avatar-section.spec.ts`) :
+
+- **(a)** `dit dans la section que l'envoi de photo est indisponible, sans proposer de coller une
+URL`. Arrivée avec `{ enabled: false }` : la section affiche `L’envoi de photo est indisponible
+pour le moment.` et aucun champ « Envoyer une photo de profil ». La fenêtre de recette garde son
+  libellé (`add-recipe-modal.spec.ts`, inchangé et vert).
+- **(b)** `remet le champ d'envoi à zéro une fois la photo enregistrée`. Après le 204 et la relecture
+  de session, la section ne montre ni aperçu « Aperçu de la photo choisie » ni bouton « Retirer la
+  photo ». Le champ fichier est de nouveau proposé et la section ne contient qu'une seule image :
+  celle de la session (`src` = `publicUrl`).
+- **(c)** `place le focus sur le champ d'envoi une fois la photo retirée`. Après le `DELETE` 204 et
+  la relecture de session, `document.activeElement` est le champ « Envoyer une photo de profil ».
+
+Encore ouvert, non tranché : un 503 reçu pendant un envoi d'avatar affiche toujours le message
+d'échec `unavailable` de `uploadFailureMessage` (« … collez une URL. »).
+
+**Garde serveur ajoutée** (`server/account/avatar.spec.ts`, vert, tue S2) : `garde l'ancienne photo
+et libère la nouvelle quand l'image ne peut être enregistrée`. L'authentification est réelle, mais
+l'écriture d'une **nouvelle** image tombe en panne à la demande (doublure locale
+`appWithFailingImageWrite`). Résultat attendu : 500, `image` égale à l'ancienne adresse, bucket =
+`[avatars/<ancienne>.webp]`, inventaire = la seule ligne `attached` de l'ancienne. Le test
+`update-user` envoie désormais `{ name, image }`, un nom valide accompagnant l'image, pour qu'un
+schéma qui accepterait `image` soit refusé par ce test et pas seulement par `auth-nom.spec.ts`.
+C'est un changement d'entrée : la valeur attendue reste 400.
+
+**Mutations.** Un fichier applicatif est muté à la fois (script Python, remplacement exact, copie de
+sauvegarde dans le scratchpad, restauration par `shutil.copyfile`). Suites ciblées :
+
+- front : `pnpm test --include avatar.spec.ts --include avatar-section.spec.ts`, ligne de base
+  3 failed / 25 (les RED a–c) ;
+- serveur : `vitest run avatar.spec.ts auth-nom.spec.ts`, ligne de base 81 / 81.
+
+« Tué par » = tests rouges sous le mutant et verts sur la ligne de base. Après la campagne, `md5sum
+-c` est OK sur les 16 fichiers applicatifs de la branche et le `git diff --stat` applicatif est
+identique (`diff` vide). Aucun survivant.
+
+| Mutant                                     | Fichier                                | avant    | mutant   | restauré | Issue | Suite ciblée   | Tué par (3 premiers)                                                                                                      |
+| ------------------------------------------ | -------------------------------------- | -------- | -------- | -------- | ----- | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| F1 `no-referrer` retiré                    | `shared/ui/avatar.ts`                  | 63811c16 | 277e1192 | 63811c16 | tué   | 4 failed / 25  | montre la photo https sous son texte alternatif, sans transmettre la page d'origine                                       |
+| F2a initiales rendues avec la photo        | `shared/ui/avatar.ts`                  | 63811c16 | 07934cf9 | 63811c16 | tué   | 5 failed / 25  | montre la photo https… ; passe de la photo aux initiales…, et inversement                                                 |
+| F2b initiales exposées (`aria-hidden` ôté) | `shared/ui/avatar.ts`                  | 63811c16 | 8d0c4aee | 63811c16 | tué   | 4 failed / 25  | montre les initiales hors de l'arbre d'accessibilité quand il n'y a pas de photo                                          |
+| F3 image non `https:` affichée             | `shared/ui/avatar.ts`                  | 63811c16 | daf5f1fb | 63811c16 | tué   | 8 failed / 25  | montre les initiales plutôt que un texte qui n'est pas une adresse ; … une adresse http ; … une adresse javascript        |
+| F4 double retrait non bloqué               | `account/ui/avatar-section.ts`         | a577b723 | d98fb35e | a577b723 | tué   | 4 failed / 25  | n'envoie qu'une demande de retrait quand on clique deux fois de suite                                                     |
+| F5 relecture de session absente            | `account/ui/avatar-section.ts`         | a577b723 | ee6006b6 | a577b723 | tué   | 6 failed / 25  | enregistre la photo envoyée, relit la session… ; n'envoie qu'une demande de retrait… ; retire la photo, relit la session… |
+| S1 `discard` de l'ancien avatar retiré     | `server/account/account-routes.ts`     | ac2a9685 | b84991e3 | ac2a9685 | tué   | 2 failed / 81  | remplace la photo hébergée et supprime l'ancienne, objet et inventaire (mémoire, Postgres)                                |
+| S2 `discard` avant `setImage`              | `server/account/account-routes.ts`     | ac2a9685 | e14780e5 | ac2a9685 | tué   | 1 failed / 81  | garde l'ancienne photo et libère la nouvelle quand l'image ne peut être enregistrée                                       |
+| S3 usage `recipe` accepté pour l'avatar    | `server/account/account-routes.ts`     | ac2a9685 | 83fcaa47 | ac2a9685 | tué   | 19 failed / 81 | enregistre la photo JPEG… ; enregistre la photo WebP… ; remplace une photo Google…                                        |
+| S4 `/update-user` accepte `image`          | `src/app/core/models/account.model.ts` | 429cc89a | 7740b661 | 429cc89a | tué   | 4 failed / 81  | refuse 400 … un corps contenant une image (mémoire, Postgres) ; refuse toujours qu'update-user écrive l'image…            |
+
+**Sortie.** Le 2026-11-09 21:53, après `pnpm ng cache clean` :
+
+- `pnpm test` : `Test Files 1 failed | 50 passed (51)`, `Tests 3 failed | 1071 passed (1074)`. Les
+  3 échecs sont les RED a–c, tous des assertions :
+  - (a) `Unable to find an element with the text: L’envoi de photo est indisponible pour le moment.`
+  - (b) `expected <img …> to be null`, l'aperçu restant affiché
+  - (c) `expected <body> to be <input type="file">`
+
+  Aucune expiration de test, axe de l'avatar vert, existants verts.
+
+- `pnpm test:server` : `Test Files 39 passed (39)`, `Tests 1163 passed (1163)`.
+- `pnpm typecheck`, `pnpm lint` et `pnpm format:check` sont verts.
+
+Tous les tests de ce complément échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-09 21:53, 3 failed / 1074 total).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
@@ -1274,6 +1459,8 @@ Tous les tests de ce complément échouent à ce stade (RED confirmé via la com
 - **Tranche 3 — envoyer une photo depuis la fenêtre de création** : GREEN partiel 1039 passed / 1040 total (`pnpm test`) — les 104 tests de la tranche verts ; reste rouge `my-recipes-page.spec.ts › invite à créer une première recette…` (existant : il navigue vers `/recettes/nouvelle` avec la vraie fenêtre, la requête de disponibilité de la photo reste sans réponse et retient `whenStable` → expiration 5 s ; adaptation mécanique due par `qa`, test non modifié) ; serveur 850 passed / 218 skipped (`test:server:quick`) · refactor : disponibilité sortie de l'état de la facade vers `availability()` liée au contexte d'injection de l'appelant (une facade détruite n'annule plus une lecture qui ne lui appartient pas), émission `uploaded` gardée par le changement d'état · choix : **`withXhr()` dans `app.config.ts`** — `FetchBackend` est le défaut d'Angular 22 et lève `NG02824` sur `reportUploadProgress` (vu au navigateur, invisible aux tests qui doublent le backend) ; le plan supposait XHR par défaut ; `UPLOAD_LIMITS` exporté avec `edge` (1600 / 512) ; avatar encodé en carré (`fit: 'square'`, non exercé avant T5) ; refus non HTTP (ticket hors contrat) → `rejected` ; `forgetPhoto` vide l'URL de la fenêtre si elle était celle de la photo retirée.
 - **Tranche 4 — remplacer ou supprimer une recette supprime son ancienne photo** : GREEN 1109 passed / 1109 total (`pnpm test:server`), front 1045 / 1045 · refactor : aucun · choix : `writeAsAuthor` passe la recette lue au rappel (l'ancienne `imageUrl` sans seconde lecture) ; `PUT` court-circuite toute opération R2 quand `imageUrl` est absente ou identique, sinon `attachImageUrl` (après le contrôle d'auteur) puis mise à jour sous `withPhotoReleasedOnFailure`, puis `discard` de l'ancienne ; `PhotoLibrary.discard(ownerId, url)` ne vise qu'une ligne `attached` du membre de même usage que l'adresse, sans extension du port `UploadStore`.
 - **Tranche 4 — compléments après GREEN** : GREEN 1120 passed / 1120 total (`pnpm test:server`) · refactor : classification d'adresse hébergée factorisée (`locateUnderBase`, privée) entre `classifyImageUrl` et `hostedPhotoAt` · choix : `withPhotoReleasedOnFailure` libère aussi quand l'écriture rend `null` (recette disparue) ; `discard(ownerId, purpose, url)` — l'usage vient de la route (`'recipe'`), la clé de l'adresse, la ligne doit correspondre en id, usage, type et statut `attached` ; toute panne (inventaire ou R2) est signalée par `{ key }` ou `{ key, status }` et absorbée ; `R2Failure.status` (`number | null`) renseigné par l'adaptateur sur réponse HTTP en erreur.
+- **Tranche 5 — ajouter, remplacer, retirer sa photo de profil** : GREEN partiel — serveur 1162 passed / 1162 total (`pnpm test:server`) ; front 1070 passed / 1071 total (`pnpm test`), seul rouge `avatar.spec.ts › ne présente aucune violation axe, avec ou sans photo` (`No elements found for include in page Context` : le second `TestBed.createComponent` du test détache l'hôte du premier — `DOMTestComponentRenderer.insertRootElement` retire toutes les racines précédentes — et `axe.run` reçoit un élément hors du document ; défaut du test, non modifié, à reprendre par `qa`) · refactor : refus 422, 503 `UPLOADS_UNAVAILABLE` et `withPhotoReleasedOnFailure` sortis de `app.ts` vers `server/images/photo-usage.ts` (consommés par `app.ts`, `upload-routes.ts` et `account-routes.ts`) · choix : `PhotoLibrary.attach(ownerId, purpose, id)` exposé (la route avatar reçoit un identifiant, pas une adresse) ; `AuthService.setImage` lit l'image courante puis écrit par `auth.api.updateUser` (`/update-user` reste strict) ; `DELETE` sans R2 écrit `null` sans `discard` ; `Avatar` sans entrée `size` (taille et typo portées par la classe de l'hôte) ; l'image décorative (`alt=""`) porte `aria-hidden` ; dans la barre, la photo remplace l'icône quand `image` est non nulle ; double retrait gardé par un signal `removing`.
+- **Tranche 5 — compléments UX (indisponibilité, remise à zéro, focus)** : GREEN 1074 passed / 1074 total (`pnpm test`, test axe corrigé par `qa` compris), serveur 1163 / 1163 · refactor : aucun · choix : `ImagePicker` et `PhotoUploadField` reçoivent une entrée facultative `unavailableMessage` (défaut : message existant, donc fenêtre recette inchangée), utilisée à la fois pour l'état « indisponible » et pour un échec `unavailable` (503) pendant l'envoi ; `PhotoUploadField.reset()` (sans émettre `cleared`) appelé par la section après un enregistrement réussi ; `PhotoUploadField.focus()` → `ImagePicker.focus()` (champ fichier) appelé après un retrait réussi ; `apply` de la section rend un booléen de réussite.
 
 ### Décision (2026-11-09) — URL hébergée sans R2
 
@@ -1314,3 +1501,61 @@ Résultat : **PASS**.
   première inscription avant d'autoriser l'origine 4201, sans lien avec la tranche).
 - Captures (session de vérification, hors dépôt) : `scratchpad/verify-t3-indisponible.jpg`,
   `verify-t3-apercu.jpg`, `verify-t3-illisible.jpg`.
+
+Tranche 5 — steps (API mémoire `PORT=3001`, sans R2, `ALLOWED_ORIGINS=http://localhost:4201` ;
+`ng serve --port 4201`, proxy `/api` → 3001 ; compte de test créé par `sign-up/email` et vérifié
+par le lien journalisé ; navigateur de l'app) :
+
+1. `/compte/informations` sans photo : en-tête et section en initiales « AL », message
+   « L’envoi de photo est indisponible, collez une URL. », aucun bouton « Retirer ma photo »,
+   aucune alerte (vide ou non) dans la section.
+2. Photo Google simulée : réponses `get-session` réécrites dans la page
+   (`image = https://lh3.googleusercontent.com/a/default-user=s96-c`, impossible de lier un vrai
+   compte Google en local), relues par « Enregistrer » du nom.
+3. Réécriture coupée, clic « Retirer ma photo » — `DELETE /api/me/avatar` réel.
+
+Résultat : **PASS**.
+
+- Étape 2 : trois `img` chargées, toutes `referrerpolicy="no-referrer"` — barre (`alt=""`,
+  `aria-hidden="true"`, l'icône `user` remplacée), en-tête « Photo de profil de Ana Lefèvre »,
+  section « Photo de profil actuelle » + bouton « Retirer ma photo ».
+- Étape 3 : `DELETE /api/me/avatar` → 204 (journal API), `get-session` relu, statut « Photo de
+  profil retirée. », zéro `img` dans la page, initiales revenues, bouton absent, 0 alerte dans la
+  section.
+- Non observé : l'ajout et le remplacement contre un bucket R2 réel (aucun R2 en local ; couverts
+  par `server/account/avatar.spec.ts` et `avatar-section.spec.ts`) ; le libellé « indisponible »
+  dit « collez une URL » alors que la section avatar n'a pas de champ URL (message partagé de
+  `ImagePicker`, non couvert par un test).
+- Console : aucune erreur liée à la tranche (seule entrée : un 403 `sign-up/email` antérieur,
+  historique du panneau).
+- Captures (hors dépôt) : `scratchpad/verify-t5-initiales-indisponible.jpg`,
+  `verify-t5-photo-google.jpg`, `verify-t5-retiree.jpg`.
+
+Tranche 5 — compléments UX, steps (même montage : API mémoire 3001 sans R2, `ng serve` 4201,
+nouveau compte de test vérifié par le lien journalisé) :
+
+1. `/compte/informations` sans R2 (2a) ; puis `/recettes/nouvelle`.
+2. Retour au compte par le lien de la barre, disponibilité simulée `{ enabled: true }` et photo
+   Google simulée dans les réponses (réécriture XHR dans la page, relue par « Enregistrer » du nom),
+   puis réécriture de l'image coupée et clic « Retirer ma photo » (2c) — `DELETE` réel.
+
+Résultat : **PASS**.
+
+- Étape 1 : section « Photo de profil » = initiales + « L’envoi de photo est indisponible pour le
+  moment. », aucun champ fichier, 0 alerte ; la fenêtre recette garde « L’envoi de photo est
+  indisponible, collez une URL. ».
+- Étape 2 : avant le retrait, une seule `img` dans la section (« Photo de profil actuelle ») et le
+  champ fichier présent ; après, `DELETE /api/me/avatar` → 204, statut « Photo de profil
+  retirée. », `document.activeElement` = l'`input type="file"` du libellé « Envoyer une photo de
+  profil », zéro `img` dans la page.
+- Non observé au navigateur : 2b (remise à zéro après un enregistrement) — exige un envoi R2,
+  couvert par `avatar-section.spec.ts` ; un 503 pendant un envoi (idem, couvert par la logique
+  partagée de `ImagePicker`, non testé côté avatar).
+- Console : aucune erreur liée à la tranche (seule entrée : le 403 `sign-up/email` historique).
+- Captures (hors dépôt) : `scratchpad/verify-t5-2a-indisponible.jpg`, `verify-t5-2c-focus.jpg`.
+
+### Reste à couvrir après la tranche 5 (à traiter avec T6)
+
+- 503 pendant un envoi d'avatar : géré (message propre à la section) mais sans test.
+- Retrait de la photo de profil quand l'envoi est indisponible (pas de champ fichier) : le focus
+  retombe sur le document ; cible attendue : le titre de la section « Photo de profil ».

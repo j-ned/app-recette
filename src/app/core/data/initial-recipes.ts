@@ -172,7 +172,7 @@ export const INITIAL_RECIPES: RecipeContent[] = [
       'L’élégance romaine absolue : spaghettis al dente enrobés d’une émulsion soyeuse de Pecorino Romano fraîchement râpé et de poivre noir torréfié.',
     category: 'Express (<20m)',
     imageUrl:
-      'https://images.unsplash.com/photo-1621996346565-e3d5d6281781?auto=format&fit=crop&w=1200&q=80',
+      'https://images.unsplash.com/photo-1612874742237-6526221588e3?auto=format&fit=crop&w=1200&q=80',
     bannerUrl:
       'https://images.unsplash.com/photo-1551183053-bf91a1d81141?auto=format&fit=crop&w=1920&q=80',
     prepTimeMinutes: 5,
@@ -230,7 +230,7 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     imageUrl:
       'https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?auto=format&fit=crop&w=1200&q=80',
     bannerUrl:
-      'https://images.unsplash.com/photo-1586040140372-b4224a1b0db6?auto=format&fit=crop&w=1920&q=80',
+      'https://images.unsplash.com/photo-1571877227200-a0d98ea607e9?auto=format&fit=crop&w=1920&q=80',
     prepTimeMinutes: 20,
     cookTimeMinutes: 0,
     servings: 6,

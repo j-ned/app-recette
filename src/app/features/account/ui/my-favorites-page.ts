@@ -4,10 +4,11 @@ import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { FavoriteToggle } from '../../favorites/ui/favorite-toggle';
 import { FocusOnArrival } from './focus-on-arrival';
+import { Icon } from '../../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-my-favorites-page',
-  imports: [RouterLink, FavoriteToggle, FocusOnArrival],
+  imports: [RouterLink, FavoriteToggle, FocusOnArrival, Icon],
   template: `
     <section aria-labelledby="my-favorites-title" class="space-y-6">
       <h2
@@ -68,9 +69,7 @@ import { FocusOnArrival } from './focus-on-arrival';
                     (click)="keepFocusAfterRemoving(favorites, i)"
                     class="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-zinc-500 text-red-500 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                   >
-                    <svg class="size-5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                    </svg>
+                    <app-icon name="check-fill" class="size-5" />
                   </button>
                 </div>
               </li>

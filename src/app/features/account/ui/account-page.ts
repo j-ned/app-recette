@@ -12,10 +12,11 @@ import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/rou
 import { SessionStore } from '../../auth/session.store';
 import { formatMonthYear } from '../domain/format-date';
 import { initialsOf } from '../domain/initials';
+import { Icon } from '../../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-account-page',
-  imports: [RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [RouterLink, RouterLinkActive, RouterOutlet, Icon],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
     <section aria-labelledby="account-title" class="mx-auto max-w-6xl">
@@ -57,23 +58,16 @@ import { initialsOf } from '../domain/initials';
                 <a
                   [routerLink]="section.path"
                   #tab
+                  #activeLink="routerLinkActive"
                   routerLinkActive="text-white"
                   ariaCurrentWhenActive="page"
                   (isActiveChange)="$event && revealTab(tab)"
                   class="relative flex items-center gap-3 rounded-t-lg px-3 py-3 text-sm font-semibold whitespace-nowrap text-zinc-300 transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white motion-reduce:transition-none aria-[current=page]:after:bg-red-600 lg:rounded-lg lg:after:inset-x-auto lg:after:inset-y-2 lg:after:left-0 lg:after:h-auto lg:after:w-1 lg:aria-[current=page]:bg-zinc-800/60"
                 >
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.75"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    class="size-5 shrink-0"
-                  >
-                    <path [attr.d]="section.icon" />
-                  </svg>
+                  <app-icon
+                    [name]="activeLink.isActive ? section.activeIcon : section.icon"
+                    class="size-5"
+                  />
                   {{ section.label }}
                 </a>
               </li>
@@ -92,22 +86,26 @@ export default class AccountPage {
     {
       path: '/compte/informations',
       label: 'Informations',
-      icon: 'M15.75 7.5a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.5 20.25a7.5 7.5 0 0 1 15 0',
+      icon: 'user',
+      activeIcon: 'user-fill',
     },
     {
       path: '/compte/securite',
       label: 'Sécurité',
-      icon: 'M12 3 4.5 6v5.25c0 4.6 3.2 8.5 7.5 9.75 4.3-1.25 7.5-5.15 7.5-9.75V6L12 3Zm-3 9 2.25 2.25L15.75 9.75',
+      icon: 'shield-check',
+      activeIcon: 'shield-check-fill',
     },
     {
       path: '/compte/recettes',
       label: 'Mes recettes',
-      icon: 'M12 6.75C10.5 5.5 8.25 4.5 4.5 4.5v13.5c3.75 0 6 1 7.5 2.25m0-13.5c1.5-1.25 3.75-2.25 7.5-2.25v13.5c-3.75 0-6 1-7.5 2.25m0-13.5v13.5',
+      icon: 'book-open',
+      activeIcon: 'book-open-fill',
     },
     {
       path: '/compte/favoris',
       label: 'Mes favoris',
-      icon: 'M21 8.25c0-2.49-2.1-4.5-4.69-4.5-1.93 0-3.6 1.12-4.31 2.73-.72-1.61-2.38-2.73-4.31-2.73C5.1 3.75 3 5.76 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z',
+      icon: 'heart',
+      activeIcon: 'heart-fill',
     },
   ] as const;
 

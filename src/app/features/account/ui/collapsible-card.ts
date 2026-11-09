@@ -1,7 +1,9 @@
 import { Component, computed, input, model } from '@angular/core';
+import { Icon } from '../../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-collapsible-card',
+  imports: [Icon],
   host: { class: 'block' },
   template: `
     <section
@@ -21,19 +23,11 @@ import { Component, computed, input, model } from '@angular/core';
           class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-zinc-500 px-3.5 py-2 text-sm font-semibold text-zinc-100 transition-colors hover:border-zinc-300 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
         >
           {{ toggleLabel() }}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+          <app-icon
+            name="caret-down"
             class="size-4 transition-transform duration-200 motion-reduce:transition-none"
             [class.rotate-180]="open()"
-          >
-            <path d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-          </svg>
+          />
         </button>
       </div>
       @if (open()) {

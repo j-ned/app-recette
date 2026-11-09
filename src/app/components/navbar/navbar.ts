@@ -12,10 +12,11 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { UserProfile } from '../../core/models/profile.model';
 import { SessionStore } from '../../features/auth/session.store';
+import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-navbar',
-  imports: [RouterLink],
+  imports: [RouterLink, Icon],
   template: `
     <header
       class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
@@ -84,19 +85,7 @@ import { SessionStore } from '../../features/auth/session.store';
               aria-label="Rechercher"
               class="text-zinc-300 hover:text-white transition-colors cursor-pointer"
             >
-              <svg
-                class="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
-                />
-              </svg>
+              <app-icon name="search" class="w-5 h-5" />
             </button>
 
             @if (isSearchOpen() || recipeService.searchQuery()) {
@@ -125,16 +114,7 @@ import { SessionStore } from '../../features/auth/session.store';
           routerLink="/recettes/nouvelle"
           class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
-          <svg
-            class="w-4 h-4"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
+          <app-icon name="plus" class="w-4 h-4" />
           <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Créer Recette</span>
         </a>
 
@@ -143,20 +123,7 @@ import { SessionStore } from '../../features/auth/session.store';
             routerLink="/compte"
             class="flex items-center p-1 text-sm text-zinc-200 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <svg
-              class="w-5 h-5 xl:hidden"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
-              />
-            </svg>
+            <app-icon name="user" class="w-5 h-5 xl:hidden" />
             <span class="sr-only">Mon compte, {{ user.name }}</span>
             <span aria-hidden="true" class="hidden xl:inline max-w-32 truncate">{{
               user.name
@@ -167,20 +134,7 @@ import { SessionStore } from '../../features/auth/session.store';
             (click)="signOut()"
             class="flex items-center whitespace-nowrap p-1 text-sm font-medium text-zinc-300 hover:text-white cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <svg
-              class="w-5 h-5 sm:hidden"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9"
-              />
-            </svg>
+            <app-icon name="sign-out" class="w-5 h-5 sm:hidden" />
             <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Se déconnecter</span>
           </button>
         } @else if (session.state().status === 'anonymous') {
@@ -189,20 +143,7 @@ import { SessionStore } from '../../features/auth/session.store';
             routerLink="/connexion"
             class="flex items-center whitespace-nowrap p-1 text-sm font-semibold text-white hover:text-zinc-300 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <svg
-              class="w-5 h-5 sm:hidden"
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
-              />
-            </svg>
+            <app-icon name="user" class="w-5 h-5 sm:hidden" />
             <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Se connecter</span>
           </a>
         }
@@ -220,16 +161,11 @@ import { SessionStore } from '../../features/auth/session.store';
             >
               {{ profileService.activeProfile().avatarEmoji }}
             </div>
-            <svg
+            <app-icon
+              name="caret-down"
               class="hidden sm:block w-3 h-3 text-zinc-400 group-hover:text-white transition-transform duration-200"
               [class.rotate-180]="isProfileMenuOpen()"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
-            </svg>
+            />
           </button>
 
           <!-- Menu déroulant profil -->
@@ -263,7 +199,7 @@ import { SessionStore } from '../../features/auth/session.store';
                     </div>
                     <div class="flex-1 min-w-0">
                       <p class="text-xs truncate">{{ p.name }}</p>
-                      <p class="text-[10px] text-zinc-500 truncate">{{ p.role }}</p>
+                      <p class="text-[10px] text-zinc-400 truncate">{{ p.role }}</p>
                     </div>
                     @if (profileService.activeProfile().id === p.id) {
                       <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>

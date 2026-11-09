@@ -2,10 +2,11 @@ import { Component, inject, input } from '@angular/core';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
+import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-hero-banner',
-  imports: [FavoriteToggle],
+  imports: [FavoriteToggle, Icon],
   template: `
     @if (recipe(); as r) {
       <div
@@ -84,9 +85,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
                 (click)="recipeService.startCookingMode(r)"
                 class="flex items-center gap-2 bg-white hover:bg-zinc-200 text-zinc-950 font-bold px-6 py-3 rounded-md transition-all duration-200 hover:scale-105 active:scale-95 shadow-xl cursor-pointer"
               >
-                <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
+                <app-icon name="play-fill" class="w-6 h-6" />
                 <span class="text-base">Cuisiner</span>
               </button>
 
@@ -96,11 +95,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
                 (click)="recipeService.openRecipeDetail(r)"
                 class="flex items-center gap-2 bg-zinc-600/70 hover:bg-zinc-600/90 text-white font-semibold px-5 py-3 rounded-md backdrop-blur-sm transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
               >
-                <svg class="w-6 h-6 stroke-current fill-none" stroke-width="2" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M12 16v-4" stroke-linecap="round" />
-                  <path d="M12 8h.01" stroke-linecap="round" />
-                </svg>
+                <app-icon name="info" class="w-6 h-6" />
                 <span class="text-base">Détails</span>
               </button>
 
@@ -112,21 +107,9 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
                 class="w-12 h-12 rounded-full border-2 border-zinc-400/60 hover:border-white bg-zinc-900/60 hover:bg-zinc-800/80 text-white flex items-center justify-center transition-all duration-200 hover:scale-110 active:scale-90 cursor-pointer"
               >
                 @if (favorite.pressed()) {
-                  <svg class="w-6 h-6 text-red-500 fill-current" viewBox="0 0 24 24">
-                    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                  </svg>
+                  <app-icon name="check-fill" class="w-6 h-6 text-red-500" />
                 } @else {
-                  <svg
-                    class="w-6 h-6 text-white stroke-current fill-none"
-                    stroke-width="2"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      d="M12 4.5v15m7.5-7.5h-15"
-                    />
-                  </svg>
+                  <app-icon name="plus" class="w-6 h-6 text-white" />
                 }
               </button>
             </div>

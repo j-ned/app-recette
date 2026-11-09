@@ -210,7 +210,7 @@ import {
 
               <!-- Presets d'images en 1 clic -->
               <div class="mt-2 flex flex-wrap items-center gap-1.5">
-                <span class="text-[11px] text-zinc-500">Suggestions photos en 1 clic :</span>
+                <span class="text-[11px] text-zinc-400">Suggestions photos en 1 clic :</span>
                 @for (preset of imagePresets; track preset.label) {
                   <button
                     type="button"
@@ -371,7 +371,7 @@ import {
                     <button
                       type="button"
                       (click)="removeIngredient(i)"
-                      class="text-zinc-500 hover:text-red-400 p-1 cursor-pointer"
+                      class="text-zinc-400 hover:text-red-400 p-1 cursor-pointer"
                       title="Supprimer"
                     >
                       ✕
@@ -406,7 +406,7 @@ import {
                       <button
                         type="button"
                         (click)="removeStep(i)"
-                        class="text-xs text-zinc-500 hover:text-red-400 cursor-pointer"
+                        class="text-xs text-zinc-400 hover:text-red-400 cursor-pointer"
                       >
                         Supprimer
                       </button>

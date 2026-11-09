@@ -2,10 +2,11 @@ import { Component, ElementRef, inject, input, viewChild } from '@angular/core';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
+import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle],
+  imports: [FavoriteToggle, Icon],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -21,7 +22,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
               Explorer tout &rsaquo;
             </span>
           </h2>
-          <span class="text-xs text-zinc-500 font-medium">
+          <span class="text-xs text-zinc-400 font-medium">
             {{ recipes().length }} {{ recipes().length > 1 ? 'recettes' : 'recette' }}
           </span>
         </div>
@@ -35,15 +36,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
             aria-label="Défiler vers la gauche"
             class="absolute top-0 bottom-0 left-0 z-20 w-10 sm:w-12 bg-black/60 hover:bg-black/90 text-white flex items-center justify-center opacity-0 group-hover/row:opacity-100 transition-all duration-300 backdrop-blur-xs cursor-pointer"
           >
-            <svg
-              class="w-6 h-6 transform -rotate-180"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-            </svg>
+            <app-icon name="caret-left" class="w-6 h-6" />
           </button>
 
           <!-- Liste défilante horizontale -->
@@ -100,23 +93,9 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
                     class="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 hover:bg-black/90 text-white flex items-center justify-center transition-transform hover:scale-110 active:scale-95"
                   >
                     @if (favorite.pressed()) {
-                      <svg class="w-4 h-4 text-red-500 fill-current" viewBox="0 0 24 24">
-                        <path
-                          d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
-                        />
-                      </svg>
+                      <app-icon name="heart-fill" class="w-4 h-4 text-red-500" />
                     } @else {
-                      <svg
-                        class="w-4 h-4 text-zinc-300 stroke-current fill-none"
-                        stroke-width="2"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12Z"
-                        />
-                      </svg>
+                      <app-icon name="heart" class="w-4 h-4 text-zinc-300" />
                     }
                   </button>
                 </div>
@@ -162,9 +141,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
                       (click)="recipeService.startCookingMode(recipe)"
                       class="relative z-10 flex items-center gap-1 bg-white hover:bg-zinc-200 text-black font-bold px-2 py-1 rounded text-[10px] transition-colors"
                     >
-                      <svg class="w-3 h-3 fill-current" viewBox="0 0 24 24">
-                        <path d="M8 5v14l11-7z" />
-                      </svg>
+                      <app-icon name="play-fill" class="w-3 h-3" />
                       <span>Cuisiner</span>
                     </button>
                   </div>
@@ -180,15 +157,7 @@ import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
             aria-label="Défiler vers la droite"
             class="absolute top-0 bottom-0 right-0 z-20 w-10 sm:w-12 bg-black/60 hover:bg-black/90 text-white flex items-center justify-center opacity-0 group-hover/row:opacity-100 transition-all duration-300 backdrop-blur-xs cursor-pointer"
           >
-            <svg
-              class="w-6 h-6"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
-            </svg>
+            <app-icon name="caret-right" class="w-6 h-6" />
           </button>
         </div>
       </section>

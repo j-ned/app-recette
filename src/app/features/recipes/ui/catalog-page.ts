@@ -117,7 +117,7 @@ import { EmptyCatalogue } from './empty-catalogue';
             <h2 class="text-xl font-bold text-zinc-300">
               Aucune recette ne correspond à votre recherche
             </h2>
-            <p class="text-sm text-zinc-500 max-w-md mx-auto">
+            <p class="text-sm text-zinc-400 max-w-md mx-auto">
               Essayez un autre mot-clé ou ajoutez votre propre recette avec le bouton « Créer
               Recette ».
             </p>

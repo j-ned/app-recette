@@ -1,0 +1,26 @@
+// Généré par `pnpm icons:build` depuis icons.manifest.json : ne pas modifier à la main.
+export type IconName =
+  | 'book-open'
+  | 'book-open-fill'
+  | 'caret-down'
+  | 'caret-left'
+  | 'caret-right'
+  | 'check-fill'
+  | 'device-mobile'
+  | 'heart'
+  | 'heart-fill'
+  | 'info'
+  | 'link'
+  | 'lock'
+  | 'monitor'
+  | 'play-fill'
+  | 'plus'
+  | 'printer'
+  | 'search'
+  | 'shield-check'
+  | 'shield-check-fill'
+  | 'sign-out'
+  | 'trash'
+  | 'user'
+  | 'user-fill';
+export const ICON_SPRITE_URL = '/icons/sprite.a3022b7e783b.svg';

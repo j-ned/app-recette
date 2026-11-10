@@ -145,7 +145,7 @@ describe('RecipeService', () => {
 
     it.each(WRITE_FAILURES)(
       'laisse le catalogue et le stockage intacts et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { httpMock, service, notifications, settle } = await startService();
         const before = service.recipes();
         const storageBefore = browserStorageSnapshot();
@@ -157,7 +157,7 @@ describe('RecipeService', () => {
 
         expect(service.recipes()).toEqual(before);
         expect(browserStorageSnapshot()).toBe(storageBefore);
-        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+        expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         await expect(created).resolves.toBeNull();
       },
     );
@@ -183,7 +183,7 @@ describe('RecipeService', () => {
 
     it.each(WRITE_FAILURES)(
       'garde la recette, son détail et le stockage et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { httpMock, service, notifications, settle } = await startService([
           OWN_RECIPE,
           ...DEMO_CATALOGUE,
@@ -199,7 +199,7 @@ describe('RecipeService', () => {
         expect(service.recipes()).toEqual([OWN_RECIPE, ...DEMO_CATALOGUE]);
         expect(service.selectedRecipe()).toEqual(OWN_RECIPE);
         expect(browserStorageSnapshot()).toBe(storageBefore);
-        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+        expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         await expect(deleted).resolves.toBe(false);
       },
     );
@@ -219,7 +219,7 @@ describe('RecipeService', () => {
 
     it.each(WRITE_FAILURES)(
       'n’invente aucune recette et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { httpMock, service, notifications, settle } = await startService();
 
         const imported = service.importRecipeFromUrl(MARMITON_POIREAUX);
@@ -228,7 +228,7 @@ describe('RecipeService', () => {
         await settle();
 
         await expect(imported).resolves.toBeNull();
-        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+        expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
       },
     );
 
@@ -251,7 +251,7 @@ describe('RecipeService', () => {
       await expect(imported).resolves.toBeNull();
       expect(shownNotices(notifications)).toEqual([
         {
-          kind: 'error',
+          kind: 'warning',
           text: 'Aucune recette trouvée sur cette page.',
         },
       ]);
@@ -276,7 +276,7 @@ describe('RecipeService', () => {
         )(httpMock.expectOne(CREATE));
         await settle();
 
-        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+        expect(shownNotices(notifications)).toEqual([{ kind: 'warning', text: message }]);
         await expect(created).resolves.toBeNull();
       },
     );

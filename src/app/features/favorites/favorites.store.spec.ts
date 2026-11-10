@@ -181,7 +181,7 @@ describe('FavoritesStore', () => {
 
         await vi.waitFor(() => {
           expect(shownNotices(notifications)).toEqual([
-            { kind: 'error', text: MERGE_FAILED_MESSAGE },
+            { kind: 'warning', text: MERGE_FAILED_MESSAGE },
           ]);
         });
         expect(storedFavoriteIds()).toEqual(['tatin', 'curry']);
@@ -274,7 +274,7 @@ describe('FavoritesStore', () => {
 
     it.each(FAVORITE_WRITE_FAILURES)(
       'annule l’ajout affiché et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { store, notifications, nextRequest } = await startSignedIn(['curry']);
 
         const toggled = store.toggle('tatin');
@@ -282,7 +282,7 @@ describe('FavoritesStore', () => {
         await toggled;
 
         await vi.waitFor(() => {
-          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry']);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -291,7 +291,7 @@ describe('FavoritesStore', () => {
 
     it.each(FAVORITE_WRITE_FAILURES)(
       'annule le retrait affiché et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { store, notifications, nextRequest } = await startSignedIn(['curry', 'tatin']);
 
         const toggled = store.toggle('tatin');
@@ -299,7 +299,7 @@ describe('FavoritesStore', () => {
         await toggled;
 
         await vi.waitFor(() => {
-          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry', 'tatin']);
       },
@@ -318,7 +318,7 @@ describe('FavoritesStore', () => {
       await vi.waitFor(() => {
         expect(shownNotices(notifications)).toEqual([
           {
-            kind: 'error',
+            kind: 'warning',
             text: 'Votre session a expiré. Connectez-vous pour continuer.',
           },
         ]);
@@ -435,13 +435,13 @@ describe('FavoritesStore', () => {
   describe('lecture des favoris du compte', () => {
     it.each(WRITE_FAILURES.filter(({ status }) => [0, 429, 500, 503].includes(status)))(
       'annonce l’échec de la lecture sans la relancer ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { httpMock, store, notifications, nextRequest } = await startStore(aSessionBody());
 
         reply(await nextRequest(ACCOUNT_FAVORITES));
 
         await vi.waitFor(() => {
-          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual([]);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -584,7 +584,7 @@ describe('FavoritesStore', () => {
 
       await vi.waitFor(() => {
         expect(shownNotices(notifications)).toEqual([
-          { kind: 'error', text: MERGE_FAILED_MESSAGE },
+          { kind: 'warning', text: MERGE_FAILED_MESSAGE },
         ]);
       });
       expect(shownWhilePending).toEqual(['curry', 'tatin']);
@@ -617,7 +617,7 @@ describe('FavoritesStore', () => {
 
       await vi.waitFor(() => {
         expect(shownNotices(notifications)).toEqual([
-          { kind: 'error', text: MERGE_FAILED_MESSAGE },
+          { kind: 'warning', text: MERGE_FAILED_MESSAGE },
         ]);
       });
       expect(idsOf(store)).toEqual(['curry', 'tatin']);

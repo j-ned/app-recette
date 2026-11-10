@@ -253,7 +253,7 @@ describe('SecurityPage — /compte/securite', () => {
       });
 
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : Votre mot de passe a été changé.',
+        'Succès : Votre mot de passe a été changé.',
       );
       expect(changeForm().getByLabelText('Mot de passe actuel')).toHaveProperty('value', '');
       expect(changeForm().getByLabelText('Nouveau mot de passe')).toHaveProperty('value', '');
@@ -385,7 +385,7 @@ describe('SecurityPage — /compte/securite', () => {
       await respond(linkedAccounts([aPasswordAccount()]));
 
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : Votre mot de passe a été défini.',
+        'Succès : Votre mot de passe a été défini.',
       );
       expect(security().getByRole('region', { name: 'Changer mon mot de passe' })).toBeTruthy();
       expect(security().queryByRole('region', { name: 'Définir un mot de passe' })).toBeNull();
@@ -817,7 +817,7 @@ describe('SecurityPage — /compte/securite', () => {
       expect(rowsIn(methods).map(textOf)).toEqual(['Mot de passe', 'Lien magique'].map(startsWith));
       expect(unlinkButtons(methods)).toEqual([]);
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : La méthode de connexion a été déliée.',
+        'Succès : La méthode de connexion a été déliée.',
       );
     });
 
@@ -1025,7 +1025,7 @@ describe('SecurityPage — /compte/securite', () => {
       expect(after).toHaveLength(2);
       expect(after.some((row) => row.includes('Chrome sur Android'))).toBe(false);
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : L’appareil a été déconnecté.',
+        'Succès : L’appareil a été déconnecté.',
       );
     });
 
@@ -1049,7 +1049,7 @@ describe('SecurityPage — /compte/securite', () => {
         devices().queryByRole('button', { name: 'Déconnecter tous les autres appareils' }),
       ).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : Vos autres appareils ont été déconnectés.',
+        'Succès : Vos autres appareils ont été déconnectés.',
       );
     });
 
@@ -1480,7 +1480,7 @@ describe('SecurityPage — /compte/securite', () => {
       );
       expect(twoFactor().queryByRole('img')).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : La double authentification est activée.',
+        'Succès : La double authentification est activée.',
       );
       expect(twoFactorEnabled()).toBe(true);
     });
@@ -1646,7 +1646,7 @@ describe('SecurityPage — /compte/securite', () => {
         twoFactor().queryByRole('button', { name: 'Désactiver la double authentification' }),
       ).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : La double authentification est désactivée.',
+        'Succès : La double authentification est désactivée.',
       );
     });
 
@@ -2067,7 +2067,7 @@ describe('SecurityPage — /compte/securite', () => {
 
       expect(sessionStatus()).toBe('anonymous');
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Information : Votre compte a été supprimé.',
+        'Succès : Votre compte a été supprimé.',
       );
     });
 

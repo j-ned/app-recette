@@ -4,7 +4,7 @@ import { Observable, firstValueFrom, map, tap } from 'rxjs';
 import { CreateRecipeInput, Recipe, RecipeCategory } from '../models/recipe.model';
 import { SoundService } from './sound.service';
 import { NotificationStore } from '../notifications/notification-store';
-import { failureMessage } from '../http/failure-message';
+import { failureNotice } from '../http/failure-message';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { SessionStore } from '../../features/auth/session.store';
 import { FavoritesStore } from '../../features/favorites/favorites.store';
@@ -186,7 +186,7 @@ export class RecipeService {
           tap({
             next: onSuccess,
             error: (cause: unknown) => {
-              this.notifications.notify({ kind: 'error', text: failureMessage(cause) });
+              this.notifications.notify(failureNotice(cause));
             },
           }),
         ),

@@ -235,6 +235,12 @@ const liveRegions = (root: HTMLElement) => {
   };
 };
 
+const toastRegions = (root: HTMLElement) => {
+  const stack = root.querySelector<HTMLElement>('app-toast-stack');
+  if (stack === null) throw new Error('app-toast-stack absent du shell');
+  return liveRegions(stack);
+};
+
 const textsOf = (elements: readonly Element[]) =>
   elements.map((element) => element.textContent.trim());
 
@@ -347,9 +353,11 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     );
     await settle();
 
-    expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Erreur : Votre session a expiré. Connectez-vous pour continuer.',
+    const regions = toastRegions(root);
+    expect(textsOf(regions.status)).toEqual([
+      'Avertissement : Votre session a expiré. Connectez-vous pour continuer.',
     ]);
+    expect(textsOf(regions.alert)).toEqual(['']);
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty('value', '');
   });
 
@@ -364,9 +372,11 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     tooManyAttempts(httpMock.expectOne({ method: 'POST', url: '/api/recipes' }));
     await fixture.whenStable();
 
-    expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Erreur : Trop de requêtes. Réessayez dans 30 secondes.',
+    const regions = toastRegions(root);
+    expect(textsOf(regions.status)).toEqual([
+      'Avertissement : Trop de requêtes. Réessayez dans 30 secondes.',
     ]);
+    expect(textsOf(regions.alert)).toEqual(['']);
     expect(view.getByRole('heading', { name: STUDIO })).toBeTruthy();
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty(
       'value',

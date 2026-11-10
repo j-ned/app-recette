@@ -185,7 +185,7 @@ export class DeleteAccountSection {
       withPassword ? this.confirmation().password : undefined,
     );
     if (failure === null) {
-      this.notifications.notify({ kind: 'info', text: 'Votre compte a été supprimé.' });
+      this.notifications.notify({ kind: 'success', text: 'Votre compte a été supprimé.' });
       return undefined;
     }
     if (failure.kind !== 'wrong-current-password' || !withPassword) {

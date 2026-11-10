@@ -96,7 +96,7 @@ export class AvatarSection {
       return false;
     }
     await this.session.refresh();
-    this.notifications.notify({ kind: 'info', text: done });
+    this.notifications.notify({ kind: 'success', text: done });
     return true;
   }
 }

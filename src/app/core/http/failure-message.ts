@@ -1,52 +1,63 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { z } from 'zod';
+import type { NoticeMessage } from '../notifications/notice';
 import { toAppError } from './http-problem';
 
 const ProblemDetailSchema = z.object({ detail: z.string().min(1) });
 
-export function failureMessage(cause: unknown): string {
+export function failureNotice(cause: unknown): NoticeMessage {
   const error = toAppError(cause);
   switch (error.kind) {
     case 'unauthenticated':
-      return 'Votre session a expiré. Connectez-vous pour continuer.';
+      return warning('Votre session a expiré. Connectez-vous pour continuer.');
     case 'forbidden':
-      return 'Cette action ne vous est pas autorisée.';
+      return failure('Cette action ne vous est pas autorisée.');
     case 'rate-limited':
-      return error.retryAfterSeconds === null
-        ? 'Trop de requêtes. Réessayez dans quelques instants.'
-        : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`;
+      return warning(
+        error.retryAfterSeconds === null
+          ? 'Trop de requêtes. Réessayez dans quelques instants.'
+          : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`,
+      );
     case 'invalid':
       return (
         photoRefusal(error.code) ??
         problemDetail(cause) ??
-        'La demande a été refusée par le serveur.'
+        failure('La demande a été refusée par le serveur.')
       );
     case 'not-found':
-      return 'La recette demandée est introuvable.';
+      return failure('La recette demandée est introuvable.');
     case 'conflict':
-      return 'La demande est en conflit avec l’état actuel. Rechargez la page.';
+      return warning('La demande est en conflit avec l’état actuel. Rechargez la page.');
     case 'network':
-      return 'Connexion au serveur impossible. Vérifiez votre réseau.';
+      return failure('Connexion au serveur impossible. Vérifiez votre réseau.');
     case 'server':
-      return 'Le service est indisponible. Réessayez plus tard.';
+      return failure('Le service est indisponible. Réessayez plus tard.');
   }
 }
 
-const PHOTO_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ['IMAGE_TOO_LARGE', 'La photo reçue ne correspond pas à celle envoyée.'],
-  ['IMAGE_REJECTED', 'La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.'],
-  ['UPLOAD_NOT_FOUND', 'La photo envoyée n’est plus disponible. Envoyez-la à nouveau.'],
-  ['UPLOAD_INCOMPLETE', 'La photo n’a pas fini d’arriver. Réessayez dans un instant.'],
+export const failureMessage = (cause: unknown): string => failureNotice(cause).text;
+
+const warning = (text: string): NoticeMessage => ({ kind: 'warning', text });
+const failure = (text: string): NoticeMessage => ({ kind: 'error', text });
+
+const PHOTO_REFUSALS: ReadonlyMap<string, NoticeMessage> = new Map([
+  ['IMAGE_TOO_LARGE', failure('La photo reçue ne correspond pas à celle envoyée.')],
+  [
+    'IMAGE_REJECTED',
+    warning('La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.'),
+  ],
+  ['UPLOAD_NOT_FOUND', warning('La photo envoyée n’est plus disponible. Envoyez-la à nouveau.')],
+  ['UPLOAD_INCOMPLETE', warning('La photo n’a pas fini d’arriver. Réessayez dans un instant.')],
 ]);
 
-function photoRefusal(code: string | undefined): string | undefined {
+function photoRefusal(code: string | undefined): NoticeMessage | undefined {
   return code === undefined ? undefined : PHOTO_REFUSALS.get(code);
 }
 
-function problemDetail(cause: unknown): string | undefined {
-  return cause instanceof HttpErrorResponse
-    ? ProblemDetailSchema.safeParse(cause.error).data?.detail
-    : undefined;
+function problemDetail(cause: unknown): NoticeMessage | undefined {
+  if (!(cause instanceof HttpErrorResponse)) return undefined;
+  const detail = ProblemDetailSchema.safeParse(cause.error).data?.detail;
+  return detail === undefined ? undefined : warning(detail);
 }
 
 function secondsLabel(seconds: number): string {

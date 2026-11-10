@@ -4,12 +4,15 @@ import { toggleId } from './domain/favorite-ids';
 import { FavoritesGateway } from './domain/favorites.gateway';
 import { LocalFavoritesStorage } from './infra/local-favorites.storage';
 import { SessionStore } from '../auth/session.store';
+import type { NoticeMessage } from '../../core/notifications/notice';
 import { NotificationStore } from '../../core/notifications/notification-store';
-import { failureMessage } from '../../core/http/failure-message';
+import { failureNotice } from '../../core/http/failure-message';
 import { SoundService } from '../../core/services/sound.service';
 
-const MERGE_FAILED_MESSAGE =
-  'Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil.';
+const MERGE_FAILED: NoticeMessage = {
+  kind: 'warning',
+  text: 'Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil.',
+};
 
 const VISITOR = 'anon';
 
@@ -75,7 +78,7 @@ export class FavoritesStore {
       this.acknowledge({ id, favorite }, viewer);
     } catch (cause) {
       this.rollBack(id, viewer);
-      this.notifications.notify({ kind: 'error', text: failureMessage(cause) });
+      this.notifications.notify(failureNotice(cause));
     } finally {
       this.writes = new Map([...this.writes].filter(([pendingId]) => pendingId !== id));
     }
@@ -106,7 +109,7 @@ export class FavoritesStore {
     if (onDevice.size > 0) {
       void this.mergeDevice(read, viewer, onDevice);
     } else {
-      void this.readAccount(read, viewer, this.gateway.list(), failureMessage);
+      void this.readAccount(read, viewer, this.gateway.list(), failureNotice);
     }
   }
 
@@ -119,7 +122,7 @@ export class FavoritesStore {
       read,
       viewer,
       this.gateway.merge([...onDevice]),
-      () => MERGE_FAILED_MESSAGE,
+      () => MERGE_FAILED,
     );
     if (merged) this.device.clear();
   }
@@ -128,7 +131,7 @@ export class FavoritesStore {
     read: symbol,
     viewer: string,
     request: Observable<readonly string[]>,
-    failureText: (cause: unknown) => string,
+    noticeOf: (cause: unknown) => NoticeMessage,
   ): Promise<boolean> {
     try {
       const served = await firstValueFrom(request);
@@ -139,7 +142,7 @@ export class FavoritesStore {
         this.pendingRead = null;
         this.acknowledged = [];
       }
-      this.notifications.notify({ kind: 'error', text: failureText(cause) });
+      this.notifications.notify(noticeOf(cause));
       return false;
     }
   }

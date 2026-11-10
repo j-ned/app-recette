@@ -703,6 +703,94 @@ Points de contrat pour l'implémentation :
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 18:56, 67 failed / 1184 total — assertions comportementales, mesurées avec un `toast-stack.ts` vide et jetable ; sans lui, le bundle échoue sur le seul module `./toast-stack`).
 
+### Tranche 3 — les échecs sont classés
+
+Couche de test : unitaire pur pour `failureNotice` (fonction sans Angular, entrées
+`HttpErrorResponse` construites comme dans `http-problem.spec.ts`) ; les émetteurs restent testés
+par leurs suites d'intégration existantes, recalibrées sur le nouveau contrat. Les succès account
+(lignes 1-11 de l'inventaire) sont reclassés dans cette tranche : `### Tranches` range T3 sur
+« lignes 1-17 », T4 sur 18-24.
+
+#### `src/app/core/http/failure-message.spec.ts` (créé, 42 tests)
+
+Deux `it.each` sur la même table de 21 cas (`CASES`) :
+
+| Test                                   | Scénario                                                         | Assertions clés                                            |
+| -------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------- |
+| `failureNotice` classe … (×21)         | une cause par ligne du tableau § 3.3, plus les bornes ci-dessous | `failureNotice(cause)` `toEqual` `{ kind, text }`          |
+| `failureMessage` rend le texte … (×21) | mêmes causes                                                     | `failureMessage(cause)` `toBe` `failureNotice(cause).text` |
+
+Cas couverts : 401 `warning` ; 403 `error` ; 429 avec délai 30 s (`secondes`) et 1 s (`seconde`),
+et sans délai, tous `warning` ; codes photo `IMAGE_TOO_LARGE` `error`, `IMAGE_REJECTED`,
+`UPLOAD_NOT_FOUND`, `UPLOAD_INCOMPLETE` `warning` ; code photo **et** `detail` (le code
+l'emporte, `error`) ; 422 avec `detail` `warning` ; 400 au code inconnu avec `detail` `warning` ;
+`invalid` sans code ni détail (400 `problem`, 422 sans corps, 422 au `detail` vide) `error` ; 404
+`error` ; 409 `warning` ; statut 0 `error` ; 500 et 413 `error` ; cause non HTTP (`Error`) `error`.
+
+#### Suites existantes : nouveau contrat de type
+
+Ce **changement de contrat** (§ 3.3, inventaire 1-17) modifie des valeurs attendues : ce n'est pas
+une adaptation mécanique. Aucune assertion n'est relâchée : chaque égalité reste stricte, seul le
+type (ou l'intitulé qui en dérive, et la région qui l'annonce) change.
+
+- `features/recipes/testing/write-failures.ts` : `WriteFailure` gagne `kind: NoticeKind` (401 et
+  429 `warning`, 403, 500, 503 et réseau `error`) ; `favorites/testing/favorites-http.ts` : la ligne
+  404 de `FAVORITE_WRITE_FAILURES` porte `kind: 'error'`. Les suites lisent `{ kind, text: message }`
+  au lieu d'un `'error'` en dur.
+- `recipe.service.spec.ts` (12 tests rouges) : création, suppression et import × (401, 429 ×2)
+  via `WRITE_FAILURES.kind` ; Retry-After 1 s / 2 s → `warning` ; détail 422 « Aucune recette
+  trouvée sur cette page. » → `warning`. Refus génériques 400/422 et 404 restent `error`.
+- `favorites.store.spec.ts` (16) : fusion échouée → `warning` (7 cas `WRITE_FAILURES` + 2 tests de
+  démarrage) ; bascule ajout/retrait et lecture du compte × 429 via `kind` ; 401 sur bascule →
+  `warning`.
+- `security-page.spec.ts` (8), `avatar-section.spec.ts` (2), `profile-info-page.spec.ts` (1) :
+  « Information : … » → « Succès : … » pour les lignes 1-11. Les lignes 12-13 (liens envoyés)
+  restent « Information : ».
+- `add-recipe-modal.spec.ts` (3) : les refus `IMAGE_REJECTED`, `UPLOAD_NOT_FOUND`,
+  `UPLOAD_INCOMPLETE` passent en `warning`, donc de la région `alert` à la région `status` (CA6).
+  L'`it.each` est scindé : `IMAGE_TOO_LARGE` reste un test `alert` = `['Erreur : …']` ; les trois
+  autres assertent `statuses()` = `['Avertissement : …']` **et** `alerts()` = `[]` (`toStrictEqual`,
+  rien d'assertif). Le scénario (import, photo, publication refusée) et la vérification de la
+  fenêtre remplie sont factorisés sans changement (`refusePhoto`, `expectFormKept`).
+- `app.spec.ts` (2) : refus 401 d'import et 429 de publication → région `status` =
+  `['Avertissement : …']` et région `alert` = `['']`. Les régions sont lues dans
+  `app-toast-stack` (`toastRegions`) : la fenêtre d'ajout contient aussi le `role="status"` de
+  `image-picker`, qui rendrait la liste ambiguë.
+- `catalog-page.spec.ts`, `my-favorites-page.spec.ts`, `my-recipes-page.spec.ts` : déjà conformes
+  (500/réseau → `error`), inchangés.
+
+Méthode de balayage : une sonde jetable (script hors dépôt) a posé `failureNotice` selon § 3.3,
+l'a branchée dans `favorites.store.ts` et `recipe.service.ts`, et a reclassé en `success` les
+11 appels account. Sur la suite d'origine : 44 échecs, tous listés ci-dessus. Avec les tests de
+cette tranche : **1226 passed / 1226** (aucun test bloqué hors du contrat). Fichiers applicatifs
+restaurés par `git checkout` ensuite.
+
+#### Preuve RED (2026-11-10 19:30)
+
+- `pnpm ng cache clean` lancé avant.
+- `pnpm run test` : le bundle ne se construit pas — `No matching export in
+"src/app/core/http/failure-message.ts" for import "failureNotice"`. Seul symbole manquant, dû au
+  GREEN.
+- Nature des échecs : avec un `failureNotice` jetable qui reproduit le comportement actuel
+  (`{ kind: 'error', text: failureMessage(cause) }`), retiré ensuite : **54 failed / 1226 total**,
+  tous des `AssertionError` (aucun délai dépassé, aucune erreur de harnais) — 10 dans
+  `failure-message.spec.ts` (les lignes `warning`), 44 dans les suites adaptées. Les 11 lignes
+  `error` et les 21 tests de projection passent sous ce stub parce qu'il coïncide avec le contrat
+  sur ces cas ; sans stub, ils échouent avec le reste du bundle.
+- `pnpm run typecheck` : 1 erreur, `TS2305 Module '"./failure-message"' has no exported member
+'failureNotice'`.
+- `pnpm run lint` : 3 erreurs `no-unsafe-call` / `no-unsafe-member-access` dans
+  `failure-message.spec.ts`, dérivées du même symbole absent.
+- `pnpm run format:check` : vert.
+
+Scaffold dû au GREEN : `failureNotice(cause): NoticeMessage` exporté par
+`src/app/core/http/failure-message.ts` (`failureMessage` en projection, `PHOTO_REFUSALS` en
+`ReadonlyMap<string, NoticeMessage>`) ; `notify(failureNotice(cause))` dans `favorites.store.ts`
+(`toggle`, `readAccount`) et `recipe.service.ts` (`send`) ; fusion → `warning` ; `success` aux
+11 appels account (lignes 1-11).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 19:30, 54 failed / 1226 total — assertions comportementales, mesurées avec un `failureNotice` jetable au comportement actuel ; sans lui, le bundle échoue sur le seul export `failureNotice`).
+
 ## Implémentation
 
 ### Tranche 1
@@ -751,6 +839,22 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 3. `Toast` expose `focus()`, appelé par `ToastStack` via `viewChildren(Toast)`.
 4. Translation d'animation en `0.5rem` au lieu de 8 px (règle « pas de px »).
 
+### Tranche 3
+
+- `failure-message.ts` : `failureNotice(cause): NoticeMessage` porte le `switch` exhaustif sur
+  `AppError.kind` ; `failureMessage = (cause) => failureNotice(cause).text`. Deux constructeurs
+  locaux `warning(text)` / `failure(text)` (non exportés) bâtissent les `NoticeMessage`.
+  `PHOTO_REFUSALS` en `ReadonlyMap<string, NoticeMessage>` ; `problemDetail` rend un `warning`.
+- `favorites.store.ts` : `notify(failureNotice(cause))` dans `toggle` ; `readAccount` reçoit
+  `noticeOf: (cause) => NoticeMessage` (`failureNotice` pour la lecture, `() => MERGE_FAILED`
+  pour la fusion, constante `NoticeMessage` en `warning`).
+- `recipe.service.ts` : `notify(failureNotice(cause))` dans `send`.
+- Lignes 1-11 : `kind: 'success'` sur les 9 appels qui les émettent (`sessions-section.report`
+  couvre les lignes 2-3, `avatar-section.apply` les lignes 7-8). Lignes 12-13 inchangées (`info`).
+
+Écarts au plan : aucun. `simplify` non lancé en agents (contrat : pas d'invocation d'agent depuis
+un sous-agent) ; passe manuelle sur le diff.
+
 ## Journal des tranches
 
 - **Tranche 1 — la pile typée vit et expire seule** : GREEN 1150 / 1150 · refactor : un
@@ -760,6 +864,9 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
   `viewChildren(Toast)` sortie du suivi de l'effet de réparation du focus (lue seulement au moment
   de déplacer le focus), reste du diff relu sans autre changement · serveur rapide 940 passed /
   240 skipped.
+- **Tranche 3 — les échecs sont classés** : GREEN 1226 / 1226 · refactor : `problemDetail`
+  réécrit en garde précoce (une seule sortie conditionnelle), reste du diff relu sans autre
+  changement · serveur rapide 940 passed / 240 skipped.
 
 ## Verify
 

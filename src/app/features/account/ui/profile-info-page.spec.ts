@@ -117,7 +117,7 @@ describe('ProfileInfoPage — /compte/informations', () => {
       const banner = within(view.getByRole('banner'));
       expect(await banner.findByRole('link', { name: 'Mon compte, Ana Dupont' })).toBeTruthy();
       expect(view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
-        'Information : Votre nom a été mis à jour.',
+        'Succès : Votre nom a été mis à jour.',
       );
     });
 

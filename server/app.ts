@@ -82,7 +82,15 @@ function notFound(c: Context): Response {
 }
 
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
-const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, s-maxage=31536000, immutable';
+/** Sans `s-maxage`, le CDN ne garde pas le 404 : chaque redemande irait jusqu'à R2. */
+const MISSING_PHOTO_CACHE_CONTROL = 'public, max-age=0, s-maxage=60';
+
+function photoNotFound(c: Context): Response {
+  c.header('cache-control', MISSING_PHOTO_CACHE_CONTROL);
+  c.header('x-content-type-options', 'nosniff');
+  return notFound(c);
+}
 
 /** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
 async function writeAsAuthor(
@@ -145,13 +153,15 @@ export function createApp(deps: AppDeps) {
 
   app.get('/photos/:folder/:file', async (c) => {
     const photo = await photos?.photoAt(`${c.req.param('folder')}/${c.req.param('file')}`);
-    if (!photo) return notFound(c);
+    if (!photo) return photoNotFound(c);
     return c.body(photo.body, 200, {
       'content-type': photo.contentType,
       'cache-control': PHOTO_CACHE_CONTROL,
       'x-content-type-options': 'nosniff',
     });
   });
+  app.all('/photos', photoNotFound);
+  app.all('/photos/*', photoNotFound);
 
   app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
 

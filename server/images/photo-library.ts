@@ -144,7 +144,8 @@ export function createPhotoLibrary({
     if (!head) return rejected('incomplete');
     if (head.size !== ticket.byteSize) return refuse(id, 'too-large');
     if (head.contentType !== ticket.contentType) return refuse(id, 'type-mismatch');
-    const prefix = await storage.readPrefix(source, SNIFFED_PREFIX_BYTES);
+    const prefix = await storage.readPrefix(source, SNIFFED_PREFIX_BYTES, head.etag);
+    if (prefix === 'changed') return refuse(id, 'not-found');
     if (!prefix) return rejected('incomplete');
     if (sniffImageType(prefix) !== ticket.contentType) return refuse(id, 'not-an-image');
     if (!(await uploads.claim({ id, ownerId, purpose, now }))) return rejected('not-found');
@@ -227,7 +228,12 @@ export function createPhotoLibrary({
         await uploads.remove(photo.id);
       } catch (error) {
         const status = error instanceof R2Failure ? error.status : null;
-        console.error('Photo retirée non supprimée', status === null ? { key } : { key, status });
+        // Le nom seul : un message d'erreur peut porter un hôte ou une donnée interne.
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error(
+          'Photo retirée non supprimée',
+          status === null ? { key, error: name } : { key, status },
+        );
       }
     },
 

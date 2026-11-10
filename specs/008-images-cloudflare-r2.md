@@ -1639,6 +1639,120 @@ reached` ; 5 `.env.example` : `expected undefined to be ''` ; 1 `R2_JURISDICTION
 
 Tous les tests de cette tranche échouent à ce stade, hors les gardes vertes par construction (RED confirmé via la commande test du profil le 2026-11-10 17:10, 22 failed / 2273 total — serveur 22 / 1196, front 0 / 1077).
 
+### Tranche 7bis — corrective : Correctifs de revue — RED (revue de code finale, REJECTED)
+
+Origine : `## Review code` (point 1, bloquant) et points #2, #3, #4, #7 de la même revue, transmis
+par la session principale.
+
+**Changements de contrat (décidés par l'utilisateur, 2026-11-10)** :
+
+- **Cache de `/photos`** : le CDN Vercel ne met en cache une réponse de fonction qu'avec `s-maxage` ;
+  sans lui, chaque affichage coûte une invocation et un GET R2 signé, alors que la décision « débit
+  non limité, le CDN absorbe » repose sur ce cache. Un 200 porte désormais exactement
+  `public, max-age=31536000, s-maxage=31536000, immutable` (égalité stricte conservée). Tout 404
+  sous `/photos` (clé absente, clé invalide, chemin hors route `/photos/:folder/:file`, R2 non
+  configuré) porte exactement `public, max-age=0, s-maxage=60` : une clé inconnue redemandée en
+  rafale n'atteint R2 qu'une fois par minute, et n'est jamais `immutable`. L'assertion
+  `cachedForever: false` est remplacée par l'égalité sur la valeur, plus forte.
+- **Barre de progression** : le `<progress>` natif porte déjà sa valeur ; `aria-valuenow` y est
+  redondant et retiré. La valeur se lit sur `HTMLProgressElement.value` (assertion conservée, même
+  valeur 42 / 50), le nom accessible reste « Envoi de la photo ».
+- **Journal de `discard`** : une panne sans statut HTTP est signalée par `{ key, error: <name> }`
+  (nom de l'erreur seulement, jamais message ni pile) ; une panne R2 avec statut reste
+  `{ key, status }`. **Choix `qa`** : la règle s'applique aussi à R2 injoignable (`R2Failure`, statut
+  `null`), signalé `{ key, error: 'R2Failure' }` au lieu de `{ key }` — même règle « statut s'il
+  existe, sinon nom de la panne » pour toute panne absorbée.
+- **Lecture de l'en-tête liée à l'ETag** : l'objet qui a changé entre le HEAD et le GET Range est
+  refusé **`422 UPLOAD_NOT_FOUND`**, objet `tmp/` et autorisation supprimés — même issue que la copie
+  conditionnelle qui rend `source-changed` (l'objet examiné n'existe plus tel quel ; ce n'est pas un
+  objet « incomplet » qu'un nouvel essai ferait aboutir).
+
+**Serveur — `server/images/photo-serving.spec.ts`** (adapté, rouge) :
+
+- `sert %s avec son type, en cache définitif navigateur et CDN, sans détection de type` (× 4) —
+  `cache-control` = `public, max-age=31536000, s-maxage=31536000, immutable`.
+- `404 en cache court partagé pour une photo absente du bucket`, `404 en cache court partagé, sans
+lire le bucket › pour %s` (× 15, dont `/photos/recipes`, `/photos/recipes/`, sous-dossier : chemins
+  hors route), `404 en cache court partagé : aucune photo n’existe dans cet environnement` —
+  `{ status: 404, contentType: problem+json, cacheControl: 'public, max-age=0, s-maxage=60' }`.
+
+**Serveur — `server/images/uploads.spec.ts`** (neuf, rouge) :
+
+- `Lecture de l’en-tête d’une photo liée à l’objet examiné › 422 UPLOAD_NOT_FOUND quand l’objet a
+changé depuis son examen, objet temporaire et autorisation supprimés` — vrai adaptateur R2 devant
+  un réseau doublé (frontière) : le HEAD voit l'ETag de la page HTML, le GET sans `if-match` rend un
+  en-tête WebP glissé le temps de la lecture (412 si `if-match` ≠ son ETag), la copie conditionnelle
+  passe (ETag dépendant du contenu, objet rétabli). Assertions : 422 `UPLOAD_NOT_FOUND` ; requêtes
+  exactement `HEAD tmp/<id>`, `GET tmp/<id>`, `DELETE tmp/<id>` (aucune copie) ; le GET porte
+  `if-match` = ETag du HEAD et `range: bytes=0-15` ; aucun ticket, aucune recette.
+
+**Serveur — `server/vercel/api-request.spec.ts`** (neuf, rouge) :
+
+- `ramène à /api une requête qui porte les deux réécritures (%s)` (× 3 : `__path` puis `__photo`,
+  ordre inverse, chemins sûrs) — origine conservée, `pathname` = `/api`.
+
+**Serveur — `server/images/recipe-photo-lifecycle.spec.ts`** (adapté, rouge) :
+
+- `quand l’inventaire tombe en panne … › $ecriture réussit malgré la panne de $panne, signalée une
+fois par la clé et le nom de la panne, sans son message` (× 4) — journal exactement
+  `[message, { key, error: 'InventoryOutage' }]` ; le message de la panne (`… db-secret.internal`)
+  n'apparaît nulle part dans les appels.
+- `quand R2 refuse de supprimer … › … par la clé et le statut ou le nom de la panne` — lignes
+  `statut 503` : `{ key, status: 503 }` (vertes, inchangées) ; lignes `R2 injoignable` :
+  `{ key, error: 'R2Failure' }` (× 2, rouges).
+
+**Front — `src/app/shared/ui/image-picker.spec.ts`** (adapté + 1 neuf, rouge) :
+
+- `annonce la préparation de la photo dans une région de statut polie` — une seule région
+  `role="status"`, `aria-live="polite"`, texte `Préparation de la photo…`.
+- `expose la progression de l’envoi dans une barre native nommée, sans ARIA redondant` — barre
+  « Envoi de la photo », `value` = 42, pas d'attribut `aria-valuenow`, statut `Envoi : 42 %`.
+- `suit l’avancée de l’envoi` — `value` = 50, statut `Envoi : 50 %`.
+- `annonce chaque étape dans la même région de statut, présente dès le repos` — région présente
+  et vide au repos (une région live insérée avec son contenu n'est pas annoncée), puis
+  `Préparation de la photo…`, `Envoi : 42 %`, même élément tout du long.
+
+Adaptation mécanique : `src/app/features/uploads/ui/photo-upload-field.spec.ts` — 1 site : la
+progression est lue sur `HTMLProgressElement.value` au lieu de `aria-valuenow` (même valeur 42,
+devenue nombre) ; `server/vercel/vercel-routing.spec.ts` — 1 littéral ré-ancré sur la nouvelle
+valeur de cache des photos (`… s-maxage=31536000, immutable`), invariant « aucune règle Vercel ne
+contredit le cache de la fonction » inchangé, vert. Aucune autre valeur attendue modifiée.
+
+**Balayage** : `cache-control`/`max-age`/`immutable` (seuls `photo-serving.spec.ts` et
+`vercel-routing.spec.ts` portent la valeur des photos ; `vercel.json` ne pose aucun en-tête sur
+`/photos`) ; `aria-valuenow`/`Préparation de la photo`/`progressbar` (`image-picker.spec.ts`,
+`photo-upload-field.spec.ts` seulement) ; journal « Photo retirée non supprimée » / `{ key }`
+(`recipe-photo-lifecycle.spec.ts` seulement) ; `readPrefix`/`if-match`/`source-changed`
+(`r2-image-storage.spec.ts`, `uploads.spec.ts`) ; `__path`/`__photo` (`api-request.spec.ts`,
+`vercel-routing.spec.ts`, `scripts/check-vercel-function.mjs` non impacté).
+
+**Dus au GREEN** : `server/app.ts` — cache 200 et 404 sous `/photos` (y compris les chemins hors
+route `/photos/:folder/:file`) ; port `ImageStorage.readPrefix` reçoit l'ETag examiné et distingue
+le 412 (adaptateur R2 : `if-match` sur le GET Range), `photo-library.ts` refuse alors
+(`storage.delete(tmp)` + `uploads.remove`, raison `not-found`) ; `InMemoryImageStorage.readPrefix`
+honore l'ETag ; `restoreApiPath` ramène à `/api` une requête aux deux paramètres ; `discard`
+journalise `{ key, status }` ou `{ key, error: name }` ; `ImagePicker` — région `role="status"`
+`aria-live="polite"` persistante portant l'étape, `aria-valuenow` retiré du `<progress>`. **Adaptation
+mécanique due ensuite par `qa`** (le changement de signature du port est au GREEN, les tests RED
+ne le nomment pas pour garder le typecheck vert) : appels `readPrefix(KEY, 16)` de
+`r2-image-storage.spec.ts` (3 sites) et la surcharge de `VanishingBeforeReadStorage` dans
+`uploads.spec.ts`.
+
+**Preuve** (après `pnpm ng cache clean` ; `pnpm typecheck`, `pnpm lint`, `pnpm format:check` verts) :
+
+- `pnpm test:server` (2026-11-10 17:42) : `Test Files 4 failed | 35 passed (39)`, `Tests 31 failed |
+1169 passed (1200)` — `photo-serving.spec.ts` 21 (`expected 'public, max-age=31536000, immutable'
+to be 'public, max-age=31536000, s-maxage=31…'` ; `expected { status: 404, …(2) } to deeply
+equal …`), `recipe-photo-lifecycle.spec.ts` 6 (`expected [ 'Photo retirée non supprimée', …(1) ]
+to deeply equal [ Any<String>, { …(2) } ]`), `api-request.spec.ts` 3 (`expected '/api/recipes' to
+be '/api'`), `uploads.spec.ts` 1 (`expected 201 to be 422`) ; tous des assertions, aucune erreur de
+  harnais ; les 1169 autres verts (dont les 2 lignes `statut 503` et `vercel-routing.spec.ts`).
+- `pnpm test` (2026-11-10 17:43) : `Test Files 1 failed | 50 passed (51)`, `Tests 4 failed | 1074
+passed (1078)` — `image-picker.spec.ts` 4 (3 `Unable to find an accessible element with the role
+"status"`, 1 `expected true to be false` sur `aria-valuenow`) ; `photo-upload-field.spec.ts` vert.
+
+Tous les tests de cette tranche échouent à ce stade, hors les gardes vertes citées (RED confirmé via la commande test du profil le 2026-11-10 17:43, 35 failed / 2278 total — serveur 31 / 1200, front 4 / 1078).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
@@ -1659,6 +1773,7 @@ Une photo plus légère qu'annoncé reste refusée `IMAGE_TOO_LARGE` (règle `si
 plan) ; le libellé côté front sera neutre (« La photo reçue ne correspond pas à celle envoyée »).
 
 - **Tranche 7 — mise en production** : GREEN par la session principale · R2 requis en `production` (`requirePair(…, stage === 'production')`), CSP `connect-src 'self' https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com` et `img-src` + `blob:` (toujours en Report-Only), `.env.example` (5 variables vides + `R2_JURISDICTION` commentée), `docs/deploiement.md` (§ 1 bis R2 : bucket privé, jeton limité, CORS `PUT`, cycle de vie `tmp/` 1 jour, previews ; § 2 variables ; § 5 recette photos ; § 6 CSP) · refactor : aucun.
+- **Tranche 7bis — correctifs de revue** : GREEN partiel — serveur 1200 passed / 1200 total (`pnpm test:server`, complet) ; front 1075 passed / 1078 total (`pnpm test`), rouges `avatar-section.spec.ts:154`, `avatar-section.spec.ts:237`, `profile-info-page.spec.ts:119` (`Found multiple elements with the role "status"` : `getByRole('status')` sur la page entière voit désormais aussi la région persistante de l'`ImagePicker` exigée par CA8 ; adaptation mécanique due par `qa` — cibler la région par son texte ou par la section — tests non modifiés) · refactor : aucun · choix : 404 sous `/photos` par `photoNotFound` (route `/photos/:folder/:file` puis `app.all('/photos')` et `app.all('/photos/*')`), `readPrefix(key, length, ifMatch?)` rend `Uint8Array | 'changed' | null` (union compatible avec la doublure `InMemoryImageStorage` et les appels à deux arguments), 412 → `refuse(id, 'not-found')` ; région de statut de l'`ImagePicker` dernière enfant de l'hôte, `-mt-2` quand vide pour ne pas ajouter d'espace au repos ; texte « Envoi : N % » déplacé de la ligne de la barre vers la région.
 
 ## Verify
 
@@ -1773,3 +1888,63 @@ Résultat : **PASS**.
 - 503 pendant un envoi d'avatar : géré (message propre à la section) mais sans test.
 - Retrait de la photo de profil quand l'envoi est indisponible (pas de champ fichier) : le focus
   retombe sur le document ; cible attendue : le titre de la section « Photo de profil ».
+
+### Revue de PR — verify runtime (2026-11-10, branche entière)
+
+Steps (API mémoire `PORT=3001` lancée sous `env -i`, sans base, sans R2, sans secret,
+`ALLOWED_ORIGINS=http://localhost:4201` ; `ng serve --port 4201`, proxy `/api` → 3001 ; compte de test
+créé par `sign-up/email` et vérifié par le lien journalisé) : `/`, `/recettes/nouvelle`,
+`/compte/informations`, `/compte/securite`, à 375 × 812 puis 1280 × 800 ; axe 4.14 (WCAG 2.0/2.1 A-AA +
+best-practice, `color-contrast` actif) sur chaque écran ; `curl` sur `/photos/…`.
+
+Résultat : **PASS**.
+
+- `/recettes/nouvelle` : « L’envoi de photo est indisponible, collez une URL. », 0 champ fichier, champ
+  URL présent ; contraste du message 6,75:1. `/compte/informations` : section « Photo de profil » en
+  initiales « AR », « L’envoi de photo est indisponible pour le moment. », 0 champ fichier, 0 alerte ;
+  contraste 6,81:1. Aucun débordement horizontal à 375 px.
+- axe : 0 violation sur les 8 combinaisons écran × largeur (`color-contrast` incomplet uniquement sur
+  fonds en dégradé/image : 41/50 sur catalogue et fenêtre, 5–13 sur le compte).
+- `GET /photos/recipes/<uuid>.webp` sans R2 → 404 `application/problem+json`, `nosniff`, sans cache
+  immuable ; `/photos/tmp/x` et `/photos/recipes/..%2F..%2Fapi%2Fhealth` → 404.
+- Console : aucune erreur ni avertissement (seuls les messages Vite / mode développement).
+- Non observé : envoi réel vers R2 (CORS, signature `content-length`, `If-None-Match`), diffusion par
+  la fonction Vercel et en-têtes CDN — à faire en preview avec un bucket de preview.
+- Captures : prises dans le panneau navigateur de la session de revue (hors dépôt).
+
+## Review code
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — après `pnpm ng cache clean` : `pnpm icons:check` 0, `pnpm format:check` 0, `pnpm typecheck` 0, `pnpm lint` 0, `pnpm test` 0 (51 fichiers, 1077/1077), `pnpm test:server` 0 (39 fichiers, 1196/1196, complet avec PGlite), `pnpm build` 0, `pnpm check:vercel-function` 0
+**Checks mécaniques** : 20 hit(s) — immutabilite altitude presenter ; `immutabilite` : doublures de test (`server/testing/*`, `features/uploads/testing/*`, escape hatch des fakes) et `add-recipe-modal.ts:602-621` hérité (lignes hors diff) ; `altitude`/`presenter` advisory
+**Warnings de gate** : aucun (sortie entière lue ; la ligne « secret éphémère » de `check:vercel-function` est le message attendu du script, préexistant)
+**Rendu compilé** : ✅ (composants `shared/ui` à sélecteur élément, encapsulation standard)
+**Preuve de verify runtime** : ✅ (re-jouée par la revue, cf. `## Verify` › Revue de PR)
+**Score de mutation** : N/A (profil sans outil — commande de mutation « à câbler » ; campagne manuelle T1 tracée dans la spec)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ❌
+**Alignement spec** : ✅
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : code `continu` ; migration Neon irréversible · monitoring : Vercel Observability (à mettre en place)
+- `0006_uploads` non appliquée en prod : additive, à appliquer **avant** la fusion ; les 5 variables `R2_*` doivent être posées en Production **avant** le déploiement (l'API refuse sinon de démarrer)
+- non couvert par les gates : `If-None-Match` et `content-length` réellement appliqués par R2 sur URL présignée, CORS du bucket
+
+**Points à corriger** (si REJECTED) :
+
+1. `server/app.ts:85` (`PHOTO_CACHE_CONTROL`) + `server/images/photo-serving.spec.ts:11` — sans `s-maxage`, le CDN Vercel ne met pas en cache une réponse de fonction : chaque affichage d'une photo coûte une invocation et un GET R2 signé, sans session ni limite de débit. La décision « débit non limité, le CDN absorbe » repose sur ce cache. Attendu : `public, max-age=31536000, s-maxage=31536000, immutable` (ou `CDN-Cache-Control`), épinglé par le test.
+
+**Correctifs appliqués (Tranche 7bis, 2026-11-10)** :
+
+- Point 1 : `server/app.ts` — 200 `public, max-age=31536000, s-maxage=31536000, immutable` ; tout 404 sous `/photos` (clé invalide, objet absent, chemins hors `/photos/:folder/:file`, sans R2) `public, max-age=0, s-maxage=60` + `nosniff` (`photoNotFound`).
+- Lecture d'en-tête liée à l'ETag : `ImageStorage.readPrefix(key, length, ifMatch?)` ; l'adaptateur R2 envoie `if-match` et rend `changed` sur 412 ; `attach` passe l'ETag du HEAD et refuse `UPLOAD_NOT_FOUND` (objet `tmp/` et ticket supprimés).
+- `restoreApiPath` : `__path` et `__photo` ensemble → `/api`.
+- `discard` : `{ key, status }` si statut R2, sinon `{ key, error: <name> }` (inventaire en panne, R2 injoignable) — jamais message ni pile.
+- `ImagePicker` (CA8) : région `role="status"` `aria-live="polite"` persistante (préparation, « Envoi : N % ») ; `aria-valuenow` retiré du `<progress>`.
+
+**Dette acceptée** : points non bloquants 5, 6, 8, 9 et 10 de la revue finale (transmis par la session principale) — acceptés par l'utilisateur, non traités dans cette branche.
+
+**Reste ouvert** : adaptation mécanique `qa` des 3 sites `getByRole('status')` (`avatar-section.spec.ts:154`, `:237`, `profile-info-page.spec.ts:119`) ; re-revue à rejouer.

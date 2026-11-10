@@ -48,6 +48,15 @@ const showPicker = async (initial: UploadState = { status: 'idle' }, initiallyAv
   return { host, view: within(host), fileChosen, cleared, show };
 };
 
+const valueOf = (bar: HTMLElement) => (bar instanceof HTMLProgressElement ? bar.value : Number.NaN);
+
+const statusIn = (host: HTMLElement): HTMLElement | undefined => {
+  const [region, ...others] = within(host).getAllByRole('status');
+  expect(others).toStrictEqual([]);
+  expect(region?.getAttribute('aria-live')).toBe('polite');
+  return region;
+};
+
 const violationsIn = async (host: HTMLElement) =>
   (await axe.run(host, AXE_OPTIONS)).violations.map(
     (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
@@ -93,29 +102,43 @@ describe('ImagePicker', () => {
     expect(fileChosen.mock.calls).toStrictEqual([[file], [file]]);
   });
 
-  it('annonce la préparation de la photo', async () => {
-    const { view } = await showPicker({ status: 'preparing' });
+  it('annonce la préparation de la photo dans une région de statut polie', async () => {
+    const { host } = await showPicker({ status: 'preparing' });
 
-    expect(view.getByText(/Préparation de la photo/)).toBeTruthy();
+    expect(statusIn(host)?.textContent.trim()).toBe('Préparation de la photo…');
   });
 
-  it('expose la progression de l’envoi dans une barre nommée, avec sa valeur', async () => {
-    const { view } = await showPicker({ status: 'uploading', ratio: 0.42 });
+  it('expose la progression de l’envoi dans une barre native nommée, sans ARIA redondant', async () => {
+    const { view, host } = await showPicker({ status: 'uploading', ratio: 0.42 });
 
     const bar = view.getByRole('progressbar', { name: 'Envoi de la photo' });
 
-    expect(bar.getAttribute('aria-valuenow')).toBe('42');
-    expect(view.getByText(/^Envoi\s*:\s*42\s*%$/)).toBeTruthy();
+    expect(valueOf(bar)).toBe(42);
+    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    expect(statusIn(host)?.textContent.trim()).toBe('Envoi : 42 %');
   });
 
   it('suit l’avancée de l’envoi', async () => {
-    const { view, show } = await showPicker({ status: 'uploading', ratio: 0 });
+    const { view, host, show } = await showPicker({ status: 'uploading', ratio: 0 });
 
     await show({ status: 'uploading', ratio: 0.5 });
 
-    expect(
-      view.getByRole('progressbar', { name: 'Envoi de la photo' }).getAttribute('aria-valuenow'),
-    ).toBe('50');
+    expect(valueOf(view.getByRole('progressbar', { name: 'Envoi de la photo' }))).toBe(50);
+    expect(statusIn(host)?.textContent.trim()).toBe('Envoi : 50 %');
+  });
+
+  it('annonce chaque étape dans la même région de statut, présente dès le repos', async () => {
+    const { host, show } = await showPicker();
+    const region = statusIn(host);
+    const announced = [region?.textContent.trim()];
+
+    await show({ status: 'preparing' });
+    announced.push(statusIn(host)?.textContent.trim());
+    await show({ status: 'uploading', ratio: 0.42 });
+    announced.push(statusIn(host)?.textContent.trim());
+
+    expect(announced).toStrictEqual(['', 'Préparation de la photo…', 'Envoi : 42 %']);
+    expect(statusIn(host)).toBe(region);
   });
 
   it('montre l’aperçu de la photo envoyée, décrit, avec son poids', async () => {

@@ -37,7 +37,8 @@ export interface ImageStorage {
   /** URL d'envoi à usage court, signée pour ce type, cette taille et une écriture unique. */
   presignPut(request: PresignPutRequest): Promise<{ readonly url: string }>;
   head(key: string): Promise<ObjectHead | null>;
-  readPrefix(key: string, length: number): Promise<Uint8Array | null>;
+  /** `changed` : l'objet n'a plus l'ETag `ifMatch` examiné. */
+  readPrefix(key: string, length: number, ifMatch?: string): Promise<Uint8Array | 'changed' | null>;
   /** Copie côté stockage, seulement si la source a toujours l'ETag `ifMatch`. */
   copy(request: {
     readonly from: string;

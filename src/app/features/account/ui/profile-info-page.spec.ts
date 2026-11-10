@@ -116,7 +116,9 @@ describe('ProfileInfoPage — /compte/informations', () => {
 
       const banner = within(view.getByRole('banner'));
       expect(await banner.findByRole('link', { name: 'Mon compte, Ana Dupont' })).toBeTruthy();
-      expect(view.getByRole('status').textContent.trim()).toBe('Votre nom a été mis à jour.');
+      expect(view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
+        'Votre nom a été mis à jour.',
+      );
     });
 
     it('affiche dans une alerte le motif d’un refus 400 du serveur, sans changer le nom', async () => {

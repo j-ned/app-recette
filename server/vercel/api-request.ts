@@ -15,16 +15,20 @@ const isSafeRelativePath = (path: string): boolean =>
 export function restoreApiPath(request: Request): Request {
   const url = new URL(request.url);
   if (url.pathname !== API_ROOT) return request;
-  for (const [param, root] of Object.entries(ROOT_OF_PARAM)) {
+  const rewrites = Object.entries(ROOT_OF_PARAM).flatMap(([param, root]) => {
     const rewritten = url.searchParams.get(param);
-    if (rewritten === null) continue;
-    url.searchParams.delete(param);
-    url.pathname = isSafeRelativePath(rewritten) ? `${root}/${rewritten}` : API_ROOT;
-    // La normalisation WHATWG décode `%2e%2e` en `..` : on vérifie le chemin final, pas l'entrée.
-    if (url.pathname !== API_ROOT && !url.pathname.startsWith(`${root}/`)) {
-      url.pathname = API_ROOT;
-    }
-    return new Request(url, request);
+    return rewritten === null ? [] : [{ param, root, rewritten }];
+  });
+  const [rewrite, ...others] = rewrites;
+  if (rewrite === undefined) return request;
+  for (const { param } of rewrites) url.searchParams.delete(param);
+  // Aucune règle Vercel ne pose les deux paramètres : on n'en privilégie aucun.
+  if (others.length > 0) return new Request(url, request);
+  const { root, rewritten } = rewrite;
+  url.pathname = isSafeRelativePath(rewritten) ? `${root}/${rewritten}` : API_ROOT;
+  // La normalisation WHATWG décode `%2e%2e` en `..` : on vérifie le chemin final, pas l'entrée.
+  if (url.pathname !== API_ROOT && !url.pathname.startsWith(`${root}/`)) {
+    url.pathname = API_ROOT;
   }
-  return request;
+  return new Request(url, request);
 }

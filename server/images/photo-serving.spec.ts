@@ -8,7 +8,9 @@ import { withPhotos } from '../testing/test-photos.js';
 import { aCreateUploadInput, anUploadId, photoBytes } from '../testing/upload-builder.js';
 
 const ID = anUploadId(42);
-const FOREVER = 'public, max-age=31536000, immutable';
+const FOREVER = 'public, max-age=31536000, s-maxage=31536000, immutable';
+/** Une adresse inconnue redemandée en rafale n'atteint R2 qu'une fois par minute. */
+const BRIEFLY = 'public, max-age=0, s-maxage=60';
 
 const postJson = (body: unknown): RequestInit => ({
   method: 'POST',
@@ -21,13 +23,13 @@ const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer())
 const outcomeOf = (res: Response) => ({
   status: res.status,
   contentType: res.headers.get('content-type'),
-  cachedForever: (res.headers.get('cache-control') ?? '').includes('immutable'),
+  cacheControl: res.headers.get('cache-control'),
 });
 
-const UNCACHED_NOT_FOUND = {
+const BRIEFLY_CACHED_NOT_FOUND = {
   status: 404,
   contentType: 'application/problem+json; charset=utf-8',
-  cachedForever: false,
+  cacheControl: BRIEFLY,
 };
 
 describe('Diffusion des photos hébergées', () => {
@@ -66,7 +68,7 @@ describe('Diffusion des photos hébergées', () => {
     ['un avatar WebP', 'avatars', 'webp', 'image/webp', photoBytes('webp', 1024)],
     ['un avatar JPEG', 'avatars', 'jpg', 'image/jpeg', photoBytes('jpeg', 1024)],
   ] as const)(
-    'sert %s avec son type, en cache définitif et sans détection de type',
+    'sert %s avec son type, en cache définitif navigateur et CDN, sans détection de type',
     async (_case, folder, extension, contentType, bytes) => {
       photos.storage.put(`${folder}/${ID}.${extension}`, bytes, contentType);
 
@@ -83,13 +85,13 @@ describe('Diffusion des photos hébergées', () => {
     },
   );
 
-  it('404 sans cache définitif pour une photo absente du bucket', async () => {
+  it('404 en cache court partagé pour une photo absente du bucket', async () => {
     const res = await testApp.app.request(`/photos/recipes/${ID}.webp`);
 
-    expect(outcomeOf(res)).toEqual(UNCACHED_NOT_FOUND);
+    expect(outcomeOf(res)).toEqual(BRIEFLY_CACHED_NOT_FOUND);
   });
 
-  describe('404 sans lire le bucket', () => {
+  describe('404 en cache court partagé, sans lire le bucket', () => {
     beforeEach(() => {
       photos.storage.put(`tmp/${ID}`, photoBytes('html', 512), 'image/webp');
       photos.storage.put(`recipes/${ID}.webp`, photoBytes('webp', 512), 'image/webp');
@@ -114,16 +116,16 @@ describe('Diffusion des photos hébergées', () => {
     ])('pour %s', async (_case, path) => {
       const res = await testApp.app.request(path);
 
-      expect(outcomeOf(res)).toEqual(UNCACHED_NOT_FOUND);
+      expect(outcomeOf(res)).toEqual(BRIEFLY_CACHED_NOT_FOUND);
       expect(photos.storage.operations).toEqual([]);
     });
   });
 });
 
 describe('Diffusion des photos sans R2 configuré', () => {
-  it('404 sans cache définitif : aucune photo n’existe dans cet environnement', async () => {
+  it('404 en cache court partagé : aucune photo n’existe dans cet environnement', async () => {
     const res = await buildTestApp().app.request(`/photos/recipes/${ID}.webp`);
 
-    expect(outcomeOf(res)).toEqual(UNCACHED_NOT_FOUND);
+    expect(outcomeOf(res)).toEqual(BRIEFLY_CACHED_NOT_FOUND);
   });
 });

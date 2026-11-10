@@ -56,6 +56,17 @@ describe('restoreApiPath', () => {
     expect(new URL(request.url).pathname).toBe(original);
   });
 
+  it.each([
+    ['__path puis __photo', '/api?__path=recipes&__photo=recipes%2Fphoto.webp'],
+    ['__photo puis __path', '/api?__photo=recipes%2Fphoto.webp&__path=recipes'],
+    ['__photo puis __path, chemins sûrs encodés', '/api?__photo=avatars%2Fa.jpg&__path=me%2Fimage'],
+  ])('ramène à /api une requête qui porte les deux réécritures (%s)', (_cas, rewritten) => {
+    const request = restoreApiPath(new Request(`${ORIGIN}${rewritten}`));
+
+    expect(new URL(request.url).origin).toBe(ORIGIN);
+    expect(new URL(request.url).pathname).toBe('/api');
+  });
+
   it('ramène à /api une réécriture de photo vide', () => {
     const request = restoreApiPath(new Request(`${ORIGIN}/api?__photo=`));
 

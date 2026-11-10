@@ -7,6 +7,9 @@ import { RecipeSchema } from '../../src/app/core/models/recipe.model.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import type { Clock } from '../rate-limit.js';
 import { type ImageStorage, R2Failure } from './image-storage.js';
+import { createPhotoLibrary } from './photo-library.js';
+import { createR2ImageStorage } from './r2-image-storage.js';
+import { createInMemoryUploadStore } from './upload-store.js';
 import { InMemoryImageStorage, presignedUrlOf } from '../testing/in-memory-image-storage.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp, type TestApp } from '../testing/test-app.js';
@@ -699,5 +702,101 @@ describe('Création d’une recette avec une photo envoyée', () => {
         expect(await recipesOf(ana)).toEqual([]);
       },
     );
+  });
+});
+
+describe('Lecture de l’en-tête d’une photo liée à l’objet examiné', () => {
+  const ENDPOINT = 'https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com';
+  const BUCKET = 'recetteflix-photos';
+  const EXAMINED_ETAG = '"etag-page-html"';
+  const SWAPPED_ETAG = '"etag-webp-glissee"';
+  const SIZE = 245_760;
+
+  /** L'ETag de R2 dépend du contenu : un objet échangé puis rétabli passe la copie conditionnelle. */
+  const swappingBucket = () => {
+    const requests: Request[] = [];
+    const respond = (request: Request): Response => {
+      switch (request.method) {
+        case 'HEAD':
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'content-length': String(SIZE),
+              'content-type': 'image/webp',
+              etag: EXAMINED_ETAG,
+            },
+          });
+        case 'GET': {
+          const ifMatch = request.headers.get('if-match');
+          if (ifMatch !== null && ifMatch !== SWAPPED_ETAG) {
+            return new Response(null, { status: 412 });
+          }
+          return new Response(photoBytes('webp', SIZE).slice(0, 16), {
+            status: 206,
+            headers: { etag: SWAPPED_ETAG },
+          });
+        }
+        case 'PUT':
+          return request.headers.get('x-amz-copy-source-if-match') === EXAMINED_ETAG
+            ? new Response('<CopyObjectResult/>', { status: 200 })
+            : new Response(null, { status: 412 });
+        default:
+          return new Response(null, { status: 204 });
+      }
+    };
+    const network: typeof fetch = (input, init) => {
+      const request = new Request(input, init);
+      requests.push(request);
+      return Promise.resolve(respond(request));
+    };
+    const keyOf = (request: Request) => new URL(request.url).pathname.slice(`/${BUCKET}/`.length);
+    return {
+      network,
+      requests,
+      calls: () => requests.map((request) => `${request.method} ${keyOf(request)}`),
+    };
+  };
+
+  const clock: Clock = { now: () => T0 };
+
+  it('422 UPLOAD_NOT_FOUND quand l’objet a changé depuis son examen, objet temporaire et autorisation supprimés', async () => {
+    const bucket = swappingBucket();
+    const uploads = createInMemoryUploadStore();
+    const photos = createPhotoLibrary({
+      storage: createR2ImageStorage({
+        r2: {
+          accountId: '0123456789abcdef0123456789abcdef',
+          accessKeyId: 'AKIDEXAMPLE0123',
+          secretAccessKey: 'secret-r2-factice-0123456789abcdef',
+          bucket: BUCKET,
+          publicBaseUrl: TEST_PHOTOS_BASE_URL,
+          endpoint: ENDPOINT,
+        },
+        fetch: bucket.network,
+      }),
+      uploads,
+      clock,
+      publicBaseUrl: TEST_PHOTOS_BASE_URL,
+    });
+    const store = createInMemoryStore();
+    const ana = await openSession(buildTestApp({ clock, store, photos }));
+    const issued = await requestTicket(ana, aCreateUploadInput({ size: SIZE }));
+    expect(issued.status).toBe(201);
+    const ticket = UploadTicketSchema.parse(await issued.json());
+    const tmp = `tmp/${ticket.id}`;
+
+    const res = await ana.request(
+      '/api/recipes',
+      postJson(aCreateRecipeInput({ imageUrl: ticket.publicUrl })),
+    );
+
+    await expectProblem(res, 422, 'UPLOAD_NOT_FOUND');
+    expect(bucket.calls()).toEqual([`HEAD ${tmp}`, `GET ${tmp}`, `DELETE ${tmp}`]);
+    const read = bucket.requests.find((request) => request.method === 'GET');
+    expect(read?.headers.get('if-match')).toBe(EXAMINED_ETAG);
+    expect(read?.headers.get('range')).toBe('bytes=0-15');
+    const owner = UserIdSchema.parse(ana.userId);
+    expect(await uploads.listOwnedBy(owner)).toEqual([]);
+    expect(await store.listOwnedBy(owner, 10)).toEqual([]);
   });
 });

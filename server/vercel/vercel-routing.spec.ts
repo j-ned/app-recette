@@ -72,7 +72,9 @@ describe('vercel.json — diffusion des photos par la fonction', () => {
       .map((header) => header.value);
 
     expect(
-      cacheControls.filter((value) => value !== 'public, max-age=31536000, immutable'),
+      cacheControls.filter(
+        (value) => value !== 'public, max-age=31536000, s-maxage=31536000, immutable',
+      ),
     ).toEqual([]);
   });
 });

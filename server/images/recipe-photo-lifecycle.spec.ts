@@ -81,11 +81,17 @@ function storeWithFailingWrite() {
 
 type FailingInventoryRead = 'listOwnedBy' | 'remove';
 
+const INVENTORY_OUTAGE_MESSAGE = 'Panne simulée de l’inventaire, base db-secret.internal';
+
+class InventoryOutage extends Error {
+  override readonly name = 'InventoryOutage';
+}
+
 /** Inventaire sain jusqu'à la panne déclenchée ; `healthy` sert aux constats du test. */
 function inventoryWithFailure() {
   const healthy = createInMemoryUploadStore();
   let failing: FailingInventoryRead | null = null;
-  const outage = () => Promise.reject(new Error('Panne simulée de l’inventaire'));
+  const outage = () => Promise.reject(new InventoryOutage(INVENTORY_OUTAGE_MESSAGE));
   const uploads: UploadStore = {
     create: (upload) => healthy.create(upload),
     claim: (claim) => healthy.claim(claim),
@@ -494,13 +500,33 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
 
   describe('quand R2 refuse de supprimer l’ancienne photo', () => {
     it.each([
-      { ecriture: 'le remplacement', panne: 'statut 503', network: answering503, status: 503 },
-      { ecriture: 'la suppression', panne: 'statut 503', network: answering503, status: 503 },
-      { ecriture: 'le remplacement', panne: 'R2 injoignable', network: unreachable, status: null },
-      { ecriture: 'la suppression', panne: 'R2 injoignable', network: unreachable, status: null },
+      {
+        ecriture: 'le remplacement',
+        panne: 'statut 503',
+        network: answering503,
+        logged: { status: 503 },
+      },
+      {
+        ecriture: 'la suppression',
+        panne: 'statut 503',
+        network: answering503,
+        logged: { status: 503 },
+      },
+      {
+        ecriture: 'le remplacement',
+        panne: 'R2 injoignable',
+        network: unreachable,
+        logged: { error: 'R2Failure' },
+      },
+      {
+        ecriture: 'la suppression',
+        panne: 'R2 injoignable',
+        network: unreachable,
+        logged: { error: 'R2Failure' },
+      },
     ] as const)(
-      '$ecriture réussit malgré $panne, signalé une fois par la clé et le statut, la ligne restant',
-      async ({ ecriture, network, status }) => {
+      '$ecriture réussit malgré $panne, signalé une fois par la clé et le statut ou le nom de la panne, la ligne restant',
+      async ({ ecriture, network, logged }) => {
         await build({ storage: new FinalDeleteThroughR2(network) });
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const { id, ticket } = await publishWithPhoto(ana);
@@ -509,7 +535,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
 
         await expectWriteDone(ecriture, id, res);
         const key = finalKeyOf(ticket);
-        expectOneLogOf(consoleError, status === null ? { key } : { key, status });
+        expectOneLogOf(consoleError, { key, ...logged });
         expect(await ticketsOf(ana)).toEqual([
           expect.objectContaining({ id: ticket.id, status: 'attached' }),
         ]);
@@ -524,7 +550,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
       { ecriture: 'le remplacement', panne: 'remove', objetRestant: false },
       { ecriture: 'la suppression', panne: 'remove', objetRestant: false },
     ] as const)(
-      '$ecriture réussit malgré la panne de $panne, signalée une fois par la seule clé',
+      '$ecriture réussit malgré la panne de $panne, signalée une fois par la clé et le nom de la panne, sans son message',
       async ({ ecriture, panne, objetRestant }) => {
         const inventory = inventoryWithFailure();
         await build({ inventory });
@@ -536,7 +562,8 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
 
         await expectWriteDone(ecriture, id, res);
         const key = finalKeyOf(ticket);
-        expectOneLogOf(consoleError, { key });
+        expectOneLogOf(consoleError, { key, error: 'InventoryOutage' });
+        expect(JSON.stringify(consoleError.mock.calls)).not.toContain('db-secret.internal');
         expect(photos.storage.keys).toEqual(objetRestant ? [key] : []);
         expect(await ticketsOf(ana)).toEqual([
           expect.objectContaining({ id: ticket.id, status: 'attached' }),

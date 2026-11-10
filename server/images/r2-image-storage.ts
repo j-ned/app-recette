@@ -83,12 +83,18 @@ export function createR2ImageStorage({ r2, fetch }: R2ImageStorageOptions): Imag
       return { size, contentType: response.headers.get('content-type') ?? '', etag };
     },
 
-    async readPrefix(key, length) {
-      const response = await sendForObject('readPrefix', key, {
+    async readPrefix(key, length, ifMatch) {
+      const range = `bytes=0-${String(length - 1)}`;
+      const response = await send('readPrefix', key, {
         method: 'GET',
-        headers: { range: `bytes=0-${String(length - 1)}` },
+        headers: ifMatch === undefined ? { range } : { range, 'if-match': ifMatch },
       });
-      return response && new Uint8Array(await response.arrayBuffer()).slice(0, length);
+      if (response.ok) return new Uint8Array(await response.arrayBuffer()).slice(0, length);
+      if (response.status === 404 || response.status === 412) {
+        await response.body?.cancel();
+        return response.status === 412 ? 'changed' : null;
+      }
+      throw await failure('readPrefix', response);
     },
 
     async copy({ from, to, ifMatch }) {

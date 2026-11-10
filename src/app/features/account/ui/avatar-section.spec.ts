@@ -151,7 +151,9 @@ describe('Photo de profil — /compte/informations', () => {
       await app.respond({ request: GET_SESSION, reply: sessionWith(ticket.publicUrl) });
 
       expect(body).toEqual({ uploadId: ticket.id });
-      expect(app.view.getByRole('status').textContent.trim()).toBe('Photo de profil mise à jour.');
+      expect(app.view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
+        'Photo de profil mise à jour.',
+      );
       expect(app.headerPhoto()?.getAttribute('src')).toBe(ticket.publicUrl);
       expect(app.section().getByRole('img', { name: CURRENT_PHOTO }).getAttribute('src')).toBe(
         ticket.publicUrl,
@@ -234,7 +236,9 @@ describe('Photo de profil — /compte/informations', () => {
         { request: GET_SESSION, reply: sessionWith(null) },
       );
 
-      expect(app.view.getByRole('status').textContent.trim()).toBe('Photo de profil retirée.');
+      expect(app.view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
+        'Photo de profil retirée.',
+      );
       expect(app.headerPhoto()).toBeNull();
       expect(app.section().queryByRole('img', { name: CURRENT_PHOTO })).toBeNull();
       expect(app.section().getByText('AL')).toBeTruthy();

@@ -120,14 +120,13 @@ describe('PhotoUploadField', () => {
     const put = await pending(toR2(ticket));
     put.event({ type: HttpEventType.UploadProgress, loaded: 134_185, total: 319_488 });
     await fixture.whenStable();
-    const progress = view
-      .getByRole('progressbar', { name: 'Envoi de la photo' })
-      .getAttribute('aria-valuenow');
+    const bar = view.getByRole('progressbar', { name: 'Envoi de la photo' });
+    const progress = bar instanceof HTMLProgressElement ? bar.value : Number.NaN;
     const notYetUploaded = uploaded.mock.calls.length;
     put.flush(null);
     await fixture.whenStable();
 
-    expect(progress).toBe('42');
+    expect(progress).toBe(42);
     expect(notYetUploaded).toBe(0);
     expect(uploaded).toHaveBeenCalledExactlyOnceWith({
       uploadId: ticket.id,

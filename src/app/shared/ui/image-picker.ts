@@ -17,20 +17,13 @@ import { type UploadState, uploadFailureMessage } from '../../features/uploads/d
         />
       </label>
       @switch (state().status) {
-        @case ('preparing') {
-          <p class="text-xs text-zinc-400">Préparation de la photo…</p>
-        }
         @case ('uploading') {
-          <div class="flex items-center gap-2">
-            <progress
-              max="100"
-              [value]="percent()"
-              [attr.aria-valuenow]="percent()"
-              aria-label="Envoi de la photo"
-              class="h-2 flex-1 accent-red-600"
-            ></progress>
-            <span class="text-xs text-zinc-300">{{ progressText() }}</span>
-          </div>
+          <progress
+            max="100"
+            [value]="percent()"
+            aria-label="Envoi de la photo"
+            class="block h-2 w-full accent-red-600"
+          ></progress>
         }
         @case ('ready') {
           <div class="flex items-center gap-3">
@@ -56,6 +49,15 @@ import { type UploadState, uploadFailureMessage } from '../../features/uploads/d
     } @else {
       <p class="text-xs text-zinc-400">{{ unavailableMessage() }}</p>
     }
+    <!-- Présente dès le repos : une région live insérée avec son contenu n'est pas annoncée. -->
+    <p
+      role="status"
+      aria-live="polite"
+      class="text-xs text-zinc-300"
+      [class.-mt-2]="announcement() === ''"
+    >
+      {{ announcement() }}
+    </p>
   `,
 })
 export class ImagePicker {
@@ -73,7 +75,18 @@ export class ImagePicker {
     const state = this.state();
     return state.status === 'uploading' ? Math.round(state.ratio * 100) : 0;
   });
-  protected readonly progressText = computed(() => `Envoi : ${String(this.percent())} %`);
+  protected readonly announcement = computed(() => {
+    switch (this.state().status) {
+      case 'preparing':
+        return 'Préparation de la photo…';
+      case 'uploading':
+        return `Envoi : ${String(this.percent())} %`;
+      case 'idle':
+      case 'ready':
+      case 'failed':
+        return '';
+    }
+  });
   protected readonly previewUrl = computed(() => {
     const state = this.state();
     return state.status === 'ready' ? state.previewUrl : '';

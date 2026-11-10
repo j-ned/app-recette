@@ -1342,8 +1342,7 @@ restée dans un `returnUrl`) sont clos par cette tranche. `simplify` non lancé 
   détection de la marque unifiée dans `hasSignInMarker` (domaine pur, appelée par
   `withSignInMarker` et `SignInWelcome`, à la place d'un second lecteur basé sur `router.parseUrl`)
   · serveur rapide 940 passed / 240 skipped.
-- **Tranche 5bis — corrective : trous du GREEN de la tranche 5** : GREEN 1290 passed / 1290 total
-  · refactor : découpe au fragment sortie en `splitFragment`, partagée par `withSignInMarker` et
+- **Tranche 5bis — corrective** : GREEN 1290 passed / 1290 total · refactor : découpe au fragment sortie en `splitFragment`, partagée par `withSignInMarker` et
   `withoutSignInMarker` · serveur rapide 940 passed / 240 skipped.
 
 ## Verify
@@ -1434,7 +1433,139 @@ fragment gardés), aucun toast. Le chemin authentifié (toast « Connexion réus
 pas jouable sans API : couvert par `sign-in-welcome.spec.ts`, `sign-in-page.spec.ts` et
 `second-factor-page.spec.ts`, à confirmer en production.
 
+### Tranche 5 — revue de PR (2026-11-10, `code-reviewer`)
+
+Front seul sur le port 4201, API absente. Le processus a été arrêté avec tout son groupe, et
+`ss -ltnp` montre ensuite le port 4201 libre.
+
+- **Steps** :
+  - `/?tri=recent&connexion=reussie#liste` donne l'URL `/?tri=recent#liste`. La marque est retirée
+    en `replaceUrl`, `tri` et le fragment sont gardés, aucun toast, et la région polie reste vide
+    (session anonyme).
+  - `/connexion?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%26connexion%3Dreussie%23liste` : le
+    lien « Créer un compte » vaut `/inscription?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%23liste`,
+    sans la marque.
+  - « Continuer avec Google » envoie `POST /api/auth/sign-in/social`, qui répond 502 (API absente).
+- **Capture d'écran** : page de connexion. Fichier local hors dépôt :
+  `~/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794348716622-fm83wg.jpg`.
+- **Console** : seulement les 502 attendus. Aucune erreur JS.
+
+Résultat : **PASS**. Le chemin authentifié (le toast lui-même) reste à confirmer en preview ou en
+production. Les tests le couvrent.
+
 ## Review code
+
+Diff jugé : `git diff b253087..HEAD` (tranches 5 et 5bis, commits `91e1fff` et `c952407`).
+
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates ont tourné après `pnpm ng cache clean` : `pnpm run icons:check` 0, `format:check` 0, `typecheck` 0, `lint` 0, `test` 0 (58 fichiers, 1290/1290), `test:server:quick` 0 (38 fichiers, 940 passed et 240 skipped), `build` 0
+**Checks mécaniques** : 3 hit(s) — altitude presenter (advisory). `sign-in-page.ts` (269 LOC) et `second-factor-page.ts` passent à 6 dépendances avec `NotificationStore`. `aak-spec-lint.sh` : 1 violation documentaire (T5-6).
+**Warnings de gate** : aucun. La sortie entière de chaque gate a été lue.
+**Rendu compilé** : N/A (aucun composant `shared/ui` touché ; pages d'auth existantes)
+**Preuve de verify runtime** : ✅ (cf. `## Verify` › Tranche 5 et « Tranche 5 — revue de PR » : PASS, console propre hors 502 attendus)
+**Score de mutation** : N/A (profil sans outil : la commande de mutation reste « à câbler »)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ✅
+
+**Points examinés** :
+
+- **Aucun toast sans session authentifiée.**
+  - `SignInWelcome` attend `session.whenKnown()` et ne notifie que si `session.user()` n'est pas
+    nul.
+  - Les chemins 1 et 2 testent aussi `user()` après `refresh()`.
+  - Tests : session anonyme, lecture 500 et réseau donnent tous `[]`, avec la marque retirée.
+  - La marque ne porte aucun texte : le nom vient de la session et il est interpolé.
+  - Seul effet possible d'un lien forgé `?connexion=reussie` : un utilisateur **déjà connecté**
+    voit « Connexion réussie. Bienvenue, {son nom} ! ». C'est cosmétique, sans texte maîtrisé par
+    un tiers.
+- **Pas de redirection externe.**
+  - `withSignInMarker` ne modifie que la query d'un `AppPath`, déjà validé par `safeReturnUrl`
+    (préfixe `/`, ni `//`, ni `\`, ni caractère de contrôle). Le chemin reste inchangé.
+  - `withoutSignInMarker` repasse par `safeReturnUrl`.
+  - `SignInWelcome` ne navigue que par `navigate([])` : il reste sur l'URL courante et ne retire que
+    le paramètre.
+  - Conclusion de l'implémenteur **vérifiée** dans Better Auth 1.7.18 :
+    - `originCheckMiddleware` valide `callbackURL` et `errorCallbackURL` par
+      `isTrustedOrigin(url, { allowRelativePaths: true })` ;
+    - `matchesOriginPattern` → `isSafeRelativeURL` refuse `//`, `\`, les caractères de contrôle et
+      `%2F`/`%5C` dans le chemin, puis contrôle que l'origine résolue est inchangée ;
+    - `disableOriginCheck: false` dans `server/auth/auth.ts`.
+
+    La validation est donc tenue deux fois, au front et au serveur.
+- **`SignInWelcome`** :
+  - `provideAppInitializer` appelle un `start()` synchrone : le démarrage n'est pas bloqué.
+  - L'abonnement se fait avant la navigation initiale ; il porte `take(1)` sur le premier
+    `NavigationEnd`, puis `takeUntilDestroyed(DestroyRef racine)`.
+  - Pas de fuite : l'abonnement se termine après le premier `NavigationEnd`, ou à la destruction
+    de l'app.
+  - Un seul toast, même quand la session est relue ensuite (test dédié).
+- **Les trois `returnUrl`** (`sign-in-page`, `second-factor-page`, `sign-up-page`) passent par
+  `withoutSignInMarker(safeReturnUrl(…))`. Les 4 `callbackURL` reposent la marque.
+  `ERROR_CALLBACK_URL` vaut `/connexion`, sans marque ; les tests l'épinglent (`errorCallbackURL`
+  = `'/connexion'` ×4).
+- **Tests** :
+  - Les `callbackURL` attendus gagnent `?connexion=reussie` avec une égalité stricte inchangée.
+    C'est le changement de contrat de CA10, chemin 3 : rien n'est relâché.
+  - Les oracles sont justes : texte exact, `[]` sur chaque échec, URL finale sans marque, et
+    `replaceState` sur le retrait.
+  - Les deux trous du GREEN T5 (fragment perdu, marque restée dans un `returnUrl`) sont fermés par
+    des tests de régression en 5bis.
+  - `defait exactement la marque posée` épingle l'aller-retour.
+
+**Tests notables** :
+
+- ⚠️ `sign-in-page.spec.ts` et `second-factor-page.spec.ts` : le titre « … d'où un second toast au
+  rechargement » se lit à l'envers. Le test prouve l'absence du second toast ; « sinon » serait
+  juste. Dans `sign-in-page.spec.ts`, le bloc « quand l'intention initiale porte encore la
+  marque » contient aussi les tests d'échec, qui partent de `/connexion` sans marque.
+- ✨ `sign-in-welcome.spec.ts` : il démarre la vraie `appConfig`, épingle `go` et `replaceState`,
+  et couvre les cas anonyme, 500, réseau, sans nom, page protégée, fragment et relecture.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/features/auth/ui/sign-in-page.ts` : 269 LOC et 6 dépendances (seuil franchi par
+  `NotificationStore`). Candidat : sortir « connexion réussie → toast + navigation » dans une
+  facade d'auth, partagée avec `second-factor-page.ts`, qui duplique la même séquence
+  `refresh → user → notify → navigateByUrl`.
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : `continu`, sans état persistant · monitoring : Vercel Observability (à mettre en
+  place)
+- Non couvert par les gates : le chemin 3 avec une vraie redirection Better Auth (lien magique,
+  Google, vérification d'e-mail). À confirmer en preview Vercel avant ou juste après la fusion.
+
+**Non bloquants** :
+
+- **T5-1.** `src/app/features/auth/require-anonymous.guard.ts:11` est un **quatrième lecteur** de
+  `returnUrl`, et il ne passe pas par `withoutSignInMarker`. Prenons un utilisateur connecté qui
+  ouvre directement `/connexion?returnUrl=%2Fx%3Fconnexion%3Dreussie`, par exemple un onglet
+  laissé sur la page de connexion après s'être connecté ailleurs. Il est redirigé vers
+  `/x?connexion=reussie` à la première navigation : toast de bienvenue, puis marque retirée. Le
+  cas est vrai sur le fond et sans risque, mais c'est incohérent avec les trois autres lecteurs.
+  Piste : `withoutSignInMarker(safeReturnUrl(…))` aussi dans la garde.
+- **T5-2.** `sign-in-marker.ts:8-11` et `:29-35` : `hasSignInMarker` décode la query
+  (`URLSearchParams`), alors que `withoutSignInMarker` ne retire que la paire au texte exact. Une
+  variante encodée (`connexion=%72eussie`) est donc détectée mais pas retirée d'un `returnUrl`.
+  Elle est inoffensive, puisque `SignInWelcome` ne lit que la première navigation.
+- **T5-3.** Vérification d'e-mail en échec : Better Auth ajoute `error=…` au `callbackURL` marqué
+  (pas d'`errorCallbackURL` sur ce chemin). Si, par extraordinaire, une session est ouverte dans
+  le navigateur, le toast « Connexion réussie » s'affiche à côté d'une erreur. C'est improbable
+  (compte non vérifié, donc pas connecté) ; je le trace sans rien demander.
+- **T5-4.** `reauth-panel.ts:78` : la reconnexion par lien magique n'est pas marquée. C'est un choix
+  du plan, cohérent : ce n'est pas une connexion nouvelle.
+- **T5-5.** Lignes de statut de l'en-tête : voir l'altitude ci-dessus.
+- **T5-6.** `aak-spec-lint.sh` : « Tranche 5bis — corrective : refactor non statué ». Le
+  refactor est bien tracé au Journal, mais sous un titre différent de celui d'`## Implémentation`
+  (« … : trous du GREEN de la tranche 5 »). C'est documentaire : il suffit d'aligner les deux
+  titres.
+
+---
+
+**Revue de la tranche 4bis (historique)**
 
 Diff jugé (re-revue) : `git diff 975c937..d558039`, soit `toast-stack.ts`, `toast-stack.spec.ts`,
 l'ADR-0012 et la spec. La revue initiale portait sur `a972bd8...975c937` ; elle est conservée

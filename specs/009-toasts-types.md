@@ -1426,6 +1426,14 @@ Résultat : **PASS**. Restent à jouer avec l'API et une session (hors portée l
 déconnexion (dont 401), import / création / suppression, favoris en membre ;
 `prefers-reduced-motion: reduce`.
 
+### Tranche 5 — jouée au navigateur (session principale, 2026-11-10)
+
+Front seul sur 4201, API absente (session non authentifiée) :
+`/?tri=recent&connexion=reussie#liste` → URL `/?tri=recent#liste` (marque retirée, `tri` et
+fragment gardés), aucun toast. Le chemin authentifié (toast « Connexion réussie… ») n'est
+pas jouable sans API : couvert par `sign-in-welcome.spec.ts`, `sign-in-page.spec.ts` et
+`second-factor-page.spec.ts`, à confirmer en production.
+
 ## Review code
 
 Diff jugé (re-revue) : `git diff 975c937..d558039`, soit `toast-stack.ts`, `toast-stack.spec.ts`,

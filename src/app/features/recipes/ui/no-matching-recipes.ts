@@ -1,0 +1,36 @@
+import { Component, input, output } from '@angular/core';
+import { RouterLink } from '@angular/router';
+
+@Component({
+  selector: 'app-no-matching-recipes',
+  imports: [RouterLink],
+  host: { class: 'block text-center py-20 space-y-4' },
+  template: `
+    <div class="text-5xl" aria-hidden="true">🍳</div>
+    <h2 class="text-xl font-bold text-zinc-300">Aucune recette ne correspond à votre recherche</h2>
+    <p class="text-sm text-zinc-400 max-w-md mx-auto">
+      Essayez un autre mot-clé ou ajoutez votre propre recette avec le bouton « Créer Recette ».
+    </p>
+    <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+      <a
+        routerLink="/recettes/nouvelle"
+        class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      >
+        + Enregistrer cette recette
+      </a>
+      @if (profileName(); as name) {
+        <button
+          type="button"
+          (click)="removeProfile.emit()"
+          class="inline-flex items-center border border-zinc-500 hover:border-white text-white font-bold px-5 py-2.5 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Retirer le filtre du profil {{ name }}
+        </button>
+      }
+    </div>
+  `,
+})
+export class NoMatchingRecipes {
+  readonly profileName = input.required<string | null>();
+  readonly removeProfile = output();
+}

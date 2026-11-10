@@ -1,15 +1,31 @@
 import { Injectable, computed, inject } from '@angular/core';
+import { DEFAULT_PROFILE, type KnownProfile } from '../../core/models/profile.model';
 import type { Recipe } from '../../core/models/recipe.model';
 import { ProfileService } from '../../core/services/profile.service';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoritesStore } from '../favorites/favorites.store';
-import { NO_CRITERIA, catalogPredicate, matchesSearch, matchesTab } from './domain/catalog-filter';
+import {
+  NO_CRITERIA,
+  PROFILE_FILTERS,
+  catalogPredicate,
+  matchesSearch,
+  matchesTab,
+} from './domain/catalog-filter';
 
 @Injectable({ providedIn: 'root' })
 export class CatalogFacade {
   private readonly catalogue = inject(RecipeService);
   private readonly profiles = inject(ProfileService);
   private readonly favoriteIds = inject(FavoritesStore).ids;
+
+  readonly profileFilter = computed<KnownProfile | null>(() => {
+    const profile = this.profiles.activeProfile();
+    return PROFILE_FILTERS[profile.id] === null ? null : profile;
+  });
+
+  readonly refined = computed<boolean>(
+    () => this.catalogue.searchQuery() !== '' || this.catalogue.activeCategory() !== 'Tous',
+  );
 
   readonly visibleRecipes = computed<readonly Recipe[]>(() =>
     this.catalogue
@@ -42,4 +58,8 @@ export class CatalogFacade {
       .filter(matchesTab(this.catalogue.activeCategory(), this.favoriteIds()))
       .filter(matchesSearch(this.catalogue.searchQuery())),
   );
+
+  clearProfile(): void {
+    this.profiles.selectProfile(DEFAULT_PROFILE);
+  }
 }

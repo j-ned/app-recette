@@ -64,6 +64,7 @@ import {
 } from '../../favorites/testing/favorites-http';
 import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { qrModules } from '../domain/totp-uri';
+import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
@@ -2060,13 +2061,13 @@ describe('SecurityPage — /compte/securite', () => {
     );
 
     it('déconnecte, ramène à l’accueil et annonce la suppression', async () => {
-      const { confirmWithPassword, leaveAfterDeletion, view } = await openDeletion();
+      const { confirmWithPassword, leaveAfterDeletion, root } = await openDeletion();
       await confirmWithPassword();
 
       await leaveAfterDeletion();
 
       expect(sessionStatus()).toBe('anonymous');
-      expect(view.getByRole('status').textContent.trim()).toBe(
+      expect(toastStackOf(root).getByRole('status').textContent.trim()).toBe(
         'Succès : Votre compte a été supprimé.',
       );
     });

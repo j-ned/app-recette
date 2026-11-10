@@ -6,6 +6,13 @@ export const storeActiveProfile = (id: string): void => {
   localStorage.setItem(ACTIVE_PROFILE_KEY, JSON.stringify({ id }));
 };
 
+export const storedProfileId = (): unknown => {
+  const raw = localStorage.getItem(ACTIVE_PROFILE_KEY);
+  if (raw === null) return null;
+  const parsed: unknown = JSON.parse(raw);
+  return typeof parsed === 'object' && parsed !== null && 'id' in parsed ? parsed.id : undefined;
+};
+
 const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
 
 export const BURGER = aRecipe({

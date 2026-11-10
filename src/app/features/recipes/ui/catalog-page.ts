@@ -1,5 +1,5 @@
 import { Component, type Signal, computed, inject } from '@angular/core';
-import { RouterLink, RouterOutlet } from '@angular/router';
+import { RouterOutlet } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
 import type { Recipe, RecipeCategory } from '../../../core/models/recipe.model';
 import { HeroBannerComponent } from '../../../components/hero-banner/hero-banner';
@@ -7,181 +7,102 @@ import { RowSliderComponent } from '../../../components/row-slider/row-slider';
 import { SessionStore } from '../../auth/session.store';
 import { CatalogFacade } from '../catalog.facade';
 import { totalMinutes } from '../domain/catalog-filter';
+import { type CatalogView, catalogView, resultsAnnouncement } from '../domain/catalog-view';
+import { CatalogResults } from './catalog-results';
 import { CatalogueSkeleton } from './catalogue-skeleton';
 import { EmptyCatalogue } from './empty-catalogue';
+import { ProfileFilterChip } from './profile-filter-chip';
 
 @Component({
   selector: 'app-catalog-page',
   imports: [
-    RouterLink,
     RouterOutlet,
     HeroBannerComponent,
     RowSliderComponent,
     CatalogueSkeleton,
     EmptyCatalogue,
+    CatalogResults,
+    ProfileFilterChip,
   ],
   template: `
-    @if (recipeService.catalogueUnavailable()) {
-      <section class="pt-28 px-4 md:px-12 max-w-3xl mx-auto pb-20 space-y-4 text-center">
-        <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
-          Catalogue indisponible
-        </h1>
-        <p class="text-zinc-300">
-          Les recettes n’ont pas pu être chargées. Réessayez dans quelques instants.
-        </p>
-        <button
-          type="button"
-          (click)="recipeService.reloadCatalogue()"
-          [attr.aria-busy]="recipeService.catalogueRetrying()"
-          class="inline-flex items-center bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-        >
-          Réessayer
-        </button>
-      </section>
-    } @else if (isCustomFiltered()) {
-      <div class="pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20">
-        <div
-          class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-800 pb-4"
-        >
-          <div>
-            <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
-              @if (recipeService.searchQuery()) {
-                Résultats pour «
-                <span class="text-red-500">{{ recipeService.searchQuery() }}</span> »
-              } @else {
-                {{ recipeService.activeCategory() }}
-              }
-            </h1>
-            <p class="text-sm text-zinc-400 mt-1">
-              {{ catalog.results().length }}
-              {{ catalog.results().length > 1 ? 'recettes trouvées' : 'recette trouvée' }}
-            </p>
-          </div>
-
+    @switch (view().kind) {
+      @case ('unavailable') {
+        <section class="pt-28 px-4 md:px-12 max-w-3xl mx-auto pb-20 space-y-4 text-center">
+          <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
+            Catalogue indisponible
+          </h1>
+          <p class="text-zinc-300">
+            Les recettes n’ont pas pu être chargées. Réessayez dans quelques instants.
+          </p>
           <button
             type="button"
-            (click)="recipeService.setActiveCategory('Tous'); recipeService.setSearchQuery('')"
-            class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+            (click)="recipeService.reloadCatalogue()"
+            [attr.aria-busy]="recipeService.catalogueRetrying()"
+            class="inline-flex items-center bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            ✕ Réinitialiser les filtres
+            Réessayer
           </button>
+        </section>
+      }
+      @case ('results') {
+        <app-catalog-results>
+          @if (catalog.profileFilter(); as profile) {
+            <app-profile-filter-chip [name]="profile.name" (remove)="catalog.clearProfile()" />
+          }
+        </app-catalog-results>
+      }
+      @case ('loading') {
+        <app-catalogue-skeleton />
+      }
+      @case ('empty-catalogue') {
+        <app-empty-catalogue [session]="session.state().status" />
+      }
+      @case ('home') {
+        @if (catalog.profileFilter(); as profile) {
+          <div class="pt-20 px-4 md:px-12">
+            <app-profile-filter-chip [name]="profile.name" (remove)="catalog.clearProfile()" />
+          </div>
+        }
+        <app-hero-banner [recipe]="catalog.heroRecipe()" />
+
+        <div class="relative z-20 -mt-8 sm:-mt-16 md:-mt-24 space-y-4 sm:space-y-6 pb-20">
+          <app-row-slider
+            title="Tendances actuelles sur RecetteFlix"
+            [recipes]="trendingRecipes()"
+          />
+
+          <app-row-slider
+            title="Top 10 des recettes aujourd'hui"
+            [recipes]="catalog.top10()"
+            [isTop10]="true"
+          />
+
+          <app-row-slider title="Prêt en 20 minutes (Express)" [recipes]="expressRecipes()" />
+
+          @if (catalog.favorites().length > 0) {
+            <app-row-slider
+              title="Ma Liste (Vos Recettes Favorites)"
+              [recipes]="catalog.favorites()"
+            />
+          }
+
+          <app-row-slider
+            title="Les Classiques & Terroir Réconfortant"
+            [recipes]="terroirRecipes()"
+          />
+
+          <app-row-slider title="Saveurs du Monde & Escale Gourmande" [recipes]="worldRecipes()" />
+
+          <app-row-slider title="Desserts, Pâtisseries & Douceurs" [recipes]="dessertRecipes()" />
+
+          <app-row-slider
+            title="Inspirations Végétariennes & Fraîcheur"
+            [recipes]="veggieRecipes()"
+          />
         </div>
-
-        @if (catalog.results().length > 0) {
-          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            @for (recipe of catalog.results(); track recipe.id) {
-              <div
-                role="button"
-                tabindex="0"
-                (click)="recipeService.openRecipeDetail(recipe)"
-                (keydown.enter)="recipeService.openRecipeDetail(recipe)"
-                (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(recipe)"
-                class="group relative rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-zinc-500 cursor-pointer transition-all duration-300 hover:scale-105 hover:z-20 hover:shadow-2xl hover:shadow-black"
-              >
-                <div class="aspect-16/10 w-full overflow-hidden bg-zinc-800">
-                  <img
-                    [src]="recipe.imageUrl"
-                    [alt]="recipe.title"
-                    loading="lazy"
-                    class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                  />
-                  <div
-                    class="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent"
-                  ></div>
-                  <span
-                    class="absolute top-2 left-2 bg-black/70 text-white text-[10px] font-bold px-1.5 py-0.5 rounded"
-                  >
-                    {{ recipe.category }}
-                  </span>
-                </div>
-
-                <div class="p-3 space-y-1.5">
-                  <h3
-                    class="text-xs sm:text-sm font-bold text-white line-clamp-1 group-hover:text-red-400 transition-colors"
-                  >
-                    {{ recipe.title }}
-                  </h3>
-                  <div class="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span class="text-green-400 font-semibold"
-                      >{{ recipe.matchPercentage }}% Match</span
-                    >
-                    <span>{{ recipe.prepTimeMinutes + recipe.cookTimeMinutes }} min</span>
-                  </div>
-                </div>
-              </div>
-            }
-          </div>
-        } @else {
-          <div class="text-center py-20 space-y-4">
-            <div class="text-5xl">🍳</div>
-            <h2 class="text-xl font-bold text-zinc-300">
-              Aucune recette ne correspond à votre recherche
-            </h2>
-            <p class="text-sm text-zinc-400 max-w-md mx-auto">
-              Essayez un autre mot-clé ou ajoutez votre propre recette avec le bouton « Créer
-              Recette ».
-            </p>
-            <a
-              routerLink="/recettes/nouvelle"
-              class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              + Enregistrer cette recette
-            </a>
-          </div>
-        }
-      </div>
-    } @else {
-      @switch (recipeService.catalogueState().status) {
-        @case ('loading') {
-          <app-catalogue-skeleton />
-        }
-        @case ('empty') {
-          <app-empty-catalogue [session]="session.state().status" />
-        }
-        @default {
-          <app-hero-banner [recipe]="catalog.heroRecipe()" />
-
-          <div class="relative z-20 -mt-8 sm:-mt-16 md:-mt-24 space-y-4 sm:space-y-6 pb-20">
-            <app-row-slider
-              title="Tendances actuelles sur RecetteFlix"
-              [recipes]="trendingRecipes()"
-            />
-
-            <app-row-slider
-              title="Top 10 des recettes aujourd'hui"
-              [recipes]="catalog.top10()"
-              [isTop10]="true"
-            />
-
-            <app-row-slider title="Prêt en 20 minutes (Express)" [recipes]="expressRecipes()" />
-
-            @if (catalog.favorites().length > 0) {
-              <app-row-slider
-                title="Ma Liste (Vos Recettes Favorites)"
-                [recipes]="catalog.favorites()"
-              />
-            }
-
-            <app-row-slider
-              title="Les Classiques & Terroir Réconfortant"
-              [recipes]="terroirRecipes()"
-            />
-
-            <app-row-slider
-              title="Saveurs du Monde & Escale Gourmande"
-              [recipes]="worldRecipes()"
-            />
-
-            <app-row-slider title="Desserts, Pâtisseries & Douceurs" [recipes]="dessertRecipes()" />
-
-            <app-row-slider
-              title="Inspirations Végétariennes & Fraîcheur"
-              [recipes]="veggieRecipes()"
-            />
-          </div>
-        }
       }
     }
+    <p role="status" class="sr-only">{{ announcement() }}</p>
     <router-outlet />
   `,
 })
@@ -190,11 +111,21 @@ export default class CatalogPage {
   protected readonly catalog = inject(CatalogFacade);
   protected readonly session = inject(SessionStore);
 
-  protected readonly isCustomFiltered = computed<boolean>(() => {
-    return Boolean(
-      this.recipeService.searchQuery() || this.recipeService.activeCategory() !== 'Tous',
-    );
-  });
+  protected readonly view = computed<CatalogView>(() =>
+    catalogView({
+      catalogue: this.recipeService.catalogueState().status,
+      refined: this.catalog.refined(),
+      visibleCount: this.catalog.visibleRecipes().length,
+    }),
+  );
+  protected readonly announcement = computed<string>(() =>
+    resultsAnnouncement({
+      view: this.view(),
+      filtering: this.catalog.refined() || this.catalog.profileFilter() !== null,
+      resultCount: this.catalog.results().length,
+      visibleCount: this.catalog.visibleRecipes().length,
+    }),
+  );
 
   protected readonly trendingRecipes = this.visibleIn('Tendances');
   protected readonly expressRecipes = computed<readonly Recipe[]>(() =>

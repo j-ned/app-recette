@@ -31,10 +31,16 @@ import {
   storedFavoriteIds,
 } from '../../favorites/testing/favorites-http';
 import {
+  BOEUF,
+  BURGER,
+  CACIO,
   PROFILE_CATALOGUE,
   PROFILE_CATALOGUE_FAVORITES,
   storeActiveProfile,
+  storedProfileId,
 } from '../testing/profile-catalogue';
+import { ProfileService } from '../../../core/services/profile.service';
+import { DEFAULT_PROFILES } from '../../../core/models/profile.model';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -590,5 +596,161 @@ describe('CatalogPage — profil actif', () => {
         ['Desserts, Pâtisseries & Douceurs', ['Tarte Tatin', 'Mousse au chocolat']],
       ],
     });
+  });
+});
+
+describe('CatalogPage — pastille du profil, état vide et annonce', () => {
+  const REMOVE_PATISSIER = 'Retirer le filtre du profil Atelier Sucré';
+  const ANY_REMOVE = /^Retirer le filtre du profil/;
+  const WITHOUT_DESSERTS = [BURGER, CACIO, BOEUF];
+  const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
+  const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+  const precedes = (first: Element, second: Element): boolean =>
+    (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const announced = (view: CatalogView) =>
+    view.queryAllByRole('status').map((region) => region.textContent.trim());
+  const flattened = (element: Element) => element.textContent.replace(/\s+/g, ' ').trim();
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('signale le profil filtrant par une pastille au-dessus de la bannière', async () => {
+    storeActiveProfile('patissier');
+
+    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    const chip = view.getByText('Profil : Atelier Sucré');
+    expect(view.getAllByRole('button', { name: REMOVE_PATISSIER })).toHaveLength(1);
+    expect(precedes(chip, view.getByRole('heading', { level: 1, name: 'Tarte Tatin' }))).toBe(true);
+  });
+
+  it('remet « Chef de Famille », le mémorise et rend tout le catalogue depuis la pastille', async () => {
+    storeActiveProfile('patissier');
+    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    await userEvent.click(view.getByRole('button', { name: REMOVE_PATISSIER }));
+    await fixture.whenStable();
+
+    expect(TestBed.inject(ProfileService).activeProfile().id).toBe('chef-family');
+    expect(storedProfileId()).toBe('chef-family');
+    expect(view.queryAllByRole('button', { name: ANY_REMOVE })).toEqual([]);
+    expect(level1Titles(view)).toEqual(['Smash burger']);
+    expect(
+      new Set(view.getAllByRole('heading', { level: 3 }).map((card) => card.textContent.trim())),
+    ).toEqual(new Set(PROFILE_CATALOGUE.map((recipe) => recipe.title)));
+  });
+
+  it('place la pastille en tête de la vue résultats, avant le titre', async () => {
+    storeActiveProfile('patissier');
+    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    TestBed.inject(RecipeService).setSearchQuery('maison');
+    await fixture.whenStable();
+
+    const title = view.getByRole('heading', { level: 1 });
+    expect(flattened(title)).toBe('Résultats pour « maison »');
+    expect(precedes(view.getByRole('button', { name: REMOVE_PATISSIER }), title)).toBe(true);
+  });
+
+  it('passe en vue résultats avec un titre, un compte nul et le bouton du profil quand le profil exclut tout', async () => {
+    storeActiveProfile('patissier');
+
+    const { view } = await openCatalog(flushList(WITHOUT_DESSERTS));
+
+    expect(level1Titles(view)).toEqual(['Toutes les recettes']);
+    expect(
+      view
+        .getAllByText('0 recette trouvée')
+        .filter((element) => element.getAttribute('role') !== 'status')
+        .map((element) => element.tagName),
+    ).toEqual(['P']);
+    expect(announced(view)).toEqual(['0 recette trouvée']);
+    expect(view.getByRole('heading', { level: 2, name: NO_MATCH })).toBeTruthy();
+    expect(view.getAllByRole('button', { name: REMOVE_PATISSIER })).toHaveLength(2);
+    expect(
+      view.getByRole('link', { name: '+ Enregistrer cette recette' }).getAttribute('href'),
+    ).toBe('/recettes/nouvelle');
+  });
+
+  it('remet « Chef de Famille » et rend l’accueil depuis le bouton de l’état vide', async () => {
+    storeActiveProfile('patissier');
+    const { view, fixture } = await openCatalog(flushList(WITHOUT_DESSERTS));
+    const fromEmptyState = view.getAllByRole('button', { name: REMOVE_PATISSIER }).at(-1);
+    if (fromEmptyState === undefined) throw new Error('Aucun bouton du profil dans l’état vide');
+
+    await userEvent.click(fromEmptyState);
+    await fixture.whenStable();
+
+    expect(storedProfileId()).toBe('chef-family');
+    expect(level1Titles(view)).toEqual(['Smash burger']);
+    expect(view.queryAllByRole('button', { name: ANY_REMOVE })).toEqual([]);
+  });
+
+  it('garde une seule région de statut, vide, sur l’accueil sans filtre', async () => {
+    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    expect(announced(view)).toEqual(['']);
+  });
+
+  it('annonce le compte dans la même région au changement de profil puis de recherche', async () => {
+    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const regions = () => view.queryAllByRole('status');
+    const initial = regions();
+    const initialTexts = initial.map(flattened);
+
+    TestBed.inject(ProfileService).selectProfile(DEFAULT_PROFILES[1]);
+    await fixture.whenStable();
+    const afterProfile = regions();
+    const afterProfileTexts = afterProfile.map(flattened);
+    TestBed.inject(RecipeService).setSearchQuery('maison');
+    await fixture.whenStable();
+    const afterSearch = regions();
+
+    expect([initialTexts, afterProfileTexts, afterSearch.map(flattened)]).toEqual([
+      [''],
+      ['2 recettes trouvées'],
+      ['1 recette trouvée'],
+    ]);
+    expect(new Set([...initial, ...afterProfile, ...afterSearch]).size).toBe(1);
+  });
+
+  it('annonce le compte d’une recherche seule et se vide quand la recherche est effacée', async () => {
+    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const recipes = TestBed.inject(RecipeService);
+
+    recipes.setSearchQuery('maison');
+    await fixture.whenStable();
+    const whileSearching = announced(view);
+    recipes.setSearchQuery('');
+    await fixture.whenStable();
+
+    expect(whileSearching).toEqual(['3 recettes trouvées']);
+    expect(announced(view)).toEqual(['']);
+  });
+
+  it.each([
+    { cas: 'la pastille sur l’accueil', served: PROFILE_CATALOGUE },
+    { cas: 'l’état vide du profil', served: WITHOUT_DESSERTS },
+  ])('ne présente aucune violation axe avec $cas', async ({ served }) => {
+    storeActiveProfile('patissier');
+    const { root } = await openCatalog(flushList(served));
+
+    const results = await axe.run(root, {
+      runOnly: { type: 'tag', values: WCAG_22_AA },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 });

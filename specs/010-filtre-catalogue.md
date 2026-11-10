@@ -621,6 +621,65 @@ Scaffold dû au GREEN :
 - `src/app/core/models/profile.model.ts` : `ProfileId`, `KnownProfile` et `DEFAULT_PROFILE`.
 - `ProfileService.profiles: readonly KnownProfile[]`.
 
+### Tranche 2 — la pastille, l'état vide et l'annonce
+
+**Domaine pur** — `src/app/features/recipes/domain/catalog-view.spec.ts` (carve-out « domaine pur », 18 tests). Le plan laissait les signatures ouvertes (`catalogView(…)`, `resultsAnnouncement(…)`) ; le RED les fixe en objets nommés :
+`catalogView({ catalogue: 'loading' | 'unavailable' | 'empty' | 'ready', refined, visibleCount }): CatalogView` et
+`resultsAnnouncement({ view: CatalogView, filtering, resultCount, visibleCount }): string`.
+
+- `foundLabel(n)` (4 lignes `it.each`) : 0 → « 0 recette trouvée », 1 → « 1 recette trouvée », 2 → « 2 recettes trouvées », 17 → « 17 recettes trouvées ».
+- `catalogView` (7 lignes, `toEqual({ kind })`) : précédence `unavailable` (même affiné) → `results` si affiné (pendant le chargement et sur catalogue vide) → `loading` → `empty-catalogue` → `results` si `visibleCount` vaut 0 → `home`.
+- `resultsAnnouncement` (7 lignes, `toBe`) : vue `results` filtrée → `foundLabel(resultCount)` ; vue `home` filtrée → `foundLabel(visibleCount)` ; zéro → « 0 recette trouvée » ; `home` sans filtre → `''` ; `loading`, `unavailable`, `empty-catalogue` → `''` même filtrés.
+
+**Page** — `src/app/features/recipes/ui/catalog-page.spec.ts`, nouveau `describe('CatalogPage — pastille du profil, état vide et annonce')` (10 tests, harnais `openCatalog` existant, profil seedé avant `render`). Fixture : `PROFILE_CATALOGUE`, ou `[BURGER, CACIO, BOEUF]` (aucun dessert) pour « le profil exclut tout ».
+
+- Pastille sur l'accueil (Atelier Sucré) : texte « Profil : Atelier Sucré », un seul bouton « Retirer le filtre du profil Atelier Sucré », placé avant le h1 « Tarte Tatin » dans le DOM.
+- Clic sur la pastille : `activeProfile().id` vaut `chef-family`, le stockage aussi (`storedProfileId()`), plus aucun bouton « Retirer le filtre du profil… », h1 « Smash burger », et les titres de cartes forment l'ensemble des 6 recettes.
+- Vue résultats (Atelier Sucré + recherche « maison ») : h1 « Résultats pour « maison » », bouton de la pastille avant ce h1.
+- Le profil exclut tout : h1 exactement `['Toutes les recettes']`, `<p>` « 0 recette trouvée », h2 « Aucune recette ne correspond à votre recherche », 2 boutons « Retirer le filtre du profil Atelier Sucré » (pastille + état vide), lien « + Enregistrer cette recette » vers `/recettes/nouvelle`.
+- Clic sur le bouton de l'état vide : stockage `chef-family`, h1 « Smash burger » (accueil), plus aucun bouton du profil.
+- Accueil sans filtre : régions `status` de la page exactement `['']`.
+- Même région au fil des changements : `['']` → (Atelier Sucré) `['2 recettes trouvées']` → (recherche « maison ») `['1 recette trouvée']`, et un seul élément sur les trois relevés (`Set` de taille 1) — la région préexiste au changement.
+- Recherche seule (Chef de Famille, « maison ») : `['3 recettes trouvées']`, puis `['']` une fois la recherche effacée.
+- axe (WCAG 2.2 AA, `color-contrast` coupée sous jsdom) : zéro violation avec la pastille sur l'accueil, et avec l'état vide du profil (2 lignes `it.each`). **Verts à ce stade** : garde a11y qui ne mord qu'une fois la pastille et l'état vide rendus.
+- Inchangé et vert : « propose d'enregistrer une recette par un lien vers la fenêtre d'ajout » (état vide d'une recherche seule).
+
+**Shell** — `src/app/app.spec.ts`, `describe('App — régions live partagées')` (2 tests ajoutés) :
+
+- Sur `/`, les régions `status` hors de `app-toast-stack` sont exactement une, contenue dans `main`, de texte `''`.
+- Recherche du titre servi puis notice info : région du catalogue `['1 recette trouvée']`, région polie de la pile `['Information : Recette enregistrée.']` — aucune ne recouvre l'autre.
+
+**Changement de contrat explicite** (`app.spec.ts`, « régions live partagées », conforme au point 3 de l'ADR du catalogue) : les 4 tests existants lisaient les régions sur toute la racine (`liveRegions(root)`, 6 sites) ; ils lisent désormais `toastRegions(root)`, déjà utilisé par le `describe` voisin. Raison : la page catalogue ajoute sa propre région `status` sur `/`, que l'invariant « deux régions de notification » ne vise pas. Aucune valeur attendue ni assertion n'a bougé : 18 `expect(` dans le `describe` avant, les mêmes 18 après, plus 4 dans les 2 tests ajoutés (22). Le resserrement est compensé par le test qui épingle la région du catalogue (exactement une, dans `main`, vide).
+
+**Builder étendu** : `testing/profile-catalogue.ts` gagne `storedProfileId()` (lecture du stockage `unknown`, sans cast).
+
+**Sweeps** :
+
+- Libellés touchés (« recette(s) trouvée(s) », « Réinitialiser les filtres », « Retirer le filtre », « Toutes les recettes », « Profil : ») : `grep` sur `src` et `server`. Seuls hits de test hors scope : « Aucune recette trouvée sur cette page. » (message d'import, sans rapport).
+- Régions `status` comptées : `grep` de `ByRole('status')`, `[role="status"]`, `aria-live` sur tous les `*.spec.ts`. Seules `app.spec.ts` et `catalog-page.spec.ts` montent le catalogue ; `avatar-section` et `profile-info-page` montent l'app hors `/` et utilisent `toContain` ; `catalog-page` « montre seulement le chargement » cherche la région du squelette par `closest`, insensible à une région de plus.
+- État seedé du profil : seule la tranche 1 (`catalog-page`, `catalog.facade`) seede un profil filtrant ; la pastille et la région n'y ajoutent ni titre h1/h2/h3 ni rangée, `shownCatalogue` reste inchangé.
+
+**Preuve RED** :
+
+- RED confirmé via la commande test du profil le 2026-11-11 00:09, après `pnpm run ng cache clean`.
+- `pnpm run typecheck` échoue sur un seul diagnostic attendu au GREEN : `TS2307` `./catalog-view` (`catalog-view.spec.ts`). `pnpm run test` échoue au build sur ce même `TS2307`. `pnpm run lint` : 11 erreurs `no-unsafe-*`, toutes dans `catalog-view.spec.ts`, en cascade du module absent ; sous sonde, lint vert sur les 4 fichiers touchés. `format:check` est vert.
+- Sonde jetable : un `catalog-view.ts` typé et neutre (`foundLabel` → nombre seul, `catalogView` → `results` si affiné sinon `home`, `resultsAnnouncement` → `'x'` si filtré), retiré ensuite. Résultat : **24 failed / 1379 total**, 3 fichiers en échec, 59 verts.
+- Nature : 20 `AssertionError` et 4 `TestingLibraryElementError` (pastille ou bouton « Retirer le filtre du profil Atelier Sucré » introuvable) — aucune erreur de harnais. Les 6 nouveaux tests verts sous sonde : 2 axe (garde), 4 lignes du domaine que la sonde neutre satisfait par hasard. Toutes les suites existantes, dont les 4 tests adaptés et « + Enregistrer cette recette », restent vertes.
+
+Adaptation mécanique : `src/app/app.spec.ts` — 6 sites `liveRegions(root)` repointés sur `toastRegions(root)`, aucune valeur attendue modifiée.
+
+Corrections de tests relevées au GREEN (1376/1379 → 1379/1379, aucun fichier applicatif touché) :
+
+- `catalog-page.spec.ts`, « le profil exclut tout » : la région annonce le même `foundLabel` que le `<p>` visible, d'où deux nœuds « 0 recette trouvée ». Le `<p>` visible est visé hors `role="status"` (`toEqual(['P'])`), et la région est vérifiée à part (`['0 recette trouvée']`). 5 → 6 `expect(`, rien de relâché.
+- `catalog-page.spec.ts`, « même région au changement » : le test lisait le texte du même nœud en fin de test, donc trois fois le dernier. Le texte est désormais relevé à chaque étape ; l'identité reste prouvée par le `Set` de taille 1. 2 → 2 `expect(`, mêmes valeurs attendues.
+- `security-page.spec.ts`, « déconnecte, ramène à l'accueil et annonce la suppression » : trou du sweep. Le test finit sur `/` et lisait `getByRole('status')` sur toute l'app. La requête est restreinte à la pile par `toastStackOf(root)` (nouvelle doublure partagée `core/notifications/testing/toast-stack.ts`). 2 → 2 `expect(`, même valeur attendue.
+- Sweep refait : tous les `*.spec.ts` qui montent l'app routée et lisent `ByRole('status')`. Dans `app.spec.ts`, les lectures sur `/` passent déjà par `toastRegions` ou visent la région du catalogue. Dans `security-page.spec.ts`, seul le test ci-dessus finit sur `/` ; les autres lisent la région depuis `/compte/securite`. `avatar-section` et `profile-info-page` restent hors de `/` et utilisent `toContain`. `sign-in-page` et `reset-password-page` ne montent pas l'app routée.
+
+Scaffold dû au GREEN :
+
+- `src/app/features/recipes/domain/catalog-view.ts` : `CatalogView`, `foundLabel`, `catalogView`, `resultsAnnouncement` (signatures ci-dessus).
+- `src/app/features/recipes/ui/profile-filter-chip.ts`, `catalog-results.ts`, `no-matching-recipes.ts` ; `<p role="status" class="sr-only">` persistant dans `CatalogPage`.
+
 ## Implémentation
 
 ### Tranche 1 — le profil filtre tout le catalogue
@@ -651,6 +710,44 @@ Scaffold dû au GREEN :
   dans le template) n'est pas touché : la grille quitte `CatalogPage` en tranche 2
   (`CatalogResults`).
 
+### Tranche 2 — la pastille, l'état vide et l'annonce
+
+- `domain/catalog-view.ts` : `CatalogView`, `foundLabel`, `catalogView` et `resultsAnnouncement`,
+  avec les signatures en objets nommés fixées par le RED. `resultsAnnouncement` est un `switch`
+  exhaustif sur `view.kind`.
+- `CatalogFacade` gagne `profileFilter` (le profil actif si `PROFILE_FILTERS[id] !== null`,
+  sinon `null`), `refined` (recherche non vide ou onglet différent de « Tous ») et
+  `clearProfile()` (`selectProfile(DEFAULT_PROFILE)` : son et persistance existants).
+- `CatalogPage` : un seul `@switch (view().kind)` sur `catalogView` remplace `isCustomFiltered`
+  et l'ancien enchaînement `@if` / `@switch`. La précédence est inchangée sans profil filtrant
+  (`catalogueState` place déjà `unavailable` en tête). La région
+  `<p role="status" class="sr-only">` est persistante, hors de tout bloc conditionnel. Son texte
+  `resultsAnnouncement` reçoit `filtering = refined || profileFilter !== null`.
+- `ProfileFilterChip` : classes portées par `host` (pas d'élément enveloppe), texte
+  « Profil : {nom} » en `white` sur `zinc-800`, bouton icône `x` en `zinc-300`, nommé par
+  `aria-label`, contour `focus-visible` blanc. Sur l'accueil, la pastille est dans une bande
+  `pt-20 px-4 md:px-12` au-dessus de la bannière. En vue résultats, elle est projetée
+  (`<ng-content />`) en tête de `CatalogResults`, avant le h1.
+- `CatalogResults` : en-tête, grille et état vide extraits de la page. Le titre vaut « Résultats
+  pour « q » », sinon le nom de l'onglet, sinon « Toutes les recettes ». Le compte visible
+  passe par `foundLabel`, et la durée des cartes par `totalMinutes`, comme annoncé en tranche 1.
+  Le bouton « ✕ Réinitialiser les filtres » est inchangé : `resetFilters` arrive en tranche 3.
+- `NoMatchingRecipes` : le texte et le lien « + Enregistrer cette recette » de l'état vide sont
+  repris tels quels. Le bouton secondaire « Retirer le filtre du profil {nom} »
+  (`border-zinc-500`) est rendu si `profileName` n'est pas `null`, avec la sortie
+  `removeProfile`.
+- **Écarts validés** :
+  - `CatalogView` est une `interface` et non un `type` (règle de lint
+    `consistent-type-definitions` du dépôt).
+  - La pastille de la vue résultats est rendue par `CatalogPage`, puis projetée dans
+    `CatalogResults`.
+  - `refined` ne couvre pas encore les critères (tranche 3).
+- Le RED contenait trois défauts de test, signalés puis corrigés par `qa` :
+  - un `getByText` ambigu entre le compte visible et la région ;
+  - des textes relevés après coup sur un même nœud ;
+  - `security-page.spec.ts` interrogeait toutes les régions `status` sur `/`.
+
 ## Journal des tranches
 
 - **Tranche 1 — le profil filtre tout le catalogue** : GREEN 1349 passed / 1349 total · refactor : les cinq carrousels par catégorie de `CatalogPage` passent par un `visibleIn(category)` privé (5 sites d'appel dans le même fichier) ; `matchesSearch` factorise le test d'inclusion insensible à la casse
+- **Tranche 2 — la pastille, l'état vide et l'annonce** : GREEN 1379 passed / 1379 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : ni nom cryptique, ni wrapper redondant, ni dérivation restée dans un composant)

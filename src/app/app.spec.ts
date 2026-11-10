@@ -256,7 +256,7 @@ describe('App — régions live partagées', () => {
   it('expose une région de statut et une région d’alerte, vides, dans le shell sur /', async () => {
     const { root } = await startAppAt('/');
 
-    const { status, alert, announcing } = liveRegions(root);
+    const { status, alert, announcing } = toastRegions(root);
     expect(textsOf(status)).toEqual(['']);
     expect(textsOf(alert)).toEqual(['']);
     expect(status.map((region) => region.getAttribute('aria-live'))).toEqual(['polite']);
@@ -270,7 +270,7 @@ describe('App — régions live partagées', () => {
 
   it('annonce une erreur dans la seule région d’alerte, sans toucher au statut', async () => {
     const { root, fixture } = await startAppAt('/');
-    const before = liveRegions(root);
+    const before = toastRegions(root);
 
     TestBed.inject(NotificationStore).notify({
       kind: 'error',
@@ -278,7 +278,7 @@ describe('App — régions live partagées', () => {
     });
     await fixture.whenStable();
 
-    const after = liveRegions(root);
+    const after = toastRegions(root);
     expect(after.alert).toEqual(before.alert);
     expect(after.status).toEqual(before.status);
     expect(textsOf(after.alert)).toEqual([
@@ -289,12 +289,12 @@ describe('App — régions live partagées', () => {
 
   it('annonce une information dans la seule région de statut, sans toucher à l’alerte', async () => {
     const { root, fixture } = await startAppAt('/');
-    const before = liveRegions(root);
+    const before = toastRegions(root);
 
     TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
     await fixture.whenStable();
 
-    const after = liveRegions(root);
+    const after = toastRegions(root);
     expect(after.status).toEqual(before.status);
     expect(after.alert).toEqual(before.alert);
     expect(textsOf(after.status)).toEqual(['Information : Recette enregistrée.']);
@@ -315,7 +315,31 @@ describe('App — régions live partagées', () => {
 
     expect(shown).toEqual(['Information : Recette enregistrée.']);
     expect(view.queryByRole('list', { name: 'Notifications' })).toBeNull();
-    expect(textsOf(liveRegions(root).status)).toEqual(['']);
+    expect(textsOf(toastRegions(root).status)).toEqual(['']);
+  });
+
+  it('ajoute sur / une seule région de résultats, vide, propre au catalogue', async () => {
+    const { root, view } = await startAppAt('/');
+
+    const shell = toastRegions(root).status;
+    const outsideShell = liveRegions(root).status.filter((region) => !shell.includes(region));
+    expect(outsideShell.map((region) => view.getByRole('main').contains(region))).toEqual([true]);
+    expect(textsOf(outsideShell)).toEqual(['']);
+  });
+
+  it('garde le compte de résultats et la notice chacun dans sa région', async () => {
+    const { root, fixture } = await startAppAt('/');
+    const shell = toastRegions(root).status;
+    const catalogRegions = () =>
+      liveRegions(root).status.filter((region) => !shell.includes(region));
+
+    TestBed.inject(RecipeService).setSearchQuery(heroTitle);
+    await fixture.whenStable();
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
+    await fixture.whenStable();
+
+    expect(textsOf(catalogRegions())).toEqual(['1 recette trouvée']);
+    expect(textsOf(toastRegions(root).status)).toEqual(['Information : Recette enregistrée.']);
   });
 
   it('ne présente aucune violation axe sur / avec un message affiché', async () => {

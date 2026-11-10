@@ -22,6 +22,7 @@ export const FAVORITE_WRITE_FAILURES: readonly WriteFailure[] = [
     label: '404 recette inconnue',
     reply: refuse(404, { type: 'about:blank', title: 'Introuvable', status: 404 }),
     status: 404,
+    kind: 'error',
     message: 'La recette demandée est introuvable.',
   },
 ];

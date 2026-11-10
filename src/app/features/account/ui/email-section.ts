@@ -102,9 +102,9 @@ export class EmailSection {
     }
     this.change.set(EMPTY_CHANGE);
     tree().reset();
-    this.notifications.notify(
-      'info',
-      'Un lien de confirmation a été envoyé à votre adresse actuelle.',
-    );
+    this.notifications.notify({
+      kind: 'info',
+      text: 'Un lien de confirmation a été envoyé à votre adresse actuelle.',
+    });
   }
 }

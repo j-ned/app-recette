@@ -3,7 +3,7 @@ import { RouterOutlet } from '@angular/router';
 import { NavbarComponent } from './components/navbar/navbar';
 import { RecipeDetailModalComponent } from './components/recipe-detail-modal/recipe-detail-modal';
 import { CookingModeComponent } from './components/cooking-mode/cooking-mode';
-import { LiveRegion } from './shared/ui/live-region';
+import { ToastStack } from './shared/ui/toasts/toast-stack';
 
 @Component({
   selector: 'app-root',
@@ -12,7 +12,7 @@ import { LiveRegion } from './shared/ui/live-region';
     NavbarComponent,
     RecipeDetailModalComponent,
     CookingModeComponent,
-    LiveRegion,
+    ToastStack,
   ],
   templateUrl: './app.html',
 })

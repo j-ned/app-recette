@@ -7,6 +7,7 @@ import { FavoritesGateway } from './domain/favorites.gateway';
 import { HttpFavoritesGateway } from './infra/http-favorites.gateway';
 import { appConfig } from '../../app.config';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { shownNotices } from '../../core/notifications/testing/shown-notices';
 import { AuthGateway } from '../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../auth/infra/http-auth.gateway';
 import { sessionExpiredInterceptor } from '../auth/infra/session-expired.interceptor';
@@ -115,7 +116,7 @@ describe('FavoritesStore', () => {
     it('enregistre sur l’appareil la recette ajoutée, sans appel au serveur', async () => {
       const { httpMock, store, settle } = await startStore(null);
 
-      await store.toggle('tatin');
+      await expect(store.toggle('tatin')).resolves.toBe('added');
       await settle();
 
       expect(idsOf(store)).toEqual(['tatin']);
@@ -126,7 +127,7 @@ describe('FavoritesStore', () => {
     it('retire de l’appareil une recette déjà favorite, sans appel au serveur', async () => {
       const { httpMock, store, settle } = await startStore(null, '["tatin","curry"]');
 
-      await store.toggle('tatin');
+      await expect(store.toggle('tatin')).resolves.toBe('removed');
       await settle();
 
       expect(idsOf(store)).toEqual(['curry']);
@@ -179,7 +180,9 @@ describe('FavoritesStore', () => {
         reply(await nextRequest(MERGE_FAVORITES));
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+          expect(shownNotices(notifications)).toEqual([
+            { kind: 'warning', text: MERGE_FAILED_MESSAGE },
+          ]);
         });
         expect(storedFavoriteIds()).toEqual(['tatin', 'curry']);
         expect(httpMock.match(MERGE_FAVORITES)).toEqual([]);
@@ -245,7 +248,7 @@ describe('FavoritesStore', () => {
       const toggled = store.toggle('tatin');
       const shownWhilePending = idsOf(store);
       (await nextRequest(addFavorite('tatin'))).flush(null, NO_CONTENT);
-      await toggled;
+      await expect(toggled).resolves.toBe('added');
       await settle();
 
       expect(shownWhilePending).toEqual(['curry', 'tatin']);
@@ -260,7 +263,7 @@ describe('FavoritesStore', () => {
       const toggled = store.toggle('tatin');
       const shownWhilePending = idsOf(store);
       (await nextRequest(removeFavorite('tatin'))).flush(null, NO_CONTENT);
-      await toggled;
+      await expect(toggled).resolves.toBe('removed');
       await settle();
 
       expect(shownWhilePending).toEqual(['curry']);
@@ -271,15 +274,15 @@ describe('FavoritesStore', () => {
 
     it.each(FAVORITE_WRITE_FAILURES)(
       'annule l’ajout affiché et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { store, notifications, nextRequest } = await startSignedIn(['curry']);
 
         const toggled = store.toggle('tatin');
         reply(await nextRequest(addFavorite('tatin')));
-        await toggled;
+        await expect(toggled).resolves.toBe('failed');
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry']);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -288,15 +291,15 @@ describe('FavoritesStore', () => {
 
     it.each(FAVORITE_WRITE_FAILURES)(
       'annule le retrait affiché et annonce le refus ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { store, notifications, nextRequest } = await startSignedIn(['curry', 'tatin']);
 
         const toggled = store.toggle('tatin');
         reply(await nextRequest(removeFavorite('tatin')));
-        await toggled;
+        await expect(toggled).resolves.toBe('failed');
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry', 'tatin']);
       },
@@ -310,13 +313,15 @@ describe('FavoritesStore', () => {
         { type: 'about:blank', title: 'Authentification requise', status: 401 },
         { status: 401, statusText: 'Unauthorized' },
       );
-      await toggled;
+      await expect(toggled).resolves.toBe('failed');
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({
-          kind: 'error',
-          text: 'Votre session a expiré. Connectez-vous pour continuer.',
-        });
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'warning',
+            text: 'Votre session a expiré. Connectez-vous pour continuer.',
+          },
+        ]);
       });
       expect(session.state()).toEqual({ status: 'anonymous' });
       await vi.waitFor(() => {
@@ -335,7 +340,7 @@ describe('FavoritesStore', () => {
       expect(httpMock.match(removeFavorite('tatin'))).toEqual([]);
       expect(idsOf(store)).toEqual(['tatin']);
       put.flush(null, NO_CONTENT);
-      await Promise.all([first, second]);
+      await expect(Promise.all([first, second])).resolves.toEqual(['added', 'ignored']);
       await settle();
       expect(idsOf(store)).toEqual(['tatin']);
       httpMock.verify();
@@ -345,11 +350,11 @@ describe('FavoritesStore', () => {
       const { store, nextRequest } = await startSignedIn([]);
       const first = store.toggle('tatin');
       (await nextRequest(addFavorite('tatin'))).flush(null, NO_CONTENT);
-      await first;
+      await expect(first).resolves.toBe('added');
 
       const second = store.toggle('tatin');
       (await nextRequest(removeFavorite('tatin'))).flush(null, NO_CONTENT);
-      await second;
+      await expect(second).resolves.toBe('removed');
 
       expect(idsOf(store)).toEqual([]);
     });
@@ -366,7 +371,7 @@ describe('FavoritesStore', () => {
         { status: 500, statusText: 'Erreur' },
       );
       curryRequest.flush(null, NO_CONTENT);
-      await Promise.all([tatin, curry]);
+      await expect(Promise.all([tatin, curry])).resolves.toEqual(['failed', 'added']);
 
       await vi.waitFor(() => {
         expect(idsOf(store)).toEqual(['curry']);
@@ -420,7 +425,7 @@ describe('FavoritesStore', () => {
 
       expect(idsOf(store)).toEqual([]);
       expect(httpMock.match(addFavorite('tatin'))).toEqual([]);
-      await toggled;
+      await expect(toggled).resolves.toBe('ignored');
       expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
       httpMock.expectOne(GET_SESSION);
       httpMock.verify();
@@ -430,13 +435,13 @@ describe('FavoritesStore', () => {
   describe('lecture des favoris du compte', () => {
     it.each(WRITE_FAILURES.filter(({ status }) => [0, 429, 500, 503].includes(status)))(
       'annonce l’échec de la lecture sans la relancer ($label)',
-      async ({ reply, message }: WriteFailure) => {
+      async ({ reply, kind, message }: WriteFailure) => {
         const { httpMock, store, notifications, nextRequest } = await startStore(aSessionBody());
 
         reply(await nextRequest(ACCOUNT_FAVORITES));
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind, text: message }]);
         });
         expect(idsOf(store)).toEqual([]);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -457,10 +462,12 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({
-          kind: 'error',
-          text: 'Le service est indisponible. Réessayez plus tard.',
-        });
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'error',
+            text: 'Le service est indisponible. Réessayez plus tard.',
+          },
+        ]);
       });
       expect(idsOf(store)).toEqual(['tatin']);
     });
@@ -576,7 +583,9 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+        expect(shownNotices(notifications)).toEqual([
+          { kind: 'warning', text: MERGE_FAILED_MESSAGE },
+        ]);
       });
       expect(shownWhilePending).toEqual(['curry', 'tatin']);
       expect(idsOf(store)).toEqual(['curry', 'tatin']);
@@ -607,7 +616,9 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+        expect(shownNotices(notifications)).toEqual([
+          { kind: 'warning', text: MERGE_FAILED_MESSAGE },
+        ]);
       });
       expect(idsOf(store)).toEqual(['curry', 'tatin']);
       expect(storedFavoriteIds()).toEqual(['tatin', 'curry']);
@@ -639,7 +650,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });
@@ -659,7 +670,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['risotto']);
       httpMock.verify();
     });
@@ -682,7 +693,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto', 'tatin']);
       httpMock.verify();
     });
@@ -705,7 +716,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });
@@ -728,7 +739,7 @@ describe('FavoritesStore', () => {
       await removed;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });

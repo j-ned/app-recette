@@ -20,6 +20,7 @@ import axe from 'axe-core';
 import { sessionExpiredInterceptor } from '../../auth/infra/session-expired.interceptor';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { NotificationStore } from '../../../core/notifications/notification-store';
+import { shownNotices } from '../../../core/notifications/testing/shown-notices';
 import { FavoritesGateway } from '../../favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from '../../favorites/infra/http-favorites.gateway';
 import {
@@ -266,10 +267,12 @@ describe('CatalogPage — boutons « Ma liste »', () => {
       TestBed.tick();
       expect(pressedStates(view, 'Tarte Tatin')).toEqual(['false', 'false', 'false']);
     });
-    expect(TestBed.inject(NotificationStore).current()).toEqual({
-      kind: 'error',
-      text: 'Le service est indisponible. Réessayez plus tard.',
-    });
+    expect(shownNotices(TestBed.inject(NotificationStore))).toEqual([
+      {
+        kind: 'error',
+        text: 'Le service est indisponible. Réessayez plus tard.',
+      },
+    ]);
     expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
   });
 

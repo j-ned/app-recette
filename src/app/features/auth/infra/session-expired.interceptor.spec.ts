@@ -10,6 +10,8 @@ import { HttpAuthGateway } from './http-auth.gateway';
 import { SessionStore } from '../session.store';
 import { aSessionBody } from '../testing/session-body.builder';
 import { GET_SESSION, refuse } from '../testing/auth-page.harness';
+import { NotificationStore } from '../../../core/notifications/notification-store';
+import { shownNotices } from '../../../core/notifications/testing/shown-notices';
 
 const problem = (status: number) => ({ type: 'about:blank', title: 'Refus', status });
 
@@ -72,14 +74,14 @@ describe('sessionExpiredInterceptor', () => {
   );
 
   it('garde la session quand une route d’authentification répond 401', async () => {
-    const { httpMock, session } = await signedIn();
-    const signOut = session.signOut();
+    const { httpMock, session, http } = await signedIn();
+    const call = send(http, 'POST', '/api/auth/sign-out');
 
     refuse(401, problem(401))(httpMock.expectOne({ method: 'POST', url: '/api/auth/sign-out' }));
-    await signOut;
 
+    await expect(call).rejects.toMatchObject({ status: 401 });
     expect(session.viewerKey()).toBe('user-ana');
-    expect(session.error()).toBe('sign-out-failed');
+    expect(shownNotices(TestBed.inject(NotificationStore))).toEqual([]);
     httpMock.verify();
   });
 

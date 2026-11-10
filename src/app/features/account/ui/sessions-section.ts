@@ -139,7 +139,7 @@ export class SessionsSection {
   private report(failure: SecurityFailure | null, success: string): void {
     if (failure === null) {
       this.failure.set(null);
-      this.notifications.notify('info', success);
+      this.notifications.notify({ kind: 'success', text: success });
     } else {
       this.failure.set(failure.kind === 'reauth-required' ? null : failure.message);
     }

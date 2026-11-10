@@ -103,6 +103,6 @@ export default class ProfileInfoPage {
       return;
     }
     await this.session.refresh();
-    this.notifications.notify('info', 'Votre nom a été mis à jour.');
+    this.notifications.notify({ kind: 'success', text: 'Votre nom a été mis à jour.' });
   }
 }

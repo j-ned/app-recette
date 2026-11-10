@@ -4,16 +4,32 @@ import { Observable, firstValueFrom, map, tap } from 'rxjs';
 import { CreateRecipeInput, Recipe, RecipeCategory } from '../models/recipe.model';
 import { SoundService } from './sound.service';
 import { NotificationStore } from '../notifications/notification-store';
-import { failureMessage } from '../http/failure-message';
+import { failureNotice } from '../http/failure-message';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { SessionStore } from '../../features/auth/session.store';
 import { FavoritesStore } from '../../features/favorites/favorites.store';
+import type { NoticeMessage } from '../notifications/notice';
 
 type CatalogueState =
   | { readonly status: 'loading' }
   | { readonly status: 'unavailable' }
   | { readonly status: 'empty' }
   | { readonly status: 'ready' };
+
+const counted = (count: number, noun: string): string =>
+  `${String(count)} ${noun}${count > 1 ? 's' : ''}`;
+
+const createdNotice = ({ title }: Recipe): NoticeMessage => ({
+  kind: 'success',
+  text: `Recette « ${title} » ajoutée au catalogue.`,
+});
+
+const DELETED_NOTICE: NoticeMessage = { kind: 'success', text: 'Recette supprimée.' };
+
+const importedNotice = ({ title, ingredients, steps }: CreateRecipeInput): NoticeMessage => ({
+  kind: 'success',
+  text: `Recette « ${title} » importée : ${counted(ingredients.length, 'ingrédient')}, ${counted(steps.length, 'étape')}. Vérifiez-la puis enregistrez-la.`,
+});
 
 @Injectable({
   providedIn: 'root',
@@ -156,6 +172,7 @@ export class RecipeService {
   createRecipe(input: CreateRecipeInput): Promise<Recipe | null> {
     return this.send(this.gateway.create(input), (saved) => {
       if (this.catalogue.hasValue()) this.catalogue.update((current) => [saved, ...current]);
+      this.notifications.notify(createdNotice(saved));
     });
   }
 
@@ -167,13 +184,15 @@ export class RecipeService {
       if (this.selectedRecipeSignal()?.id === id) {
         this.selectedRecipeSignal.set(null);
       }
+      this.notifications.notify(DELETED_NOTICE);
     });
     return deleted ?? false;
   }
 
   importRecipeFromUrl(url: string): Promise<CreateRecipeInput | null> {
-    return this.send(this.gateway.importFromUrl(url), () => {
+    return this.send(this.gateway.importFromUrl(url), (extracted) => {
       this.sound.playPop();
+      this.notifications.notify(importedNotice(extracted));
     });
   }
 
@@ -186,7 +205,7 @@ export class RecipeService {
           tap({
             next: onSuccess,
             error: (cause: unknown) => {
-              this.notifications.notify('error', failureMessage(cause));
+              this.notifications.notify(failureNotice(cause));
             },
           }),
         ),

@@ -4,11 +4,13 @@
   "caret-down": { "phosphor": "caret-down", "weight": "bold" },
   "caret-left": { "phosphor": "caret-left", "weight": "bold" },
   "caret-right": { "phosphor": "caret-right", "weight": "bold" },
+  "check-circle-fill": { "phosphor": "check-circle", "weight": "fill" },
   "check-fill": { "phosphor": "check-fat", "weight": "fill" },
   "device-mobile": { "phosphor": "device-mobile", "weight": "bold" },
   "heart": { "phosphor": "heart", "weight": "bold" },
   "heart-fill": { "phosphor": "heart", "weight": "fill" },
   "info": { "phosphor": "info", "weight": "bold" },
+  "info-fill": { "phosphor": "info", "weight": "fill" },
   "link": { "phosphor": "link", "weight": "bold" },
   "lock": { "phosphor": "lock", "weight": "bold" },
   "monitor": { "phosphor": "monitor", "weight": "bold" },
@@ -21,5 +23,8 @@
   "sign-out": { "phosphor": "sign-out", "weight": "bold" },
   "trash": { "phosphor": "trash", "weight": "bold" },
   "user": { "phosphor": "user", "weight": "bold" },
-  "user-fill": { "phosphor": "user", "weight": "fill" }
+  "user-fill": { "phosphor": "user", "weight": "fill" },
+  "warning-fill": { "phosphor": "warning", "weight": "fill" },
+  "warning-octagon-fill": { "phosphor": "warning-octagon", "weight": "fill" },
+  "x": { "phosphor": "x", "weight": "bold" }
 }

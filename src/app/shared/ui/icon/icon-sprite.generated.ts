@@ -5,11 +5,13 @@ export type IconName =
   | 'caret-down'
   | 'caret-left'
   | 'caret-right'
+  | 'check-circle-fill'
   | 'check-fill'
   | 'device-mobile'
   | 'heart'
   | 'heart-fill'
   | 'info'
+  | 'info-fill'
   | 'link'
   | 'lock'
   | 'monitor'
@@ -22,5 +24,8 @@ export type IconName =
   | 'sign-out'
   | 'trash'
   | 'user'
-  | 'user-fill';
-export const ICON_SPRITE_URL = '/icons/sprite.a3022b7e783b.svg';
+  | 'user-fill'
+  | 'warning-fill'
+  | 'warning-octagon-fill'
+  | 'x';
+export const ICON_SPRITE_URL = '/icons/sprite.22f47eb5acc3.svg';

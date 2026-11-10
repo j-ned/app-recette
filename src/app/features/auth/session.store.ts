@@ -1,7 +1,11 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { ZodError } from 'zod';
 import { GetSessionResponse } from '../../core/models/session.model';
+import { failureNotice } from '../../core/http/failure-message';
+import type { NoticeMessage } from '../../core/notifications/notice';
+import { NotificationStore } from '../../core/notifications/notification-store';
 import { AuthGateway } from './domain/auth.gateway';
 
 type SessionUser = NonNullable<GetSessionResponse>['user'];
@@ -9,11 +13,18 @@ type SessionState =
   | { readonly status: 'loading' }
   | { readonly status: 'anonymous' }
   | { readonly status: 'authenticated'; readonly user: SessionUser };
-type SessionError = 'invalid-response' | 'unavailable' | 'sign-out-failed';
+type SessionError = 'invalid-response' | 'unavailable';
+
+const SIGNED_OUT: NoticeMessage = { kind: 'info', text: 'Déconnexion effectuée.' };
+
+// Un 401 dit que le serveur n'a déjà plus de session : la garder ici contredirait le serveur.
+const sessionAlreadyGone = (cause: unknown): boolean =>
+  cause instanceof HttpErrorResponse && cause.status === 401;
 
 @Injectable({ providedIn: 'root' })
 export class SessionStore {
   private readonly gateway = inject(AuthGateway);
+  private readonly notifications = inject(NotificationStore);
   private readonly current = signal<SessionState>({ status: 'loading' });
   private readonly lastError = signal<SessionError | null>(null);
 
@@ -38,11 +49,15 @@ export class SessionStore {
   async signOut(): Promise<void> {
     try {
       await firstValueFrom(this.gateway.signOut(), { defaultValue: undefined });
-      this.current.set({ status: 'anonymous' });
-      this.lastError.set(null);
-    } catch {
-      this.lastError.set('sign-out-failed');
+    } catch (cause) {
+      if (!sessionAlreadyGone(cause)) {
+        this.notifications.notify(failureNotice(cause));
+        return;
+      }
     }
+    this.current.set({ status: 'anonymous' });
+    this.lastError.set(null);
+    this.notifications.notify(SIGNED_OUT);
   }
 
   async refresh(): Promise<void> {

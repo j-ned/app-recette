@@ -150,7 +150,7 @@ export class PasswordSection {
     if (failure === null) {
       this.change.set(EMPTY_CHANGE);
       tree().reset();
-      this.notifications.notify('info', 'Votre mot de passe a été changé.');
+      this.notifications.notify({ kind: 'success', text: 'Votre mot de passe a été changé.' });
       return undefined;
     }
     if (failure.kind === 'wrong-current-password') {
@@ -175,7 +175,7 @@ export class PasswordSection {
     this.setFailure.set(null);
     const failure = await this.security.setPassword(this.definition().newPassword);
     if (failure === null) {
-      this.notifications.notify('info', 'Votre mot de passe a été défini.');
+      this.notifications.notify({ kind: 'success', text: 'Votre mot de passe a été défini.' });
     } else {
       this.setFailure.set(messageOf(failure));
     }

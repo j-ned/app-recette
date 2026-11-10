@@ -27,6 +27,8 @@ const PHOTO_FIELD = 'Envoyer une photo';
 const URL_FIELD = "URL de l'image (haute résolution) *";
 const UNAVAILABLE = 'L’envoi de photo est indisponible, collez une URL.';
 const EXTERNAL_URL = 'https://images.example.org/tarte-aux-poireaux.jpg';
+const IMPORTED =
+  'Recette « Tarte aux poireaux de Mamie » importée : 1 ingrédient, 1 étape. Vérifiez-la puis enregistrez-la.';
 
 const availability = (enabled: boolean) => ({
   request: AVAILABILITY,
@@ -92,14 +94,35 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
       return app.pending(CREATE);
     };
 
-    const alerts = () =>
+    const announced = (role: 'alert' | 'status') =>
       app.view
-        .queryAllByRole('alert')
-        .map((alert) => alert.textContent.trim())
+        .queryAllByRole(role)
+        .map((region) => region.textContent.trim())
         .filter((text) => text.length > 0);
+    const alerts = () => announced('alert');
+    const statuses = () => announced('status');
 
-    return { ...app, dialog, importSample, sendPhoto, publish, alerts };
+    return { ...app, dialog, importSample, sendPhoto, publish, alerts, statuses };
   };
+
+  it('annonce l’import réussi par une seule notification, hors de la fenêtre', async () => {
+    const studio = await openStudio();
+
+    await studio.importSample();
+
+    const toast = within(studio.view.getByRole('list', { name: 'Notifications' }));
+    expect(studio.statuses()).toStrictEqual([`Succès : ${IMPORTED}`]);
+    expect(
+      toast.getAllByRole('listitem').map((item) => item.textContent.replace(/\s+/g, ' ').trim()),
+    ).toEqual([`Succès : ${IMPORTED}`]);
+    expect(
+      studio.dialog.queryAllByText(/Tarte aux poireaux de Mamie/).map((node) => node.textContent),
+    ).toEqual([]);
+    expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
+      'value',
+      'Tarte aux poireaux de Mamie',
+    );
+  });
 
   it('publie la recette avec l’adresse définitive de la photo envoyée', async () => {
     const studio = await openStudio();
@@ -197,28 +220,46 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
     expect(studio.dialog.getByLabelText(URL_FIELD)).toBeTruthy();
   });
 
+  const refusePhoto = async (code: string) => {
+    const studio = await openStudio();
+    await studio.importSample();
+    await studio.sendPhoto();
+
+    const creation = await studio.publish();
+    refuse(422, { type: 'about:blank', title: 'Photo refusée', status: 422, code })(creation);
+    await studio.settle();
+    return studio;
+  };
+
+  const expectFormKept = (studio: Awaited<ReturnType<typeof openStudio>>) => {
+    expect(studio.view.getByRole('dialog', { name: STUDIO })).toBeTruthy();
+    expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
+      'value',
+      'Tarte aux poireaux de Mamie',
+    );
+  };
+
+  it('signale en erreur une photo reçue différente de celle envoyée et garde la fenêtre remplie', async () => {
+    const studio = await refusePhoto('IMAGE_TOO_LARGE');
+
+    expect(studio.alerts()).toStrictEqual([
+      'Erreur : La photo reçue ne correspond pas à celle envoyée.',
+    ]);
+    expectFormKept(studio);
+  });
+
   it.each([
-    ['IMAGE_TOO_LARGE', 'La photo reçue ne correspond pas à celle envoyée.'],
     ['IMAGE_REJECTED', 'La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.'],
     ['UPLOAD_NOT_FOUND', 'La photo envoyée n’est plus disponible. Envoyez-la à nouveau.'],
     ['UPLOAD_INCOMPLETE', 'La photo n’a pas fini d’arriver. Réessayez dans un instant.'],
   ])(
-    'explique le refus %s de la photo et garde la fenêtre remplie',
+    'avertit poliment du refus %s de la photo et garde la fenêtre remplie',
     async (code: string, message: string) => {
-      const studio = await openStudio();
-      await studio.importSample();
-      await studio.sendPhoto();
+      const studio = await refusePhoto(code);
 
-      const creation = await studio.publish();
-      refuse(422, { type: 'about:blank', title: 'Photo refusée', status: 422, code })(creation);
-      await studio.settle();
-
-      expect(studio.alerts()).toStrictEqual([message]);
-      expect(studio.view.getByRole('dialog', { name: STUDIO })).toBeTruthy();
-      expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
-        'value',
-        'Tarte aux poireaux de Mamie',
-      );
+      expect(studio.statuses()).toStrictEqual([`Avertissement : ${message}`]);
+      expect(studio.alerts()).toStrictEqual([]);
+      expectFormKept(studio);
     },
   );
 });

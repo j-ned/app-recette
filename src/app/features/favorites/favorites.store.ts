@@ -4,14 +4,19 @@ import { toggleId } from './domain/favorite-ids';
 import { FavoritesGateway } from './domain/favorites.gateway';
 import { LocalFavoritesStorage } from './infra/local-favorites.storage';
 import { SessionStore } from '../auth/session.store';
+import type { NoticeMessage } from '../../core/notifications/notice';
 import { NotificationStore } from '../../core/notifications/notification-store';
-import { failureMessage } from '../../core/http/failure-message';
+import { failureNotice } from '../../core/http/failure-message';
 import { SoundService } from '../../core/services/sound.service';
 
-const MERGE_FAILED_MESSAGE =
-  'Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil.';
+const MERGE_FAILED: NoticeMessage = {
+  kind: 'warning',
+  text: 'Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil.',
+};
 
 const VISITOR = 'anon';
+
+export type FavoriteOutcome = 'added' | 'removed' | 'failed' | 'ignored';
 
 interface Choice {
   readonly id: string;
@@ -57,15 +62,16 @@ export class FavoritesStore {
     return this.current().has(id);
   }
 
-  async toggle(id: string): Promise<void> {
+  async toggle(id: string): Promise<FavoriteOutcome> {
     const viewer = this.viewer();
-    if (viewer === null || this.writes.has(id)) return;
+    if (viewer === null || this.writes.has(id)) return 'ignored';
     this.sound.playPop();
     const favorite = !this.current().has(id);
+    const outcome = favorite ? 'added' : 'removed';
     this.current.update((ids) => withChoice(ids, { id, favorite }));
     if (viewer === VISITOR) {
       this.device.write(this.current());
-      return;
+      return outcome;
     }
     this.writes = new Map([...this.writes, [id, { viewer, favorite, rollbackTo: !favorite }]]);
     try {
@@ -73,9 +79,11 @@ export class FavoritesStore {
         defaultValue: undefined,
       });
       this.acknowledge({ id, favorite }, viewer);
+      return outcome;
     } catch (cause) {
       this.rollBack(id, viewer);
-      this.notifications.notify('error', failureMessage(cause));
+      this.notifications.notify(failureNotice(cause));
+      return 'failed';
     } finally {
       this.writes = new Map([...this.writes].filter(([pendingId]) => pendingId !== id));
     }
@@ -106,7 +114,7 @@ export class FavoritesStore {
     if (onDevice.size > 0) {
       void this.mergeDevice(read, viewer, onDevice);
     } else {
-      void this.readAccount(read, viewer, this.gateway.list(), failureMessage);
+      void this.readAccount(read, viewer, this.gateway.list(), failureNotice);
     }
   }
 
@@ -119,7 +127,7 @@ export class FavoritesStore {
       read,
       viewer,
       this.gateway.merge([...onDevice]),
-      () => MERGE_FAILED_MESSAGE,
+      () => MERGE_FAILED,
     );
     if (merged) this.device.clear();
   }
@@ -128,7 +136,7 @@ export class FavoritesStore {
     read: symbol,
     viewer: string,
     request: Observable<readonly string[]>,
-    failureText: (cause: unknown) => string,
+    noticeOf: (cause: unknown) => NoticeMessage,
   ): Promise<boolean> {
     try {
       const served = await firstValueFrom(request);
@@ -139,7 +147,7 @@ export class FavoritesStore {
         this.pendingRead = null;
         this.acknowledged = [];
       }
-      this.notifications.notify('error', failureText(cause));
+      this.notifications.notify(noticeOf(cause));
       return false;
     }
   }

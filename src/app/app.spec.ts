@@ -235,6 +235,12 @@ const liveRegions = (root: HTMLElement) => {
   };
 };
 
+const toastRegions = (root: HTMLElement) => {
+  const stack = root.querySelector<HTMLElement>('app-toast-stack');
+  if (stack === null) throw new Error('app-toast-stack absent du shell');
+  return liveRegions(stack);
+};
+
 const textsOf = (elements: readonly Element[]) =>
   elements.map((element) => element.textContent.trim());
 
@@ -266,16 +272,18 @@ describe('App — régions live partagées', () => {
     const { root, fixture } = await startAppAt('/');
     const before = liveRegions(root);
 
-    TestBed.inject(NotificationStore).notify(
-      'error',
-      'Le service est indisponible. Réessayez plus tard.',
-    );
+    TestBed.inject(NotificationStore).notify({
+      kind: 'error',
+      text: 'Le service est indisponible. Réessayez plus tard.',
+    });
     await fixture.whenStable();
 
     const after = liveRegions(root);
     expect(after.alert).toEqual(before.alert);
     expect(after.status).toEqual(before.status);
-    expect(textsOf(after.alert)).toEqual(['Le service est indisponible. Réessayez plus tard.']);
+    expect(textsOf(after.alert)).toEqual([
+      'Erreur : Le service est indisponible. Réessayez plus tard.',
+    ]);
     expect(textsOf(after.status)).toEqual(['']);
   });
 
@@ -283,20 +291,40 @@ describe('App — régions live partagées', () => {
     const { root, fixture } = await startAppAt('/');
     const before = liveRegions(root);
 
-    TestBed.inject(NotificationStore).notify('info', 'Recette enregistrée.');
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
     await fixture.whenStable();
 
     const after = liveRegions(root);
     expect(after.status).toEqual(before.status);
     expect(after.alert).toEqual(before.alert);
-    expect(textsOf(after.status)).toEqual(['Recette enregistrée.']);
+    expect(textsOf(after.status)).toEqual(['Information : Recette enregistrée.']);
     expect(textsOf(after.alert)).toEqual(['']);
+  });
+
+  it('montre la notice dans la pile visible du shell et la retire à la fermeture', async () => {
+    const { root, view, fixture } = await startAppAt('/');
+
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
+    await fixture.whenStable();
+    const stack = view.getByRole('list', { name: 'Notifications' });
+    const shown = within(stack)
+      .getAllByRole('listitem')
+      .map((toast) => toast.textContent.replace(/\s+/g, ' ').trim());
+    await userEvent.click(within(stack).getByRole('button', { name: 'Fermer la notification' }));
+    await fixture.whenStable();
+
+    expect(shown).toEqual(['Information : Recette enregistrée.']);
+    expect(view.queryByRole('list', { name: 'Notifications' })).toBeNull();
+    expect(textsOf(liveRegions(root).status)).toEqual(['']);
   });
 
   it('ne présente aucune violation axe sur / avec un message affiché', async () => {
     const { root, fixture } = await startAppAt('/');
 
-    TestBed.inject(NotificationStore).notify('error', 'Cette action ne vous est pas autorisée.');
+    TestBed.inject(NotificationStore).notify({
+      kind: 'error',
+      text: 'Cette action ne vous est pas autorisée.',
+    });
     await fixture.whenStable();
 
     const results = await axe.run(root, AXE_OPTIONS);
@@ -325,9 +353,11 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     );
     await settle();
 
-    expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Votre session a expiré. Connectez-vous pour continuer.',
+    const regions = toastRegions(root);
+    expect(textsOf(regions.status)).toEqual([
+      'Avertissement : Votre session a expiré. Connectez-vous pour continuer.',
     ]);
+    expect(textsOf(regions.alert)).toEqual(['']);
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty('value', '');
   });
 
@@ -342,9 +372,11 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     tooManyAttempts(httpMock.expectOne({ method: 'POST', url: '/api/recipes' }));
     await fixture.whenStable();
 
-    expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Trop de requêtes. Réessayez dans 30 secondes.',
+    const regions = toastRegions(root);
+    expect(textsOf(regions.status)).toEqual([
+      'Avertissement : Trop de requêtes. Réessayez dans 30 secondes.',
     ]);
+    expect(textsOf(regions.alert)).toEqual(['']);
     expect(view.getByRole('heading', { name: STUDIO })).toBeTruthy();
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty(
       'value',
@@ -357,8 +389,8 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     ).toEqual(catalogue.map((recipe) => recipe.id));
   });
 
-  it('ferme la fenêtre et montre la recette une fois créée par le serveur', async () => {
-    const { view, fixture, httpMock } = await openStudio();
+  it('ferme la fenêtre, montre la recette une fois créée par le serveur et l’annonce', async () => {
+    const { root, view, fixture, httpMock } = await openStudio();
     const extracted = aCreateRecipeInput({ title: 'Tarte aux poireaux de Mamie' });
     await userEvent.click(view.getByRole('button', { name: MARMITON_SAMPLE }));
     httpMock.expectOne({ method: 'POST', url: '/api/recipes/import-url' }).flush(extracted);
@@ -379,6 +411,9 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
         .recipes()
         .map((recipe) => recipe.id),
     ).toEqual(['r-serveur-7', ...catalogue.map((recipe) => recipe.id)]);
+    expect(textsOf(toastRegions(root).status)).toEqual([
+      'Succès : Recette « Tarte aux poireaux de Mamie » ajoutée au catalogue.',
+    ]);
   });
 });
 

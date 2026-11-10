@@ -133,7 +133,7 @@ describe('MyFavoritesPage — /compte/favoris', () => {
     await respond({ request: removeFavorite('tarte'), reply: serverError });
 
     expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
-    expect(alerts()).toEqual(['Le service est indisponible. Réessayez plus tard.']);
+    expect(alerts()).toEqual(['Erreur : Le service est indisponible. Réessayez plus tard.']);
   });
 
   it('invite à parcourir le catalogue quand le compte n’a aucun favori', async () => {

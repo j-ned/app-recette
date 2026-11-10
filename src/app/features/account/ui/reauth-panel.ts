@@ -80,7 +80,10 @@ export class ReauthPanel {
         }),
         { defaultValue: undefined },
       );
-      this.notifications.notify('info', `Un lien de connexion a été envoyé à ${email}.`);
+      this.notifications.notify({
+        kind: 'info',
+        text: `Un lien de connexion a été envoyé à ${email}.`,
+      });
     } catch (cause) {
       this.failureMessage.set(
         signInFailureMessage({ source: 'magic-link', error: toAppError(cause) }),

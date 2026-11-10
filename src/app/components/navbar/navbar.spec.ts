@@ -14,6 +14,8 @@ import { answerSession as answerSessionRequest } from '../../features/auth/testi
 import { FavoritesGateway } from '../../features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from '../../features/favorites/infra/http-favorites.gateway';
 import { answerAccountFavorites } from '../../features/favorites/testing/favorites-http';
+import { NotificationStore } from '../../core/notifications/notification-store';
+import { shownNotices } from '../../core/notifications/testing/shown-notices';
 
 const GET_SESSION = { method: 'GET', url: '/api/auth/get-session' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -112,7 +114,7 @@ describe('NavbarComponent — session', () => {
     expect(view.queryByRole('link', { name: /^Mon compte/ })).toBeNull();
   });
 
-  it('déconnecte côté serveur puis repasse en visiteur anonyme', async () => {
+  it('déconnecte côté serveur, repasse en visiteur anonyme et annonce la déconnexion', async () => {
     const { view, answerSession, httpMock } = await renderNavbar();
     await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
 
@@ -123,6 +125,9 @@ describe('NavbarComponent — session', () => {
     expect(link.getAttribute('href')).toBe('/connexion');
     expect(view.queryByText('Ana Lefèvre')).toBeNull();
     expect(view.queryByRole('button', { name: 'Se déconnecter' })).toBeNull();
+    expect(shownNotices(TestBed.inject(NotificationStore))).toEqual([
+      { kind: 'info', text: 'Déconnexion effectuée.' },
+    ]);
   });
 
   it('rend le focus au lien « Se connecter » après une déconnexion réussie', async () => {
@@ -138,31 +143,39 @@ describe('NavbarComponent — session', () => {
     expect(document.activeElement).toBe(link);
   });
 
-  it.each<[string, Reply]>([
+  it.each<[string, Reply, string]>([
     [
       'une erreur serveur',
       (req) => {
         req.flush(null, { status: 500, statusText: 'Internal Server Error' });
       },
+      'Le service est indisponible. Réessayez plus tard.',
     ],
     [
       'une panne réseau',
       (req) => {
         req.error(new ProgressEvent('error'));
       },
+      'Connexion au serveur impossible. Vérifiez votre réseau.',
     ],
-  ])('reste connecté et annonce l’échec de la déconnexion après %s', async (_case, reply) => {
-    const { view, answerSession, httpMock } = await renderNavbar();
-    await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
+  ])(
+    'reste connecté et notifie l’échec de la déconnexion, sans alerte en double, après %s',
+    async (_case, reply, text) => {
+      const { view, answerSession, httpMock, fixture } = await renderNavbar();
+      await answerSession(aSessionBody({ name: 'Ana Lefèvre' }));
 
-    await userEvent.click(view.getByRole('button', { name: 'Se déconnecter' }));
-    reply(httpMock.expectOne(SIGN_OUT));
+      await userEvent.click(view.getByRole('button', { name: 'Se déconnecter' }));
+      reply(httpMock.expectOne(SIGN_OUT));
 
-    const alert = await view.findByRole('alert');
-    expect(alert.textContent.trim()).toBe('La déconnexion a échoué. Réessayez.');
-    expect(view.getByText('Ana Lefèvre')).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy();
-  });
+      await vi.waitFor(() => {
+        expect(shownNotices(TestBed.inject(NotificationStore))).toEqual([{ kind: 'error', text }]);
+      });
+      await fixture.whenStable();
+      expect(view.queryAllByRole('alert')).toEqual([]);
+      expect(view.getByText('Ana Lefèvre')).toBeTruthy();
+      expect(view.getByRole('button', { name: 'Se déconnecter' })).toBeTruthy();
+    },
+  );
 });
 
 describe('NavbarComponent — photo de profil', () => {

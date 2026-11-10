@@ -117,15 +117,6 @@ import {
               Tarte aux poireaux & lardons (Marmiton)
             </button>
           </div>
-
-          @if (importSuccessMessage()) {
-            <div
-              class="text-xs text-green-400 bg-green-950/60 border border-green-800/80 rounded-lg p-2 flex items-center gap-2"
-            >
-              <span>✅</span>
-              <span>{{ importSuccessMessage() }}</span>
-            </div>
-          }
         </div>
 
         <!-- Formulaire -->
@@ -495,7 +486,6 @@ export class AddRecipeModalComponent {
   // URL import
   protected importUrl = '';
   protected readonly isImporting = signal<boolean>(false);
-  protected readonly importSuccessMessage = signal<string | null>(null);
 
   protected title = '';
   protected synopsis = '';
@@ -566,7 +556,6 @@ export class AddRecipeModalComponent {
 
     this.isImporting.set(true);
     this.errorMessage.set(null);
-    this.importSuccessMessage.set(null);
 
     const imported = await this.recipeService.importRecipeFromUrl(this.importUrl.trim());
     this.isImporting.set(false);
@@ -592,10 +581,6 @@ export class AddRecipeModalComponent {
       instruction: s.instruction,
       tip: s.tip || '',
     }));
-
-    this.importSuccessMessage.set(
-      `« ${imported.title} » a été extraite avec succès (${imported.ingredients.length} ingrédients, ${imported.steps.length} étapes, sans vidéo) !`,
-    );
   }
 
   protected addIngredient(): void {

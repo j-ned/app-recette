@@ -216,15 +216,6 @@ import { Icon } from '../../shared/ui/icon/icon';
           }
         </div>
       </div>
-
-      @if (session.error() === 'sign-out-failed') {
-        <p
-          role="alert"
-          class="absolute right-4 md:right-12 top-full mt-2 rounded-md bg-red-700 px-3 py-2 text-sm text-white shadow-lg"
-        >
-          La déconnexion a échoué. Réessayez.
-        </p>
-      }
     </header>
   `,
 })

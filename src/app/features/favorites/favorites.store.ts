@@ -16,6 +16,8 @@ const MERGE_FAILED: NoticeMessage = {
 
 const VISITOR = 'anon';
 
+export type FavoriteOutcome = 'added' | 'removed' | 'failed' | 'ignored';
+
 interface Choice {
   readonly id: string;
   readonly favorite: boolean;
@@ -60,15 +62,16 @@ export class FavoritesStore {
     return this.current().has(id);
   }
 
-  async toggle(id: string): Promise<void> {
+  async toggle(id: string): Promise<FavoriteOutcome> {
     const viewer = this.viewer();
-    if (viewer === null || this.writes.has(id)) return;
+    if (viewer === null || this.writes.has(id)) return 'ignored';
     this.sound.playPop();
     const favorite = !this.current().has(id);
+    const outcome = favorite ? 'added' : 'removed';
     this.current.update((ids) => withChoice(ids, { id, favorite }));
     if (viewer === VISITOR) {
       this.device.write(this.current());
-      return;
+      return outcome;
     }
     this.writes = new Map([...this.writes, [id, { viewer, favorite, rollbackTo: !favorite }]]);
     try {
@@ -76,9 +79,11 @@ export class FavoritesStore {
         defaultValue: undefined,
       });
       this.acknowledge({ id, favorite }, viewer);
+      return outcome;
     } catch (cause) {
       this.rollBack(id, viewer);
       this.notifications.notify(failureNotice(cause));
+      return 'failed';
     } finally {
       this.writes = new Map([...this.writes].filter(([pendingId]) => pendingId !== id));
     }

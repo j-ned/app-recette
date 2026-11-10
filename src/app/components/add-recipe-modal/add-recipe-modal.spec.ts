@@ -27,6 +27,8 @@ const PHOTO_FIELD = 'Envoyer une photo';
 const URL_FIELD = "URL de l'image (haute résolution) *";
 const UNAVAILABLE = 'L’envoi de photo est indisponible, collez une URL.';
 const EXTERNAL_URL = 'https://images.example.org/tarte-aux-poireaux.jpg';
+const IMPORTED =
+  'Recette « Tarte aux poireaux de Mamie » importée : 1 ingrédient, 1 étape. Vérifiez-la puis enregistrez-la.';
 
 const availability = (enabled: boolean) => ({
   request: AVAILABILITY,
@@ -102,6 +104,25 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
 
     return { ...app, dialog, importSample, sendPhoto, publish, alerts, statuses };
   };
+
+  it('annonce l’import réussi par une seule notification, hors de la fenêtre', async () => {
+    const studio = await openStudio();
+
+    await studio.importSample();
+
+    const toast = within(studio.view.getByRole('list', { name: 'Notifications' }));
+    expect(studio.statuses()).toStrictEqual([`Succès : ${IMPORTED}`]);
+    expect(
+      toast.getAllByRole('listitem').map((item) => item.textContent.replace(/\s+/g, ' ').trim()),
+    ).toEqual([`Succès : ${IMPORTED}`]);
+    expect(
+      studio.dialog.queryAllByText(/Tarte aux poireaux de Mamie/).map((node) => node.textContent),
+    ).toEqual([]);
+    expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
+      'value',
+      'Tarte aux poireaux de Mamie',
+    );
+  });
 
   it('publie la recette avec l’adresse définitive de la photo envoyée', async () => {
     const studio = await openStudio();

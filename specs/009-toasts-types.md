@@ -248,33 +248,33 @@ photo / `detail` / repli) et pourrait classer un texte autrement que la branche 
 Règle de répartition inchangée : les erreurs de champ et de formulaire restent en ligne
 (`role="alert"`) ; seuls les résultats d'action passent par `notify`.
 
-| #   | Texte exact                                                                                                     | Type        | Origine                                                                                   | Statut                                                                                                                                                                                                                              |
-| --- | --------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Votre compte a été supprimé.                                                                                    | `success`   | `features/account/ui/delete-account-section.ts` (`deleteAccount`)                         | reclassé (`info`→)                                                                                                                                                                                                                  |
-| 2   | L’appareil a été déconnecté.                                                                                    | `success`   | `features/account/ui/sessions-section.ts` (`once` → `report`)                             | reclassé                                                                                                                                                                                                                            |
-| 3   | Vos autres appareils ont été déconnectés.                                                                       | `success`   | `features/account/ui/sessions-section.ts`                                                 | reclassé                                                                                                                                                                                                                            |
-| 4   | La double authentification est activée.                                                                         | `success`   | `features/account/ui/two-factor-wizard.ts` (`confirm`)                                    | reclassé                                                                                                                                                                                                                            |
-| 5   | La double authentification est désactivée.                                                                      | `success`   | `features/account/ui/two-factor-section.ts` (`disable`)                                   | reclassé                                                                                                                                                                                                                            |
-| 6   | Votre nom a été mis à jour.                                                                                     | `success`   | `features/account/ui/profile-info-page.ts`                                                | reclassé                                                                                                                                                                                                                            |
-| 7   | Photo de profil mise à jour.                                                                                    | `success`   | `features/account/ui/avatar-section.ts` (`apply`)                                         | reclassé                                                                                                                                                                                                                            |
-| 8   | Photo de profil retirée.                                                                                        | `success`   | `features/account/ui/avatar-section.ts` (`apply`)                                         | reclassé                                                                                                                                                                                                                            |
-| 9   | La méthode de connexion a été déliée.                                                                           | `success`   | `features/account/ui/linked-accounts-section.ts`                                          | reclassé                                                                                                                                                                                                                            |
-| 10  | Votre mot de passe a été changé.                                                                                | `success`   | `features/account/ui/password-section.ts` (`changePassword`)                              | reclassé                                                                                                                                                                                                                            |
-| 11  | Votre mot de passe a été défini.                                                                                | `success`   | `features/account/ui/password-section.ts` (`setPassword`)                                 | reclassé                                                                                                                                                                                                                            |
-| 12  | Un lien de connexion a été envoyé à `${email}`.                                                                 | `info`      | `features/account/ui/reauth-panel.ts` (lien magique)                                      | inchangé                                                                                                                                                                                                                            |
-| 13  | Un lien de confirmation a été envoyé à votre adresse actuelle.                                                  | `info`      | `features/account/ui/email-section.ts`                                                    | inchangé                                                                                                                                                                                                                            |
-| 14  | `failureNotice(cause)` (tableau § 3.3)                                                                          | selon § 3.3 | `features/favorites/favorites.store.ts` `toggle` (échec d'écriture, après retour arrière) | reclassé (`error`→)                                                                                                                                                                                                                 |
-| 15  | `failureNotice(cause)`                                                                                          | selon § 3.3 | `features/favorites/favorites.store.ts` `readAccount` (lecture des favoris du compte)     | reclassé                                                                                                                                                                                                                            |
-| 16  | Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil. | `warning`   | `features/favorites/favorites.store.ts` (`MERGE_FAILED_MESSAGE`)                          | reclassé (`error`→) : rien n'est perdu, la fusion est retentée au prochain suivi de session (l'appareil n'est pas vidé)                                                                                                             |
-| 17  | `failureNotice(cause)`                                                                                          | selon § 3.3 | `core/services/recipe.service.ts` `send` (création, suppression, import)                  | reclassé                                                                                                                                                                                                                            |
-| 18  | Recette « `${saved.title}` » ajoutée au catalogue.                                                              | `success`   | `core/services/recipe.service.ts` `createRecipe` (callback de succès de `send`)           | **nouveau**                                                                                                                                                                                                                         |
-| 19  | Recette supprimée.                                                                                              | `success`   | `core/services/recipe.service.ts` `deleteRecipe`                                          | **nouveau** (sans titre : `deleteRecipe(id)` ne le connaît pas, la liste « Mes recettes » ne vient pas du catalogue)                                                                                                                |
-| 20  | Recette « `${imported.title}` » importée : N ingrédient(s), M étape(s). Vérifiez-la puis enregistrez-la.        | `success`   | `core/services/recipe.service.ts` `importRecipeFromUrl`                                   | **nouveau** ; remplace le bandeau vert en ligne d'`add-recipe-modal.ts` (non annoncé aujourd'hui) — cf. Q2                                                                                                                          |
-| 21  | Recette « `${title}` » ajoutée à Ma liste.                                                                      | `success`   | `features/favorites/ui/favorite-toggle.ts` sur `toggle → 'added'`                         | **nouveau**                                                                                                                                                                                                                         |
-| 22  | Recette « `${title}` » retirée de Ma liste.                                                                     | `success`   | `features/favorites/ui/favorite-toggle.ts` sur `toggle → 'removed'`                       | **nouveau**                                                                                                                                                                                                                         |
-| 23  | Déconnexion effectuée.                                                                                          | `info`      | `features/auth/session.store.ts` `signOut` (succès)                                       | **nouveau, sous réserve Q1** (exemple explicite de CA2)                                                                                                                                                                             |
-| 24  | `failureNotice(cause)`                                                                                          | selon § 3.3 | `features/auth/session.store.ts` `signOut` (échec)                                        | **sous réserve Q1** ; remplace l'alerte en ligne « La déconnexion a échoué. Réessayez. » de `navbar.ts`                                                                                                                             |
-| —   | Recette « `${title}` » modifiée.                                                                                | `success`   | —                                                                                         | **non implémenté** : aucune modification de recette côté front (`RecipeGateway` n'a que `getAll/getById/create/delete/importFromUrl` ; seul le serveur expose `PUT /api/recipes/:id`). Texte réservé pour la future fonctionnalité. |
+| #   | Texte exact                                                                                                     | Type        | Origine                                                                                   | Statut                                                                                                                                                                                                                                                                                                                  |
+| --- | --------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Votre compte a été supprimé.                                                                                    | `success`   | `features/account/ui/delete-account-section.ts` (`deleteAccount`)                         | reclassé (`info`→)                                                                                                                                                                                                                                                                                                      |
+| 2   | L’appareil a été déconnecté.                                                                                    | `success`   | `features/account/ui/sessions-section.ts` (`once` → `report`)                             | reclassé                                                                                                                                                                                                                                                                                                                |
+| 3   | Vos autres appareils ont été déconnectés.                                                                       | `success`   | `features/account/ui/sessions-section.ts`                                                 | reclassé                                                                                                                                                                                                                                                                                                                |
+| 4   | La double authentification est activée.                                                                         | `success`   | `features/account/ui/two-factor-wizard.ts` (`confirm`)                                    | reclassé                                                                                                                                                                                                                                                                                                                |
+| 5   | La double authentification est désactivée.                                                                      | `success`   | `features/account/ui/two-factor-section.ts` (`disable`)                                   | reclassé                                                                                                                                                                                                                                                                                                                |
+| 6   | Votre nom a été mis à jour.                                                                                     | `success`   | `features/account/ui/profile-info-page.ts`                                                | reclassé                                                                                                                                                                                                                                                                                                                |
+| 7   | Photo de profil mise à jour.                                                                                    | `success`   | `features/account/ui/avatar-section.ts` (`apply`)                                         | reclassé                                                                                                                                                                                                                                                                                                                |
+| 8   | Photo de profil retirée.                                                                                        | `success`   | `features/account/ui/avatar-section.ts` (`apply`)                                         | reclassé                                                                                                                                                                                                                                                                                                                |
+| 9   | La méthode de connexion a été déliée.                                                                           | `success`   | `features/account/ui/linked-accounts-section.ts`                                          | reclassé                                                                                                                                                                                                                                                                                                                |
+| 10  | Votre mot de passe a été changé.                                                                                | `success`   | `features/account/ui/password-section.ts` (`changePassword`)                              | reclassé                                                                                                                                                                                                                                                                                                                |
+| 11  | Votre mot de passe a été défini.                                                                                | `success`   | `features/account/ui/password-section.ts` (`setPassword`)                                 | reclassé                                                                                                                                                                                                                                                                                                                |
+| 12  | Un lien de connexion a été envoyé à `${email}`.                                                                 | `info`      | `features/account/ui/reauth-panel.ts` (lien magique)                                      | inchangé                                                                                                                                                                                                                                                                                                                |
+| 13  | Un lien de confirmation a été envoyé à votre adresse actuelle.                                                  | `info`      | `features/account/ui/email-section.ts`                                                    | inchangé                                                                                                                                                                                                                                                                                                                |
+| 14  | `failureNotice(cause)` (tableau § 3.3)                                                                          | selon § 3.3 | `features/favorites/favorites.store.ts` `toggle` (échec d'écriture, après retour arrière) | reclassé (`error`→)                                                                                                                                                                                                                                                                                                     |
+| 15  | `failureNotice(cause)`                                                                                          | selon § 3.3 | `features/favorites/favorites.store.ts` `readAccount` (lecture des favoris du compte)     | reclassé                                                                                                                                                                                                                                                                                                                |
+| 16  | Vos favoris de cet appareil n’ont pas pu être ajoutés à votre compte. Ils restent enregistrés sur cet appareil. | `warning`   | `features/favorites/favorites.store.ts` (`MERGE_FAILED_MESSAGE`)                          | reclassé (`error`→) : rien n'est perdu, la fusion est retentée au prochain suivi de session (l'appareil n'est pas vidé)                                                                                                                                                                                                 |
+| 17  | `failureNotice(cause)`                                                                                          | selon § 3.3 | `core/services/recipe.service.ts` `send` (création, suppression, import)                  | reclassé                                                                                                                                                                                                                                                                                                                |
+| 18  | Recette « `${saved.title}` » ajoutée au catalogue.                                                              | `success`   | `core/services/recipe.service.ts` `createRecipe` (callback de succès de `send`)           | **nouveau**                                                                                                                                                                                                                                                                                                             |
+| 19  | Recette supprimée.                                                                                              | `success`   | `core/services/recipe.service.ts` `deleteRecipe`                                          | **nouveau** (sans titre : `deleteRecipe(id)` ne le connaît pas, la liste « Mes recettes » ne vient pas du catalogue)                                                                                                                                                                                                    |
+| 20  | Recette « `${imported.title}` » importée : N ingrédient(s), M étape(s). Vérifiez-la puis enregistrez-la.        | `success`   | `core/services/recipe.service.ts` `importRecipeFromUrl`                                   | **nouveau** ; remplace le bandeau vert en ligne d'`add-recipe-modal.ts` (non annoncé aujourd'hui) — cf. Q2                                                                                                                                                                                                              |
+| 21  | Recette « `${title}` » ajoutée à Ma liste.                                                                      | `success`   | `features/favorites/ui/favorite-toggle.ts` sur `toggle → 'added'`                         | **nouveau**                                                                                                                                                                                                                                                                                                             |
+| 22  | Recette « `${title}` » retirée de Ma liste.                                                                     | `success`   | `features/favorites/ui/favorite-toggle.ts` sur `toggle → 'removed'`                       | **nouveau**                                                                                                                                                                                                                                                                                                             |
+| 23  | Déconnexion effectuée.                                                                                          | `info`      | `features/auth/session.store.ts` `signOut` (succès)                                       | **nouveau, sous réserve Q1** (exemple explicite de CA2)                                                                                                                                                                                                                                                                 |
+| 24  | `failureNotice(cause)` ; un **401** donne la ligne 23                                                           | selon § 3.3 | `features/auth/session.store.ts` `signOut` (échec)                                        | Q1 ; remplace l'alerte en ligne « La déconnexion a échoué. Réessayez. » de `navbar.ts`. Un 401 (le serveur n'a plus de session, l'intercepteur ignore `/api/auth/*`) est traité comme une déconnexion réussie : session locale vidée, `info` « Déconnexion effectuée. » (décision de la session principale, 2026-11-10) |
+| —   | Recette « `${title}` » modifiée.                                                                                | `success`   | —                                                                                         | **non implémenté** : aucune modification de recette côté front (`RecipeGateway` n'a que `getAll/getById/create/delete/importFromUrl` ; seul le serveur expose `PUT /api/recipes/:id`). Texte réservé pour la future fonctionnalité.                                                                                     |
 
 Hors inventaire (restent en ligne, CA9) : erreurs de `add-recipe-modal` (validation Zod),
 `profile-info-page`, `email-section`, `password-section`, `reauth-panel`, `avatar-section`
@@ -465,6 +465,11 @@ sprite. Classes Tailwind écrites en entier (pas de concaténation) pour la dét
   ligne 20 : « Recette « `${title}` » importée : N ingrédient(s), M étape(s). Vérifiez-la puis
   enregistrez-la. » (singulier/pluriel selon le nombre ; pas de mention de vidéo).
 - **Q3 — `not-found`** : reste `error` (toast persistant).
+- **401 à la déconnexion** (décision de la session principale, 2026-11-10) : le serveur n'a plus de
+  session ; afficher « Votre session a expiré » en laissant l'utilisateur connecté serait incohérent.
+  Le 401 est traité comme une déconnexion réussie (état `anonymous`, `info` « Déconnexion
+  effectuée. »). Les autres échecs (403, 429, 5xx, réseau) gardent `failureNotice` et la session.
+  Sens sûr : vider la session locale n'ouvre aucun accès.
 - **Éviction** : la plus ancienne notice non `error` part en premier (cf. § 3 et CA5) ; le risque
   « 3 succès chassent une erreur non lue » disparaît.
 
@@ -791,6 +796,93 @@ Scaffold dû au GREEN : `failureNotice(cause): NoticeMessage` exporté par
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 19:30, 54 failed / 1226 total — assertions comportementales, mesurées avec un `failureNotice` jetable au comportement actuel ; sans lui, le bundle échoue sur le seul export `failureNotice`).
 
+### Tranche 4 — les actions muettes parlent
+
+Couche de test : les émetteurs sont testés là où le message naît — `RecipeService` (lignes 18-20),
+`SessionStore` (23-24), directive `FavoriteToggle` montée dans un hôte minimal avec le vrai
+`FavoritesStore` (21-22). Lecture par `shownNotices` ; dans le shell (`app.spec`,
+`add-recipe-modal.spec`), lecture des régions de `app-toast-stack` et de la liste `Notifications`.
+Décisions Q1 et Q2 appliquées : déconnexion en toast, alerte en ligne retirée ; import en toast avec
+comptes accordés, bandeau retiré. Le message de retrait reste sans titre (ligne 19).
+
+#### `src/app/features/favorites/ui/favorite-toggle.spec.ts` (créé, 6 tests)
+
+| Test                                       | Scénario                              | Assertions clés                                                 |
+| ------------------------------------------ | ------------------------------------- | --------------------------------------------------------------- |
+| annonce l'ajout d'un visiteur              | visiteur, clic                        | `[{ success, 'Recette « Tarte Tatin » ajoutée à Ma liste.' }]`  |
+| annonce le retrait d'un visiteur           | `tatin` sur l'appareil, clic          | `[{ success, 'Recette « Tarte Tatin » retirée de Ma liste.' }]` |
+| ajout d'un membre annoncé après l'acquit   | membre, clic, PUT en vol puis 204     | `[]` avant la réponse, `[ADDED]` après                          |
+| retrait d'un membre annoncé après l'acquit | membre avec `tatin`, clic, DELETE 204 | `[REMOVED]`                                                     |
+| seul l'échec reste                         | membre, PUT 500                       | `[{ error, 'Le service est indisponible…' }]` exactement        |
+| rien quand la bascule est ignorée          | session encore inconnue, clic         | `[]`, appareil intact                                           |
+
+Les deux derniers sont des **gardes** (verts dès maintenant) : ils empêchent la directive d'annoncer
+un succès sur `'failed'` ou `'ignored'`.
+
+#### Suites existantes : nouveau contrat
+
+Ce sont des changements de contrat (nouveaux messages, `FavoriteOutcome`, Q1), pas des adaptations
+mécaniques. Aucune assertion n'est relâchée : chaque ajout est une égalité stricte, et chaque
+valeur attendue modifiée est remplacée par une valeur plus précise.
+
+- `recipe.service.spec.ts` : création, suppression et import réussis gagnent l'assertion
+  `shownNotices` (lignes 18, 19, 20) ; un `it.each` neuf (×3) accorde les comptes (`2 ingrédients,
+1 étape`, `1 ingrédient, 3 étapes`, `4 ingrédients, 2 étapes`), le cas `1 ingrédient, 1 étape`
+  est le golden path. Les 4 tests « écriture réussie sans catalogue chargé » attendaient
+  `toEqual([])` après un succès : ils attendent désormais le succès exact (prévu au `### Tranches` de
+  T4). Les tests d'échec, inchangés, prouvent qu'aucun succès ne s'ajoute à un refus.
+- `favorites.store.spec.ts` (19 tests) : `toggle` rend `'added'`/`'removed'` (visiteur et membre),
+  `'failed'` (14 refus + session expirée), `'ignored'` (lecteur inconnu ; seconde bascule en vol :
+  `['added', 'ignored']`) ; bascules croisées `['failed', 'added']`. `await toggled` devient
+  `await expect(toggled).resolves.toBe(…)` : aucune autre ligne ne bouge.
+- `session.store.spec.ts` : succès → `[{ info, 'Déconnexion effectuée.' }]` ; échec 500/réseau →
+  `failureNotice` exact, et `error()` passe de `'sign-out-failed'` à `null` (Q1 retire cette valeur :
+  `error()` ne décrit plus que la lecture de session, l'échec est porté par le toast asserté juste
+  avant) ; nouvelle tentative réussie → `[échec, déconnexion]`. `markSignedOut` gagne une garde
+  `[]` : une session expirée n'est pas une déconnexion demandée. Deux tests ajoutés (décision 401
+  de la session principale) : 401 sur `sign-out` → `anonymous`, `viewerKey()` `'anon'`,
+  `[{ info, 'Déconnexion effectuée.' }]` ; 403 → session gardée,
+  `[{ error, 'Cette action ne vous est pas autorisée.' }]`.
+- `session-expired.interceptor.spec.ts` (1) : le test « garde la session quand une route
+  d'authentification répond 401 » passait par `session.signOut()`, dont le 401 vide désormais la
+  session (décision ci-dessus). Il appelle maintenant `POST /api/auth/sign-out` directement par
+  `HttpClient` : il ne juge plus que l'intercepteur (rejet 401, `viewerKey()` `'user-ana'`, aucune
+  notice) ; le comportement du store est jugé dans `session.store.spec.ts`. Garde, verte.
+- `navbar.spec.ts` (3) : succès → `[{ info, 'Déconnexion effectuée.' }]` ; échecs → `failureNotice`
+  exact et `queryAllByRole('alert')` vide dans la navbar (un échec, une seule annonce : l'alerte en
+  ligne disparaît, Q1).
+- `add-recipe-modal.spec.ts` (1 test ajouté) : import réussi → région de statut et liste
+  `Notifications` = `['Succès : Recette « Tarte aux poireaux de Mamie » importée : 1 ingrédient,
+1 étape. Vérifiez-la puis enregistrez-la.']`, aucun texte de la fenêtre ne reprend le titre
+  importé (il n'est que dans le champ Titre) : le résultat de l'import n'est annoncé qu'une fois.
+- `app.spec.ts` (1) : création depuis la fenêtre d'ajout → région de statut `['Succès : Recette
+« Tarte aux poireaux de Mamie » ajoutée au catalogue.']`.
+
+Méthode de balayage : une sonde jetable a posé les 7 messages, `FavoriteOutcome`, et retiré
+l'alerte de la navbar et le bandeau d'import. Suite complète avec les tests de cette tranche :
+**1238 passed / 1238** (avec le 401 traité en déconnexion) — aucune autre suite ne reçoit de toast qui la casse (dont
+`catalog-page`, `my-favorites-page`, `my-recipes-page`, `recipe-detail-modal`, `app-icons`, et les
+déconnexions de `favorites.store`/`recipe.service`). Fichiers applicatifs restaurés un par un depuis
+une copie, `git status` sans diff applicatif.
+
+#### Preuve RED (2026-11-10 20:07)
+
+- `pnpm ng cache clean` lancé avant.
+- `pnpm run test` : **48 failed / 1238 total**, 7 fichiers. Tous des `AssertionError` (`expected []
+to deeply equal [...]`, `expected undefined to be 'added'`…) et un `TestingLibraryElementError`
+  (liste `Notifications` absente après l'import). Aucun délai dépassé, aucune erreur de harnais.
+  Les 1190 autres sont verts.
+- `pnpm run typecheck` : vert. `pnpm run lint` : vert. `pnpm run format:check` : vert.
+
+Scaffold dû au GREEN : aucun symbole manquant. Attendu : `FavoriteOutcome` et `toggle →
+Promise<FavoriteOutcome>` (`favorites.store.ts`) ; notification succès titrée dans
+`favorite-toggle.ts` ; succès création/suppression/import dans `recipe.service.ts` (accord
+singulier/pluriel) ; `NotificationStore` injecté dans `SessionStore`, `info` au succès,
+`failureNotice` à l'échec sauf 401 (état `anonymous` + `info`), `'sign-out-failed'` retiré de `SessionError` ; alerte retirée de
+`navbar.ts` ; `importSuccessMessage` et son bandeau retirés d'`add-recipe-modal.ts`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 20:07, 48 failed / 1238 total — assertions comportementales ; typecheck, lint et format verts).
+
 ## Implémentation
 
 ### Tranche 1
@@ -855,6 +947,30 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 Écarts au plan : aucun. `simplify` non lancé en agents (contrat : pas d'invocation d'agent depuis
 un sous-agent) ; passe manuelle sur le diff.
 
+### Tranche 4
+
+- `favorites.store.ts` : `FavoriteOutcome = 'added' | 'removed' | 'failed' | 'ignored'` exporté
+  (consommé par la directive) ; `toggle` rend `'ignored'` (lecteur inconnu, écriture en vol),
+  `'added'`/`'removed'` après l'écriture locale (visiteur) ou l'acquittement (membre), `'failed'`
+  après retour arrière et notification de l'échec.
+- `favorite-toggle.ts` : notifie le `success` titré (lignes 21-22) sur `'added'`/`'removed'`
+  seulement ; texte par fonction pure locale `appliedText(title, outcome)` et garde de type
+  `isApplied`.
+- `recipe.service.ts` : constructeurs purs locaux `createdNotice(saved)`, `DELETED_NOTICE`,
+  `importedNotice(input)` et `counted(n, nom)` (pluriel au-delà de 1) ; chaque succès est notifié
+  dans le callback de `send`, au moment de la réponse (lignes 18-20).
+- `session.store.ts` : `NotificationStore` injecté ; `signOut` notifie `info` « Déconnexion
+  effectuée. » au succès et sur 401 (`HttpErrorResponse`, état `anonymous`), sinon
+  `notify(failureNotice(cause))` sans toucher à la session (lignes 23-24). `'sign-out-failed'`
+  retiré de `SessionError`.
+- `navbar.ts` : alerte en ligne de déconnexion retirée. `add-recipe-modal.ts` : signal
+  `importSuccessMessage` et son bandeau retirés.
+
+Écarts au plan : aucun. `simplify` non lancé en agents (sous-agent) ; passe manuelle sur le diff.
+Verify navigateur de la tranche (dû : la déconnexion de la navbar et la fenêtre d'ajout sont déjà
+atteignables) **non joué** par l'implémenteur, le brief interdisant de lancer un serveur ; reste à
+faire par la session principale (1280 et 375 px, quatre types, CA9).
+
 ## Journal des tranches
 
 - **Tranche 1 — la pile typée vit et expire seule** : GREEN 1150 / 1150 · refactor : un
@@ -867,6 +983,9 @@ un sous-agent) ; passe manuelle sur le diff.
 - **Tranche 3 — les échecs sont classés** : GREEN 1226 / 1226 · refactor : `problemDetail`
   réécrit en garde précoce (une seule sortie conditionnelle), reste du diff relu sans autre
   changement · serveur rapide 940 passed / 240 skipped.
+- **Tranche 4 — les actions muettes parlent** : GREEN 1238 / 1238 · refactor : constructeurs de
+  notices de `recipe.service.ts` renommés (`createdNotice`, `DELETED_NOTICE`, `importedNotice`),
+  reste du diff relu sans autre changement · serveur rapide 940 passed / 240 skipped.
 
 ## Verify
 

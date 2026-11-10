@@ -389,8 +389,8 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     ).toEqual(catalogue.map((recipe) => recipe.id));
   });
 
-  it('ferme la fenêtre et montre la recette une fois créée par le serveur', async () => {
-    const { view, fixture, httpMock } = await openStudio();
+  it('ferme la fenêtre, montre la recette une fois créée par le serveur et l’annonce', async () => {
+    const { root, view, fixture, httpMock } = await openStudio();
     const extracted = aCreateRecipeInput({ title: 'Tarte aux poireaux de Mamie' });
     await userEvent.click(view.getByRole('button', { name: MARMITON_SAMPLE }));
     httpMock.expectOne({ method: 'POST', url: '/api/recipes/import-url' }).flush(extracted);
@@ -411,6 +411,9 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
         .recipes()
         .map((recipe) => recipe.id),
     ).toEqual(['r-serveur-7', ...catalogue.map((recipe) => recipe.id)]);
+    expect(textsOf(toastRegions(root).status)).toEqual([
+      'Succès : Recette « Tarte aux poireaux de Mamie » ajoutée au catalogue.',
+    ]);
   });
 });
 

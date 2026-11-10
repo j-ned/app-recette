@@ -79,7 +79,7 @@ describe('vercel.json — diffusion des photos par la fonction', () => {
   });
 });
 
-const R2_UPLOAD_HOST = 'https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com';
+const R2_UPLOAD_HOST = 'https://4fa4d17032737c20927372c0811fa55e.eu.r2.cloudflarestorage.com';
 const R2_HOST_SHAPE = /^https:\/\/[0-9a-f]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/;
 
 const headerValuesAt = (path: string, key: string): string[] =>

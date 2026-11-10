@@ -65,14 +65,31 @@ const EMAIL_FROM = 'RecetteFlix <noreply@recette.example>';
 const googleEnv = { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET };
 const resendEnv = { RESEND_API_KEY, EMAIL_FROM };
 
-const deployed = {
-  DATABASE_URL: 'postgresql://u:p@h/db',
+const R2_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
+const R2_SECRET_ACCESS_KEY = 'secret-r2-factice-0123456789abcdef';
+
+const r2Env = {
+  R2_ACCOUNT_ID,
+  R2_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
+  R2_SECRET_ACCESS_KEY,
+  R2_BUCKET: 'recetteflix-photos',
+  R2_PUBLIC_BASE_URL: 'https://photos.nedellec-julien.fr',
+};
+
+const R2_GROUP = Object.keys(r2Env);
+
+const DATABASE_URL = 'postgresql://u:p@h/db';
+
+const deployedWithoutR2 = {
+  DATABASE_URL,
   ALLOWED_ORIGINS: 'https://recette.example',
   BETTER_AUTH_SECRET: SECRET,
   BETTER_AUTH_URL: 'https://recette.example',
   ...googleEnv,
   ...resendEnv,
 };
+
+const deployed = { ...deployedWithoutR2, ...r2Env };
 
 const PRODUCTION = { NODE_ENV: 'production' };
 const PREVIEW = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
@@ -246,6 +263,15 @@ describe('.env.example', () => {
     expect(Object.keys(example)).toContain(name);
   });
 
+  it.each(R2_GROUP)('documente %s sans valeur', (name) => {
+    expect(example[name]).toBe('');
+  });
+
+  it('documente R2_JURISDICTION en commentaire, sans la poser', () => {
+    expect(Object.keys(example)).not.toContain('R2_JURISDICTION');
+    expect(readFileSync('.env.example', 'utf8')).toMatch(/^#\s*R2_JURISDICTION=/m);
+  });
+
   it('démarre tel quel en local, sans Google ni Resend', () => {
     const env = parseEnv(example);
 
@@ -312,18 +338,15 @@ describe('parseEnv — déploiement Vercel', () => {
   });
 });
 
-const R2_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
-const R2_SECRET_ACCESS_KEY = 'secret-r2-factice-0123456789abcdef';
-
-const r2Env = {
-  R2_ACCOUNT_ID,
-  R2_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
-  R2_SECRET_ACCESS_KEY,
-  R2_BUCKET: 'recetteflix-photos',
-  R2_PUBLIC_BASE_URL: 'https://photos.nedellec-julien.fr',
-};
-
-const R2_GROUP = Object.keys(r2Env);
+function refusalOf(raw: Record<string, string | undefined>): string {
+  try {
+    parseEnv(raw);
+  } catch (error) {
+    if (error instanceof Error) return error.message;
+    throw error;
+  }
+  return expect.unreachable('configuration acceptée');
+}
 
 describe('parseEnv — photos sur R2', () => {
   it('transmet le groupe R2 complet avec le point d’accès S3 du compte', () => {
@@ -345,10 +368,37 @@ describe('parseEnv — photos sur R2', () => {
 
   it.each([
     ['local', {}],
-    ['preview', { ...PREVIEW, ...deployed }],
-    ['production', { ...PRODUCTION, ...deployed }],
+    ['preview', { ...PREVIEW, ...deployedWithoutR2 }],
   ])('démarre sans R2 en %s, envoi de photo indisponible', (_stage, raw) => {
     expect(parseEnv(raw).r2).toBeUndefined();
+  });
+
+  describe.each([
+    ['NODE_ENV=production', PRODUCTION],
+    ['VERCEL_ENV=production', { VERCEL_ENV: 'production' }],
+  ])('en production (%s), sans R2', (_case, stageEnv) => {
+    const raw = { ...stageEnv, ...deployedWithoutR2 };
+
+    it.each(R2_GROUP)('refuse de démarrer en citant %s', (name) => {
+      expect(() => parseEnv(raw)).toThrow(name);
+    });
+
+    it('ne cite aucune valeur secrète de la configuration refusée', () => {
+      const message = refusalOf(raw);
+
+      expect(
+        [SECRET, GOOGLE_CLIENT_SECRET, RESEND_API_KEY, DATABASE_URL].filter((secret) =>
+          message.includes(secret),
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  it('refuse en production un groupe R2 déclaré vide, en citant les cinq variables', () => {
+    const empty = Object.fromEntries(R2_GROUP.map((name) => [name, '']));
+    const message = refusalOf({ ...PRODUCTION, ...deployedWithoutR2, ...empty });
+
+    expect(R2_GROUP.filter((name) => !message.includes(name))).toEqual([]);
   });
 
   it('traite un groupe R2 déclaré vide comme absent', () => {

@@ -76,3 +76,74 @@ describe('vercel.json — diffusion des photos par la fonction', () => {
     ).toEqual([]);
   });
 });
+
+const R2_UPLOAD_HOST = 'https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com';
+const R2_HOST_SHAPE = /^https:\/\/[0-9a-f]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$/;
+
+const headerValuesAt = (path: string, key: string): string[] =>
+  config.headers
+    .filter((rule) => matchesHeaderSource(rule.source, path))
+    .flatMap((rule) => rule.headers)
+    .filter((header) => header.key.toLowerCase() === key.toLowerCase())
+    .map((header) => header.value);
+
+const cspDirectives = (): ReadonlyMap<string, readonly string[]> => {
+  const [policy, ...others] = headerValuesAt('/', 'Content-Security-Policy-Report-Only');
+  assert(policy !== undefined && others.length === 0, 'une seule politique attendue sur /');
+  const entries = policy
+    .split(';')
+    .map((directive) => directive.trim().split(/\s+/))
+    .filter((tokens) => tokens[0] !== undefined && tokens[0] !== '')
+    .map(([name = '', ...values]) => [name, values] as const);
+  const directives = new Map(entries);
+  assert(directives.size === entries.length, 'directive répétée dans la politique');
+  return directives;
+};
+
+describe('vercel.json — politique de sécurité du contenu', () => {
+  it('reste en mode rapport, sans politique appliquée', () => {
+    expect(headerValuesAt('/', 'Content-Security-Policy')).toEqual([]);
+    expect(headerValuesAt('/', 'Content-Security-Policy-Report-Only')).toHaveLength(1);
+  });
+
+  it('n’autorise l’envoi qu’à l’application et au point d’accès R2 du compte', () => {
+    expect(cspDirectives().get('connect-src')).toEqual(["'self'", R2_UPLOAD_HOST]);
+  });
+
+  it('ouvre connect-src à un seul hôte R2 nommé par l’identifiant du compte', () => {
+    const hosts = (cspDirectives().get('connect-src') ?? []).filter(
+      (source) => source !== "'self'",
+    );
+
+    expect(hosts.filter((host) => !R2_HOST_SHAPE.test(host))).toEqual([]);
+    expect(hosts).toHaveLength(1);
+  });
+
+  it('n’emploie aucun joker de source', () => {
+    const wildcards = [...cspDirectives().values()].flat().filter((source) => source.includes('*'));
+
+    expect(wildcards).toEqual([]);
+  });
+
+  it('affiche les photos de l’application, l’aperçu local et les adresses externes', () => {
+    expect([...(cspDirectives().get('img-src') ?? [])].sort()).toEqual(
+      ["'self'", 'blob:', 'data:', 'https:'].sort(),
+    );
+  });
+
+  it('garde les autres directives inchangées', () => {
+    const others = Object.fromEntries(
+      [...cspDirectives()].filter(([name]) => name !== 'connect-src' && name !== 'img-src'),
+    );
+
+    expect(others).toEqual({
+      'default-src': ["'self'"],
+      'script-src': ["'self'"],
+      'style-src': ["'self'", "'unsafe-inline'"],
+      'font-src': ["'self'"],
+      'frame-ancestors': ["'none'"],
+      'base-uri': ["'self'"],
+      'form-action': ["'self'"],
+    });
+  });
+});

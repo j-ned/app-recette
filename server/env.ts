@@ -94,7 +94,7 @@ const RawEnvSchema = z
         R2_BUCKET: env.R2_BUCKET,
         R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
       },
-      false,
+      stage === 'production',
     );
     if (stage === 'local') return;
     const derived = stage === 'preview' ? previewOrigins(env) : [];

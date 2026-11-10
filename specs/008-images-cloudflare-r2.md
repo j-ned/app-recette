@@ -1553,6 +1553,92 @@ passed (1077)` — seul rouge : focus, `expected <body>…(1)</body> to be <h3 i
 
 Tous les tests de cette tranche échouent à ce stade, hors les deux gardes 503 vertes par construction (RED confirmé via la commande test du profil le 2026-11-09 22:27, 10 failed / 2249 total — serveur 9 / 1172, front 1 / 1077).
 
+### Tranche 7 — mise en production (CA7)
+
+**Changement de contrat (prévu au plan, § 8 « requis en `production` à partir de T7 »)** : jusqu'en
+T6, l'API démarrait sans R2 à tout étage. En T7, la production refuse de démarrer sans le groupe R2
+complet ; `local` et `preview` démarrent toujours sans R2 (`r2` `undefined`). La ligne
+`production` du test existant `démarre sans R2 en %s, envoi de photo indisponible` est **retirée**
+(cas qui n'existe plus) et remplacée par les refus ci-dessous ; ses lignes `local` et `preview`
+restent, aucune autre assertion n'est relâchée.
+
+**Serveur — `server/env.spec.ts`** :
+
+- `parseEnv — photos sur R2 › en production (NODE_ENV=production | VERCEL_ENV=production), sans R2
+› refuse de démarrer en citant %s` (`describe.each` × `it.each` sur les 5 variables) — configuration
+  déployée complète hors R2 → `parseEnv` lève en nommant `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+  `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL` (les deux voies de l'étage production :
+  un contrôle limité à `NODE_ENV` est tué).
+- `… › ne cite aucune valeur secrète de la configuration refusée` — message du refus (lu par
+  `refusalOf`, qui échoue si la configuration est acceptée) : ne contient ni `BETTER_AUTH_SECRET`, ni
+  `GOOGLE_CLIENT_SECRET`, ni `RESEND_API_KEY`, ni `DATABASE_URL` → `[]`.
+- `refuse en production un groupe R2 déclaré vide, en citant les cinq variables` — les 5 variables à
+  `''` (variable Vercel déclarée vide) → refus, liste des variables non citées = `[]`.
+- `démarre sans R2 en %s` — lignes `local` et `preview` (preview sur `deployedWithoutR2`) → `r2`
+  `undefined` (garde, verte).
+- `en %s, groupe incomplet › lève en citant %s` — inchangé : refusé en `local`, `preview` et
+  `production` (garde, verte).
+- `.env.example › documente %s sans valeur` (`it.each` sur les 5) — `dotenv.parse` →
+  valeur `''` (présente, sans valeur réelle) ; `documente R2_JURISDICTION en commentaire, sans la
+poser` — clé absente du parse, ligne `^#\s*R2_JURISDICTION=` présente (regex vérifiée sur
+  chaînes concrètes : `# R2_JURISDICTION=eu` et `#R2_JURISDICTION=` matchent, `R2_JURISDICTION=eu`
+  non commentée ne matche pas). **Choix : test léger** (pas de simple vérification documentée).
+
+**Serveur — `server/vercel/vercel-routing.spec.ts`** (`describe('vercel.json — politique de sécurité
+du contenu')`, lecture de `vercel.json` par le schéma existant, politique des règles qui
+s'appliquent à `/`, directives analysées en table nom → sources, directive répétée refusée) :
+
+- `reste en mode rapport, sans politique appliquée` — aucun `Content-Security-Policy`, exactement un
+  `Content-Security-Policy-Report-Only` (garde, verte).
+- `n’autorise l’envoi qu’à l’application et au point d’accès R2 du compte` — `connect-src` =
+  `["'self'", "https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com"]` (juridiction
+  standard, sans `.eu`).
+- `ouvre connect-src à un seul hôte R2 nommé par l’identifiant du compte` — hors `'self'`, toutes les
+  sources matchent `^https://[0-9a-f]{32}(?:\.eu)?\.r2\.cloudflarestorage\.com$` et il y en a
+  exactement une (regex vérifiée : hôte réel et variante `.eu` matchent, joker et suffixe
+  `….com.evil` non).
+- `n’emploie aucun joker de source` — aucune source contenant `*` dans aucune directive (garde,
+  verte : tue un `*.r2.cloudflarestorage.com` ajouté au GREEN).
+- `affiche les photos de l’application, l’aperçu local et les adresses externes` — `img-src` =
+  ensemble exact `'self' data: blob: https:`.
+- `garde les autres directives inchangées` — golden `toEqual` des directives hors `connect-src` /
+  `img-src` : `default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'`,
+  `font-src 'self'`, `frame-ancestors 'none'`, `base-uri 'self'`, `form-action 'self'` (garde,
+  verte).
+
+Adaptation mécanique : `server/env.spec.ts` — constantes R2 remontées avant `deployed`, `deployed`
+= `deployedWithoutR2` + groupe R2 complet (les 16 sites `...deployed` en production/preview
+via `deployed` : auth, Google, Resend, Vercel), ligne preview de `démarre sans R2` repointée sur
+`deployedWithoutR2` ; aucune valeur attendue modifiée, aucune assertion ajoutée ni retirée hors la
+ligne `production` retirée au titre du changement de contrat ci-dessus.
+
+**Balayage** (contrat « R2 requis en production ») : `parseEnv` n'est appelé hors `env.spec.ts` que
+par `server/compose.spec.ts` (`parseEnv({})` et environnements locaux — étage `local`, non
+impacté), `server/index.ts`, `api/index.ts` (code) et `scripts/check-vercel-function.mjs` (efface
+`NODE_ENV`/`VERCEL_ENV` → `local`, non impacté). CSP : aucune autre suite ne lit `vercel.json` ni
+`connect-src`/`img-src` (front compris).
+
+**Dus au GREEN** : `env.ts` — groupe R2 `required` quand l'étage est `production` (message
+« requis en production » par variable) ; `vercel.json` — `connect-src 'self'
+https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com`, `img-src 'self' data: blob:
+https:`, toujours en `Report-Only` ; `.env.example` — les 5 variables vides + `# R2_JURISDICTION=`
+commentée ; `docs/deploiement.md` (non testé).
+
+**Preuve** (après `pnpm ng cache clean` ; `pnpm typecheck`, `pnpm lint`, `pnpm format:check` verts) :
+
+- `pnpm test:server` (2026-11-10 17:10) : `Test Files 2 failed | 37 passed (39)`, `Tests 22 failed |
+1174 passed (1196)` — `env.spec.ts` 19 (10 « refuse de démarrer en citant … » : `expected [Function]
+to throw an error` ; 3 refus lus par `refusalOf` : `expected "configuration acceptée" not to be
+reached` ; 5 `.env.example` : `expected undefined to be ''` ; 1 `R2_JURISDICTION` : `expected '# development …' to match /^#\s*R2_JURISDICTION=/m`),
+  `vercel-routing.spec.ts` 3 (`expected [ '\'self\'' ] to deeply equal [ '\'self\'', …(1) ]`,
+  `expected [] to have a length of 1 but got +0`, `img-src` sans `blob:`) ; tous des assertions,
+  aucune erreur de harnais ; existants 1171 / 1171 verts (1172 en T6, moins la ligne `production`
+  retirée) + 3 gardes neuves vertes.
+- `pnpm test` (2026-11-10 17:12) : `Test Files 51 passed (51)`, `Tests 1077 passed (1077)` — aucun
+  fichier front touché.
+
+Tous les tests de cette tranche échouent à ce stade, hors les gardes vertes par construction (RED confirmé via la commande test du profil le 2026-11-10 17:10, 22 failed / 2273 total — serveur 22 / 1196, front 0 / 1077).
+
 ## Journal des tranches
 
 - **Tranche 1 — un membre obtient une autorisation d'envoi bornée** : GREEN 924 passed / 924 total (`pnpm test:server`), front 936 / 936 · refactor : exports sans consommateur retirés (`IssueTicketResult`, `UploadClaim`, `PresignPutRequest`), URL d'objet R2 à usage unique inlinée · choix : `ticket.expiresAt` = expiration de l'URL présignée (300 s), le ticket en base vit 3 h ; `photo-keys.ts` créé avec `tmpKey`/`finalKey` seulement (classification d'URL due en T2) ; `GET /api/uploads/availability` sans session.
@@ -1571,6 +1657,8 @@ Le cas « URL hébergée sans `photos` → 422 » est **retiré** du plan T2 : s
 l'environnement, et une telle URL est traitée comme externe (elle n'affiche rien, sans risque).
 Une photo plus légère qu'annoncé reste refusée `IMAGE_TOO_LARGE` (règle `size === byte_size` du
 plan) ; le libellé côté front sera neutre (« La photo reçue ne correspond pas à celle envoyée »).
+
+- **Tranche 7 — mise en production** : GREEN par la session principale · R2 requis en `production` (`requirePair(…, stage === 'production')`), CSP `connect-src 'self' https://4fa4d17032737c20927372c0811fa55e.r2.cloudflarestorage.com` et `img-src` + `blob:` (toujours en Report-Only), `.env.example` (5 variables vides + `R2_JURISDICTION` commentée), `docs/deploiement.md` (§ 1 bis R2 : bucket privé, jeton limité, CORS `PUT`, cycle de vie `tmp/` 1 jour, previews ; § 2 variables ; § 5 recette photos ; § 6 CSP) · refactor : aucun.
 
 ## Verify
 

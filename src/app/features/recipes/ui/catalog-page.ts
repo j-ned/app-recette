@@ -1,10 +1,12 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, type Signal, computed, inject } from '@angular/core';
 import { RouterLink, RouterOutlet } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
-import { Recipe } from '../../../core/models/recipe.model';
+import type { Recipe, RecipeCategory } from '../../../core/models/recipe.model';
 import { HeroBannerComponent } from '../../../components/hero-banner/hero-banner';
 import { RowSliderComponent } from '../../../components/row-slider/row-slider';
 import { SessionStore } from '../../auth/session.store';
+import { CatalogFacade } from '../catalog.facade';
+import { totalMinutes } from '../domain/catalog-filter';
 import { CatalogueSkeleton } from './catalogue-skeleton';
 import { EmptyCatalogue } from './empty-catalogue';
 
@@ -51,10 +53,8 @@ import { EmptyCatalogue } from './empty-catalogue';
               }
             </h1>
             <p class="text-sm text-zinc-400 mt-1">
-              {{ recipeService.filteredRecipes().length }}
-              {{
-                recipeService.filteredRecipes().length > 1 ? 'recettes trouvées' : 'recette trouvée'
-              }}
+              {{ catalog.results().length }}
+              {{ catalog.results().length > 1 ? 'recettes trouvées' : 'recette trouvée' }}
             </p>
           </div>
 
@@ -67,9 +67,9 @@ import { EmptyCatalogue } from './empty-catalogue';
           </button>
         </div>
 
-        @if (recipeService.filteredRecipes().length > 0) {
+        @if (catalog.results().length > 0) {
           <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            @for (recipe of recipeService.filteredRecipes(); track recipe.id) {
+            @for (recipe of catalog.results(); track recipe.id) {
               <div
                 role="button"
                 tabindex="0"
@@ -139,7 +139,7 @@ import { EmptyCatalogue } from './empty-catalogue';
           <app-empty-catalogue [session]="session.state().status" />
         }
         @default {
-          <app-hero-banner [recipe]="recipeService.heroRecipe()" />
+          <app-hero-banner [recipe]="catalog.heroRecipe()" />
 
           <div class="relative z-20 -mt-8 sm:-mt-16 md:-mt-24 space-y-4 sm:space-y-6 pb-20">
             <app-row-slider
@@ -149,16 +149,16 @@ import { EmptyCatalogue } from './empty-catalogue';
 
             <app-row-slider
               title="Top 10 des recettes aujourd'hui"
-              [recipes]="recipeService.top10Recipes()"
+              [recipes]="catalog.top10()"
               [isTop10]="true"
             />
 
             <app-row-slider title="Prêt en 20 minutes (Express)" [recipes]="expressRecipes()" />
 
-            @if (recipeService.favoriteRecipes().length > 0) {
+            @if (catalog.favorites().length > 0) {
               <app-row-slider
                 title="Ma Liste (Vos Recettes Favorites)"
-                [recipes]="recipeService.favoriteRecipes()"
+                [recipes]="catalog.favorites()"
               />
             }
 
@@ -187,6 +187,7 @@ import { EmptyCatalogue } from './empty-catalogue';
 })
 export default class CatalogPage {
   protected readonly recipeService = inject(RecipeService);
+  protected readonly catalog = inject(CatalogFacade);
   protected readonly session = inject(SessionStore);
 
   protected readonly isCustomFiltered = computed<boolean>(() => {
@@ -195,31 +196,18 @@ export default class CatalogPage {
     );
   });
 
-  protected readonly trendingRecipes = computed<Recipe[]>(() => {
-    return this.recipeService.recipes().filter((r) => r.category === 'Tendances');
-  });
+  protected readonly trendingRecipes = this.visibleIn('Tendances');
+  protected readonly expressRecipes = computed<readonly Recipe[]>(() =>
+    this.catalog
+      .visibleRecipes()
+      .filter((r) => r.category === 'Express (<20m)' || totalMinutes(r) <= 20),
+  );
+  protected readonly terroirRecipes = this.visibleIn('Classiques & Terroir');
+  protected readonly worldRecipes = this.visibleIn('Saveurs du Monde');
+  protected readonly dessertRecipes = this.visibleIn('Desserts & Douceurs');
+  protected readonly veggieRecipes = this.visibleIn('Végétarien');
 
-  protected readonly expressRecipes = computed<Recipe[]>(() => {
-    return this.recipeService
-      .recipes()
-      .filter(
-        (r) => r.category === 'Express (<20m)' || r.prepTimeMinutes + r.cookTimeMinutes <= 20,
-      );
-  });
-
-  protected readonly terroirRecipes = computed<Recipe[]>(() => {
-    return this.recipeService.recipes().filter((r) => r.category === 'Classiques & Terroir');
-  });
-
-  protected readonly worldRecipes = computed<Recipe[]>(() => {
-    return this.recipeService.recipes().filter((r) => r.category === 'Saveurs du Monde');
-  });
-
-  protected readonly dessertRecipes = computed<Recipe[]>(() => {
-    return this.recipeService.recipes().filter((r) => r.category === 'Desserts & Douceurs');
-  });
-
-  protected readonly veggieRecipes = computed<Recipe[]>(() => {
-    return this.recipeService.recipes().filter((r) => r.category === 'Végétarien');
-  });
+  private visibleIn(category: RecipeCategory): Signal<readonly Recipe[]> {
+    return computed(() => this.catalog.visibleRecipes().filter((r) => r.category === category));
+  }
 }

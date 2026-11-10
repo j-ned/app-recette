@@ -10,7 +10,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
-import { UserProfile } from '../../core/models/profile.model';
+import type { KnownProfile } from '../../core/models/profile.model';
 import { SessionStore } from '../../features/auth/session.store';
 import { Avatar } from '../../shared/ui/avatar';
 import { Icon } from '../../shared/ui/icon/icon';
@@ -278,7 +278,7 @@ export class NavbarComponent {
     this.isProfileMenuOpen.update((open) => !open);
   }
 
-  protected selectProfile(profile: UserProfile): void {
+  protected selectProfile(profile: KnownProfile): void {
     this.profileService.selectProfile(profile);
     this.isProfileMenuOpen.set(false);
   }

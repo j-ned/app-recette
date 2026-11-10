@@ -89,50 +89,6 @@ export class RecipeService {
     'Végétarien',
   ] as const;
 
-  // Computed: Hero Banner recipe
-  readonly heroRecipe = computed<Recipe | null>(() => {
-    const list = this.recipes();
-    const favorites = this.favorites.ids();
-    return (
-      list.find((r) => favorites.has(r.id) && r.bannerUrl) ??
-      list.find((r) => r.bannerUrl) ??
-      list.at(0) ??
-      null
-    );
-  });
-
-  // Computed: Filtered list by search and/or category tab
-  readonly filteredRecipes = computed<Recipe[]>(() => {
-    const query = this.searchSignal().trim().toLowerCase();
-    const cat = this.activeCategorySignal();
-    let list = this.recipes();
-
-    if (cat === 'Ma Liste') {
-      const favorites = this.favorites.ids();
-      list = list.filter((r) => favorites.has(r.id));
-    } else if (cat !== 'Tous') {
-      list = list.filter((r) => r.category === cat);
-    }
-
-    if (query) {
-      list = list.filter(
-        (r) =>
-          r.title.toLowerCase().includes(query) ||
-          r.synopsis.toLowerCase().includes(query) ||
-          r.category.toLowerCase().includes(query) ||
-          r.tags.some((t) => t.toLowerCase().includes(query)) ||
-          r.ingredients.some((i) => i.name.toLowerCase().includes(query)),
-      );
-    }
-
-    return list;
-  });
-
-  // Computed: Top 10 recipes for the Netflix top 10 row
-  readonly top10Recipes = computed<Recipe[]>(() => {
-    return [...this.recipes()].sort((a, b) => b.matchPercentage - a.matchPercentage).slice(0, 10);
-  });
-
   // Computed: My List (Favorites)
   readonly favoriteRecipes = computed<Recipe[]>(() => {
     const favorites = this.favorites.ids();

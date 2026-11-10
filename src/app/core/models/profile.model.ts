@@ -1,9 +1,9 @@
-export interface UserProfile {
-  id: string;
-  name: string;
-  avatarEmoji: string;
-  avatarBg: string;
-  role: string;
+interface UserProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly avatarEmoji: string;
+  readonly avatarBg: string;
+  readonly role: string;
 }
 
 export const DEFAULT_PROFILES = [
@@ -36,3 +36,8 @@ export const DEFAULT_PROFILES = [
     role: 'Recettes fun & faciles',
   },
 ] as const satisfies readonly UserProfile[];
+
+export type KnownProfile = (typeof DEFAULT_PROFILES)[number];
+export type ProfileId = KnownProfile['id'];
+
+export const DEFAULT_PROFILE: KnownProfile = DEFAULT_PROFILES[0];

@@ -166,7 +166,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 })
 export class RowSliderComponent {
   readonly title = input.required<string>();
-  readonly recipes = input.required<Recipe[]>();
+  readonly recipes = input.required<readonly Recipe[]>();
   readonly isTop10 = input<boolean>(false);
 
   protected readonly recipeService = inject(RecipeService);

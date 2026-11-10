@@ -30,6 +30,11 @@ import {
   favoriteButtonName,
   storedFavoriteIds,
 } from '../../favorites/testing/favorites-http';
+import {
+  PROFILE_CATALOGUE,
+  PROFILE_CATALOGUE_FAVORITES,
+  storeActiveProfile,
+} from '../testing/profile-catalogue';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -500,5 +505,90 @@ describe('CatalogPage — sortie du chargement', () => {
     expect(untilResolved).toEqual([['chargement'], []]);
     expect(right).toEqual([['vide'], [EMPTY_TITLE]]);
     expect(level1Titles(view)).toEqual([EMPTY_TITLE]);
+  });
+});
+
+describe('CatalogPage — profil actif', () => {
+  const ROW_TITLES = [
+    'Tendances actuelles sur RecetteFlix',
+    "Top 10 des recettes aujourd'hui",
+    'Prêt en 20 minutes (Express)',
+    'Ma Liste (Vos Recettes Favorites)',
+    'Les Classiques & Terroir Réconfortant',
+    'Saveurs du Monde & Escale Gourmande',
+    'Desserts, Pâtisseries & Douceurs',
+    'Inspirations Végétariennes & Fraîcheur',
+  ];
+
+  const shownCatalogue = (view: CatalogView) => ({
+    hero: level1Titles(view),
+    rows: view.queryAllByRole('heading', { level: 2 }).map((heading) => {
+      const text = heading.textContent.trim();
+      const row = heading.closest('section');
+      if (row === null) throw new Error(`Rangée sans section : ${text}`);
+      return [
+        ROW_TITLES.find((title) => text.startsWith(title)) ?? text,
+        within(row)
+          .getAllByRole('heading', { level: 3 })
+          .map((card) => card.textContent.trim()),
+      ];
+    }),
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(PROFILE_CATALOGUE_FAVORITES));
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('montre le catalogue complet, comme sans profil, pour « Chef de Famille »', async () => {
+    storeActiveProfile('chef-family');
+
+    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    expect(shownCatalogue(view)).toEqual({
+      hero: ['Bœuf bourguignon'],
+      rows: [
+        ['Tendances actuelles sur RecetteFlix', ['Smash burger']],
+        [
+          "Top 10 des recettes aujourd'hui",
+          [
+            'Smash burger',
+            'Bœuf bourguignon',
+            'Cacio e pepe',
+            'Tarte Tatin',
+            'Curry vert',
+            'Mousse au chocolat',
+          ],
+        ],
+        ['Prêt en 20 minutes (Express)', ['Cacio e pepe', 'Mousse au chocolat']],
+        [
+          'Ma Liste (Vos Recettes Favorites)',
+          ['Mousse au chocolat', 'Bœuf bourguignon', 'Curry vert'],
+        ],
+        ['Les Classiques & Terroir Réconfortant', ['Bœuf bourguignon']],
+        ['Desserts, Pâtisseries & Douceurs', ['Tarte Tatin', 'Mousse au chocolat']],
+        ['Inspirations Végétariennes & Fraîcheur', ['Curry vert']],
+      ],
+    });
+  });
+
+  it('ne montre que des desserts dans la bannière, le Top 10 et les carrousels pour « Atelier Sucré »', async () => {
+    storeActiveProfile('patissier');
+
+    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+    expect(shownCatalogue(view)).toEqual({
+      hero: ['Tarte Tatin'],
+      rows: [
+        ["Top 10 des recettes aujourd'hui", ['Tarte Tatin', 'Mousse au chocolat']],
+        ['Prêt en 20 minutes (Express)', ['Mousse au chocolat']],
+        ['Ma Liste (Vos Recettes Favorites)', ['Mousse au chocolat']],
+        ['Desserts, Pâtisseries & Douceurs', ['Tarte Tatin', 'Mousse au chocolat']],
+      ],
+    });
   });
 });

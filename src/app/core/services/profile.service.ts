@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { DEFAULT_PROFILES, UserProfile } from '../models/profile.model';
+import { DEFAULT_PROFILE, DEFAULT_PROFILES, type KnownProfile } from '../models/profile.model';
 import { SoundService } from './sound.service';
 
 const ACTIVE_PROFILE_KEY = 'recetteflix_active_profile_v1';
@@ -10,12 +10,12 @@ const ACTIVE_PROFILE_KEY = 'recetteflix_active_profile_v1';
 export class ProfileService {
   private readonly sound = inject(SoundService);
 
-  readonly profiles: readonly UserProfile[] = DEFAULT_PROFILES;
-  private readonly activeProfileSignal = signal<UserProfile>(this.getStoredProfile());
+  readonly profiles: readonly KnownProfile[] = DEFAULT_PROFILES;
+  private readonly activeProfileSignal = signal<KnownProfile>(this.getStoredProfile());
 
   readonly activeProfile = this.activeProfileSignal.asReadonly();
 
-  selectProfile(profile: UserProfile): void {
+  selectProfile(profile: KnownProfile): void {
     this.activeProfileSignal.set(profile);
     this.sound.playPop();
     try {
@@ -26,9 +26,9 @@ export class ProfileService {
   }
 
   /** Le localStorage est une frontière non fiable : seul un id de profil connu est accepté. */
-  private getStoredProfile(): UserProfile {
+  private getStoredProfile(): KnownProfile {
     const storedId = readStoredProfileId();
-    return this.profiles.find((p) => p.id === storedId) ?? DEFAULT_PROFILES[0];
+    return this.profiles.find((p) => p.id === storedId) ?? DEFAULT_PROFILE;
   }
 }
 

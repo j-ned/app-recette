@@ -113,26 +113,6 @@ describe('RecipeService', () => {
     expect(service.recipes().length).toBeGreaterThan(0);
   });
 
-  it('devrait calculer le hero recipe', async () => {
-    const { service } = await startService();
-
-    expect(service.heroRecipe()).not.toBeNull();
-  });
-
-  it('devrait filtrer les recettes par recherche textuelle', async () => {
-    const { service } = await startService();
-
-    service.setSearchQuery('Burger');
-    const filtered = service.filteredRecipes();
-    expect(filtered.length).toBeGreaterThan(0);
-    expect(
-      filtered.every(
-        (r) =>
-          r.title.toLowerCase().includes('burger') || r.synopsis.toLowerCase().includes('burger'),
-      ),
-    ).toBe(true);
-  });
-
   describe('création', () => {
     it('n’ajoute la recette qu’après la réponse 201, avec l’identifiant du serveur, et l’annonce', async () => {
       const { httpMock, service, notifications, settle } = await startService();
@@ -559,12 +539,11 @@ describe('RecipeService — le catalogue suit le lecteur', () => {
   });
 });
 
-describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
+describe('RecipeService — « Ma Liste »', () => {
   const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
   const velouteSansBanniere = aRecipe({ id: 'veloute', title: 'Velouté de potimarron' });
   const curryAvecBanniere = aRecipe({ id: 'curry', title: 'Curry de légumes', bannerUrl: BANNER });
   const tatinAvecBanniere = aRecipe({ id: 'tatin', title: 'Tarte Tatin', bannerUrl: BANNER });
-  const risottoSansBanniere = aRecipe({ id: 'risotto', title: 'Risotto aux cèpes' });
 
   const startVisitor = async (catalogue: readonly object[], localFavorites: readonly string[]) => {
     localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(localFavorites));
@@ -593,43 +572,6 @@ describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
     localStorage.clear();
   });
 
-  it.each([
-    {
-      cas: 'le favori qui a une bannière, même s’il vient après d’autres',
-      catalogue: [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
-      favoris: ['tatin'],
-      hero: 'tatin',
-    },
-    {
-      cas: 'la première recette qui a une bannière quand aucun favori n’en a',
-      catalogue: [velouteSansBanniere, risottoSansBanniere, curryAvecBanniere, tatinAvecBanniere],
-      favoris: ['risotto'],
-      hero: 'curry',
-    },
-    {
-      cas: 'la première recette qui a une bannière quand il n’y a aucun favori',
-      catalogue: [velouteSansBanniere, curryAvecBanniere],
-      favoris: [],
-      hero: 'curry',
-    },
-    {
-      cas: 'la première recette quand aucune n’a de bannière',
-      catalogue: [velouteSansBanniere, risottoSansBanniere],
-      favoris: ['risotto'],
-      hero: 'veloute',
-    },
-  ])('met en avant $cas', async ({ catalogue, favoris, hero }) => {
-    const { service } = await startVisitor(catalogue, favoris);
-
-    expect(service.heroRecipe()?.id).toBe(hero);
-  });
-
-  it('ne met rien en avant quand le catalogue est vide', async () => {
-    const { service } = await startVisitor([], ['tatin']);
-
-    expect(service.heroRecipe()).toBeNull();
-  });
-
   it('montre dans « Ma Liste » la recette que le visiteur vient d’ajouter', async () => {
     const { service, favorites } = await startVisitor(
       [velouteSansBanniere, curryAvecBanniere, tatinAvecBanniere],
@@ -637,10 +579,8 @@ describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
     );
 
     await favorites.toggle('curry');
-    service.setActiveCategory('Ma Liste');
 
     expect(idsOf(service.favoriteRecipes())).toEqual(['curry', 'tatin']);
-    expect(idsOf(service.filteredRecipes())).toEqual(['curry', 'tatin']);
   });
 
   it('retire de « Ma Liste » la recette que le visiteur enlève', async () => {
@@ -650,10 +590,8 @@ describe('RecipeService — « Ma Liste » et recette mise en avant', () => {
     );
 
     await favorites.toggle('tatin');
-    service.setActiveCategory('Ma Liste');
 
     expect(idsOf(service.favoriteRecipes())).toEqual(['curry']);
-    expect(idsOf(service.filteredRecipes())).toEqual(['curry']);
   });
 
   it('remplit « Ma Liste » avec les favoris du compte après la connexion', async () => {

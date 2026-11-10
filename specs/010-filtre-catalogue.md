@@ -1,0 +1,656 @@
+# 010 — Filtre du catalogue : profil « Qui cuisine ce soir ? » et panneau de filtres
+
+## Description
+
+### Contexte
+
+Le menu de profils de la navbar (« Qui cuisine ce soir ? » : Chef de Famille, Atelier Sucré,
+Cuisine Express, Les Petits Chefs) ne fait aujourd'hui que mémoriser le profil choisi en
+`localStorage` et jouer un son (`core/services/profile.service.ts`). Rien d'autre ne change
+dans l'app. Le catalogue (`features/recipes/ui/catalog-page.ts`, `RecipeService.filteredRecipes`)
+se filtre par onglet de catégorie (Tous, Tendances, Express, …, Ma Liste) et par recherche
+texte. Une recette porte une catégorie, une difficulté (`Facile` / `Moyen` / `Difficile`),
+des temps de préparation et de cuisson, et des tags.
+
+### Décisions de l'utilisateur (2026-11-10)
+
+- **Correspondance des profils** :
+  - Chef de Famille : tout, sans filtre ;
+  - Atelier Sucré : catégorie « Desserts & Douceurs » ;
+  - Cuisine Express : temps total (préparation + cuisson) ≤ 20 min ;
+  - Les Petits Chefs : difficulté « Facile ».
+- **Filtre de fond** : le profil restreint tout le catalogue (carrousels de l'accueil, onglets,
+  résultats de recherche). Une pastille visible « Profil : Atelier Sucré ✕ » signale le filtre
+  actif ; la croix revient à Chef de Famille.
+- **Bouton « Filtres »** à côté de la recherche. Il ouvre un panneau avec trois critères :
+  - temps total maximal ;
+  - difficulté ;
+  - végétarien uniquement.
+
+  Ces critères se combinent avec le profil. Un compteur indique le nombre de filtres actifs, et
+  « Réinitialiser » les efface.
+
+- **Mémoire** :
+  - le profil reste mémorisé sur l'appareil, comme aujourd'hui ;
+  - les filtres du panneau ne sont pas mémorisés d'une visite à l'autre, mais portés par l'URL
+    (lien partageable, bouton Retour cohérent).
+
+### Critères d'acceptation
+
+- **CA1 — Profil = filtre de fond** : choisir un profil restreint toutes les listes du catalogue
+  selon la correspondance ci-dessus : carrousels, Top 10, bannière, onglets, « Ma Liste »,
+  recherche. Chef de Famille ne filtre rien. Le choix reste mémorisé sur l'appareil, et un id
+  inconnu en stockage retombe sur Chef de Famille.
+- **CA2 — Pastille de profil** : quand le profil filtre, une pastille « Profil : {nom} »,
+  accompagnée d'un bouton nommé « Retirer le filtre du profil {nom} », apparaît au-dessus du
+  catalogue. Ce bouton remet Chef de Famille.
+- **CA3 — Panneau de filtres** :
+  - le bouton « Filtres » indique son état ouvert ou fermé (`aria-expanded`) et affiche le
+    nombre de filtres actifs dans son nom accessible (« Filtres, 2 actifs ») ;
+  - le panneau propose le temps total maximal (au choix : 15, 30, 45 ou 60 min, ou sans
+    limite), la difficulté (Facile, Moyen, Difficile, choix multiples) et « Végétarien
+    uniquement » ;
+  - « Réinitialiser » efface ces trois critères, sans toucher au profil.
+- **CA4 — Combinaison** : profil, panneau, onglet et recherche se combinent en **ET**. Le
+  compteur de résultats et l'état vide reflètent la combinaison. L'état vide propose
+  « Réinitialiser les filtres », et aussi « Retirer le filtre du profil » si le profil filtre.
+- **CA5 — URL** : les critères du panneau vivent dans la query (`?temps=30&difficulte=facile,moyen&vegetarien=1`).
+  - Ils sont lus à l'arrivée, validés, et une valeur inconnue est ignorée.
+  - Ils sont mis à jour sans empiler d'entrée d'historique à chaque clic.
+  - Ils ne sont pas stockés en `localStorage`.
+  - Le profil, lui, n'est pas dans l'URL.
+- **CA6 — Accessibilité** :
+  - le panneau est utilisable au clavier ;
+  - le focus revient au bouton « Filtres » à la fermeture, Échap ferme le panneau ;
+  - les contrôles ont des noms ;
+  - le nombre de résultats est annoncé poliment ;
+  - axe ne relève aucune violation ;
+  - le rendu est vérifié à 1280 et 375 px.
+- **CA7 — Non-régression** : sans profil ni filtre, le catalogue est identique à aujourd'hui.
+
+### Hors périmètre
+
+- Tri des résultats.
+- Profils personnalisables, et profil ou filtres enregistrés dans le compte.
+- Filtres côté serveur : le catalogue complet est déjà chargé côté client.
+
+## Plan technique
+
+> Décisions structurantes (URL seule source des critères, point unique `visibleRecipes` dans la
+> feature, région de résultats propre au catalogue) : cf. ADR-0013. Pas de `CLAUDE.md` à la racine
+> du dépôt : le profil `.claude/project-profile.md` et la doctrine globale font foi.
+
+### 1. Architecture
+
+```
+ProfileService (core, localStorage) ──activeProfile──┐
+Router ──lastSuccessfulNavigation().finalUrl.queryParams──▶ parseCatalogQuery (domain, Zod)
+                                                      │            │ criteria
+RecipeService (core) ──recipes / activeCategory / searchQuery──┐   │
+FavoritesStore ──ids──────────────────────────────────────────┐│   │
+                                                              ▼▼   ▼
+                         CatalogFacade (features/recipes, root, signaux natifs)
+                           visibleRecipes = recipes ∧ profil ∧ critères   ← point unique
+                           ├─ heroRecipe · top10 · favorites (visible ∩ favoris)
+                           ├─ results = visible ∧ onglet ∧ recherche
+                           └─ commandes : updateCriteria · resetCriteria · resetFilters · clearProfile
+                                 └──▶ router.navigate(['/'], { queryParams, replaceUrl })
+        ┌──────────────────────────────┴──────────────────────────────┐
+  Navbar (shell)                                               CatalogPage (route '')
+  └─ CatalogFilters (bouton + disclosure)                     ├─ ProfileFilterChip
+       └─ CatalogFiltersPanel (fieldsets)                      ├─ <p role="status"> nombre de résultats
+                                                               ├─ CatalogResults ─ NoMatchingRecipes
+                                                               └─ HeroBanner · RowSlider ×N (home)
+```
+
+- **Point unique** : `CatalogFacade.visibleRecipes` est la **seule** liste filtrée par le profil
+  et les critères. Bannière, Top 10, « Ma Liste », résultats d'onglet et de recherche, et les six
+  carrousels de `CatalogPage` (`trendingRecipes`… `veggieRecipes`) en dérivent tous : aucun
+  ne relit `RecipeService.recipes()`. `heroRecipe`, `top10Recipes` et `filteredRecipes`
+  **quittent** `RecipeService` (déplacés, pas copiés : sinon deux consommateurs traiteraient
+  la même valeur de deux façons).
+- **Hors du filtre**, à dessein (ce ne sont pas des listes du catalogue au sens de CA1) :
+  `RecipeService.favoriteRecipes`, lu par `/compte/favoris` (`my-favorites-page.ts`), et
+  `similarRecipes` de la fiche détail. Cf. question Q6.
+- **Dette `RecipeService` dans `core/`** : **hors périmètre**. La composition vit dans la
+  feature (`CatalogFacade` → `RecipeService`, arête `features → core` légitime). Cette spec
+  **n'ajoute aucune** arête `core → features`. Déplacer le service toucherait 14 importeurs
+  (specs comprises) sans rien apporter aux critères d'acceptation. La dette reste tracée dans la
+  mémoire du projet.
+- **Landmarks** : aucun `banner`/`main`/`contentinfo` émis. Le panneau vit dans le `<header>` de
+  la navbar, et la pastille et la région de statut dans `<main>` (shell). Aucune `<section>`
+  nommée qui apparaît ou disparaît (pas de landmark `region` éphémère) : les groupes du panneau
+  sont des `<fieldset>`/`<legend>`.
+- **Pas de presenter dédié** : la dérivation non triviale (composition des prédicats, choix de la
+  vue, libellé du compte) vit dans des fonctions pures du domaine (`catalog-filter.ts`,
+  `catalog-query.ts`, `catalog-view.ts`). La facade les applique à des signaux. Les composants
+  ne gardent que la glue d'interaction (ouverture, Échap, focus).
+
+### 2. Fichiers à créer / modifier
+
+| Fichier                                                            | Rôle                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/features/recipes/domain/catalog-filter.ts` (créé)         | Types `CatalogCriteria`/`TimeLimit`/`RecipePredicate`, `NO_CRITERIA`, table `PROFILE_FILTERS` (`satisfies Record<ProfileId, …>`), `totalMinutes`, `isVegetarian`, `matchesCriteria`, `matchesTab`, `matchesSearch` (extraits de `filteredRecipes`), `catalogPredicate`, `activeCriteriaCount`. |
+| `src/app/features/recipes/domain/catalog-query.ts` (créé)          | `parseCatalogQuery(unknown): CatalogCriteria` (Zod, valeur inconnue ignorée clé par clé), `serializeCatalogQuery(CatalogCriteria)`, table `DIFFICULTY_SLUGS`, `isCatalogueUrl(url)` (idiome de `navbar.showCatalogue`, partagé).                                                               |
+| `src/app/features/recipes/domain/catalog-view.ts` (créé)           | `catalogView(…)` : union discriminée de la vue (précédence actuelle conservée), `foundLabel(n)` (« N recette(s) trouvée(s) », formateur unique du compte visible **et** annoncé), `resultsAnnouncement(…)`.                                                                                    |
+| `src/app/features/recipes/catalog.facade.ts` (créé)                | `CatalogFacade` (racine) : `criteria`, `activeCriteriaCount`, `profileFilter`, `visibleRecipes`, `heroRecipe`, `top10`, `favorites`, `results`, `refined`, et les commandes du § 5.                                                                                                            |
+| `src/app/features/recipes/ui/profile-filter-chip.ts` (créé)        | Pastille « Profil : {nom} » et bouton icône `x`, nommé « Retirer le filtre du profil {nom} ».                                                                                                                                                                                                  |
+| `src/app/features/recipes/ui/catalog-results.ts` (créé)            | Vue « résultats » extraite de `CatalogPage` : en-tête (h1, compte visible, bouton « Réinitialiser les filtres »), grille, état vide.                                                                                                                                                           |
+| `src/app/features/recipes/ui/no-matching-recipes.ts` (créé)        | État vide filtré : texte et lien existants, plus « Réinitialiser les filtres » (si des critères sont actifs) et « Retirer le filtre du profil {nom} » (si le profil filtre).                                                                                                                   |
+| `src/app/features/recipes/ui/catalog-filters.ts` (créé)            | Disclosure : bouton « Filtres » (`aria-expanded`, `aria-controls`, compte dans le nom), état ouvert local, Échap, retour du focus.                                                                                                                                                             |
+| `src/app/features/recipes/ui/catalog-filters-panel.ts` (créé)      | Trois `<fieldset>` (temps : radios ; difficulté : cases ; végétarien : case) liés à `CatalogFacade`, bouton « Réinitialiser » (critères seuls).                                                                                                                                                |
+| `src/app/core/models/profile.model.ts`                             | `ProfileId = (typeof DEFAULT_PROFILES)[number]['id']`, `KnownProfile = (typeof DEFAULT_PROFILES)[number]`, `DEFAULT_PROFILE`.                                                                                                                                                                  |
+| `src/app/core/services/profile.service.ts`                         | `profiles: readonly KnownProfile[]`, `activeProfile: Signal<KnownProfile>`, `selectProfile(KnownProfile)`. La lecture du stockage est inchangée (un id inconnu retombe sur `DEFAULT_PROFILE`).                                                                                                 |
+| `src/app/core/services/recipe.service.ts`                          | Retrait de `heroRecipe`, `top10Recipes` et `filteredRecipes` (déplacés vers la facade). Le reste est inchangé.                                                                                                                                                                                 |
+| `src/app/features/recipes/ui/catalog-page.ts`                      | Consomme `CatalogFacade` ; vue choisie par `catalogView` ; pastille ; région `role="status"` persistante ; carrousels sur `visibleRecipes` ; vue résultats déléguée à `CatalogResults`.                                                                                                        |
+| `src/app/components/navbar/navbar.ts`                              | `<app-catalog-filters />` après le bloc de recherche ; types `KnownProfile` ; `showCatalogue` réutilise `isCatalogueUrl`.                                                                                                                                                                      |
+| `src/app/components/row-slider/row-slider.ts`                      | `recipes = input.required<readonly Recipe[]>()` (immutabilité stricte).                                                                                                                                                                                                                        |
+| `src/app/shared/ui/icon/icons.manifest.json` (+ sprite généré)     | `"sliders": { "phosphor": "sliders-horizontal", "weight": "bold" }` (fichier vérifié présent dans `@phosphor-icons/core/assets/bold`), puis `pnpm icons:build`. `x` existe déjà.                                                                                                               |
+| `docs/adr/0013-filtres-du-catalogue-url-et-point-unique.md` (créé) | ADR.                                                                                                                                                                                                                                                                                           |
+
+Côté `qa` (tests, à titre indicatif) : `catalog-filter.spec.ts`, `catalog-query.spec.ts` et
+`catalog-view.spec.ts` (carve-out « domaine pur »), `catalog.facade.spec.ts` (accueille les
+assertions `heroRecipe`/`filteredRecipes`/`top10` migrées de `recipe.service.spec.ts`),
+`catalog-page.spec.ts`, `catalog-filters.spec.ts`, `navbar.spec.ts`, `app.spec.ts` (harnais
+routé `bootAppAt(url)`, seul exemple Router-en-test stable du dépôt) et `profile.service.spec.ts`.
+
+### 3. Modèles de données
+
+Tout est immuable (profil `Immutabilité : strict`). Les formes sont des `type`, et les tables sont
+`as const satisfies …`.
+
+```ts
+// catalog-filter.ts — domaine pur : ni @angular/*, ni infra, ni ui
+export const TIME_LIMITS = [15, 30, 45, 60] as const;
+export type TimeLimit = (typeof TIME_LIMITS)[number];
+type FilterableRecipe = Pick<
+  Recipe,
+  'category' | 'difficulty' | 'prepTimeMinutes' | 'cookTimeMinutes' | 'tags'
+>;
+export type RecipePredicate = (recipe: FilterableRecipe) => boolean;
+
+export type CatalogCriteria = {
+  readonly maxTotalMinutes: TimeLimit | null; // null = sans limite
+  readonly difficulties: Readonly<Record<RecipeDifficulty, boolean>>; // aucun coché = pas de contrainte
+  readonly vegetarianOnly: boolean;
+};
+
+export const PROFILE_FILTERS = {
+  'chef-family': null, // null = ne filtre pas, pas de pastille
+  patissier: (r) => r.category === 'Desserts & Douceurs',
+  'express-runner': (r) => totalMinutes(r) <= 20,
+  kids: (r) => r.difficulty === 'Facile',
+} as const satisfies Record<ProfileId, RecipePredicate | null>;
+```
+
+- **Compile-time d'abord** : la table est indexée par `ProfileId`, une union dérivée de
+  `DEFAULT_PROFILES`. Ajouter un profil sans correspondance ne compile pas. `null` encode « ne
+  filtre pas » : la pastille s'affiche si `PROFILE_FILTERS[id] !== null`, sans comparer à
+  `'chef-family'` dans le code. Les difficultés en `Record<RecipeDifficulty, boolean>` rendent
+  les doublons et l'ordre non représentables. La sérialisation suit l'ordre de
+  `RecipeDifficultySchema.options`.
+- **Végétarien = catégorie OU tag** (vérifié dans les données) : la seule recette de catégorie
+  `Végétarien` du seed (curry vert) porte aussi le tag. « Cacio e Pepe » est de catégorie
+  `Express (<20m)`, mais porte le tag `Végétarien`. L'importeur (`server/importer.ts`) déduit la
+  catégorie `Végétarien` du texte, et les tags viennent des mots-clés de la source ou de la
+  saisie libre (`add-recipe-modal`). Une seule source raterait des recettes. Règle :
+  `category === 'Végétarien' || tags.some(t => VEGETARIAN_TAGS.has(fold(t)))` avec `VEGETARIAN_TAGS = {'vegetarien', 'vegan', 'vegetalien'}`, où `fold` met en
+  minuscules et retire les diacritiques (`normalize('NFD')`, puis suppression de `\p{M}`). La
+  règle ne fait pas d'inférence par ingrédients ; `vegan` et `végétalien` sont inclus (Q2, décision de l'utilisateur).
+- **`totalMinutes(r) = prepTimeMinutes + cookTimeMinutes`** est le seul calcul du temps total.
+  Le carrousel Express de `CatalogPage` le réutilise.
+- **Composition** :
+  `catalogPredicate(profileId, criteria) = profil ∧ temps ∧ difficultés ∧ végétarien`, et
+  `results = visible ∧ matchesTab(tab, favoriteIds) ∧ matchesSearch(query)`. Ces deux derniers
+  reprennent la logique actuelle de `filteredRecipes` (« Tous », « Ma Liste », catégorie ;
+  recherche sur titre, synopsis, catégorie, tags et ingrédients) sans la modifier.
+- **`activeCriteriaCount`** compte **par critère** (0 à 3) : temps défini, au moins une
+  difficulté, végétarien. Ainsi, `?temps=30&difficulte=facile,moyen` donne « Filtres, 2
+  actifs ». Cf. Q3.
+- **Frontière URL** (`catalog-query.ts`) : l'entrée est `unknown` (les `Params` du router valent
+  `string | string[]`). Une valeur inconnue ou invalide est **ignorée clé par clé**, sans
+  invalider les autres clés :
+
+  ```ts
+  const CatalogQuerySchema = z.object({
+    temps: z.enum(['15', '30', '45', '60']).optional().catch(undefined),
+    difficulte: z.string().optional().catch(undefined), // découpé sur ',', jetons filtrés par DIFFICULTY_SLUGS
+    vegetarien: z.literal('1').optional().catch(undefined),
+  });
+  // safeParse échoue (entrée non objet) → NO_CRITERIA
+  export const DIFFICULTY_SLUGS = {
+    Facile: 'facile',
+    Moyen: 'moyen',
+    Difficile: 'difficile',
+  } as const satisfies Record<RecipeDifficulty, string>;
+  ```
+
+  Un paramètre répété (`?temps=15&temps=30`, donc un tableau) est ignoré, et `difficulte=facile,zz`
+  donne `Facile` seule. `serializeCatalogQuery` **omet** les clés absentes et ne rend jamais de
+  chaîne vide. L'invariant `parse(serialize(c))` égal à `c` vaut pour tout `c`. Les tests par
+  propriétés sont `off` au profil : on le teste par `it.each` sur un échantillon couvrant chaque
+  `TimeLimit` et les 8 combinaisons de difficultés.
+
+- **`catalogView`** (`catalog-view.ts`) :
+
+  ```ts
+  type CatalogView = {
+    readonly kind: 'unavailable' | 'loading' | 'empty-catalogue' | 'results' | 'home';
+  };
+  ```
+
+  Précédence : `unavailable`, puis `results` si la vue est affinée (recherche, onglet différent
+  de « Tous », ou au moins un critère), puis `loading`, puis `empty-catalogue`, puis `results`
+  si `visibleRecipes` est vide (le profil a tout exclu), sinon `home`. Les trois premiers
+  rangs reproduisent l'ordre actuel du template (`catalogueUnavailable`, `isCustomFiltered`,
+  puis le `@switch`) : sans profil ni critère, la vue choisie est identique à aujourd'hui (CA7).
+
+- **Titre de la vue résultats** : « Résultats pour « q » », sinon le nom de l'onglet, sinon
+  **« Toutes les recettes »** quand l'onglet est « Tous » (cas nouveau : critères ou profil seuls).
+
+### 4. Réactivité
+
+- Signaux natifs uniquement, sans RxJS ajouté ni `effect()`.
+- `criteria` est un `computed` sur `router.lastSuccessfulNavigation()`, un signal public du
+  router (`Signal<Navigation | null>`, `finalUrl?: UrlTree`). C'est la même source que la
+  fonction `isActive()` du router, vérifiée dans `node_modules/@angular/router@22.2.4`.
+- Pas de `toSignal(route.queryParamMap)` ni d'abonnement manuel.
+- **Boucle signal ↔ URL** : impossible par construction, car il n'existe aucun signal de
+  critères inscriptible. Un contrôle du panneau appelle une commande, la commande navigue, et
+  l'affichage relit l'URL. Les contrôles sont liés en lecture (`[checked]`) et écrivent par
+  `(change)`. Il n'y a pas de `model()` ni de `[(ngModel)]` sur les critères.
+- **Coût** : chaque changement de profil, de critère, d'onglet ou de recherche refiltre le
+  catalogue en O(n), plus le tri du Top 10 en O(n log n). Le catalogue fait quelques dizaines de
+  recettes, chargées en entier côté client, ce qui reste négligeable. La recherche refiltre déjà
+  à chaque frappe aujourd'hui. La pagination n'est pas requise : la liste est bornée par le
+  catalogue déjà chargé, et le filtrage serveur est hors périmètre.
+
+### 5. État partagé & coordination
+
+- **`CatalogFacade`** (suffixe `Facade`, `providedIn: 'root'`, signaux natifs ; précédents :
+  `features/uploads/image-upload.facade.ts`, `features/account/account-security.facade.ts`).
+  - C'est une facade et pas un store : elle ne **possède** aucun état. Les critères sont dans
+    l'URL, le profil dans `ProfileService`, l'onglet et la recherche dans `RecipeService`, les
+    favoris dans `FavoritesStore`. Elle ré-expose des dérivations et coordonne le `Router`.
+  - Elle est en portée racine, car la navbar (shell) et `CatalogPage` (route) la lisent tous
+    deux.
+  - Elle expose uniquement des `Signal<…>` en lecture : `readonly Recipe[]`, `CatalogCriteria`,
+    `KnownProfile | null`.
+- **Commandes** :
+  - `updateCriteria(patch: Partial<CatalogCriteria>)`.
+  - `resetCriteria()` : le bouton « Réinitialiser » du panneau (CA3), critères seuls.
+  - `resetFilters()` : critères, recherche et onglet « Tous ». Le bouton de l'en-tête des
+    résultats (« ✕ Réinitialiser les filtres », qui ne remettait que l'onglet et la recherche)
+    et le bouton de l'état vide l'appellent. Sans critère, l'effet est identique à aujourd'hui
+    (CA7). Cf. Q5.
+  - `clearProfile()` : `profileService.selectProfile(DEFAULT_PROFILE)`. Elle garde le son
+    « pop » et la persistance existante.
+- **Écriture de l'URL** :
+  - La base d'une commande est
+    `router.currentNavigation()?.extractedUrl ?? router.lastSuccessfulNavigation()?.finalUrl`,
+    pas `criteria()`. Sinon, deux clics avant la fin de la première navigation (asynchrone) en
+    perdraient un.
+  - L'appel est `void router.navigate(['/'], { queryParams: serializeCatalogQuery(next),
+replaceUrl: isCatalogueUrl(base) })`. `void` suit le précédent `navbar.showCatalogue`.
+  - Sur `/`, aucune entrée d'historique n'est ajoutée à chaque clic (CA5). Depuis une autre
+    page, la première commande ajoute **une** entrée vers le catalogue, et les suivantes la
+    remplacent : Retour ramène à la page d'origine.
+  - On n'utilise jamais `queryParamsHandling: 'merge' | 'preserve'` : la query du catalogue est
+    exactement nos trois clés. Cela évite de recopier un `token` ou un `returnUrl` d'une autre
+    page dans un lien partageable.
+  - **Depuis une autre page** : changer un critère dans le panneau (navbar, présente partout)
+    ramène au catalogue filtré, comme la recherche et les onglets le font déjà
+    (`showCatalogue`). L'onglet, la recherche et le clic sur le logo ne touchent pas la query :
+    les critères survivent à un changement d'onglet (CA4).
+- **Profil** : `ProfileService` reste le possesseur (`core`, `localStorage`) et ne change que de
+  types. Le profil n'apparaît jamais dans l'URL (CA5).
+- **Gateway** : aucune nouvelle frontière d'I/O. Le router est l'abstraction d'Angular, qu'on
+  double en test par `provideRouter`. Le stockage du profil existe déjà, et les critères ne
+  touchent pas le stockage.
+
+### 6. Composants et accessibilité
+
+- **`CatalogFilters`** (navbar, juste après la recherche) : un **disclosure**, pas une
+  `<dialog>` ni l'API `popover`.
+  - Le panneau n'est pas modal. La spec demande un `aria-expanded` testable, et jsdom
+    n'implémente pas `popover`, dont l'état étendu est calculé par le navigateur, pas porté par
+    l'attribut.
+  - `@angular/aria` est **absent** de `node_modules/@angular` (vérifié) et n'est pas ajouté. Un
+    disclosure n'est pas un widget composite : un `<button>` natif et l'ARIA d'état suffisent.
+  - Bouton : `type="button"`, `[attr.aria-expanded]="open()"`,
+    `[attr.aria-controls]="open() ? panelId : null"` (le panneau est rendu par `@if`).
+  - Nom accessible : « Filtres », ou « Filtres, 1 actif », ou « Filtres, N actifs ». Le mot
+    « Filtres » est en `sr-only sm:not-sr-only`, sur le précédent de « Créer Recette ». Le
+    badge visible du compte est `aria-hidden` (le nom porte déjà le nombre) et masqué à 0.
+    L'icône est `sliders`, décorative.
+  - Panneau : rendu **juste après le bouton dans le DOM**, pour que le Tab y entre
+    naturellement. Le focus reste sur le bouton à l'ouverture.
+  - Échap (`keydown.escape` sur l'hôte, panneau ouvert) ferme le panneau et remet le focus sur
+    le bouton, toujours rendu, donc sans `afterNextRender`. Le bouton bascule l'ouverture et la
+    fermeture, et reste accessible au toucher (header fixe).
+  - Il n'y a pas de fermeture au clic extérieur : la spec ne la demande pas, et un disclosure
+    n'en a pas besoin.
+- **`CatalogFiltersPanel`** :
+  - `<fieldset><legend>Temps total maximal</legend>` : 5 radios natifs (« Sans limite », « 15
+    min », « 30 min », « 45 min », « 60 min »). Les flèches changent la valeur, et chaque
+    `change` navigue avec `replaceUrl`.
+  - `<fieldset><legend>Difficulté</legend>` : 3 cases.
+  - Case « Végétarien uniquement ».
+  - Bouton « Réinitialiser » (`resetCriteria`).
+  - Tous les contrôles sont nommés par un `<label>` qui les enveloppe.
+  - Placement :
+    - à partir de `sm`, `absolute right-0 top-full mt-3 w-72` ;
+    - sous `sm` (375 px), `fixed inset-x-4 top-16 max-h-[calc(100dvh-5rem)] overflow-y-auto`.
+  - `bg-zinc-950` est **opaque** : on n'utilise pas le `/95` du menu profil, pour que les
+    ratios calculés plus bas restent valides au-dessus de n'importe quel contenu.
+- **`ProfileFilterChip`** : `Profil : {{ name }}`, et un `<button>` icône `x`
+  (`aria-label="Retirer le filtre du profil {nom}"`, sans texte visible à écraser).
+  - Il est rendu par `CatalogPage` quand `profileFilter() !== null` : en tête de la vue
+    résultats (au-dessus du h1) et, sur l'accueil, dans une bande `pt-20 px-4 md:px-12`
+    au-dessus de la bannière.
+  - Sans profil filtrant, la bande n'existe pas (CA7).
+- **État vide** :
+  - Le texte et le lien de l'état vide actuel sont conservés tels quels (« Aucune recette ne
+    correspond à votre recherche », « + Enregistrer cette recette »).
+  - S'y ajoutent « Réinitialiser les filtres » (`resetFilters`) si `activeCriteriaCount() > 0`,
+    et « Retirer le filtre du profil {nom} » (`clearProfile`) si le profil filtre.
+  - Une recherche seule qui ne donne rien produit donc un état vide identique à aujourd'hui
+    (CA7).
+  - Le cas « le profil exclut tout » sur l'accueil bascule en vue résultats (§ 3,
+    `catalogView`). Il dispose ainsi d'un h1 (« Toutes les recettes »), d'un compte et de l'état
+    vide.
+- **Annonce polie** : un `<p role="status" class="sr-only">` **persistant** dans `CatalogPage`,
+  hors de tous les `@if`. Une région vivante doit exister avant le changement de son texte.
+  - Son texte, `resultsAnnouncement`, vaut `foundLabel(n)` si la vue est `results` ou `home` et
+    qu'un filtre quelconque est actif (profil filtrant, critère, onglet, recherche). Il est vide
+    sinon, donc sans profil ni filtre (CA7).
+  - `n` est `results().length` en vue résultats, et `visibleRecipes().length` sur l'accueil.
+  - Le `<p>` de compte visible actuel n'est **pas** une région vivante (pas de double annonce).
+    Il utilise le même `foundLabel`.
+  - La région polie de `NotificationStore` n'est **pas** réutilisée (ADR-0013, point 3).
+- **Contraste AA, thème sombre** : ratios **calculés** depuis les valeurs OKLCH de
+  `node_modules/tailwindcss/theme.css`, conversion OKLab vers sRGB linéaire puis luminance
+  relative WCAG 2.x. Le script est dans le scratchpad de session. Fond de l'app : `#141414`.
+
+  | Paire                                                                                                                                                   | Ratio | Exigence |
+  | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- | -------- |
+  | `white` sur `zinc-950` (libellés du panneau)                                                                                                            | 19.89 | 4.5 : OK |
+  | `zinc-300` sur `zinc-950` (libellés secondaires)                                                                                                        | 13.45 | 4.5 : OK |
+  | `zinc-400` sur `zinc-950` (`legend`)                                                                                                                    | 7.56  | 4.5 : OK |
+  | `white` sur `zinc-800` (texte de la pastille)                                                                                                           | 14.89 | 4.5 : OK |
+  | `zinc-300` sur `zinc-800` (icône `x` de la pastille)                                                                                                    | 10.07 | 3 : OK   |
+  | `white` sur `red-600` (badge du compte, petit gras)                                                                                                     | 4.76  | 4.5 : OK |
+  | `red-600` sur `zinc-950` (`accent-red-600` des cases et radios)                                                                                         | 4.17  | 3 : OK   |
+  | `zinc-400` sur `#141414` (texte secondaire de l'état vide)                                                                                              | 7.01  | 4.5 : OK |
+  | `zinc-500` sur `#141414` (bordure du bouton secondaire)                                                                                                 | 3.82  | 3 : OK   |
+  | `white` (contour `focus-visible`) sur `#141414`                                                                                                         | 18.42 | 3 : OK   |
+  | **À proscrire** : `white` sur `red-500` (3.82), `zinc-700` sur `zinc-950` en bordure porteuse de sens (1.90), `zinc-500` en texte sur `zinc-900` (3.67) | —     | —        |
+
+  `color-scheme: dark` (`styles.css`) donne des contrôles natifs sombres. Chaque élément
+  interactif nouveau porte `focus-visible:outline-2 focus-visible:outline-offset-2
+focus-visible:outline-white`, comme ses voisins.
+
+### 7. Bibliothèques
+
+Aucune dépendance ajoutée. Zod 4 est déjà la librairie de validation aux frontières, et le
+polyfill `zod-jitless` couvre la CSP sans `unsafe-eval`. Le router, les `computed` et l'HTML
+natif suffisent. `@angular/aria` n'est pas installé et n'est pas nécessaire (§ 6). L'icône
+`sliders-horizontal` vient de `@phosphor-icons/core@2.1.1`, déjà en devDependency.
+
+### Tranches
+
+- **Tranche 1 — le profil filtre tout le catalogue** (CA1, CA7).
+  - Contenu :
+    - `catalog-filter.ts` : profil, `totalMinutes`, `matchesTab`, `matchesSearch`,
+      `catalogPredicate` (critères figés à `NO_CRITERIA`) ;
+    - types `ProfileId`/`KnownProfile`/`DEFAULT_PROFILE` et `ProfileService` typé ;
+    - `CatalogFacade` (`visibleRecipes`, `heroRecipe`, `top10`, `favorites`, `results`), avec
+      le retrait des trois `computed` de `RecipeService` ;
+    - `CatalogPage` et ses carrousels sur la facade, et `RowSlider` en `readonly`.
+  - _Fini quand_ :
+    - les tests du domaine sont verts (un cas par profil, bornes 20/21 min pour Express) ;
+    - `catalog.facade.spec.ts` accueille les assertions migrées de `recipe.service.spec.ts`
+      (même comportement attendu, migration de contrat explicite et non relâchée), avec un cas
+      par profil sur la bannière, le Top 10, « Ma Liste » et la recherche ;
+    - `catalog-page.spec.ts` couvre « Atelier Sucré » (seuls des desserts dans les carrousels,
+      le Top 10 et la bannière) et « Chef de Famille » (catalogue identique) ;
+    - `profile.service.spec.ts` couvre un id inconnu en stockage, qui retombe sur Chef de
+      Famille ;
+    - toutes les suites existantes sont vertes, et `pnpm check:quick` aussi.
+- **Tranche 2 — la pastille, l'état vide et l'annonce** (CA2, la partie profil de CA4, et
+  CA6 pour l'annonce).
+  - Contenu :
+    - `catalog-view.ts` (`catalogView`, `foundLabel`, `resultsAnnouncement`) ;
+    - `ProfileFilterChip` ;
+    - extraction de `CatalogResults` ;
+    - `NoMatchingRecipes`, avec le bouton du profil seulement ;
+    - région `role="status"` persistante ;
+    - titre « Toutes les recettes ».
+  - _Fini quand_ :
+    - la pastille et le bouton « Retirer le filtre du profil {nom} » remettent Chef de Famille
+      et le persistent ;
+    - un profil qui exclut tout produit la vue résultats, avec un h1, « 0 recette trouvée » et
+      le bouton du profil ;
+    - la région annonce le compte au changement de profil et de recherche, et reste vide sans
+      filtre ;
+    - l'état vide d'une recherche seule est inchangé (le test existant « + Enregistrer cette
+      recette » reste vert) ;
+    - `app.spec.ts` « régions live partagées » est restreint à `app-toast-stack`. C'est un
+      changement de contrat explicite, conforme à ADR-0013 ;
+    - axe ne relève aucune violation sur la pastille et l'état vide, et `pnpm check:quick`
+      est vert.
+- **Tranche 3 — des critères lus depuis l'URL** (CA5 en lecture, CA4).
+  - Contenu :
+    - `catalog-query.ts` (`parseCatalogQuery`, `serializeCatalogQuery`, `isCatalogueUrl`) ;
+    - `matchesCriteria`, `isVegetarian` et `activeCriteriaCount` ;
+    - `CatalogFacade.criteria` sur `lastSuccessfulNavigation` ;
+    - vue résultats quand un critère est actif ;
+    - « Réinitialiser les filtres » dans l'état vide et `resetFilters` sur le bouton d'en-tête.
+  - _Fini quand_ :
+    - les tests du codec sont verts : valeurs valides, inconnues, répétées, vides, et
+      aller-retour ;
+    - `bootAppAt('/?temps=30&difficulte=facile,moyen&vegetarien=1')` n'affiche que les recettes
+      qui satisfont les trois critères ;
+    - `?temps=25&difficulte=zz` donne le catalogue non filtré ;
+    - profil ∧ critère ∧ onglet ∧ recherche se combinent en ET, vérifié sur une combinaison ;
+    - aucune clé de critère n'est écrite dans `localStorage` ;
+    - « Réinitialiser les filtres » vide la query sans toucher au profil ;
+    - `pnpm check:quick` est vert.
+- **Tranche 4 — le panneau « Filtres »** (CA3, CA5 en écriture, CA6).
+  - Contenu :
+    - `updateCriteria`/`resetCriteria`, avec `replaceUrl` et une base prise sur la navigation
+      en cours ;
+    - `CatalogFilters` et `CatalogFiltersPanel` ;
+    - icône `sliders` et `pnpm icons:build` ;
+    - insertion dans la navbar, et `showCatalogue` sur `isCatalogueUrl`.
+  - _Fini quand_ :
+    - `aria-expanded` bascule, et le nom vaut « Filtres », puis « Filtres, 1 actif », puis
+      « Filtres, 2 actifs » ;
+    - chaque contrôle met l'URL à jour. Sur `/`, `Location.back()` (`provideLocationMocks`) ne
+      revient pas d'un clic en arrière ; depuis `/compte`, un premier critère mène à
+      `/?temps=…` et Retour ramène à `/compte` ;
+    - deux cases cochées sans attendre entre les clics sont toutes deux dans l'URL ;
+    - Échap ferme le panneau et remet le focus sur le bouton ;
+    - « Réinitialiser » garde le profil ;
+    - axe ne relève aucune violation, panneau ouvert ;
+    - `pnpm check` est vert ;
+    - la vérification au navigateur est faite à 1280 et 375 px, avec le contraste réel (règle
+      axe `color-contrast` coupée sous jsdom).
+
+### 8. Risques & retour arrière
+
+- **Recalcul** : il est en O(n) par changement sur un catalogue de quelques dizaines de
+  recettes, donc négligeable. Il devient à revoir seulement si le catalogue passe à un chargement
+  paginé côté serveur, ce qui est hors périmètre.
+- **Compatibilité avec la recherche et les onglets** :
+  - Leur état et la navbar restent inchangés.
+  - Le seul changement de comportement sans profil ni critère est l'extension de « ✕
+    Réinitialiser les filtres », qui reste identique sans critère.
+  - Ouvrir « Créer Recette » (`/recettes/nouvelle`) ou toute page hors catalogue perd la
+    query : la fermeture de la fenêtre d'ajout fait `navigateByUrl('/')`. C'est assumé (cf.
+    ADR-0013), et le report de la query relève d'un suivi éventuel.
+  - Les filtres du panneau ouverts depuis `/recettes/nouvelle` ramènent à `/` et ferment la
+    fenêtre, comme la recherche le fait déjà. La fenêtre n'a pas de piège à focus (dette
+    connue).
+- **Calibrations couplées à valider** :
+  - « Cuisine Express », c'est un temps total ≤ 20, et **pas** la catégorie : une recette de
+    catégorie `Express (<20m)` à 25 min est exclue. Aucune recette du seed n'est dans ce cas.
+  - La règle végétarienne parie sur des tags fiables (« végétarien », « vegan », « végétalien », Q2).
+  - `top10` : il est calculé sur la liste visible, donc il compte moins de 10 recettes si le
+    profil en exclut. C'est voulu par CA1.
+- **Router** :
+  - `currentNavigation`/`lastSuccessfulNavigation` sont des signaux publics de la v22 (vérifiés
+    dans les `.d.ts`). Les tests unitaires de la facade doivent naviguer (`provideRouter([])` +
+    `navigateByUrl`), sinon `criteria()` vaut `NO_CRITERIA`.
+  - Le header passe en `backdrop-blur` au défilement, ce qui crée un bloc conteneur pour les
+    descendants `fixed`. Le panneau à 375 px se positionne donc par rapport au header. Comme ce
+    dernier est collé en haut et à gauche du viewport, le résultat est identique, mais c'est à
+    contrôler au navigateur.
+- **Retour arrière** : il n'y a ni migration, ni nouvelle clé de stockage, ni changement d'API.
+  Chaque tranche est un commit revertable dans l'ordre inverse, et le rollback Vercel est
+  instantané.
+
+### Décisions sur le plan (2026-11-10)
+
+- **Q1 — Annonce du compte** : région `status` propre au catalogue, comme le plan le prévoit
+  (décision de la session principale).
+- **Q2 — Végétarien** (utilisateur) : une recette est végétarienne si elle a la catégorie
+  `Végétarien`, **ou** l'un des tags « végétarien », « vegan » ou « végétalien ». La casse et
+  les accents sont ignorés.
+- **Q3 — Compteur** : compte par critère, de 0 à 3 (décision de la session principale).
+- **Q4 — Vue** (utilisateur) : dès qu'un critère du panneau est actif, l'accueil passe en grille
+  de résultats. Avec le profil seul, l'accueil garde ses carrousels, filtrés.
+- **Q5 — Réinitialiser** : comportement du plan (décision de la session principale).
+  - Le bouton « Réinitialiser les filtres » de l'état vide efface les critères, l'onglet et la
+    recherche, mais garde le profil. Il n'apparaît que si un critère est actif.
+  - Le bouton « Réinitialiser » du panneau n'efface que les critères.
+- **Q6 — Portée** (utilisateur) : le profil et les critères filtrent seulement le catalogue
+  (accueil, onglets, recherche, Ma Liste). `/compte/favoris` et les recettes similaires de la
+  fiche détail ne sont pas filtrés.
+
+### Questions ouvertes (tranchées ci-dessus)
+
+- **Q1 — Annonce du compte** : une région `status` propre au catalogue (choix du plan,
+  ADR-0013), ou une réutilisation de la région polie des notifications ? La réutilisation
+  demanderait une annonce sans toast dans `notice-stack.ts`, et le compte et les notices
+  s'écraseraient.
+- **Q2 — Végétarien** : la règle est la catégorie `Végétarien` **ou** le tag « végétarien »
+  (casse et accents ignorés). Faut-il inclure les tags `vegan`/`végétalien` ?
+- **Q3 — Compteur** : le plan compte par critère (0 à 3). Faut-il plutôt compter par valeur
+  cochée (« facile,moyen » = 2) ?
+- **Q4 — Critères et vue** : avec un critère de panneau actif, l'accueil passe en **grille de
+  résultats**, avec un compte et un état vide, et non en carrousels filtrés. Le profil seul
+  garde les carrousels.
+- **Q5 — « Réinitialiser les filtres »** :
+  - Le bouton de l'état vide et le bouton de l'en-tête des résultats effacent critères,
+    onglet et recherche, mais pas le profil.
+  - Dans l'état vide, le bouton n'apparaît que si un critère est actif (CA7 pour la recherche
+    seule).
+  - Le « Réinitialiser » du panneau n'efface que les critères (CA3).
+- **Q6 — Hors filtre** : les favoris de `/compte/favoris` et les « recettes similaires » de la
+  fiche détail ne sont **pas** filtrés par le profil.
+
+## Plan de test
+
+### Tranche 1 — le profil filtre tout le catalogue
+
+**Domaine pur** — `src/app/features/recipes/domain/catalog-filter.spec.ts` (carve-out « domaine pur », 26 tests) :
+
+- `totalMinutes` additionne la préparation et la cuisson : 12 + 9 → `21`.
+- `NO_CRITERIA` ne pose aucune contrainte : `toEqual` sur `{ maxTotalMinutes: null, difficulties: { Facile: false, Moyen: false, Difficile: false }, vegetarianOnly: false }`.
+- `PROFILE_FILTERS['chef-family']` vaut `null` (le profil ne filtre pas).
+- `catalogPredicate(profil, NO_CRITERIA)` : un cas par profil, sur 5 recettes (ids exacts, ordre conservé). Chef de Famille garde tout. Atelier Sucré garde `tatin` et `mousse` ; il exclut une recette « Tendances » qui porte le tag « Desserts & Douceurs », car c'est la catégorie qui compte. Cuisine Express garde `mousse` (20 min) et `pates-20`, et exclut `pates-21` (21 min) même s'il est de catégorie Express. Les Petits Chefs garde `mousse` et `pates-21` (Facile).
+- Bornes de Cuisine Express : 20 + 0 et 10 + 10 sont gardées ; 0 + 21 et 11 + 10 sont exclues.
+- Les Petits Chefs : `Facile` est gardée, `Moyen` et `Difficile` sont exclues.
+- `matchesTab(tab, favoriteIds)` : « Tous » garde tout, « Ma Liste » garde les favoris seuls, un onglet de catégorie garde l'égalité de catégorie, et un onglet sans recette rend `[]`.
+- `matchesSearch(query)` : une requête vide ou faite d'espaces garde tout. La requête est insensible à la casse et aux espaces autour. Elle porte sur le titre, le synopsis, la catégorie, un tag et un ingrédient. Une requête qui ne correspond à aucun champ rend `false`.
+
+**Facade** — `src/app/features/recipes/catalog.facade.spec.ts` (35 tests ; `provideRouter([])`, HTTP via `HttpTestingController`, favoris invités et profil seedés en `localStorage` avant l'injection) :
+
+- Assertions **migrées** depuis `recipe.service.spec.ts`, à l'identique (mêmes données, mêmes matchers). Seule la cible change : `service.X` devient `facade.Y`.
+  - « devrait calculer le hero recipe » : `heroRecipe()` n'est pas `null` sur le catalogue de démonstration.
+  - « devrait filtrer les recettes par recherche textuelle » : `results()` après `setSearchQuery('Burger')`. Il est non vide, et chaque recette contient « burger » dans le titre ou le synopsis.
+  - « met en avant $cas » (4 lignes `it.each`) et « ne met rien en avant quand le catalogue est vide » : `heroRecipe()?.id`, puis `null`.
+  - « Ma Liste », ajout et retrait : `results()` sur l'onglet « Ma Liste » vaut `['curry', 'tatin']`, puis `['curry']`.
+- Top 10 de base (**nouveau** : `top10Recipes` n'avait aucune assertion dans `recipe.service.spec.ts`). Sur 12 recettes, la liste est classée par affinité décroissante et bornée à dix : `[71 … 62]`.
+- Un cas par profil, sur le fixture partagé `testing/profile-catalogue.ts`, avec les favoris `mousse`, `curry` et `boeuf`. On vérifie `visibleRecipes`, `heroRecipe`, `top10`, `favorites` avec `results` sur « Ma Liste », la recherche « maison » et l'onglet « Desserts & Douceurs ». Ids exacts :
+
+  | Profil           | visible       | bannière | Top 10                                     | Ma Liste             | « maison »           | onglet Desserts |
+  | ---------------- | ------------- | -------- | ------------------------------------------ | -------------------- | -------------------- | --------------- |
+  | Chef de Famille  | les 6         | `boeuf`  | burger, boeuf, cacio, tatin, curry, mousse | mousse, boeuf, curry | burger, tatin, curry | tatin, mousse   |
+  | Atelier Sucré    | tatin, mousse | `tatin`  | tatin, mousse                              | mousse               | tatin                | tatin, mousse   |
+  | Cuisine Express  | cacio, mousse | `cacio`  | cacio, mousse                              | mousse               | —                    | mousse          |
+  | Les Petits Chefs | cacio, curry  | `cacio`  | cacio, curry                               | curry                | curry                | —               |
+
+- Réactivité : on passe de Chef de Famille à Atelier Sucré par `ProfileService.selectProfile`. `visibleRecipes` passe alors de 6 recettes à `['tatin', 'mousse']`, et la bannière passe à `tatin`.
+
+**Page** — `src/app/features/recipes/ui/catalog-page.spec.ts`, nouveau `describe('CatalogPage — profil actif')` (2 tests). Le profil et les favoris sont seedés avant `render`. L'assertion `toEqual` porte sur `{ hero: h1, rows: [titre de rangée, titres h3 des cartes] }` :
+
+- Atelier Sucré : la bannière montre « Tarte Tatin ». Seules 4 rangées apparaissent, avec des desserts uniquement : Top 10 (Tatin, Mousse), Express (Mousse), Ma Liste (Mousse), Desserts (Tatin, Mousse). Les rangées Tendances, Terroir et Végétarien n'apparaissent pas.
+- Chef de Famille (CA7) : la bannière et les 7 rangées sont épinglées à leur rendu actuel. Ce test est **vert à dessein** : c'est la garde de non-régression.
+
+**Profil** — `src/app/core/services/profile.service.spec.ts` (2 tests) :
+
+- Un id inconnu en stockage (`{ id: 'pirate' }`) retombe sur `DEFAULT_PROFILE`, nommé « Chef de Famille ». Le comportement existe déjà ; le RED vient de l'export `DEFAULT_PROFILE` absent.
+- `profiles.map(p => p.id)` est typé `readonly ProfileId[]` et vaut les 4 ids. Ce RED est un RED de typecheck : avec `profiles: readonly UserProfile[]`, la sonde a rendu `TS2322 string[] → ProfileId[]`.
+
+**Migration de contrat** (`recipe.service.spec.ts` → `catalog.facade.spec.ts`) :
+
+- `recipe.service.spec.ts` passe de 72 à 65 `expect(`. Ses 7 assertions sur `heroRecipe` et `filteredRecipes` sont déplacées, pas copiées. Elles comptent 3 `expect` pour `heroRecipe` (6 exécutions avec l'`it.each`) et 4 pour `filteredRecipes`. Aucune ne portait sur `top10Recipes`.
+- Les 7 assertions se retrouvent à l'identique dans `catalog.facade.spec.ts`.
+- Dans les deux tests « Ma Liste », restés dans `RecipeService`, l'assertion `favoriteRecipes` reste. Seul le `setActiveCategory('Ma Liste')`, qui ne servait qu'à `filteredRecipes`, est retiré : ce n'est qu'une construction d'entrée.
+- La fixture `risottoSansBanniere`, devenue inutilisée, est retirée, et le `describe` est renommé « RecipeService — « Ma Liste » ».
+
+**Sweeps** :
+
+- Symboles retirés (`heroRecipe`, `top10Recipes`, `filteredRecipes`) : `grep` sur `src` et `server`. Le seul consommateur restant est `catalog-page.ts`, du code applicatif.
+- État seedé du profil (`recetteflix_active_profile_v1`, `selectProfile`) : aucune autre suite ne seede un profil filtrant. `local-favorites.storage.spec.ts` seede la clé comme témoin, sans monter le catalogue : la suite n'est pas impactée.
+
+**Preuve RED** :
+
+- RED confirmé via la commande test du profil le 2026-11-10 23:52, après `pnpm run ng cache clean`.
+- `pnpm run typecheck` et `pnpm run test` échouent tous deux, uniquement sur des modules absents attendus au GREEN : `TS2307` (`./catalog.facade`, `./catalog-filter`), `TS2305`/`TS2724` (`ProfileId`, `DEFAULT_PROFILE`), et leurs cascades `TS18046`/`TS7006`.
+- `pnpm run lint` échoue de même, avec 60 erreurs `no-unsafe-*` en cascade. Sous sonde, il est vert sur les 6 fichiers touchés. `format:check` est vert.
+- La sonde jetable a installé des stubs typés : un domaine neutre et une facade qui délègue au `RecipeService` actuel. Ils ont ensuite été retirés fichier par fichier. Résultat de la sonde : **33 failed / 1349 total**, soit 3 fichiers en échec et 58 fichiers verts.
+- Les 33 échecs sont tous des `AssertionError`, sans aucune erreur de harnais. Toutes les assertions migrées passent sur le comportement actuel, et les suites existantes restent vertes.
+
+Scaffold dû au GREEN :
+
+- `src/app/features/recipes/domain/catalog-filter.ts` : `NO_CRITERIA`, `PROFILE_FILTERS`, `totalMinutes`, `catalogPredicate`, `matchesTab(tab, favoriteIds)` (prédicat), `matchesSearch(query)` (prédicat).
+- `src/app/features/recipes/catalog.facade.ts` : `CatalogFacade` avec `visibleRecipes`, `heroRecipe`, `top10`, `favorites` et `results`.
+- `src/app/core/models/profile.model.ts` : `ProfileId`, `KnownProfile` et `DEFAULT_PROFILE`.
+- `ProfileService.profiles: readonly KnownProfile[]`.
+
+## Implémentation
+
+### Tranche 1 — le profil filtre tout le catalogue
+
+- `core/models/profile.model.ts` : `KnownProfile = (typeof DEFAULT_PROFILES)[number]`,
+  `ProfileId = KnownProfile['id']`, `DEFAULT_PROFILE`. La forme `UserProfile` n'a plus de
+  consommateur hors du fichier : elle n'est plus exportée et reste une `interface` (règle de lint
+  `consistent-type-definitions` du dépôt), en champs `readonly`.
+- `ProfileService` et `Navbar.selectProfile` passent sur `KnownProfile` ; la lecture du stockage
+  est inchangée et retombe sur `DEFAULT_PROFILE`.
+- `domain/catalog-filter.ts` : `NO_CRITERIA`, `PROFILE_FILTERS`, `totalMinutes`,
+  `catalogPredicate`, `matchesTab`, `matchesSearch` (logique de `filteredRecipes` reprise telle
+  quelle). `CatalogCriteria`, `TimeLimit` et `RecipePredicate` restent privés au fichier tant
+  qu'aucun autre module ne les importe ; `TIME_LIMITS` n'est pas encore posé (consommé par le
+  panneau, tranche 4).
+- **Écart** : `catalogPredicate` est déclaré avec la signature du plan
+  `(profileId, criteria) => RecipePredicate`, mais son implémentation de tranche 1 n'utilise que
+  le profil (`(profileId) => …`, assignable par TypeScript). Seul `NO_CRITERIA` existe à ce stade ;
+  appliquer les critères maintenant serait du code non couvert. La tranche 3 ajoutera
+  `matchesCriteria` dans ce corps.
+- `catalog.facade.ts` : `CatalogFacade` (racine) ; `visibleRecipes` est le seul filtre profil ;
+  `heroRecipe`, `top10`, `favorites` et `results` en dérivent. `heroRecipe`, `top10Recipes` et
+  `filteredRecipes` sont retirés de `RecipeService` (déplacés, pas copiés).
+- `CatalogPage` : bannière, Top 10, « Ma Liste » et résultats lus sur la facade ; les six
+  carrousels dérivent de `visibleRecipes` ; le carrousel Express réutilise `totalMinutes`.
+  `RowSlider.recipes` passe en `readonly Recipe[]`.
+- Le temps affiché sur une carte de la grille de résultats (`prepTimeMinutes + cookTimeMinutes`
+  dans le template) n'est pas touché : la grille quitte `CatalogPage` en tranche 2
+  (`CatalogResults`).
+
+## Journal des tranches
+
+- **Tranche 1 — le profil filtre tout le catalogue** : GREEN 1349 passed / 1349 total · refactor : les cinq carrousels par catégorie de `CatalogPage` passent par un `visibleIn(category)` privé (5 sites d'appel dans le même fichier) ; `matchesSearch` factorise le test d'inclusion insensible à la casse

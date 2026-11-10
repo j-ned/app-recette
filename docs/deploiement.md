@@ -7,15 +7,15 @@ Migrations : workflow GitHub manuel `Migrations base de données`.
 
 ## 1. Comptes et ressources à créer (une fois)
 
-| Ressource                 | Où                                                                                     | À noter                                                                                                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Projet Neon               | console Neon, **région Francfort** (`aws-eu-central-1`)                                | l'id du projet ; la région doit rester alignée sur `regions: ["fra1"]` de `vercel.json` (sinon : modifier les deux)                                                         |
-| Projet Vercel             | « Import Git Repository » → `j-ned/app-recette`                                        | le préréglage Angular est forcé par `vercel.json` ; rien à changer dans les réglages de build                                                                               |
-| Intégration Neon ↔ Vercel | marketplace Vercel → Neon, lier le projet                                              | crée une branche Neon par preview et pose `DATABASE_URL` (poolée) et `DATABASE_URL_UNPOOLED`                                                                                |
-| Domaine                   | réglages du projet Vercel → Domains                                                    | ci-dessous `<domaine>`                                                                                                                                                      |
-| Resend                    | domaine d'expédition vérifié (SPF/DKIM) sur `<domaine>`                                | une clé API restreinte à l'envoi                                                                                                                                            |
-| Google OAuth              | Google Cloud Console → client « Application Web »                                      | URI de redirection : `https://<domaine>/api/auth/callback/google` (et `http://localhost:4200/api/auth/callback/google` pour le dev) ; Google reste **désactivé en preview** |
-| Cloudflare R2 (photos)    | tableau de bord Cloudflare → R2, bucket `recetteflix-img` (WEUR, juridiction standard) | voir § 1 bis : bucket **privé**, jeton limité, CORS, cycle de vie `tmp/`                                                                                                    |
+| Ressource                 | Où                                                                                   | À noter                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projet Neon               | console Neon, **région Francfort** (`aws-eu-central-1`)                              | l'id du projet ; la région doit rester alignée sur `regions: ["fra1"]` de `vercel.json` (sinon : modifier les deux)                                                         |
+| Projet Vercel             | « Import Git Repository » → `j-ned/app-recette`                                      | le préréglage Angular est forcé par `vercel.json` ; rien à changer dans les réglages de build                                                                               |
+| Intégration Neon ↔ Vercel | marketplace Vercel → Neon, lier le projet                                            | crée une branche Neon par preview et pose `DATABASE_URL` (poolée) et `DATABASE_URL_UNPOOLED`                                                                                |
+| Domaine                   | réglages du projet Vercel → Domains                                                  | ci-dessous `<domaine>`                                                                                                                                                      |
+| Resend                    | domaine d'expédition vérifié (SPF/DKIM) sur `<domaine>`                              | une clé API restreinte à l'envoi                                                                                                                                            |
+| Google OAuth              | Google Cloud Console → client « Application Web »                                    | URI de redirection : `https://<domaine>/api/auth/callback/google` (et `http://localhost:4200/api/auth/callback/google` pour le dev) ; Google reste **désactivé en preview** |
+| Cloudflare R2 (photos)    | tableau de bord Cloudflare → R2, bucket `recetteflix-img` (WEUR, juridiction **UE**) | voir § 1 bis : bucket **privé**, jeton limité, CORS, cycle de vie `tmp/`                                                                                                    |
 
 ## 1 bis. Cloudflare R2 (photos de recettes et de profil)
 
@@ -69,7 +69,9 @@ Marquer les secrets en type **Secret**. Une modification ne s'applique qu'aux **
 (`production` / `preview` / `local`) et la confiance dans `X-Forwarded-For` en découlent. L'API
 **refuse de démarrer** hors local si une variable requise manque (message ne citant que les noms).
 Les 5 variables `R2_*` vont ensemble (tout ou rien, à tout étage) et sont **requises en production** ;
-`R2_JURISDICTION=eu` seulement pour un bucket en juridiction UE (sinon ne pas la poser).
+`R2_JURISDICTION=eu` pour un bucket en juridiction UE — **requis en production** (`recetteflix-img` est en UE),
+sinon ne pas la poser. Sans elle, l'API signe pour l'hôte standard, où R2 répond au pré-vol
+CORS « CORS not configured for this bucket » (403) comme pour un bucket inexistant.
 
 Activer la **Deployment Protection** (Vercel Authentication) sur les previews.
 
@@ -120,7 +122,7 @@ avant de la tester.
 ## 6. Après une release stable
 
 - **CSP** : `connect-src` autorise exactement `'self'` et l'hôte S3 du compte R2
-  (`https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`, à modifier si le compte ou la juridiction
+  (`https://<R2_ACCOUNT_ID>.eu.r2.cloudflarestorage.com` pour la juridiction UE, à modifier si le compte ou la juridiction
   change) ; `img-src` inclut `blob:` pour l'aperçu local. Une fois les violations du rapport traitées, passer l'en-tête
   `Content-Security-Policy-Report-Only` en `Content-Security-Policy` dans `vercel.json`.
 - **T14 (contract)** : `DROP COLUMN recipes.is_favorite`, dans un déploiement séparé, en suivant

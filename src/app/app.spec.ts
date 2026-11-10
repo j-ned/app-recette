@@ -26,6 +26,10 @@ import { aCreateRecipeInput, aRecipe } from './features/recipes/testing/recipe.b
 import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
 import { answerAccountFavorites } from './features/favorites/testing/favorites-http';
+import { ImageEncoder } from './features/uploads/domain/image-encoder';
+import { ImageUploadGateway } from './features/uploads/domain/image-upload.gateway';
+import { FakeImageEncoder } from './features/uploads/testing/fake-image-encoder';
+import { StubImageUploadGateway } from './features/uploads/testing/stub-image-upload.gateway';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -79,6 +83,8 @@ const bootAppAt = async (url: string, sessionBody: object | null) => {
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      { provide: ImageUploadGateway, useValue: new StubImageUploadGateway() },
+      { provide: ImageEncoder, useValue: new FakeImageEncoder() },
     ],
   });
   const fixture = TestBed.createComponent(App);

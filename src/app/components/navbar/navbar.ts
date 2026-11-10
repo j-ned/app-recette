@@ -12,11 +12,12 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
 import { UserProfile } from '../../core/models/profile.model';
 import { SessionStore } from '../../features/auth/session.store';
+import { Avatar } from '../../shared/ui/avatar';
 import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-navbar',
-  imports: [RouterLink, Icon],
+  imports: [RouterLink, Icon, Avatar],
   template: `
     <header
       class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
@@ -121,9 +122,13 @@ import { Icon } from '../../shared/ui/icon/icon';
         @if (session.user(); as user) {
           <a
             routerLink="/compte"
-            class="flex items-center p-1 text-sm text-zinc-200 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            class="flex items-center gap-2 p-1 text-sm text-zinc-200 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <app-icon name="user" class="w-5 h-5 xl:hidden" />
+            @if (user.image !== null) {
+              <app-avatar [image]="user.image" [name]="user.name" alt="" class="size-7 text-xs" />
+            } @else {
+              <app-icon name="user" class="w-5 h-5 xl:hidden" />
+            }
             <span class="sr-only">Mon compte, {{ user.name }}</span>
             <span aria-hidden="true" class="hidden xl:inline max-w-32 truncate">{{
               user.name

@@ -213,3 +213,120 @@ describe('composeApp', () => {
     });
   });
 });
+
+describe('composeApp — photos sur R2', () => {
+  const LOCAL_ORIGIN = 'http://localhost:4200';
+  const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
+  const r2Env = {
+    R2_ACCOUNT_ID: ACCOUNT_ID,
+    R2_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
+    R2_SECRET_ACCESS_KEY: 'secret-r2-factice-0123456789abcdef',
+    R2_BUCKET: 'recetteflix-photos',
+    R2_PUBLIC_BASE_URL: 'https://recetteflix.nedellec-julien.fr/photos',
+    R2_JURISDICTION: 'eu',
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function signedIn(raw: Record<string, string>, r2: typeof fetch = refusingFetch) {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const fetch = vi.fn(r2);
+    const app = composeApp({ env: parseEnv(raw), fetch, clientIp: () => '127.0.0.1' });
+    await app.request('/api/auth/sign-up/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: LOCAL_ORIGIN },
+      body: JSON.stringify({
+        name: 'Ana',
+        email: 'ana@famille.example',
+        password: 'correct-horse-battery',
+        callbackURL: '/',
+      }),
+    });
+    const link = /https?:\/\/\S+\/api\/auth\/verify-email\?\S+/.exec(
+      logged.mock.calls.map((call) => String(call[0])).join('\n'),
+    );
+    assert(link, 'aucun lien de vérification journalisé');
+    const verified = new URL(link[0]);
+    const jar = new CookieJar();
+    jar.store(await app.request(verified.pathname + verified.search));
+    const request = (path: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('origin', LOCAL_ORIGIN);
+      headers.set('cookie', jar.header());
+      return app.request(path, { ...init, headers });
+    };
+    return { request, fetch };
+  }
+
+  it('signe en local, sans réseau, une autorisation d’envoi vers le bucket R2 configuré', async () => {
+    const { request, fetch } = await signedIn(r2Env);
+
+    const res = await request('/api/uploads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ purpose: 'recipe', contentType: 'image/webp', size: 245_760 }),
+    });
+
+    expect(res.status).toBe(201);
+    const ticket = z
+      .object({ id: z.uuid(), uploadUrl: z.url(), publicUrl: z.url() })
+      .parse(await res.json());
+    const uploadUrl = new URL(ticket.uploadUrl);
+    expect(uploadUrl.origin + uploadUrl.pathname).toBe(
+      `https://${ACCOUNT_ID}.eu.r2.cloudflarestorage.com/recetteflix-photos/tmp/${ticket.id}`,
+    );
+    expect(uploadUrl.searchParams.get('X-Amz-Expires')).toBe('300');
+    expect(ticket.publicUrl).toBe(
+      `https://recetteflix.nedellec-julien.fr/photos/recipes/${ticket.id}.webp`,
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('efface sur R2 l’envoi en attente d’un compte supprimé dans l’API assemblée', async () => {
+    const answeringDeletes: typeof globalThis.fetch = (input, init) =>
+      input instanceof Request && input.method === 'DELETE'
+        ? Promise.resolve(new Response(null, { status: 204 }))
+        : refusingFetch(input, init);
+    const { request, fetch } = await signedIn(r2Env, answeringDeletes);
+    const issued = await request('/api/uploads', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ purpose: 'recipe', contentType: 'image/webp', size: 245_760 }),
+    });
+    const ticket = z.object({ id: z.uuid() }).parse(await issued.json());
+
+    const deleted = await request('/api/auth/delete-user', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'correct-horse-battery' }),
+    });
+
+    expect(deleted.status).toBe(200);
+    expect(
+      fetch.mock.calls.map(([input]) =>
+        input instanceof Request ? `${input.method} ${input.url}` : String(input),
+      ),
+    ).toEqual([
+      `DELETE https://${ACCOUNT_ID}.eu.r2.cloudflarestorage.com/recetteflix-photos/tmp/${ticket.id}`,
+    ]);
+  });
+
+  it.each([
+    ['avec', r2Env, true],
+    ['sans', {}, false],
+  ])('annonce sans session l’envoi de photo %s R2 configuré', async (_case, raw, enabled) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const app = composeApp({
+      env: parseEnv(raw),
+      fetch: refusingFetch,
+      clientIp: () => '127.0.0.1',
+    });
+
+    const res = await app.request('/api/uploads/availability');
+
+    expect(await res.json()).toEqual({ enabled });
+  });
+});

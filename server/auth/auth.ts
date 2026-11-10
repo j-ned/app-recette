@@ -229,6 +229,12 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       await context.internalAdapter.deleteSession(target.token);
       return 'revoked';
     },
+    async setImage(headers, image) {
+      const current = await auth.api.getSession({ headers });
+      const previous = current?.user.image ?? null;
+      await auth.api.updateUser({ headers, body: { image } });
+      return { previous };
+    },
     async credentialGuard(headers): Promise<CredentialGuard> {
       const current = await auth.api.getSession({ headers });
       if (!current) return { twoFactorEnabled: false, credentialAccountId: null };

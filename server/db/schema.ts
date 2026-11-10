@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -17,6 +18,7 @@ import type {
   RecipeIngredient,
   RecipeStep,
 } from '../../src/app/core/models/recipe.model.js';
+import type { UploadContentType, UploadPurpose } from '../../src/app/core/models/upload.model.js';
 
 export const recipes = pgTable(
   'recipes',
@@ -165,5 +167,33 @@ export const favorites = pgTable(
   (t) => [
     primaryKey({ columns: [t.userId, t.recipeId] }),
     index('favorites_recipe_id_idx').on(t.recipeId),
+  ],
+);
+
+/** Inventaire des photos envoyées sur R2 : seul un envoi inscrit peut être associé. */
+export const uploads = pgTable(
+  'uploads',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    purpose: text('purpose').$type<UploadPurpose>().notNull(),
+    contentType: text('content_type').$type<UploadContentType>().notNull(),
+    byteSize: integer('byte_size').notNull(),
+    status: text('status').$type<'pending' | 'attached'>().notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    attachedAt: timestamp('attached_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('uploads_owner_id_idx').on(t.ownerId),
+    index('uploads_pending_expires_at_idx')
+      .on(t.expiresAt)
+      .where(sql`${t.status} = 'pending'`),
+    check('uploads_purpose_check', sql`${t.purpose} IN ('recipe', 'avatar')`),
+    check('uploads_content_type_check', sql`${t.contentType} IN ('image/webp', 'image/jpeg')`),
+    check('uploads_byte_size_check', sql`${t.byteSize} > 0`),
+    check('uploads_status_check', sql`${t.status} IN ('pending', 'attached')`),
   ],
 );

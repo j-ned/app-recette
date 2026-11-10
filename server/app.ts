@@ -21,7 +21,10 @@ import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
 import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
-import type { RecipeStore } from './store.js';
+import type { RecipeStore, StoredRecipe } from './store.js';
+import type { PhotoLibrary } from './images/photo-library.js';
+import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.js';
+import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
@@ -38,6 +41,8 @@ export interface AppDeps {
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
   readonly securityLog: SecurityLog;
+  /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
+  readonly photos?: PhotoLibrary | undefined;
 }
 
 const MINUTE_MS = 60_000;
@@ -45,6 +50,7 @@ const MINUTE_MS = 60_000;
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
+const UPLOADS_PER_MINUTE = 20;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -75,12 +81,23 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
+/** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
+const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, s-maxage=31536000, immutable';
+/** Sans `s-maxage`, le CDN ne garde pas le 404 : chaque redemande irait jusqu'à R2. */
+const MISSING_PHOTO_CACHE_CONTROL = 'public, max-age=0, s-maxage=60';
+
+function photoNotFound(c: Context): Response {
+  c.header('cache-control', MISSING_PHOTO_CACHE_CONTROL);
+  c.header('x-content-type-options', 'nosniff');
+  return notFound(c);
+}
+
 /** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
 async function writeAsAuthor(
   c: Context,
   store: RecipeStore,
   { id, viewer }: { readonly id: string; readonly viewer: Viewer },
-  write: () => Promise<Response>,
+  write: (current: StoredRecipe) => Promise<Response>,
 ): Promise<Response> {
   const decision = decideWrite(await store.getById(id), viewer);
   switch (decision.kind) {
@@ -89,12 +106,12 @@ async function writeAsAuthor(
     case 'forbidden':
       return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
     case 'allowed':
-      return write();
+      return write(decision.recipe);
   }
 }
 
 export function createApp(deps: AppDeps) {
-  const { store, favorites, importRecipe, allowedOrigins } = deps;
+  const { store, favorites, importRecipe, allowedOrigins, photos } = deps;
   const app = new Hono();
   const limit = (bucket: string, perMinute: number) =>
     rateLimit({
@@ -133,6 +150,18 @@ export function createApp(deps: AppDeps) {
   );
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  app.get('/photos/:folder/:file', async (c) => {
+    const photo = await photos?.photoAt(`${c.req.param('folder')}/${c.req.param('file')}`);
+    if (!photo) return photoNotFound(c);
+    return c.body(photo.body, 200, {
+      'content-type': photo.contentType,
+      'cache-control': PHOTO_CACHE_CONTROL,
+      'x-content-type-options': 'nosniff',
+    });
+  });
+  app.all('/photos', photoNotFound);
+  app.all('/photos/*', photoNotFound);
 
   app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
 
@@ -175,8 +204,22 @@ export function createApp(deps: AppDeps) {
     validate('json', CreateRecipeSchema),
     async (c) => {
       const { viewer } = c.var;
-      const created = await store.create(c.req.valid('json'), viewer.id);
-      return c.json(toRecipeView(created, viewer), 201);
+      const input = c.req.valid('json');
+      const created = (recipe: StoredRecipe) => c.json(toRecipeView(recipe, viewer), 201);
+      if (!photos) return created(await store.create(input, viewer.id));
+      const photo = await photos.attachImageUrl(viewer.id, 'recipe', input.imageUrl);
+      switch (photo.kind) {
+        case 'rejected':
+          return photoRefused(c, photo.reason);
+        case 'external':
+          return created(await store.create(input, viewer.id));
+        case 'attached':
+          return created(
+            await withPhotoReleasedOnFailure(photos, photo, () =>
+              store.create({ ...input, imageUrl: photo.publicUrl }, viewer.id),
+            ),
+          );
+      }
     },
   );
 
@@ -189,9 +232,25 @@ export function createApp(deps: AppDeps) {
     async (c) => {
       const { id } = c.req.valid('param');
       const { viewer } = c.var;
-      return writeAsAuthor(c, store, { id, viewer }, async () => {
-        const updated = await store.update(id, c.req.valid('json'));
-        return updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+      const patch = c.req.valid('json');
+      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
+        const updatedView = (updated: StoredRecipe | null) =>
+          updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+        if (!photos || patch.imageUrl === undefined || patch.imageUrl === current.imageUrl) {
+          return updatedView(await store.update(id, patch));
+        }
+        const photo = await photos.attachImageUrl(viewer.id, 'recipe', patch.imageUrl);
+        if (photo.kind === 'rejected') {
+          return photoRefused(c, photo.reason);
+        }
+        const updated =
+          photo.kind === 'attached'
+            ? await withPhotoReleasedOnFailure(photos, photo, () =>
+                store.update(id, { ...patch, imageUrl: photo.publicUrl }),
+              )
+            : await store.update(id, patch);
+        if (updated) await photos.discard(viewer.id, 'recipe', current.imageUrl);
+        return updatedView(updated);
       });
     },
   );
@@ -203,10 +262,22 @@ export function createApp(deps: AppDeps) {
     validate('param', IdParamSchema),
     async (c) => {
       const { id } = c.req.valid('param');
-      return writeAsAuthor(c, store, { id, viewer: c.var.viewer }, async () =>
-        (await store.delete(id)) ? c.json({ id }) : notFound(c),
-      );
+      const { viewer } = c.var;
+      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
+        if (!(await store.delete(id))) return notFound(c);
+        await photos?.discard(viewer.id, 'recipe', current.imageUrl);
+        return c.json({ id });
+      });
     },
+  );
+
+  app.route(
+    '/api/uploads',
+    uploadRoutes({
+      auth: deps.auth,
+      photos: deps.photos,
+      uploadLimit: limit('upload', UPLOADS_PER_MINUTE),
+    }),
   );
 
   app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));

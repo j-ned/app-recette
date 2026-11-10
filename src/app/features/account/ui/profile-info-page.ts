@@ -10,11 +10,12 @@ import { focusFirstInvalidField } from '../../auth/ui/auth-form-rules';
 import { AccountGateway } from '../domain/account.gateway';
 import { formatLongDate } from '../domain/format-date';
 import { refusalMessage } from '../domain/security-failure';
+import { AvatarSection } from './avatar-section';
 import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
   selector: 'app-profile-info-page',
-  imports: [FormRoot, AuthField, FocusOnArrival],
+  imports: [FormRoot, AuthField, FocusOnArrival, AvatarSection],
   template: `
     <section aria-labelledby="profile-info-title" class="space-y-6">
       <h2
@@ -26,6 +27,8 @@ import { FocusOnArrival } from './focus-on-arrival';
       </h2>
 
       <div class="space-y-6 rounded-2xl border border-white/10 bg-zinc-900/60 p-5 sm:p-6">
+        <app-avatar-section />
+
         @if (session.user(); as user) {
           <dl class="grid gap-4 border-b border-white/10 pb-6 text-sm sm:grid-cols-2">
             <div class="min-w-0">

@@ -12,14 +12,16 @@ const GOOGLE_CERTS_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/certs';
 export interface GoogleProfile {
   readonly sub: string;
   readonly email: string;
+  readonly picture?: string;
 }
 
 const base64Url = (value: object): string =>
   Buffer.from(JSON.stringify(value)).toString('base64url');
 
-function claimsOf({ sub, email }: GoogleProfile) {
+function claimsOf({ sub, email, picture }: GoogleProfile) {
   const now = Math.floor(Date.now() / 1000);
   return {
+    ...(picture === undefined ? {} : { picture }),
     iss: 'https://accounts.google.com',
     aud: GOOGLE.clientId,
     sub,

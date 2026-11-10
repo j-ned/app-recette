@@ -441,6 +441,151 @@ describe('migrations', () => {
     expect((await client.query(`SELECT id FROM recipes`)).rows).toEqual([{ id: 'demo' }]);
   });
 
+  it('créent l’inventaire des envois de photos depuis zéro : colonnes, clé, lien au compte et index', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnDetailsOf(client, 'uploads')).toEqual([
+      {
+        column_name: 'attached_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      { column_name: 'byte_size', data_type: 'integer', is_nullable: 'NO', column_default: null },
+      { column_name: 'content_type', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'created_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: 'now()',
+      },
+      {
+        column_name: 'expires_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      { column_name: 'id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'owner_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'purpose', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'status',
+        data_type: 'text',
+        is_nullable: 'NO',
+        column_default: "'pending'::text",
+      },
+    ]);
+    expect(await primaryKeyOf(client, 'uploads')).toEqual(['id']);
+    expect(await foreignKeysOf(client, 'uploads')).toEqual([
+      {
+        column_name: 'owner_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    const { rows } = await client.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE tablename = 'uploads' AND indexname <> 'uploads_pkey' ORDER BY indexname`,
+    );
+    expect(rows.map((row) => row.indexname)).toEqual([
+      'uploads_owner_id_idx',
+      'uploads_pending_expires_at_idx',
+    ]);
+    expect(
+      rows.find((row) => row.indexname === 'uploads_pending_expires_at_idx')?.indexdef,
+    ).toMatch(/\(expires_at\) WHERE \(status = 'pending'::text\)$/);
+  });
+
+  describe('contraintes de l’inventaire des envois', () => {
+    const insertUpload = (values: string) =>
+      client.exec(`
+        INSERT INTO uploads (id, owner_id, purpose, content_type, byte_size, status, expires_at)
+        VALUES ${values};
+      `);
+
+    it('acceptent un envoi en attente valide', async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(
+        `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
+      );
+      expect(await publicTables(client)).toContain('uploads');
+
+      await insertUpload(
+        `('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', 'user-ana', 'recipe', 'image/webp', 1024, 'pending', '2026-11-09T15:00:00Z')`,
+      );
+
+      expect((await client.query(`SELECT id, status FROM uploads`)).rows).toEqual([
+        { id: '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', status: 'pending' },
+      ]);
+    });
+
+    it.each([
+      ['un usage inconnu', `'banner', 'image/webp', 1024, 'pending'`],
+      ['un type PNG', `'recipe', 'image/png', 1024, 'pending'`],
+      ['une taille nulle', `'recipe', 'image/webp', 0, 'pending'`],
+      ['un statut inconnu', `'recipe', 'image/webp', 1024, 'deleted'`],
+    ])('refusent %s', async (_case, columns) => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(
+        `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
+      );
+      expect(await publicTables(client)).toContain('uploads');
+
+      await expect(
+        insertUpload(
+          `('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', 'user-ana', ${columns}, '2026-11-09T15:00:00Z')`,
+        ),
+      ).rejects.toThrow(/violates check constraint/);
+    });
+  });
+
+  it('gardent comptes, recettes, favoris et second facteur du schéma déployé (0000 → 0005), inventaire vide, effacé avec le compte', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0005_two_factor');
+    await client.exec(`
+      INSERT INTO users (id, name, email, two_factor_enabled)
+      VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
+      INSERT INTO two_factors (id, secret, backup_codes, user_id)
+      VALUES ('tf-ana', 'secret-chiffre', 'codes-chiffres', 'user-ana');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana');
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'soupe');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT id, two_factor_enabled FROM users`)).rows).toEqual([
+      { id: 'user-ana', two_factor_enabled: true },
+    ]);
+    expect((await client.query(`SELECT id, user_id FROM two_factors`)).rows).toEqual([
+      { id: 'tf-ana', user_id: 'user-ana' },
+    ]);
+    expect((await client.query(`SELECT id, image_url, owner_id FROM recipes`)).rows).toEqual([
+      { id: 'soupe', image_url: 'https://images.unsplash.com/s.jpg', owner_id: 'user-ana' },
+    ]);
+    expect((await client.query(`SELECT user_id, recipe_id FROM favorites`)).rows).toEqual([
+      { user_id: 'user-ana', recipe_id: 'soupe' },
+    ]);
+    expect(await publicTables(client)).toContain('uploads');
+    expect((await client.query(`SELECT * FROM uploads`)).rows).toEqual([]);
+    await client.exec(`
+      INSERT INTO uploads (id, owner_id, purpose, content_type, byte_size, expires_at)
+      VALUES ('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', 'user-ana', 'avatar', 'image/jpeg', 2048,
+        '2026-11-09T15:00:00Z');
+    `);
+
+    await client.exec(`DELETE FROM users WHERE id = 'user-ana'`);
+
+    expect((await client.query(`SELECT * FROM uploads`)).rows).toEqual([]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
 import { ActivatedRoute, Router } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import {
@@ -19,7 +20,7 @@ import {
 
 @Component({
   selector: 'app-add-recipe-modal',
-  imports: [FormsModule],
+  imports: [FormsModule, PhotoUploadField],
   template: `
     <div
       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
@@ -177,6 +178,13 @@ import {
               ></textarea>
             </div>
 
+            <app-photo-upload-field
+              purpose="recipe"
+              label="Envoyer une photo"
+              (uploaded)="usePhoto($event.publicUrl)"
+              (cleared)="forgetPhoto()"
+            />
+
             <!-- Image URL & Presets rapides -->
             <div>
               <label
@@ -196,7 +204,7 @@ import {
               />
 
               <!-- Aperçu image si présente -->
-              @if (imageUrl) {
+              @if (imageUrl && imageUrl !== uploadedPhotoUrl()) {
                 <div
                   class="mt-2 relative w-32 h-20 rounded-lg overflow-hidden border border-zinc-700 bg-zinc-950"
                 >
@@ -510,6 +518,7 @@ export class AddRecipeModalComponent {
     { title: 'Préparation', instruction: '', tip: '' },
   ];
 
+  protected readonly uploadedPhotoUrl = signal<string | null>(null);
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly isSubmitting = signal<boolean>(false);
 
@@ -535,6 +544,16 @@ export class AddRecipeModalComponent {
       url: 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?auto=format&fit=crop&w=1200&q=80',
     },
   ];
+
+  protected usePhoto(publicUrl: string): void {
+    this.imageUrl = publicUrl;
+    this.uploadedPhotoUrl.set(publicUrl);
+  }
+
+  protected forgetPhoto(): void {
+    if (this.imageUrl === this.uploadedPhotoUrl()) this.imageUrl = '';
+    this.uploadedPhotoUrl.set(null);
+  }
 
   protected loadMarmitonSample(): void {
     this.importUrl =

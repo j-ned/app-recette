@@ -16,7 +16,11 @@ export function failureMessage(cause: unknown): string {
         ? 'Trop de requêtes. Réessayez dans quelques instants.'
         : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`;
     case 'invalid':
-      return problemDetail(cause) ?? 'La demande a été refusée par le serveur.';
+      return (
+        photoRefusal(error.code) ??
+        problemDetail(cause) ??
+        'La demande a été refusée par le serveur.'
+      );
     case 'not-found':
       return 'La recette demandée est introuvable.';
     case 'conflict':
@@ -26,6 +30,17 @@ export function failureMessage(cause: unknown): string {
     case 'server':
       return 'Le service est indisponible. Réessayez plus tard.';
   }
+}
+
+const PHOTO_REFUSALS: ReadonlyMap<string, string> = new Map([
+  ['IMAGE_TOO_LARGE', 'La photo reçue ne correspond pas à celle envoyée.'],
+  ['IMAGE_REJECTED', 'La photo a été refusée : ce n’est pas une image JPEG ou WebP valide.'],
+  ['UPLOAD_NOT_FOUND', 'La photo envoyée n’est plus disponible. Envoyez-la à nouveau.'],
+  ['UPLOAD_INCOMPLETE', 'La photo n’a pas fini d’arriver. Réessayez dans un instant.'],
+]);
+
+function photoRefusal(code: string | undefined): string | undefined {
+  return code === undefined ? undefined : PHOTO_REFUSALS.get(code);
 }
 
 function problemDetail(cause: unknown): string | undefined {

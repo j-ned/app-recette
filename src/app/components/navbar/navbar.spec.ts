@@ -165,6 +165,33 @@ describe('NavbarComponent — session', () => {
   });
 });
 
+describe('NavbarComponent — photo de profil', () => {
+  const PHOTO = 'https://recetteflix.test/photos/avatars/0b9c6c1e-3f0a-4c5e-9a1b-000000000001.webp';
+
+  it('montre la photo de profil, décorative, dans le lien « Mon compte » à la place de l’icône', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(aSessionBody({ name: 'Ana Lefèvre', image: PHOTO }));
+
+    const link = view.getByRole('link', { name: 'Mon compte, Ana Lefèvre' });
+    const photos = Array.from(link.querySelectorAll('img'));
+    expect(photos.map((img) => [img.getAttribute('src'), img.getAttribute('alt')])).toEqual([
+      [PHOTO, ''],
+    ]);
+    expect(link.querySelectorAll('svg')).toHaveLength(0);
+  });
+
+  it('garde l’icône du lien « Mon compte » sans photo de profil', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(aSessionBody({ name: 'Ana Lefèvre', image: null }));
+
+    const link = view.getByRole('link', { name: 'Mon compte, Ana Lefèvre' });
+    expect(link.querySelectorAll('img')).toHaveLength(0);
+    expect(link.querySelectorAll('svg')).toHaveLength(1);
+  });
+});
+
 describe('NavbarComponent — ajout de recette', () => {
   it.each([
     ['à un visiteur anonyme', null],

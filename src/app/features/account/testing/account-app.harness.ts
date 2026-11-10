@@ -10,6 +10,7 @@ import { appConfig } from '../../../app.config';
 import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-page.harness';
 import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
+import { AVAILABILITY } from '../../uploads/testing/upload-http';
 
 export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
 export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
@@ -57,6 +58,7 @@ export async function startAccountApp(
   const answerBackground = async (): Promise<void> => {
     TestBed.tick();
     for (const req of httpMock.match(LIST)) req.flush([]);
+    for (const req of httpMock.match(AVAILABILITY)) req.flush({ enabled: false });
     await answerAccountFavorites(httpMock);
   };
   const settle = async (): Promise<void> => {

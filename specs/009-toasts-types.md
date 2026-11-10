@@ -883,6 +883,73 @@ singulier/pluriel) ; `NotificationStore` injecté dans `SessionStore`, `info` au
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 20:07, 48 failed / 1238 total — assertions comportementales ; typecheck, lint et format verts).
 
+### Tranche 4bis — corrective : Correctifs de revue — RED (focus de la pile)
+
+Origine : `### Correctifs de revue (tranche 4bis) — joués au navigateur (session principale, 2026-11-10)
+
+Front seul sur 4201, événements réels (clavier et souris du panneau) :
+
+- **Fermeture au clavier** : trois erreurs n1, n2, n3 ; focus sur « Fermer » de n2, Entrée → n2
+  retiré du store, le `<li>` passe par `toast-leave`, le focus est sur « Fermer » de n3 (la garde
+  `isConnected` de `forgetFocus` ne casse pas la réparation au détachement).
+- **Scénario du reviewer** : erreur A, succès B et C ; clic souris sur « Fermer » de B, puis clic
+  dans le vide → focus sur `body` ; 6 s plus tard, la pile ne contient plus que A (C a expiré, pas
+  figé), le focus est toujours sur `body`.
+
+Résultat : **PASS**. Restent à jouer avec l'API et une session (hors portée locale sans base) :
+déconnexion (dont 401), import / création / suppression, favoris en membre ;
+`prefers-reduced-motion: reduce`.
+
+## Review code`, point 1 (bloquant) et point 2 (non bloquant, retenu). Même harnais que
+
+T2 : `wait` (`advanceTimersByTimeAsync` puis `detectChanges`), et un bouton extérieur pour
+l'origine du focus. Une fermeture **à la souris** passe par `user.click`, qui envoie des
+événements pointeur. Une fermeture **au clavier** passe par un focus au Tab, puis `{Enter}`,
+Espace ou `{Escape}`. Un départ hors de la pile se fait par `user.click(document.body)` ou par
+`blur()`. Dans les deux cas, `focusout` n'a pas de `relatedTarget`.
+
+#### `src/app/shared/ui/toasts/toast-stack.spec.ts` (3 tests ajoutés, 1 adapté en 2 cas)
+
+| Test                                                                                              | Scénario                                                                            | Assertions clés                                                                                                                    |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| ne vole pas le focus à l'échéance d'un succès quand l'utilisateur a cliqué hors de la pile        | erreur A, succès B et C ; clic sur Fermer de B ; clic dans le vide ; 4999 puis 1 ms | focus sur `body` après le clic dans le vide ; `A, C` à 4999 ms ; `A` seul à 5000 ms (C n'est pas figé) ; focus toujours sur `body` |
+| ne vole pas le focus ni ne fige un autre succès quand le focus a quitté la pile avant l'échéance  | succès n1, puis n2 1 s après ; Tab sur n1 ; `blur()` ; 4000 puis 1000 ms            | le focus était sur Fermer de n1 ; `n2` seul à l'échéance de n1 ; focus sur `body` ; pile vide à l'échéance de n2                   |
+| laisse le focus au document après une fermeture à la souris, sans figer le toast voisin           | 3 succès, clic sur Fermer de n2 ; 4999 puis 1 ms                                    | focus sur `body` ; `n1, n3` à 4999 ms ; pile vide à 5000 ms                                                                        |
+| passe au bouton de fermeture du toast qui prend la place du toast fermé avec Entrée / Espace (×2) | 3 erreurs ; Tab ×2 depuis l'élément extérieur, puis `{Enter}` ou Espace             | le focus était sur Fermer de n2 ; focus sur Fermer de n3                                                                           |
+
+La fermeture par Échap qui passe le focus au voisin reste couverte par le test T2 existant
+(« … toast précédent quand le dernier est fermé »). Il est inchangé.
+
+#### Adaptation : changement de contrat, pas adaptation mécanique
+
+Le test T2 « passe au bouton de fermeture du toast qui prend la place du toast fermé » fermait n2
+par un **clic souris** et attendait le focus sur n3. Le point 2, retenu, inverse ce contrat pour la
+souris : le focus n'est plus déplacé. C'est le nouveau test « … fermeture à la souris … » qui porte
+ce cas. Le test d'origine passe donc à une fermeture **clavier** (Tab, puis Entrée ou Espace), et
+son assertion reste la même : `document.activeElement` égal à Fermer de `n3`. Il gagne une
+assertion, qui vérifie que le focus était bien sur Fermer de `n2` avant la touche. Ces deux cas
+sont verts sur le code actuel. Balayage : `grep 'Fermer la notification'` sur les specs. Seul
+`app.spec.ts:313` ferme un toast au clic, et il n'affirme rien sur le focus. Il n'est pas touché.
+
+#### Preuve RED (2026-11-10 20:41)
+
+- `pnpm ng cache clean` lancé avant.
+- `pnpm run test` : **3 failed / 1242 total**, 1 fichier (`toast-stack.spec.ts`). Les trois échecs
+  sont des `AssertionError` : `expected <button …> to be <body>`. Le focus est sur un bouton Fermer
+  là où `body` est attendu. Aucun délai dépassé, aucune erreur de harnais. Les 1239 autres tests
+  sont verts, dont les 2 cas clavier adaptés.
+- `pnpm run typecheck` : vert. `pnpm run lint` : vert, sans warning. `pnpm run format:check` : vert.
+
+Scaffold dû au GREEN : aucun. Attendu dans `toast-stack.ts`, deux points :
+
+- un départ hors de la pile oublie le toast focalisé et l'origine. C'est le cas d'un `focusout` sans
+  `relatedTarget` dont la cible est encore connectée, ou d'un élément actif absent de la pile au
+  moment de la réparation ;
+- la réparation n'a lieu qu'après une fermeture au clavier ou une éviction, jamais après une
+  fermeture à la souris.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 20:41, 3 failed / 1242 total — assertions comportementales ; typecheck, lint et format verts).
+
 ## Implémentation
 
 ### Tranche 1
@@ -971,6 +1038,39 @@ Verify navigateur de la tranche (dû : la déconnexion de la navbar et la fenêt
 atteignables) **non joué** par l'implémenteur, le brief interdisant de lancer un serveur ; reste à
 faire par la session principale (1280 et 375 px, quatre types, CA9).
 
+### Tranche 4bis — corrective
+
+- `toast-stack.ts`, `forgetFocus` : un `focusout` sans `relatedTarget` dont la cible est encore
+  connectée est un départ de la pile (clic dans le vide, `blur()`). Le toast focalisé et l'origine
+  sont oubliés, donc aucune réparation n'a lieu à l'échéance. Un `focusout` sans `relatedTarget`
+  dont la cible est détachée reste un retrait du DOM, qui ne fait rien oublier. La pause de focus
+  du toast est déjà levée par `Toast.releaseFocus` dans ce cas (`relatedTarget` nul) : `toast.ts`
+  n'est pas modifié.
+- `toast-stack.ts`, modalité d'entrée : `(document:pointerdown)` et `(document:keydown)` posés
+  dans `host` tiennent `lastInputWasPointer`, sur le modèle de l'heuristique de `:focus-visible`
+  (absente de jsdom). `userEvent.keyboard` émet un `click` sans `pointerdown`, la distinction tient
+  donc en test. Quand le toast focalisé disparaît après une entrée au pointeur et sans éviction
+  (aucun id nouveau dans la pile), le toast et l'origine sont oubliés, sans déplacer le focus : le
+  voisin ne reçoit pas le focus, et n'est donc pas mis en pause. Une fermeture au clavier ou une
+  éviction répare le focus comme avant.
+- **Non couvert par un test** : la condition « sans éviction ». Le cas est une éviction du toast
+  focalisé alors que la dernière entrée était un pointeur (focus posé par un `pointerdown` sur
+  « Fermer » relâché hors du bouton, sans `click`). Retirer la condition laisse la suite verte. Un
+  test reste à ajouter par `qa` si la session principale retient le cas.
+- **Non couvert par un test non plus** : la garde `isConnected` de `forgetFocus`. jsdom n'émet pas
+  de `focusout` au retrait de l'élément focalisé, donc oublier sur tout `focusout` sans
+  `relatedTarget` laisse aussi la suite verte. La garde protège les navigateurs qui émettent ce
+  `focusout` au détachement. Elle est à confirmer au Verify navigateur (fermeture au clavier, puis
+  focus sur le voisin).
+- Non bloquants 3 et 4 de la revue : pas de code. Le doublon non ré-annoncé est noté en dette
+  assumée dans les conséquences de l'ADR-0012. `Toast.focus()` reste une API publique à un seul
+  site d'appel (`ToastStack`, via `viewChildren(Toast)`), écart validé au T2 : la pile ne peut pas
+  atteindre le bouton d'un toast autrement sans lire son DOM.
+
+Écarts au plan : aucun. `simplify` non lancé en agents (sous-agent) ; passe manuelle sur le diff.
+Verify navigateur non joué par l'implémenteur (brief : aucun serveur) ; le parcours de la revue
+(`## Verify` › Revue de PR) reste à rejouer par la session principale.
+
 ## Journal des tranches
 
 - **Tranche 1 — la pile typée vit et expire seule** : GREEN 1150 / 1150 · refactor : un
@@ -986,6 +1086,9 @@ faire par la session principale (1280 et 375 px, quatre types, CA9).
 - **Tranche 4 — les actions muettes parlent** : GREEN 1238 / 1238 · refactor : constructeurs de
   notices de `recipe.service.ts` renommés (`createdNotice`, `DELETED_NOTICE`, `importedNotice`),
   reste du diff relu sans autre changement · serveur rapide 940 passed / 240 skipped.
+- **Tranche 4bis — corrective : focus de la pile** : GREEN 1242 / 1242 · refactor : aucun (diff
+  de `toast-stack.ts` relu, rien à simplifier ; deux conditions vues non couvertes par mutation
+  manuelle, tracées sous `## Implémentation`) · serveur rapide 940 passed / 240 skipped.
 
 ## Verify
 
@@ -1011,3 +1114,142 @@ injectées par le store depuis la console de développement (`ng.getComponent`).
   plan, pas mesurés au navigateur.
 
 Résultat : **PASS** sous ces réserves.
+
+### Revue de PR (2026-11-10, `code-reviewer`)
+
+Front seul, `ng serve --port 4201 --proxy-config proxy.conf.json` (API absente). Le processus a été
+arrêté avec tout son groupe, et `ss -ltnp` montre ensuite le port 4201 libre.
+
+- **Steps** : ouvrir `/` à 800 × 600. Injecter par le store (`ng.getComponent`) une erreur A, puis
+  deux succès B et C. Cliquer à la souris sur « Fermer » de B. Cliquer sur une zone vide de la page,
+  puis attendre 6 s.
+- **Observé** : la pile s'affiche (bordures et icônes par type, bas droite). Au clic sur « Fermer »,
+  le focus passe au bouton de C, et C est mis en pause (`held`). Au clic dans le vide, le focus va à
+  `body` et C repart. **Quand C expire, le focus est déplacé sur « Fermer » de l'erreur A** alors
+  que l'utilisateur avait quitté la pile (cf. `## Review code`, point 1).
+- **Capture d'écran** : pile erreur + succès à 800 × 600, rendu conforme. Fichier local hors dépôt :
+  `~/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794339361092-m6t90h.jpg`.
+- **Console** : seulement les 502 attendus (API absente). Aucune erreur JS.
+- **Non joué** : les parcours réels de T3 et T4 (déconnexion, import, création, suppression,
+  favori membre). Ils demandent une session et l'API : la création redirige vers `/connexion`.
+  Ils sont couverts par les suites d'intégration.
+
+Résultat : **FAIL** sur le focus après expiration. Le rendu et la console sont conformes.
+
+## Review code
+
+Diff jugé : `git diff a972bd8...HEAD` (T1 à T4, commits `512dc17`, `6da30a8`, `bb67ec9` et `975c937`).
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates ont tourné après `pnpm ng cache clean` : `pnpm run icons:check` 0, `format:check` 0, `typecheck` 0, `lint` 0, `test` 0 (55 fichiers, 1238/1238), `test:server:quick` 0 (38 fichiers, 940 passed et 240 skipped), `build` 0
+**Checks mécaniques** : 12 hit(s) — immutabilite altitude presenter. Les hits `immutabilite` sont hors diff : `add-recipe-modal.ts:587-606` est hérité, et `recipe.service.ts:133` trie une copie. Les hits `altitude` sont hors diff aussi : le diff ne fait que retirer des lignes à `add-recipe-modal` et `navbar`. Les hits `presenter` sur `toast*.ts` ne relèvent que des lectures de table, pas d'une vraie dérivation. Tous sont advisory.
+**Warnings de gate** : aucun. La sortie entière de chaque gate a été lue.
+**Rendu compilé** : ✅ (composants `shared/ui` à sélecteur élément, encapsulation standard)
+**Preuve de verify runtime** : ❌ (cf. `## Verify` › Revue de PR : la console est propre, mais le focus est déplacé après une expiration ; T3 et T4 n'ont pas été joués, faute d'API)
+**Score de mutation** : N/A (profil sans outil : la commande de mutation reste « à câbler »)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ❌ (CA4 : point 1)
+
+**Contrôles demandés** :
+
+- **Inventaire CA3** : 20 appels `notify` hors spec, tous conformes au § 3.4, lignes 1 à 24. Aucune
+  action d'écriture ne reste muette. Les échecs d'envoi de photo restent dans `image-picker`, et
+  ceux des pages d'auth et des facades account restent en ligne (CA9). La ligne « modifiée » est
+  absente, ce qui est justifié : il n'existe pas de modification de recette côté front.
+- **CA2** : le classement de `failureNotice` suit le § 3.3 ligne à ligne, avec un `switch`
+  exhaustif. La fusion de favoris échouée est en `warning`, la déconnexion en `info`.
+- **401 à la déconnexion** : le sens est sûr, puisque seule la session locale est vidée.
+  L'intercepteur ignore `/api/auth/*`, donc rien n'est fait en double. La décision est épinglée par
+  `session.store.spec.ts` (401 et 403).
+- **Minuteurs** : un seul `setTimeout`, hors `PendingTasks`, annulé au `DestroyRef`
+  (`vi.getTimerCount()` vaut 0 après destruction). Les ids sont monotones.
+- **Abonnements** : aucun `subscribe` ajouté. Les signals sont exposés en lecture seule.
+- **Éviction** : `evictionVictim` retire la plus ancienne notice non `error`, à défaut la tête.
+  C'est couvert par l'énumération bornée et par le navigateur.
+- **Régions vivantes** : exactement deux, persistantes, sans bouton. Les toasts ne portent aucun
+  `role` vivant.
+- **Échap** : le gestionnaire est sur l'hôte du toast. Les modales écoutent sur leur propre élément,
+  donc la touche ne les ferme pas.
+- **Contraste** : les ratios sont calculés au plan et cohérents avec le rendu.
+- **`prefers-reduced-motion`** : l'animation n'est déclarée que sous `no-preference`.
+- **Angular 22** : signals, `host`, `animate.enter` et `animate.leave`, `afterRenderEffect`.
+  `OnPush` est le défaut du projet.
+- **Tests** : aucune assertion relâchée dans les suites adaptées. Les `toEqual([])` après un succès
+  sont remplacés par la valeur exacte. `queryAllByText(…, { exact: false })` est plus strict que
+  l'ancienne requête. Le harnais `wait` (`detectChanges` après l'avance des timers) est justifié :
+  `whenStable` attendrait un rendu planifié sous des timers simulés.
+
+**Tests notables** :
+
+- ⚠️ `toast-stack.spec.ts`, bloc « focus après la disparition d'un toast » : aucun cas ne couvre un
+  focus parti vers `body` (clic dans le vide) suivi d'une expiration. C'est le trou par lequel le
+  point 1 est passé.
+- ✨ `notice-stack.spec.ts` : les propriétés sont vérifiées sur 5 460 suites énumérées, sans graine
+  et de façon déterministe, avec un oracle d'éviction exact.
+- ✨ `add-recipe-modal.spec.ts`, import réussi : le test vérifie que l'annonce n'a lieu qu'une fois.
+  Le titre n'est que dans le champ, il n'est pas repris dans la fenêtre.
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : `continu` (aucune migration, aucun état persistant) · monitoring : Vercel
+  Observability (à mettre en place)
+- Non couvert par les gates : les parcours T3 et T4 dans une application réelle, avec l'API et une
+  session : déconnexion, y compris le 401 ; import, création et suppression depuis la fiche et
+  depuis « Mes recettes » ; favori membre. Ils sont dus au « Fini quand » de T4 et doivent être
+  joués avant la fusion.
+- Non couvert par les gates : le rendu sous `prefers-reduced-motion: reduce` n'a pas été observé.
+
+**Points à corriger** (si REJECTED) :
+
+1. **Bloquant.** `src/app/shared/ui/toasts/toast-stack.ts:85-91` (`forgetFocus`) et `:93-100`
+   (`focusIsElsewhere`) — **le focus est volé après une expiration**. Un `focusout` sans
+   `relatedTarget` n'oublie jamais `focusedId`. Or c'est ce qui arrive quand l'utilisateur quitte
+   la pile en cliquant dans le vide : le focus va à `body`. De plus, `focusIsElsewhere` traite
+   `body` comme « pas ailleurs ». À l'expiration du toast mémorisé, l'effet de réparation déplace
+   donc le focus sur un autre toast, ou sur l'origine, plusieurs secondes après que l'utilisateur
+   est parti. Si ce toast est un succès, il se retrouve en pause indéfinie par `hold('focus')`.
+   - **Reproduit au navigateur** : on clique « Fermer » à la souris, puis dans le vide ; 5 s plus
+     tard, le focus est sur « Fermer » de l'erreur restante.
+   - **Contraire à CA4** : le focus est déplacé alors que l'utilisateur n'a rien fermé.
+   - **Correction attendue** : oublier `focusedId` (et l'origine) quand le `focusout` n'a pas de
+     `relatedTarget` et que sa cible est **encore connectée** : c'est un départ de la pile, pas un
+     retrait du DOM. Ou, au moment de la réparation, n'agir que si l'élément actif était dans la
+     pile au dernier rendu.
+   - **Test de régression nommé d'après le symptôme**, dans `toast-stack.spec.ts` : focus sur un
+     succès, `blur` vers `body` (ou clic hors pile), échéance atteinte, puis
+     `document.activeElement` doit valoir `body`. Variante : aucun succès restant n'est mis en
+     pause.
+
+**Non bloquants** (à trancher par la session principale, aucun ne conditionne l'APPROVED) :
+
+2. `toast-stack.ts:58-75` : quand on ferme un toast **à la souris**, le focus passe au toast suivant
+   (Chromium focalise le bouton cliqué). Ce toast est alors en pause jusqu'au prochain clic
+   ailleurs. C'est cohérent avec CA4 pour le clavier, mais pour la souris un succès cesse
+   d'expirer. Piste : ne réparer le focus que si `:focus-visible` était actif sur le bouton fermé.
+3. `notice-stack.ts:67-71` : un doublon n'est pas ré-annoncé. C'est la décision du § 3.1. En
+   revanche, un utilisateur de lecteur d'écran qui réessaie une action et retombe sur la même
+   erreur n'entend rien de neuf, et l'erreur est déjà affichée. À noter dans l'ADR-0012
+   (conséquences), ou bien ré-annoncer en vidant la région puis en la remplissant au tick suivant.
+4. `toast.ts:38-42` : `focus()` est une API publique à un seul site d'appel (`ToastStack`).
+   L'écart a été validé par l'utilisateur au T2 ; il est tracé ici pour mémoire.
+
+**Correctifs appliqués** (Tranche 4bis, 2026-11-10, `angular-expert`, non commités) :
+
+1. **Point 1, bloquant, corrigé.** `toast-stack.ts`, `forgetFocus` : un `focusout` sans
+   `relatedTarget` dont la cible est encore connectée oublie le toast focalisé et l'origine. La
+   pause de focus du toast est levée par `Toast.releaseFocus`, déjà en place. Couvert par les tests
+   « ne vole pas le focus à l'échéance d'un succès quand l'utilisateur a cliqué hors de la pile »
+   et « ne vole pas le focus ni ne fige un autre succès quand le focus a quitté la pile avant
+   l'échéance ».
+2. **Point 2, non bloquant, retenu et corrigé.** `toast-stack.ts` : la modalité d'entrée
+   (`(document:pointerdown)` / `(document:keydown)` dans `host`) empêche la réparation après une
+   fermeture à la souris ; le voisin ne reçoit pas le focus et n'est pas mis en pause. Couvert par
+   « laisse le focus au document après une fermeture à la souris, sans figer le toast voisin » et
+   par les deux cas clavier adaptés (Entrée, Espace).
+3. **Point 3, non bloquant, documenté.** Doublon non ré-annoncé : dette assumée dans les
+   conséquences de l'ADR-0012. Pas de code.
+4. **Point 4, non bloquant, documenté.** `Toast.focus()` public : tracé sous `## Implémentation` ›
+   Tranche 4bis. Pas de code.

@@ -297,16 +297,89 @@ describe('ToastStack', () => {
   });
 
   describe('focus après la disparition d’un toast', () => {
-    it('passe au bouton de fermeture du toast qui prend la place du toast fermé', async () => {
-      const { notify, user, closeOf, settle } = await showStack();
-      await notify('error', 'n1');
-      await notify('error', 'n2');
-      await notify('error', 'n3');
+    it.each([
+      { touche: 'Entrée', keys: '{Enter}' },
+      { touche: 'Espace', keys: ' ' },
+    ])(
+      'passe au bouton de fermeture du toast qui prend la place du toast fermé avec $touche',
+      async ({ keys }) => {
+        const { notify, user, closeOf, settle } = await showStack();
+        await notify('error', 'n1');
+        await notify('error', 'n2');
+        await notify('error', 'n3');
+        const close = closeOf('n2');
+        outside.focus();
+        await user.tab();
+        await user.tab();
+        const focusedToast = document.activeElement;
+
+        await user.keyboard(keys);
+        await settle();
+
+        expect(focusedToast).toBe(close);
+        expect(document.activeElement).toBe(closeOf('n3'));
+      },
+    );
+
+    it('laisse le focus au document après une fermeture à la souris, sans figer le toast voisin', async () => {
+      const { notify, user, closeOf, settle, wait, toastTexts } = await showStack();
+      await notify('success', 'n1');
+      await notify('success', 'n2');
+      await notify('success', 'n3');
 
       await user.click(closeOf('n2'));
       await settle();
+      const focusedAfterClose = document.activeElement;
+      await wait(4999);
+      const justBeforeDeadline = toastTexts();
+      await wait(1);
 
-      expect(document.activeElement).toBe(closeOf('n3'));
+      expect(focusedAfterClose).toBe(document.body);
+      expect(justBeforeDeadline).toEqual(['Succès : n1', 'Succès : n3']);
+      expect(toastTexts()).toEqual([]);
+    });
+
+    it('ne vole pas le focus à l’échéance d’un succès quand l’utilisateur a cliqué hors de la pile', async () => {
+      const { notify, user, closeOf, settle, wait, toastTexts } = await showStack();
+      await notify('error', 'A');
+      await notify('success', 'B');
+      await notify('success', 'C');
+      await user.click(closeOf('B'));
+      await settle();
+
+      await user.click(document.body);
+      await settle();
+      const focusedAfterLeaving = document.activeElement;
+      await wait(4999);
+      const justBeforeDeadline = toastTexts();
+      await wait(1);
+
+      expect(focusedAfterLeaving).toBe(document.body);
+      expect(justBeforeDeadline).toEqual(['Erreur : A', 'Succès : C']);
+      expect(toastTexts()).toEqual(['Erreur : A']);
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('ne vole pas le focus ni ne fige un autre succès quand le focus a quitté la pile avant l’échéance', async () => {
+      const { notify, user, closeOf, wait, toastTexts } = await showStack();
+      await notify('success', 'n1');
+      await wait(1000);
+      await notify('success', 'n2');
+      const close = closeOf('n1');
+      outside.focus();
+      await user.tab();
+      const focusedToast = document.activeElement;
+
+      close.blur();
+      await wait(4000);
+      const afterFirstDeadline = toastTexts();
+      const focusedAfterDeadline = document.activeElement;
+      await wait(1000);
+
+      expect(focusedToast).toBe(close);
+      expect(afterFirstDeadline).toEqual(['Succès : n2']);
+      expect(focusedAfterDeadline).toBe(document.body);
+      expect(toastTexts()).toEqual([]);
     });
 
     it('passe au bouton de fermeture du toast précédent quand le dernier est fermé', async () => {

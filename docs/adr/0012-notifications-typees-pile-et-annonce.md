@@ -44,6 +44,10 @@ s'imposent à tout le code à venir.
 - Lecteurs d'écran : le texte est lu une fois à l'arrivée, sans le bouton de fermeture ; en
   navigation au curseur, il existe deux fois (région masquée + toast visible).
 - Deux annonces polies dans la même seconde peuvent n'en faire entendre qu'une.
+- **Dette assumée** : un doublon n'est pas ré-annoncé. Un utilisateur de lecteur d'écran qui
+  réessaie une action et retombe sur la même erreur n'entend rien de neuf, alors que l'erreur est
+  déjà affichée dans la pile. La ré-annonce (vider la région, puis la remplir au tick suivant) n'est
+  pas retenue pour l'instant : elle demande un second rendu par notification.
 
 ## Alternatives considered
 

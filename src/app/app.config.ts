@@ -1,4 +1,9 @@
-import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
+import {
+  ApplicationConfig,
+  inject,
+  provideAppInitializer,
+  provideBrowserGlobalErrorListeners,
+} from '@angular/core';
 import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { routes } from './app.routes';
@@ -7,6 +12,7 @@ import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway'
 import { AuthGateway } from './features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
 import { sessionExpiredInterceptor } from './features/auth/infra/session-expired.interceptor';
+import { SignInWelcome } from './features/auth/sign-in-welcome';
 import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
 import { AccountGateway } from './features/account/domain/account.gateway';
@@ -34,5 +40,8 @@ export const appConfig: ApplicationConfig = {
     { provide: TwoFactorGateway, useClass: HttpTwoFactorGateway },
     { provide: ImageUploadGateway, useClass: HttpImageUploadGateway },
     { provide: ImageEncoder, useClass: CanvasImageEncoder },
+    provideAppInitializer(() => {
+      inject(SignInWelcome).start();
+    }),
   ],
 };

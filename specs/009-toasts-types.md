@@ -934,6 +934,200 @@ Scaffold dû au GREEN : aucun. Attendu dans `toast-stack.ts`, deux points :
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 20:41, 3 failed / 1242 total — assertions comportementales ; typecheck, lint et format verts).
 
+### Tranche 5 — RED : la connexion est annoncée
+
+Couche de test : unitaire pur pour les deux fonctions (carve-out `features/*/domain/**`) ; pages
+`sign-in`, `second-factor`, `sign-up` par le harnais existant (`openAuthPage`/`startAuthPage`, vrai
+routeur, `HttpAuthGateway`, `HttpTestingController`), notices lues par `shownNotices` ;
+`SignInWelcome` monté **par `appConfig.providers`** (plus `provideHttpClientTesting()` et
+`provideLocationMocks()`), vrai `Router` sur les vraies `routes`, vrai `SessionStore`. Projet
+zoneless : temps réel, attentes par `vi.waitFor` ; `whenStable` seulement quand aucune requête n'est
+en vol. Noms tirés du builder (`aSessionBody()` → « Ana Lefèvre »).
+
+Contrats fixés par ces tests (choix `qa`, à valider par la session principale) :
+
+- `signedInNotice` dans `features/auth/domain/signed-in-notice.ts`, `withSignInMarker` dans
+  `features/auth/domain/sign-in-marker.ts`.
+- `SignInWelcome` démarre **à l'initialisation de l'app déclarée dans `appConfig`**
+  (`provideAppInitializer`) : les tests passent par `appConfig`, pas par le symbole. La marque est
+  lue sur la **navigation du routeur** (pas sur `document.location`). Les tests du shell
+  (`app.spec`) montent `App` sans `appConfig` et ne la voient donc pas.
+- La reconnexion à l'espace compte (`reauth-panel`, `callbackURL: '/compte/securite'`) n'est **pas**
+  une connexion : pas de marque. `security-page.spec.ts` la garde par ses égalités strictes et reste
+  inchangé.
+
+#### `src/app/features/auth/domain/signed-in-notice.spec.ts` (créé, 6 tests)
+
+| Test                                      | Scénario                          | Assertions clés                                              |
+| ----------------------------------------- | --------------------------------- | ------------------------------------------------------------ |
+| souhaite la bienvenue par son nom         | `'Ana Lefèvre'`                   | `{ success, 'Connexion réussie. Bienvenue, Ana Lefèvre !' }` |
+| garde le nom tel quel, sans l'interpréter | `'<b>Ana</b> & Léo'`              | texte avec le nom brut, à interpoler                         |
+| souhaite la bienvenue sans nom (×4)       | `null`, `''`, `'   '`, `' \t\n '` | `{ success, 'Connexion réussie. Bienvenue !' }`              |
+
+#### `src/app/features/auth/domain/sign-in-marker.spec.ts` (créé, 8 tests)
+
+| Test                                              | Scénario                                                   | Assertions clés                                                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| marque (×6)                                       | `/`, chemin, query, fragment, query+fragment, déjà marquée | égalité exacte (`/?connexion=reussie`, `…?import=1&connexion=reussie#etape-2`…) ; déjà marquée inchangée |
+| conserve la valeur décodée d'un paramètre encodé  | `/?q=tarte%20aux%20pommes%26poires`                        | `searchParams` = `[['q', 'tarte aux pommes&poires'], ['connexion', 'reussie']]`                          |
+| ne double pas la marque parmi d'autres paramètres | `/compte/favoris?connexion=reussie&tri=recent`             | `getAll('connexion')` = `['reussie']`, `tri` gardé, chemin gardé                                         |
+
+#### `src/app/features/auth/sign-in-welcome.spec.ts` (créé, 8 tests)
+
+| Test                                                      | Scénario                                                     | Assertions clés                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| bienvenue une fois la session lue, puis marque retirée    | `/?tri=recent&connexion=reussie`, session répondue après     | `[]` avant la réponse ; `[WELCOME]` ; `router.url` `/?tri=recent` ; un seul `go` (l'arrivée), dernier `replaceState` `/?tri=recent` |
+| bienvenue sur une page protégée atteinte après la session | `/compte/favoris?connexion=reussie` (garde `requireSession`) | `router.url` `/compte/favoris` ; `[WELCOME]`                                                                                        |
+| bienvenue sans nom                                        | session `name: ''`                                           | `[{ success, 'Connexion réussie. Bienvenue !' }]`                                                                                   |
+| marque retirée sans bienvenue (×3)                        | session `null`, 500, panne réseau                            | `router.url` `/?tri=recent` ; `[]`                                                                                                  |
+| rien au simple rechargement                               | `/?tri=recent`, session Ana                                  | `[]` ; URL inchangée ; un seul `go` ; aucun `replaceState`                                                                          |
+| une seule bienvenue malgré une relecture de session       | après la bienvenue, `refresh()` répond `name: 'Ana L.'`      | `user().name` `'Ana L.'` ; toujours `[WELCOME]` (nom changé : la déduplication de la pile ne masque pas un second appel)            |
+
+#### `src/app/features/auth/ui/sign-in-page.spec.ts` (8 tests ajoutés, 11 adaptés)
+
+| Test                                                    | Scénario                               | Assertions clés                                              |
+| ------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------ |
+| bienvenue par un seul toast en revenant à l'intention   | succès, `returnUrl=/recettes/nouvelle` | `[]` avant la relecture de session ; `[WELCOME]` à l'arrivée |
+| bienvenue sans nom                                      | session `name: '  '`                   | `[{ success, 'Connexion réussie. Bienvenue !' }]`            |
+| pas de bienvenue si la session relue reste vide (garde) | sign-in 200, session `null`            | alerte en ligne ; `[]`                                       |
+| aucun toast après un refus (×4, gardes)                 | 401, 429, 500, réseau                  | alerte en ligne ; `[]`                                       |
+| pas de bienvenue avant le second facteur (garde)        | défi `twoFactorRedirect`               | sur `/connexion/second-facteur` ; `[]`                       |
+
+#### `src/app/features/auth/ui/second-factor-page.spec.ts` (3 tests ajoutés)
+
+| Test                                                  | Scénario                     | Assertions clés                                   |
+| ----------------------------------------------------- | ---------------------------- | ------------------------------------------------- |
+| bienvenue par un seul toast en revenant à l'intention | code accepté, session Ana    | `[]` avant la relecture ; `[WELCOME]` à l'arrivée |
+| pas de bienvenue si la session relue reste vide       | code accepté, session `null` | alerte ; `[]` (garde)                             |
+| aucun toast sur un code refusé                        | 401 `INVALID_CODE`           | champ en erreur ; `[]` (garde)                    |
+
+#### Suites existantes : changement de contrat, pas adaptation mécanique
+
+Le `callbackURL` envoyé au serveur porte désormais la marque (CA10, chemin 3). Seule la valeur
+attendue change, remplacée par la nouvelle valeur exacte ; aucune assertion n'est retirée ni
+relâchée, la forme d'assertion reste la même (`toEqual` reste `toEqual`, `toMatchObject` reste
+`toMatchObject`) et `errorCallbackURL: '/connexion'` reste attendu à l'identique, ce qui prouve
+qu'il ne porte pas la marque.
+
+- `sign-in-page.spec.ts`, 6 sites (11 tests) : renvoi de vérification (2 tests), lien magique
+  (1 + 3), Google (1 + 4) : `'/recettes/nouvelle'` → `'/recettes/nouvelle?connexion=reussie'`,
+  `'/'` → `'/?connexion=reussie'`.
+- `sign-up-page.spec.ts`, 2 sites (4 tests) : même remplacement.
+
+Balayage : `grep callbackURL` sur `src/**` (8 sites dans 2 suites front, tous adaptés ;
+`security-page.spec.ts` = reconnexion, hors marque) et sur `server/**` (contrat serveur inchangé :
+le serveur reçoit un chemin relatif, avec ou sans query). Sonde jetable posée (les deux fonctions,
+notify dans les deux pages, marque dans sign-in et sign-up, `SignInWelcome` + initialiseur dans
+`appConfig`) : **1275 passed / 1275**, aucune autre suite ne reçoit de toast qui la casse (dont
+`app.spec`, `app.config.spec`, qui monte `appConfig`, et les parcours connectés de `account`).
+Fichiers applicatifs restaurés un par un depuis une copie ; `git status` sans diff applicatif.
+
+#### Preuve RED (2026-11-10 22:25)
+
+- `pnpm ng cache clean` lancé avant.
+- Scaffold **inerte** posé le temps de la preuve, puis retiré : `signed-in-notice.ts` rendant
+  `{ kind: 'info', text: name ?? '' }`, `sign-in-marker.ts` rendant l'URL telle quelle. Sans lui,
+  `pnpm run typecheck` échoue sur les deux seules erreurs `TS2307` (`./signed-in-notice`,
+  `./sign-in-marker`) et le build de test aussi.
+- `pnpm run test` (scaffold posé) : **37 failed / 1275 total**, 6 fichiers. Tous des
+  `AssertionError` : `expected [] to deeply equal [{ kind: 'success', … }]`, `expected { kind:
+'info', … } to deeply equal { kind: 'success', … }`, `expected '/?tri=recent&connexion=reussie' to
+be '/?tri=recent'`, corps `callbackURL` sans la marque. Aucun délai dépassé, aucune erreur de
+  harnais. Les 1238 autres sont verts, dont 11 gardes neuves.
+- `pnpm run typecheck` : vert. `pnpm run lint` : vert, sans warning. `pnpm run format:check` : vert
+  (scaffold posé).
+
+Scaffold dû au GREEN : `src/app/features/auth/domain/signed-in-notice.ts` (`signedInNotice(name:
+string | null): NoticeMessage`) et `src/app/features/auth/domain/sign-in-marker.ts`
+(`withSignInMarker(url: AppPath): string`). Attendu ensuite : `notify(signedInNotice(user.name))`
+avant `navigateByUrl` dans `sign-in-page.ts` et `second-factor-page.ts` ; `withSignInMarker` sur
+les 3 `callbackURL` de `sign-in-page.ts` et celui de `sign-up-page.ts` ; `SignInWelcome` (service
+racine) démarré par `provideAppInitializer` dans `app.config.ts`, qui lit la marque à la première
+navigation, attend la session connue, notifie si authentifiée et retire la marque par
+`navigate([], { queryParams: { connexion: null }, queryParamsHandling: 'merge', replaceUrl: true })`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 22:25, 37 failed / 1275 total — assertions comportementales, scaffold inerte posé ; typecheck, lint et format verts).
+
+### Tranche 5bis — corrective : trous du GREEN de la tranche 5 — RED
+
+Origine : deux trous relevés par l'implémenteur de la tranche 5, qu'aucun test ne couvrait. Ce sont
+des tests de régression, nommés d'après le symptôme. Le harnais est celui de la tranche 5.
+
+Contrat fixé : `withoutSignInMarker(url: AppPath): AppPath` dans `domain/sign-in-marker.ts` retire
+la seule paire `connexion=reussie`. Il garde le texte reçu des autres paramètres (sans les
+réencoder) et le fragment. Le `returnUrl` lu par les pages de connexion, de second facteur et
+d'inscription en est débarrassé. Il ne reste donc ni dans la navigation finale, ni dans les liens,
+ni dans la query transmise au second facteur.
+
+#### `src/app/features/auth/sign-in-welcome.spec.ts` (1 test ajouté)
+
+| Test                                                 | Scénario                                                                             | Assertions clés                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| garde le fragment de l'adresse en retirant la marque | `/recettes/nouvelle?connexion=reussie#etape-2`, session Ana (garde `requireSession`) | `router.url` = `/recettes/nouvelle#etape-2` ; `[WELCOME]` |
+
+#### `src/app/features/auth/ui/sign-in-page.spec.ts` (3 tests ajoutés)
+
+Entrée : `/connexion?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%26connexion%3Dreussie%23liste`.
+C'est l'adresse où la garde renvoie après un lien expiré, avec en plus un paramètre et un fragment.
+
+| Test                                                                                                    | Scénario             | Assertions clés                                                                                     |
+| ------------------------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------- |
+| ne garde pas la marque dans l'adresse atteinte après la connexion, d'où un second toast au rechargement | mot de passe accepté | `router.url` = `/compte/favoris?tri=recent#liste` ; `[WELCOME]` exactement (un seul toast)          |
+| ne transmet pas la marque à l'inscription                                                               | arrivée              | `href` de « Créer un compte » = `/inscription?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%23liste` |
+| ne transmet pas la marque au second facteur                                                             | défi 2FA             | `router.url` = `/connexion/second-facteur?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%23liste`     |
+
+#### `src/app/features/auth/ui/second-factor-page.spec.ts` (1 test ajouté)
+
+| Test                                                                                                          | Scénario                                                                           | Assertions clés                                             |
+| ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| ne garde pas la marque d'un retour de connexion dans l'adresse atteinte, d'où un second toast au rechargement | `returnUrl=%2Fcompte%2Ffavoris%3Fconnexion%3Dreussie%26tri%3Drecent`, code accepté | `router.url` = `/compte/favoris?tri=recent` ; un seul toast |
+
+#### `src/app/features/auth/ui/sign-up-page.spec.ts` (1 cas ajouté à un `it.each` existant)
+
+- « le lien « Se connecter » reprend un retour marqué, sans sa marque, validé » :
+  `/inscription?returnUrl=%2Fcompte%2Ffavoris%3Fconnexion%3Dreussie` → `href` =
+  `/connexion?returnUrl=%2Fcompte%2Ffavoris`. Les autres cas de la table ne changent pas.
+
+#### `src/app/features/auth/domain/sign-in-marker.spec.ts` (9 tests ajoutés, `describe('withoutSignInMarker')`)
+
+| Test                              | Scénario                                                                                                           | Assertions clés                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| retire (×5)                       | seule marque, marque d'un chemin, avec fragment, au milieu d'autres paramètres, à côté d'un paramètre encodé `%20` | égalité exacte (`/`, `/recettes/nouvelle#etape-2`, `/?q=tarte%20aux%20pommes#liste`…) |
+| laisse intacte (×3, gardes)       | adresse sans marque, `connexion=en-cours`, fragment `#connexion=reussie`                                           | sortie = entrée                                                                       |
+| défait exactement la marque posée | `withoutSignInMarker(withSignInMarker('/recettes/nouvelle?import=1#etape-2'))`                                     | = l'original                                                                          |
+
+Le fait que `withSignInMarker` ne double pas la marque est déjà couvert par la tranche 5. Il n'est
+pas modifié.
+
+Aucune suite existante n'est adaptée : aucune valeur attendue n'a bougé.
+
+Sonde jetable posée : `withoutSignInMarker`, appliqué au `returnUrl` des trois pages, et
+`preserveFragment: true` dans `SignInWelcome`. Résultat : **1290 passed / 1290**, aucune autre
+suite cassée. Les 5 fichiers applicatifs du GREEN ont été restaurés un par un depuis une copie,
+puis vérifiés par `cmp`.
+
+#### Preuve RED (2026-11-10 22:40)
+
+- `pnpm ng cache clean` lancé avant.
+- Un scaffold **inerte** a été posé le temps de la preuve, puis retiré : `withoutSignInMarker`
+  rendait l'URL telle quelle. Sans lui, `pnpm run typecheck` échoue sur une seule erreur,
+  `TS2724` (`sign-in-marker.spec.ts(2,28)`, `withoutSignInMarker` non exporté), et le build de
+  test échoue aussi.
+- `pnpm run test` (scaffold posé) : **12 failed / 1290 total**, 5 fichiers. Tous les échecs sont
+  des `AssertionError` (`Object.is equality` sur une URL qui garde `connexion=reussie`, ou sur
+  `/recettes/nouvelle` sans `#etape-2`). Aucun délai dépassé, aucune erreur de harnais. Les 1278
+  autres tests sont verts, dont les 3 gardes neuves.
+- `pnpm run typecheck` : vert. `pnpm run lint` : vert, sans warning. `pnpm run format:check` :
+  vert (scaffold posé).
+
+Scaffold dû au GREEN : `withoutSignInMarker` exporté par `domain/sign-in-marker.ts`. Attendu :
+
+- le `returnUrl` de `sign-in-page.ts`, `second-factor-page.ts` et `sign-up-page.ts` passe par
+  `withoutSignInMarker` ;
+- le retrait de la marque dans `SignInWelcome` garde le fragment (`preserveFragment: true`).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 22:40, 12 failed / 1290 total — assertions comportementales, scaffold inerte posé ; typecheck, lint et format verts).
+
 ## Implémentation
 
 ### Tranche 1
@@ -1055,6 +1249,77 @@ faire par la session principale (1280 et 375 px, quatre types, CA9).
 Verify navigateur non joué par l'implémenteur (brief : aucun serveur) ; le parcours de la revue
 (`## Verify` › Revue de PR) reste à rejouer par la session principale.
 
+### Tranche 5 — toast à la connexion
+
+- `domain/signed-in-notice.ts` : `signedInNotice(name)` rend un `success`. Le nom est rogné ; vide
+  ou fait de blancs, il vaut l'absence de nom. Il est interpolé dans le texte, jamais en HTML.
+- `domain/sign-in-marker.ts` : `SIGN_IN_MARKER` (`connexion=reussie`), `hasSignInMarker(url)` et
+  `withSignInMarker(url)`. La marque est ajoutée au texte de l'URL, avant le fragment, sans
+  réécrire la query : l'encodage des autres paramètres reste celui reçu (`%20` ne devient pas `+`).
+  Une URL déjà marquée est rendue telle quelle.
+- `sign-in-page.ts` et `second-factor-page.ts` : après `session.refresh()`, si `session.user()`
+  n'est pas nul, `notify(signedInNotice(user.name))` puis `navigateByUrl(returnUrl)`.
+- `withSignInMarker` sur les 3 `callbackURL` de `sign-in-page.ts` et celui de `sign-up-page.ts`.
+  `errorCallbackURL` et la reconnexion (`reauth-panel`) ne sont pas touchés.
+- `sign-in-welcome.ts` : service racine. `start()` s'abonne au premier `NavigationEnd`
+  (`take(1)`, `takeUntilDestroyed`), regarde la marque dans `urlAfterRedirects`, attend
+  `session.whenKnown()`, notifie si la session est authentifiée, puis retire la marque par
+  `navigate([], { queryParams: { connexion: null }, queryParamsHandling: 'merge', replaceUrl: true })`.
+  `app.config.ts` l'appelle dans `provideAppInitializer`, sans attente : le démarrage n'est jamais
+  bloqué.
+- **Vérification Better Auth 1.7.18** (`node_modules/better-auth`) : un `callbackURL` relatif avec
+  query est accepté et redirigé en entier. Détails :
+  - `api/middlewares/origin-check.mjs`, `originCheckMiddleware` et `originCheck` : la validation
+    passe par `isTrustedOrigin(url, { allowRelativePaths: true })`.
+  - `auth/trusted-origins.mjs`, `matchesOriginPattern` → `isSafeRelativeURL` : une URL qui commence
+    par `/` est acceptée sans consulter `trustedOrigins`, si elle n'est ni `//`, ni `\`, ni porteuse
+    d'un caractère de contrôle, et si son chemin (avant `?`/`#`) n'a pas de `%2F`/`%5C`. La query
+    n'est pas contrôlée.
+  - Redirections : lien magique (`plugins/magic-link/index.mjs`, `magicLinkVerify` :
+    `new URL(callbackURL, baseURL)`), vérification d'e-mail (`api/routes/email-verification.mjs`,
+    `verifyEmail` : `ctx.redirect(ctx.query.callbackURL)`), Google (`api/routes/callback.mjs` :
+    `c.redirect(callbackURL)` depuis l'état OAuth). Aucune ne tronque la query.
+  - Transport : le `callbackURL` est encodé dans le lien envoyé (`encodeURIComponent` dans
+    `sign-up.mjs`, `sign-in.mjs` et `email-verification.mjs` ; `searchParams.set` dans le lien
+    magique).
+  - Échec de vérification : `appendQueryParams` ajoute `error=…` à la query existante. Le retour
+    porte donc la marque avec une session anonyme ; elle est retirée sans toast.
+
+Écarts au plan : aucun. `simplify` non lancé en agents (sous-agent) ; passe manuelle sur le diff.
+
+Points à trancher, non couverts par un test :
+
+1. **Fragment perdu au retrait de la marque.** `navigate([], …)` sans `preserveFragment: true`
+   retire le fragment de l'URL. Exemple : `/recettes/nouvelle?connexion=reussie#etape-2` devient
+   `/recettes/nouvelle`. L'appel est celui du plan, laissé tel quel.
+2. **Marque restée dans un `returnUrl`.** Cas d'un retour marqué vers une page protégée avec une
+   session anonyme (lien expiré). La garde redirige vers `/connexion?returnUrl=…connexion%3Dreussie`.
+   La marque n'est plus dans la query de premier niveau, elle n'est donc pas retirée. Une connexion
+   par mot de passe affiche le toast, puis navigue vers l'URL marquée. Un rechargement de cette
+   page afficherait un second toast.
+
+Verify navigateur non joué par l'implémenteur (brief : aucun serveur). Il est dû à cette tranche,
+car la connexion par mot de passe est déjà atteignable : chemin 1 et retrait de la marque, à jouer
+par la session principale.
+
+### Tranche 5bis — corrective
+
+- `domain/sign-in-marker.ts` : `withoutSignInMarker(url): AppPath` découpe l'URL au premier `#`,
+  puis la query au premier `?`. Elle retire les seules paires `connexion=reussie`, au texte exact,
+  et laisse les autres paires telles que reçues, sans les réencoder. S'il ne reste aucune paire,
+  le `?` disparaît. Le fragment est gardé et n'est jamais lu : `#connexion=reussie` reste intact.
+  Le résultat repasse par `safeReturnUrl` au lieu d'un cast. C'est l'identité ici, puisque seul le
+  texte après `?` change. `splitFragment` (local) est partagé avec `withSignInMarker`.
+- `sign-in-page.ts`, `second-factor-page.ts`, `sign-up-page.ts` : le `returnUrl` lu dans la query
+  passe par `withoutSignInMarker(safeReturnUrl(…))`. Il en sort sans marque, ce qui vaut pour la
+  navigation finale, les liens croisés et la query du second facteur. Les `callbackURL` remettent la
+  marque par `withSignInMarker`.
+- `sign-in-welcome.ts` : `preserveFragment: true` au retrait de la marque.
+
+Écarts au plan : aucun. Les deux points laissés à trancher en tranche 5 (fragment perdu, marque
+restée dans un `returnUrl`) sont clos par cette tranche. `simplify` non lancé en agents
+(sous-agent) ; passe manuelle sur le diff.
+
 ## Journal des tranches
 
 - **Tranche 1 — la pile typée vit et expire seule** : GREEN 1150 / 1150 · refactor : un
@@ -1073,6 +1338,13 @@ Verify navigateur non joué par l'implémenteur (brief : aucun serveur) ; le par
 - **Tranche 4bis — corrective : focus de la pile** : GREEN 1242 / 1242 · refactor : aucun (diff
   de `toast-stack.ts` relu, rien à simplifier ; deux conditions vues non couvertes par mutation
   manuelle, tracées sous `## Implémentation`) · serveur rapide 940 passed / 240 skipped.
+- **Tranche 5 — la connexion est annoncée** : GREEN 1275 passed / 1275 total · refactor :
+  détection de la marque unifiée dans `hasSignInMarker` (domaine pur, appelée par
+  `withSignInMarker` et `SignInWelcome`, à la place d'un second lecteur basé sur `router.parseUrl`)
+  · serveur rapide 940 passed / 240 skipped.
+- **Tranche 5bis — corrective : trous du GREEN de la tranche 5** : GREEN 1290 passed / 1290 total
+  · refactor : découpe au fragment sortie en `splitFragment`, partagée par `withSignInMarker` et
+  `withoutSignInMarker` · serveur rapide 940 passed / 240 skipped.
 
 ## Verify
 
@@ -1337,3 +1609,53 @@ bloquante.
    conséquences de l'ADR-0012. Pas de code.
 4. **Point 4, non bloquant, documenté.** `Toast.focus()` public : tracé sous `## Implémentation` ›
    Tranche 4bis. Pas de code.
+
+## Complément — tranche 5 : toast à la connexion (2026-11-10)
+
+### Constat de l'utilisateur
+
+En production, la déconnexion affiche bien son toast, mais **la connexion n'en affiche aucun**.
+L'inventaire CA3 ne la listait pas.
+
+### Critère d'acceptation
+
+- **CA10 — Connexion annoncée** : toute connexion réussie affiche un toast `success`
+  « Connexion réussie. Bienvenue, {nom} ! », ou « Connexion réussie. Bienvenue ! » si la
+  session n'a pas de nom. C'est valable pour tous les chemins :
+  1. mot de passe (`sign-in-page`, après `session.refresh()` authentifiée) ;
+  2. second facteur (`second-factor-page`, après validation du code) ;
+  3. lien magique, Google et lien de vérification d'e-mail après inscription
+     (`autoSignInAfterVerification`) : retour par redirection du serveur, donc rechargement
+     complet de la page.
+
+  Un seul toast par connexion, et aucun toast :
+  - sur un échec ;
+  - sur un simple rechargement d'une session déjà ouverte ;
+  - quand la session se révèle anonyme au retour (lien expiré).
+
+### Plan technique (session principale)
+
+- **Texte** : fonction pure `signedInNotice(name: string | null): NoticeMessage` dans
+  `features/auth/domain/`. Un nom vide ou composé seulement d'espaces vaut l'absence de nom.
+- **Chemins 1 et 2 (dans l'app)** : `notify(signedInNotice(user.name))` juste avant
+  `navigateByUrl(returnUrl)`.
+- **Chemin 3 (redirection)** :
+  - Le `callbackURL` envoyé au serveur (lien magique, Google, inscription, renvoi de
+    vérification) porte la marque `connexion=reussie`. Fonction pure
+    `withSignInMarker(url: AppPath): string`, qui conserve les paramètres et le fragment
+    existants.
+  - `errorCallbackURL` ne porte **pas** la marque.
+  - Au démarrage, un service racine (`SignInWelcome`, lancé depuis l'initialisation de l'app)
+    lit la marque dans l'URL courante. Il attend que la session sorte de l'état inconnu, puis :
+    - session authentifiée → `notify(signedInNotice(nom))` ;
+    - dans tous les cas → retrait de la marque par
+      `router.navigate([], { queryParams: { connexion: null }, queryParamsHandling: 'merge', replaceUrl: true })`.
+  - La marque ne déclenche rien d'autre qu'un toast, et seulement si la session est
+    authentifiée. Le nom est interpolé, jamais injecté en HTML.
+- **Hors périmètre** : la session restaurée au simple chargement de l'app, sans marque.
+
+### Tranche 5
+
+Fonctions pures, chemins 1 et 2, marque et `SignInWelcome` (chemin 3). Critère de fin :
+CA10 couvert par les tests, gates vertes, vérification au navigateur du chemin 1 et du retrait
+de la marque.

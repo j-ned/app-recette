@@ -1,4 +1,7 @@
+import { TestBed } from '@angular/core/testing';
 import userEvent from '@testing-library/user-event';
+import { NotificationStore } from '../../../core/notifications/notification-store';
+import { shownNotices } from '../../../core/notifications/testing/shown-notices';
 import { BrowserLocation } from '../infra/browser-location';
 import {
   aSessionBody,
@@ -23,6 +26,8 @@ const MAGIC_LINK = { method: 'POST', url: '/api/auth/sign-in/magic-link' };
 const SOCIAL = { method: 'POST', url: '/api/auth/sign-in/social' };
 
 const EMAIL = 'ana@example.com';
+const WELCOME = { kind: 'success', text: 'Connexion réussie. Bienvenue, Ana Lefèvre !' } as const;
+const notices = () => shownNotices(TestBed.inject(NotificationStore));
 const PASSWORD = 'pates-au-pistou-du-dimanche';
 
 const openSignIn = async (url: string) => {
@@ -113,6 +118,76 @@ describe('SignInPage — /connexion', () => {
         expect(router.url).toBe('/');
       });
     });
+    it('souhaite la bienvenue par un seul toast de succès en revenant à l’intention initiale', async () => {
+      const { submit, httpMock, router, settle } = await openSignIn(
+        '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
+      );
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+      await settle();
+      expect(notices()).toEqual([]);
+      httpMock.expectOne(GET_SESSION).flush(aSessionBody());
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/recettes/nouvelle');
+      });
+      expect(notices()).toEqual([WELCOME]);
+    });
+
+    it('souhaite la bienvenue sans nom quand la session n’en a pas', async () => {
+      const { submit, httpMock, router, settle } = await openSignIn('/connexion');
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+      await settle();
+      httpMock.expectOne(GET_SESSION).flush(aSessionBody({ name: '  ' }));
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/');
+      });
+      expect(notices()).toEqual([{ kind: 'success', text: 'Connexion réussie. Bienvenue !' }]);
+    });
+  });
+
+  describe('quand l’intention initiale porte encore la marque d’un retour de connexion', () => {
+    const MARKED_RETURN =
+      '/connexion?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%26connexion%3Dreussie%23liste';
+
+    it('ne garde pas la marque dans l’adresse atteinte après la connexion, d’où un second toast au rechargement', async () => {
+      const { submit, httpMock, router, settle } = await openSignIn(MARKED_RETURN);
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+      await settle();
+      httpMock.expectOne(GET_SESSION).flush(aSessionBody());
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/compte/favoris?tri=recent#liste');
+      });
+      expect(notices()).toEqual([WELCOME]);
+    });
+
+    it('ne transmet pas la marque à l’inscription', async () => {
+      const { view } = await openSignIn(MARKED_RETURN);
+
+      expect(view.getByRole('link', { name: 'Créer un compte' }).getAttribute('href')).toBe(
+        '/inscription?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%23liste',
+      );
+    });
+
+    it('ne transmet pas la marque au second facteur', async () => {
+      const { submit, httpMock, router } = await openSignIn(MARKED_RETURN);
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aTwoFactorChallenge());
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe(
+          '/connexion/second-facteur?returnUrl=%2Fcompte%2Ffavoris%3Ftri%3Drecent%23liste',
+        );
+      });
+    });
   });
 
   describe('quand la connexion est acceptée mais la session relue reste vide', () => {
@@ -131,6 +206,19 @@ describe('SignInPage — /connexion', () => {
       expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
       expect(router.url).toBe('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
       expect(session.state()).toEqual({ status: 'anonymous' });
+    });
+
+    it('ne souhaite pas la bienvenue, l’échec restant annoncé en ligne', async () => {
+      const { submit, httpMock, view, settle } = await openSignIn('/connexion');
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aSignInResponse());
+      await settle();
+      httpMock.expectOne(GET_SESSION).flush(null);
+      await settle();
+
+      await view.findByRole('alert');
+      expect(notices()).toEqual([]);
     });
   });
 
@@ -201,6 +289,25 @@ describe('SignInPage — /connexion', () => {
       const alert = await view.findByRole('alert');
       expect(alert.textContent.trim()).toBe('La connexion a échoué. Réessayez plus tard.');
     });
+
+    it.each<[string, Reply]>([
+      [
+        'des identifiants incorrects',
+        refuse(401, { code: 'INVALID_EMAIL_OR_PASSWORD', message: 'Invalid email or password' }),
+      ],
+      ['trop de tentatives', tooManyAttempts],
+      ['une erreur serveur', refuse(500, null)],
+      ['une panne réseau', networkFailure],
+    ])('ne montre aucun toast après %s, l’échec restant en ligne', async (_case, reply) => {
+      const { submit, httpMock, view, settle } = await openSignIn('/connexion');
+
+      await submit();
+      reply(httpMock.expectOne(SIGN_IN));
+      await settle();
+
+      await view.findByRole('alert');
+      expect(notices()).toEqual([]);
+    });
   });
 
   describe('quand l’adresse n’est pas vérifiée', () => {
@@ -233,7 +340,10 @@ describe('SignInPage — /connexion', () => {
 
       await userEvent.click(await view.findByRole('button', { name: /renvoyer l[’']email/i }));
       const resend = httpMock.expectOne(RESEND);
-      expect(resend.request.body).toEqual({ email: EMAIL, callbackURL: '/recettes/nouvelle' });
+      expect(resend.request.body).toEqual({
+        email: EMAIL,
+        callbackURL: '/recettes/nouvelle?connexion=reussie',
+      });
       resend.flush({ status: true });
       await settle();
 
@@ -254,7 +364,10 @@ describe('SignInPage — /connexion', () => {
 
       await userEvent.click(await view.findByRole('button', { name: /renvoyer l[’']email/i }));
 
-      expect(httpMock.expectOne(RESEND).request.body).toEqual({ email: EMAIL, callbackURL: '/' });
+      expect(httpMock.expectOne(RESEND).request.body).toEqual({
+        email: EMAIL,
+        callbackURL: '/?connexion=reussie',
+      });
     });
 
     it.each<[string, Reply]>([
@@ -397,7 +510,7 @@ describe('SignInPage — /connexion', () => {
 
       expect(httpMock.expectOne(MAGIC_LINK).request.body).toEqual({
         email: EMAIL,
-        callbackURL: '/recettes/nouvelle',
+        callbackURL: '/recettes/nouvelle?connexion=reussie',
         errorCallbackURL: '/connexion',
       });
     });
@@ -414,7 +527,7 @@ describe('SignInPage — /connexion', () => {
 
       expect(httpMock.expectOne(MAGIC_LINK).request.body).toEqual({
         email: EMAIL,
-        callbackURL: '/',
+        callbackURL: '/?connexion=reussie',
         errorCallbackURL: '/connexion',
       });
     });
@@ -567,7 +680,7 @@ describe('SignInPage — /connexion', () => {
       const social = httpMock.expectOne(SOCIAL);
       expect(social.request.body).toEqual({
         provider: 'google',
-        callbackURL: '/recettes/nouvelle',
+        callbackURL: '/recettes/nouvelle?connexion=reussie',
         errorCallbackURL: '/connexion',
         disableRedirect: true,
       });
@@ -592,7 +705,7 @@ describe('SignInPage — /connexion', () => {
 
       expect(httpMock.expectOne(SOCIAL).request.body).toEqual({
         provider: 'google',
-        callbackURL: '/',
+        callbackURL: '/?connexion=reussie',
         errorCallbackURL: '/connexion',
         disableRedirect: true,
       });
@@ -781,6 +894,19 @@ describe('SignInPage — /connexion', () => {
       httpMock.expectNone(GET_SESSION);
       expect(session.state()).toEqual({ status: 'anonymous' });
       expect(view.queryByRole('alert')).toBeNull();
+    });
+
+    it('ne souhaite pas la bienvenue avant la saisie du second facteur', async () => {
+      const { submit, httpMock, router, settle } = await openSignIn('/connexion');
+
+      await submit();
+      httpMock.expectOne(SIGN_IN).flush(aTwoFactorChallenge());
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/connexion/second-facteur');
+      });
+      await settle();
+
+      expect(notices()).toEqual([]);
     });
 
     it.each([

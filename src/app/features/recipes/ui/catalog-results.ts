@@ -30,7 +30,7 @@ import { NoMatchingRecipes } from './no-matching-recipes';
 
       <button
         type="button"
-        (click)="recipeService.setActiveCategory('Tous'); recipeService.setSearchQuery('')"
+        (click)="catalog.resetFilters()"
         class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
       >
         ✕ Réinitialiser les filtres
@@ -83,7 +83,9 @@ import { NoMatchingRecipes } from './no-matching-recipes';
       </div>
     } @else {
       <app-no-matching-recipes
+        [canResetFilters]="catalog.activeCriteriaCount() > 0"
         [profileName]="catalog.profileFilter()?.name ?? null"
+        (resetFilters)="catalog.resetFilters()"
         (removeProfile)="catalog.clearProfile()"
       />
     }

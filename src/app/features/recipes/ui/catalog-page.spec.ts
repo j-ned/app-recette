@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import CatalogPage from './catalog-page';
@@ -41,6 +41,7 @@ import {
 } from '../testing/profile-catalogue';
 import { ProfileService } from '../../../core/services/profile.service';
 import { DEFAULT_PROFILES } from '../../../core/models/profile.model';
+import { ALL_THREE_CRITERIA_URL, CRITERIA_CATALOGUE } from '../testing/catalog-criteria';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -752,5 +753,123 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('CatalogPage — critères de l’adresse', () => {
+  const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
+  const RESET = 'Réinitialiser les filtres';
+
+  const openCatalogAt = async (url: string, served: readonly object[] = CRITERIA_CATALOGUE) => {
+    const mounted = await mountCatalog();
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl(url);
+    await answerSession(mounted.httpMock, null);
+    await mounted.answerList(flushList(served));
+    return { ...mounted, router };
+  };
+  const cardTitles = (view: CatalogView) =>
+    view.queryAllByRole('heading', { level: 3 }).map((card) => card.textContent.trim());
+  const announced = (view: CatalogView) =>
+    view.queryAllByRole('status').map((region) => region.textContent.trim());
+  const emptyStateButtons = (view: CatalogView) => {
+    const container = view.getByRole('heading', { level: 2, name: NO_MATCH }).parentElement;
+    if (container === null) throw new Error('État vide sans conteneur');
+    return within(container)
+      .queryAllByRole('button')
+      .map((button) => button.textContent.trim());
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('passe l’accueil en grille de résultats, sans carrousel, dès qu’un critère est actif', async () => {
+    const { view } = await openCatalogAt(ALL_THREE_CRITERIA_URL);
+
+    expect(level1Titles(view)).toEqual(['Toutes les recettes']);
+    expect(view.queryAllByRole('heading', { level: 2 })).toEqual([]);
+    expect(cardTitles(view)).toEqual(['Salade de lentilles', 'Spaghetti cacio e pepe']);
+    expect(announced(view)).toEqual(['2 recettes trouvées']);
+  });
+
+  it('garde la pastille et passe en grille quand un profil et un critère se combinent', async () => {
+    storeActiveProfile('kids');
+
+    const { view } = await openCatalogAt('/?vegetarien=1');
+
+    expect(view.getByText('Profil : Les Petits Chefs')).toBeTruthy();
+    expect(level1Titles(view)).toEqual(['Toutes les recettes']);
+    expect(cardTitles(view)).toEqual(['Salade de lentilles']);
+  });
+
+  it('garde l’accueil et tout le catalogue pour une adresse aux critères invalides', async () => {
+    const { view } = await openCatalogAt('/?temps=25&difficulte=zz');
+
+    expect(level1Titles(view)).toEqual(['Salade de lentilles']);
+    expect(new Set(cardTitles(view))).toEqual(
+      new Set(CRITERIA_CATALOGUE.map((recipe) => recipe.title)),
+    );
+    expect(announced(view)).toEqual(['']);
+  });
+
+  it('propose « Réinitialiser les filtres » dans l’état vide quand un critère est actif', async () => {
+    const { view } = await openCatalogAt('/?temps=15&difficulte=difficile');
+
+    expect(level1Titles(view)).toEqual(['Toutes les recettes']);
+    expect(emptyStateButtons(view)).toEqual([RESET]);
+  });
+
+  it('ne propose pas « Réinitialiser les filtres » dans l’état vide d’une recherche seule', async () => {
+    const { view, fixture } = await openCatalogAt('/');
+
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+    await fixture.whenStable();
+
+    expect(emptyStateButtons(view)).toEqual([]);
+  });
+
+  it('ne propose que le bouton du profil dans l’état vide d’un profil qui exclut tout', async () => {
+    storeActiveProfile('patissier');
+
+    const { view } = await openCatalogAt('/');
+
+    expect(emptyStateButtons(view)).toEqual(['Retirer le filtre du profil Atelier Sucré']);
+  });
+
+  it('efface critères, onglet et recherche depuis l’état vide, garde le profil et vide l’adresse', async () => {
+    storeActiveProfile('kids');
+    const { view, fixture, router } = await openCatalogAt('/?temps=15&difficulte=difficile');
+    const recipes = TestBed.inject(RecipeService);
+    recipes.setActiveCategory('Végétarien');
+    recipes.setSearchQuery('lentilles');
+    await fixture.whenStable();
+    const button = view.getByRole('button', { name: RESET });
+
+    await userEvent.click(button);
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/');
+    expect([recipes.activeCategory(), recipes.searchQuery()]).toEqual(['Tous', '']);
+    expect(storedProfileId()).toBe('kids');
+    expect(view.getByText('Profil : Les Petits Chefs')).toBeTruthy();
+    expect(level1Titles(view)).toEqual(['Salade de lentilles']);
+  });
+
+  it('efface aussi les critères depuis « ✕ Réinitialiser les filtres » de l’en-tête', async () => {
+    const { view, fixture, router } = await openCatalogAt('/?vegetarien=1');
+    TestBed.inject(RecipeService).setSearchQuery('gratin');
+    await fixture.whenStable();
+    const header = view.getByRole('button', { name: `✕ ${RESET}` });
+
+    await userEvent.click(header);
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/');
+    expect(level1Titles(view)).toEqual(['Salade de lentilles']);
   });
 });

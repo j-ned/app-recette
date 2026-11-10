@@ -2,7 +2,7 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { CatalogFacade } from './catalog.facade';
 import { RecipeService } from '../../core/services/recipe.service';
 import { ProfileService } from '../../core/services/profile.service';
@@ -17,13 +17,21 @@ import { FavoritesGateway } from '../favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from '../favorites/infra/http-favorites.gateway';
 import { FavoritesStore } from '../favorites/favorites.store';
 import { LOCAL_FAVORITES_KEY } from '../favorites/testing/favorites-http';
+import type { Recipe } from '../../core/models/recipe.model';
 import { aRecipe } from './testing/recipe.builder';
 import { LIST } from './testing/write-failures';
 import {
   PROFILE_CATALOGUE,
   PROFILE_CATALOGUE_FAVORITES,
   storeActiveProfile,
+  storedProfileId,
 } from './testing/profile-catalogue';
+import { NO_CRITERIA } from './domain/catalog-filter';
+import {
+  ALL_THREE_CRITERIA_URL,
+  CRITERIA_CATALOGUE,
+  someCriteria,
+} from './testing/catalog-criteria';
 
 const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => ({ ...recipe, canEdit: false }));
 const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
@@ -265,5 +273,142 @@ describe('CatalogFacade — le profil filtre tout le catalogue', () => {
     expect(before).toEqual(['burger', 'cacio', 'tatin', 'mousse', 'boeuf', 'curry']);
     expect(idsOf(facade.visibleRecipes())).toEqual(['tatin', 'mousse']);
     expect(facade.heroRecipe()?.id).toBe('tatin');
+  });
+});
+
+describe('CatalogFacade — critères lus depuis l’adresse', () => {
+  const arriveAt = async (url: string): Promise<Router> => {
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl(url);
+    return router;
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('ne retient aucun critère avant la première navigation', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+
+    expect(facade.criteria()).toEqual(NO_CRITERIA);
+    expect(facade.activeCriteriaCount()).toBe(0);
+    expect(idsOf(facade.visibleRecipes())).toEqual(idsOf(CRITERIA_CATALOGUE));
+  });
+
+  it('lit les trois critères de l’adresse et ne garde que les recettes qui les satisfont', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+
+    await arriveAt(ALL_THREE_CRITERIA_URL);
+
+    expect(facade.criteria()).toEqual(
+      someCriteria({
+        maxTotalMinutes: 30,
+        difficulties: ['Facile', 'Moyen'],
+        vegetarianOnly: true,
+      }),
+    );
+    expect(facade.activeCriteriaCount()).toBe(3);
+    expect(idsOf(facade.visibleRecipes())).toEqual(['salade', 'pepe']);
+    expect(idsOf(facade.results())).toEqual(['salade', 'pepe']);
+  });
+
+  it('ignore une adresse aux critères invalides et garde tout le catalogue', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+
+    await arriveAt('/?temps=25&difficulte=zz');
+
+    expect(facade.criteria()).toEqual(NO_CRITERIA);
+    expect(facade.refined()).toBe(false);
+    expect(idsOf(facade.visibleRecipes())).toEqual(idsOf(CRITERIA_CATALOGUE));
+  });
+
+  it('suit chaque navigation, jusqu’au retour à une adresse sans critère', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+
+    await arriveAt('/?vegetarien=1');
+    const vegetarian = [idsOf(facade.visibleRecipes()), facade.activeCriteriaCount()];
+    await arriveAt('/?temps=15');
+    const quick = [idsOf(facade.visibleRecipes()), facade.activeCriteriaCount()];
+    await arriveAt('/');
+
+    expect(vegetarian).toEqual([['salade', 'pepe', 'gratin', 'souffle'], 1]);
+    expect(quick).toEqual([['salade', 'pepe'], 1]);
+    expect(facade.criteria()).toEqual(NO_CRITERIA);
+    expect(idsOf(facade.visibleRecipes())).toEqual(idsOf(CRITERIA_CATALOGUE));
+  });
+
+  it('affine la vue dès qu’un critère est actif, sans onglet ni recherche', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+
+    await arriveAt('/?difficulte=difficile');
+
+    expect(facade.refined()).toBe(true);
+    expect(idsOf(facade.results())).toEqual(['souffle']);
+  });
+
+  it('combine profil, critères, onglet et recherche en ET', async () => {
+    const dessert: Partial<Recipe> = {
+      category: 'Desserts & Douceurs',
+      prepTimeMinutes: 10,
+      cookTimeMinutes: 10,
+      difficulty: 'Facile',
+      tags: ['Végétarien'],
+    };
+    const catalogue = [
+      aRecipe({ ...dessert, id: 'fondant', title: 'Fondant au chocolat' }),
+      aRecipe({ ...dessert, id: 'hors-profil', title: 'Chocolat chaud', category: 'Tendances' }),
+      aRecipe({ ...dessert, id: 'trop-long', title: 'Tarte au chocolat', cookTimeMinutes: 25 }),
+      aRecipe({ ...dessert, id: 'trop-dur', title: 'Entremets au chocolat', difficulty: 'Moyen' }),
+      aRecipe({ ...dessert, id: 'non-vege', title: 'Bavarois au chocolat', tags: ['Gélatine'] }),
+      aRecipe({ ...dessert, id: 'hors-liste', title: 'Brownie au chocolat' }),
+      aRecipe({ ...dessert, id: 'sans-mot', title: 'Panna cotta vanille' }),
+    ];
+    storeActiveProfile('patissier');
+    const { facade, recipes } = await startFacade(catalogue, [
+      'fondant',
+      'hors-profil',
+      'trop-long',
+      'trop-dur',
+      'non-vege',
+      'sans-mot',
+    ]);
+    await arriveAt('/?temps=30&difficulte=facile&vegetarien=1');
+
+    recipes.setActiveCategory('Ma Liste');
+    recipes.setSearchQuery('chocolat');
+
+    expect(idsOf(facade.visibleRecipes())).toEqual(['fondant', 'hors-liste', 'sans-mot']);
+    expect(idsOf(facade.results())).toEqual(['fondant']);
+  });
+
+  it('efface critères, onglet et recherche sans toucher au profil', async () => {
+    storeActiveProfile('kids');
+    const { facade, recipes } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/?temps=15&difficulte=difficile');
+    recipes.setActiveCategory('Végétarien');
+    recipes.setSearchQuery('lentilles');
+
+    facade.resetFilters();
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(router.url).toBe('/');
+    expect(facade.criteria()).toEqual(NO_CRITERIA);
+    expect(recipes.activeCategory()).toBe('Tous');
+    expect(recipes.searchQuery()).toBe('');
+    expect(TestBed.inject(ProfileService).activeProfile().id).toBe('kids');
+    expect(storedProfileId()).toBe('kids');
+    expect(idsOf(facade.visibleRecipes())).toEqual(['salade', 'smash']);
+  });
+
+  it('ne recopie aucun paramètre étranger aux critères en réinitialisant', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/?vegetarien=1&token=jeton-7f3a9c&returnUrl=%2Fcompte');
+    const before = facade.criteria();
+
+    facade.resetFilters();
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(before).toEqual(someCriteria({ vegetarianOnly: true }));
+    expect(router.url).toBe('/');
   });
 });

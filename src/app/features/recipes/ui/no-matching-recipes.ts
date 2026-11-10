@@ -18,6 +18,15 @@ import { RouterLink } from '@angular/router';
       >
         + Enregistrer cette recette
       </a>
+      @if (canResetFilters()) {
+        <button
+          type="button"
+          (click)="resetFilters.emit()"
+          class="inline-flex items-center border border-zinc-500 hover:border-white text-white font-bold px-5 py-2.5 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        >
+          Réinitialiser les filtres
+        </button>
+      }
       @if (profileName(); as name) {
         <button
           type="button"
@@ -31,6 +40,8 @@ import { RouterLink } from '@angular/router';
   `,
 })
 export class NoMatchingRecipes {
+  readonly canResetFilters = input.required<boolean>();
   readonly profileName = input.required<string | null>();
+  readonly resetFilters = output();
   readonly removeProfile = output();
 }

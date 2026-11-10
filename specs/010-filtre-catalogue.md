@@ -680,6 +680,162 @@ Scaffold dû au GREEN :
 - `src/app/features/recipes/domain/catalog-view.ts` : `CatalogView`, `foundLabel`, `catalogView`, `resultsAnnouncement` (signatures ci-dessus).
 - `src/app/features/recipes/ui/profile-filter-chip.ts`, `catalog-results.ts`, `no-matching-recipes.ts` ; `<p role="status" class="sr-only">` persistant dans `CatalogPage`.
 
+### Tranche 3 — des critères lus depuis l'URL
+
+Le plan laissait quatre points ouverts ; le RED les fixe :
+
+- `matchesCriteria(criteria)` rend un prédicat, sur le modèle de `matchesTab` et `matchesSearch`.
+- `isCatalogueUrl(url: string)` prend une chaîne, car le domaine pur n'importe pas `@angular/*` ; la facade sérialise sa base (`UrlTree`).
+- `serializeCatalogQuery` rend un objet de chaînes ne portant que les clés présentes.
+- La casse est stricte : `difficulte=Facile` ou `FACILE` est ignoré, comme `temps=' 30 '`. Seuls les jetons de `DIFFICULTY_SLUGS` comptent.
+
+Données de test : nouveau fixture partagé `testing/catalog-criteria.ts`. Il contient le builder `someCriteria({ maxTotalMinutes?, difficulties?: RecipeDifficulty[], vegetarianOnly? })` et `CRITERIA_CATALOGUE`, cinq recettes construites par `aRecipe` :
+
+| Recette   | Catégorie  | Temps | Difficulté | Végétarienne          |
+| --------- | ---------- | ----- | ---------- | --------------------- |
+| `salade`  | Végétarien | 10    | Facile     | oui, par la catégorie |
+| `pepe`    | Express    | 15    | Moyen      | oui, par le tag       |
+| `gratin`  | —          | 60    | Moyen      | oui, par le tag       |
+| `souffle` | —          | 30    | Difficile  | oui, par le tag       |
+| `smash`   | —          | 25    | Facile     | non                   |
+
+Il fournit aussi `ALL_THREE_CRITERIA_URL = '/?temps=30&difficulte=facile,moyen&vegetarien=1'`.
+
+**Codec** — `src/app/features/recipes/domain/catalog-query.spec.ts` (carve-out « domaine pur », 139 tests) :
+
+- `parseCatalogQuery` :
+  - `null`, `undefined`, une chaîne, un nombre, un tableau ou `{}` donnent `NO_CRITERIA` (6 cas).
+  - `temps` vaut 15, 30, 45 ou 60 (4 cas).
+  - `temps` est ignoré pour `25`, `0`, `''`, `rapide`, `' 30 '` et un tableau `['15','30']` (6 cas).
+  - `difficulte` (9 cas) : `facile`, `moyen`, `difficile`, `facile,moyen`, et `difficile,facile`, qui donne Facile et Difficile. S'y ajoutent les trois difficultés, `facile,zz` (Facile), le doublon `facile,facile` (Facile) et `moyen,,` (Moyen).
+  - `difficulte` est ignoré pour `zz`, `''`, `,,`, `Facile`, `FACILE,MOYEN` et un tableau (6 cas).
+  - `vegetarien=1` donne `true`. `0`, `true`, `oui`, `''` et `['1','1']` sont ignorés.
+  - Les trois critères se lisent ensemble.
+  - Une clé invalide n'invalide pas les autres (3 cas).
+  - `token`, `returnUrl` et `tri` sont ignorés, et `temps` est gardé.
+- `DIFFICULTY_SLUGS` est épinglé (`toEqual`).
+- `serializeCatalogQuery` :
+  - `NO_CRITERIA` donne `{}`.
+  - Les trois critères donnent `{ temps: '30', difficulte: 'facile,moyen', vegetarien: '1' }`.
+  - L'ordre suit Facile, Moyen, Difficile : `[Difficile, Facile]` donne `facile,difficile`.
+  - Les clés absentes sont omises (3 cas).
+  - Aller-retour `parse(serialize(c))` égal à `c`, en `it.each` sur 80 cas : 5 temps (dont `null`) × 8 combinaisons de difficultés × végétarien vrai ou faux.
+  - Aucune valeur vide n'est produite sur ces 80 cas.
+- `isCatalogueUrl` (9 cas) :
+  - vrai pour `/`, `/?temps=30`, `/?…#haut` et `/#haut` ;
+  - faux pour `/compte`, `/compte?temps=30`, `/recettes/nouvelle`, `/reinitialiser-mot-de-passe?token=…` et `/connexion#/`.
+
+**Prédicats** — `src/app/features/recipes/domain/catalog-filter.spec.ts` (42 tests ajoutés) :
+
+- `isVegetarian` (16 cas) :
+  - vrai pour la catégorie `Végétarien` sans tag ;
+  - vrai, hors de cette catégorie, pour les tags `Végétarien`, `végétarien`, `VÉGÉTARIEN`, `vegetarien`, `végétarien` en NFD, `vegan`, `Vegan`, `VEGAN`, `végétalien`, `Végétalien` et `VEGETALIEN` ;
+  - faux sans tag, avec des tags sans rapport, avec `non végétarien` (tag exact, pas une sous-chaîne) et avec `Végé`.
+- `matchesCriteria` (16 cas) :
+  - Un cas par critère, sur 4 recettes : `NO_CRITERIA` garde tout ; 30 min ; Facile ; Moyen et Difficile ; les trois difficultés ; végétarien (catégorie ou tag `Vegan`).
+  - Deux combinaisons : 45 min avec Moyen, puis 15 min avec Facile et végétarien.
+  - Bornes de temps : pour chaque limite (15, 30, 45 et 60), la limite elle-même est gardée et la limite + 1 est exclue.
+- `catalogPredicate`, profil et critères :
+  - Les Petits Chefs avec 15 min ne garde que `cacio` ;
+  - Chef de Famille avec végétarien ne garde que `salade`.
+- `activeCriteriaCount` (8 cas, `toBe`) :
+  - 0 sans critère ;
+  - 1 pour le temps seul, une difficulté, **deux difficultés** ou végétarien seul ;
+  - 2 pour le temps et deux difficultés, ou pour une difficulté et végétarien ;
+  - 3 pour les trois critères.
+
+**Facade** — `src/app/features/recipes/catalog.facade.spec.ts`, `describe('CatalogFacade — critères lus depuis l'adresse')` (8 tests) :
+
+- Le harnais `startFacade` est inchangé. La navigation passe par le vrai routeur (`provideRouter([])` puis `navigateByUrl`).
+- Avant toute navigation, `criteria()` vaut `NO_CRITERIA`, le compte vaut 0 et toutes les recettes sont visibles.
+- `ALL_THREE_CRITERIA_URL` :
+  - `criteria()` vaut `someCriteria(30, [Facile, Moyen], true)` et le compte vaut 3 ;
+  - `visibleRecipes` et `results` valent `['salade', 'pepe']`.
+- `/?temps=25&difficulte=zz` donne `NO_CRITERIA`, `refined()` vaut `false` et le catalogue est entier.
+- Le filtre suit chaque navigation :
+  - `/?vegetarien=1` donne `[salade, pepe, gratin, souffle]` avec un compte de 1 ;
+  - `/?temps=15` donne `[salade, pepe]` avec un compte de 1 ;
+  - `/` donne `NO_CRITERIA` et le catalogue entier.
+- Un critère seul affine la vue : avec `/?difficulte=difficile`, `refined()` vaut `true` et `results` vaut `['souffle']`.
+- **ET sur les quatre filtres** : profil Atelier Sucré, `/?temps=30&difficulte=facile&vegetarien=1`, onglet « Ma Liste » et recherche « chocolat ». Le fixture compte 7 recettes, et chacune des 6 recettes exclues ne rate qu'**un seul** filtre. On obtient `visibleRecipes` = `[fondant, hors-liste, sans-mot]` et `results` = `['fondant']`.
+- `resetFilters()`, depuis Les Petits Chefs sur `/?temps=15&difficulte=difficile`, avec l'onglet Végétarien et la recherche « lentilles » :
+  - `router.url` vaut `'/'` et les critères valent `NO_CRITERIA` ;
+  - l'onglet revient à « Tous » et la recherche à `''` ;
+  - le profil reste `kids` en mémoire et en stockage ;
+  - les recettes visibles sont `['salade', 'smash']`.
+- **Sécurité** : sur `/?vegetarien=1&token=jeton-7f3a9c&returnUrl=%2Fcompte`, `criteria()` ne retient que le végétarien. Après `resetFilters()`, `router.url` vaut exactement `'/'`.
+
+**Page** — `src/app/features/recipes/ui/catalog-page.spec.ts`, `describe('CatalogPage — critères de l'adresse')` (8 tests). Le harnais `openCatalogAt(url)` monte la page, navigue, puis répond à la session et à la liste. Le profil est seedé avant `render`.
+
+- **Q4, grille** : `ALL_THREE_CRITERIA_URL` donne :
+  - le h1 `['Toutes les recettes']`, et aucun h2 (pas de carrousel) ;
+  - les cartes `['Salade de lentilles', 'Spaghetti cacio e pepe']` ;
+  - la région de statut `['2 recettes trouvées']`.
+- Les Petits Chefs avec `/?vegetarien=1` : la pastille « Profil : Les Petits Chefs » reste, avec le h1 « Toutes les recettes » et la carte `['Salade de lentilles']`.
+- Critères invalides : l'accueil reste (h1 `Salade de lentilles`), avec les 5 cartes et une région vide.
+- L'état vide avec un critère (`/?temps=15&difficulte=difficile`) contient exactement les boutons `['Réinitialiser les filtres']`.
+- L'état vide d'une recherche seule ne contient aucun bouton (`[]`).
+- L'état vide d'un profil qui exclut tout ne contient que `['Retirer le filtre du profil Atelier Sucré']`.
+- **Clic sur « Réinitialiser les filtres » de l'état vide**, avec Les Petits Chefs, des critères, l'onglet et la recherche :
+  - `router.url` vaut `'/'`, l'onglet « Tous » et la recherche `''` ;
+  - le profil `kids` reste en stockage et la pastille reste affichée ;
+  - l'accueil revient, avec le h1 « Salade de lentilles ».
+- **Clic sur « ✕ Réinitialiser les filtres » de l'en-tête** (`/?vegetarien=1` et la recherche « gratin ») : `router.url` vaut `'/'`, et l'accueil revient avec le h1 « Salade de lentilles ».
+- Le T1 « Atelier Sucré » (rangées de carrousels avec le profil seul) couvre déjà « le profil seul garde ses carrousels » (Q4) ; il n'est pas dupliqué.
+
+**Shell routé** — `src/app/app.spec.ts`, `describe('App — critères du catalogue portés par l'adresse')` (4 tests, `startAppAt(url, null, CRITERIA_CATALOGUE)`) :
+
+- `ALL_THREE_CRITERIA_URL` donne, dans `main`, le h1 `['Toutes les recettes']` et les h3 `['Salade de lentilles', 'Spaghetti cacio e pepe']`.
+- `/?temps=25&difficulte=zz` donne le catalogue non filtré : le h1 « Salade de lentilles » et les 5 titres.
+- `browserStorageSnapshot()` ne contient ni `temps`, ni `difficulte`, ni `vegetarien`, ni `maxTotalMinutes`, ni `difficulties`, ni `vegetarianOnly`. C'est un invariant de CA5, pas de l'archéologie.
+- **Sécurité** : on démarre sur `/reinitialiser-mot-de-passe?token=jeton-7f3a9c`, puis on appelle `resetFilters()`. `router.url` vaut exactement `'/'` : le jeton n'est pas recopié.
+
+**Gardes vertes à dessein** (7 tests, qui ne mordent qu'après le GREEN) :
+
+- facade : avant la première navigation, et critères invalides ;
+- page : critères invalides, état vide d'une recherche seule, et état vide d'un profil qui exclut tout ;
+- app : critères invalides, et stockage.
+
+**Adaptations des suites existantes : aucune.** Aucun fichier existant n'a d'assertion modifiée. Les 4 suites touchées ne reçoivent que des `describe` ajoutés en fin de fichier et des imports. Le nombre d'`expect(` préexistants est inchangé.
+
+**Sweeps** :
+
+- Libellés et symboles (`Réinitialiser les filtres`, `temps=`, `difficulte`, `vegetarien`, `refined`, `CatalogFacade`) : `grep` sur tous les `*.spec.ts` de `src` et `server`. Aucune suite existante ne clique le bouton d'en-tête et n'interroge l'état vide avec des critères. `catalog-view.spec.ts` reçoit `refined` en booléen et n'est pas impacté.
+- État seedé sémantiquement changé (la query de `/`) : seul `sign-in-welcome.spec.ts` navigue vers `/?…`, avec `tri` et `connexion`, qui ne sont pas des clés de critère. La sonde réaliste le confirme vert.
+- Sous la **sonde réaliste**, une implémentation jetable complète de la tranche (domaine, codec Zod, facade sur `lastSuccessfulNavigation`, `resetFilters`, boutons) donne **1580 passed / 1580 total**. Les oracles ne se contredisent donc pas et sont atteignables ensemble.
+- Mutant `queryParamsHandling: 'merge'` injecté dans la sonde : 3 tests le tuent (les 2 tests de sécurité et `resetFilters`).
+
+**Preuve RED** :
+
+- RED confirmé via la commande test du profil le 2026-11-11 00:38, après `pnpm run ng cache clean`.
+- `pnpm run typecheck` échoue uniquement sur des symboles attendus au GREEN :
+  - `tsconfig.app.json` : `TS2459` `CatalogCriteria`/`TimeLimit` non exportés (`testing/catalog-criteria.ts`, compilé aussi par l'app) ;
+  - `tsconfig.spec.json` : 19 diagnostics, `TS2307` `./catalog-query`, `TS2305` (`isVegetarian`, `matchesCriteria`, `activeCriteriaCount`), `TS2339` (`criteria`, `activeCriteriaCount`, `resetFilters` sur `CatalogFacade`) et les mêmes `TS2459` ;
+  - `tsconfig.server.json` est vert.
+- `pnpm run test` échoue au build sur ces mêmes diagnostics.
+- `pnpm run lint` : 66 erreurs `no-unsafe-*` et `no-redundant-type-constituents`, toutes en cascade des types absents, dans les 5 fichiers touchés. Sous sonde, le lint est vert sur ces fichiers.
+- `format:check` est vert.
+- Sonde neutre typée, retirée ensuite fichier par fichier :
+  - stubs : `isVegetarian` → `false`, `matchesCriteria` → tout garder, `activeCriteriaCount` → 0, `parseCatalogQuery` → `NO_CRITERIA`, `serializeCatalogQuery` → `{}`, `DIFFICULTY_SLUGS` vide, `isCatalogueUrl` → `false` ;
+  - facade : `criteria` vaut `NO_CRITERIA`, et `resetFilters` remet seulement l'onglet et la recherche.
+  - Résultat : **152 failed / 1580 total**, 5 fichiers en échec et 58 verts.
+- Nature des échecs : uniquement des `AssertionError`, sauf 1 `TestingLibraryElementError` (bouton « Réinitialiser les filtres » absent de l'état vide), sans aucune erreur de harnais.
+- Les 49 nouveaux tests verts sous sonde sont les 7 gardes, plus 42 cas du domaine que la sonde neutre satisfait par construction (entrées ignorées → `NO_CRITERIA`, cas « faux », bornes gardées). Les 1379 tests existants restent verts.
+
+Scaffold dû au GREEN :
+
+- `src/app/features/recipes/domain/catalog-filter.ts` :
+  - exporter `CatalogCriteria` et `TimeLimit` ;
+  - `isVegetarian`, `matchesCriteria(criteria): RecipePredicate`, `activeCriteriaCount` ;
+  - `catalogPredicate` applique les critères.
+- `src/app/features/recipes/domain/catalog-query.ts` : `parseCatalogQuery(unknown)`, `serializeCatalogQuery`, `DIFFICULTY_SLUGS`, `isCatalogueUrl(url: string)`.
+- `src/app/features/recipes/catalog.facade.ts` :
+  - `criteria` (sur `lastSuccessfulNavigation`) et `activeCriteriaCount` ;
+  - `refined` inclut les critères, et `visibleRecipes` applique `criteria()` ;
+  - `resetFilters()` : critères, onglet et recherche, avec `navigate(['/'])` sans `queryParamsHandling`.
+- `catalog-results.ts` : le bouton d'en-tête appelle `resetFilters`.
+- `no-matching-recipes.ts` : bouton « Réinitialiser les filtres », rendu seulement si un critère est actif, et garder le h2 enfant direct du conteneur de l'état vide.
+
 ## Implémentation
 
 ### Tranche 1 — le profil filtre tout le catalogue
@@ -747,7 +903,44 @@ Scaffold dû au GREEN :
   - des textes relevés après coup sur un même nœud ;
   - `security-page.spec.ts` interrogeait toutes les régions `status` sur `/`.
 
+### Tranche 3 — des critères lus depuis l'URL
+
+- `domain/catalog-filter.ts` : `TIME_LIMITS` (source de `TimeLimit`), `CatalogCriteria` et
+  `TimeLimit` exportés (importés par le codec et le fixture). `isVegetarian` replie casse et
+  diacritiques (`NFD`, puis retrait de `\p{M}`) et compare le tag entier à
+  `vegetarien`/`vegan`/`vegetalien`. `matchesCriteria(criteria)` rend un prédicat (temps total ≤
+  limite, difficulté cochée si au moins une l'est, végétarien). `activeCriteriaCount` compte par
+  critère (0 à 3). `catalogPredicate` compose désormais profil ∧ critères.
+- `domain/catalog-query.ts` : `parseCatalogQuery(unknown)` valide la forme par Zod (`safeParse`
+  en échec → `NO_CRITERIA`, chaque clé en `.catch(undefined)`), puis lit `temps` par recherche
+  exacte dans `TIME_LIMITS` et `difficulte` par jetons de `DIFFICULTY_SLUGS`. Casse stricte,
+  paramètre répété ignoré. `serializeCatalogQuery` omet les clés absentes et suit l'ordre de
+  `RecipeDifficultySchema.options`. `isCatalogueUrl` compare le chemin (avant `?`/`#`) à `/`.
+  Aucun import `@angular/*`.
+- `CatalogFacade` : `criteria` est un `computed` sur
+  `router.lastSuccessfulNavigation()?.finalUrl?.queryParams` (ni `effect()`, ni signal
+  inscriptible) ; `activeCriteriaCount` ; `refined` inclut les critères ; `visibleRecipes`
+  applique `criteria()`. `resetFilters()` remet l'onglet « Tous », vide la recherche et appelle
+  `router.navigate(['/'])`, sans `queryParamsHandling` : aucun paramètre étranger n'est recopié.
+- `CatalogResults` : le bouton « ✕ Réinitialiser les filtres » de l'en-tête appelle
+  `resetFilters`. Il passe à l'état vide `canResetFilters` (`activeCriteriaCount() > 0`).
+- `NoMatchingRecipes` : bouton secondaire « Réinitialiser les filtres » (sortie `resetFilters`),
+  rendu avant celui du profil, seulement si `canResetFilters`. Le h2 reste enfant direct de
+  l'hôte.
+- **Écarts au plan** :
+  - Le schéma Zod lit `temps` en `z.string()`, puis le valide par recherche exacte dans
+    `TIME_LIMITS`, au lieu de `z.enum(['15', '30', '45', '60'])`. Le résultat est identique
+    (`' 30 '`, `25` et `''` ignorés), et on obtient un `TimeLimit` sans cast ni seconde liste
+    des durées. `TIME_LIMITS` est posé dès cette tranche, car le codec le consomme.
+  - `resetFilters` navigue sans `replaceUrl`. Le calcul de la base (`currentNavigation` /
+    `lastSuccessfulNavigation`) et `replaceUrl: isCatalogueUrl(base)` arrivent avec
+    `updateCriteria`, en tranche 4. Aucun test de cette tranche ne fixe l'historique de
+    `resetFilters`.
+  - `serializeCatalogQuery` et `isCatalogueUrl` n'ont pas encore de consommateur applicatif :
+    le panneau (`updateCriteria`) et la navbar (`showCatalogue`) les consomment en tranche 4.
+
 ## Journal des tranches
 
 - **Tranche 1 — le profil filtre tout le catalogue** : GREEN 1349 passed / 1349 total · refactor : les cinq carrousels par catégorie de `CatalogPage` passent par un `visibleIn(category)` privé (5 sites d'appel dans le même fichier) ; `matchesSearch` factorise le test d'inclusion insensible à la casse
 - **Tranche 2 — la pastille, l'état vide et l'annonce** : GREEN 1379 passed / 1379 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : ni nom cryptique, ni wrapper redondant, ni dérivation restée dans un composant)
+- **Tranche 3 — des critères lus depuis l'URL** : GREEN 1580 passed / 1580 total · refactor : renommage du prédicat de critères local à `catalogPredicate` (`matches` → `meetsCriteria`) ; passe manuelle sur le diff (`simplify` indisponible en sous-agent) : ni wrapper redondant, ni dérivation restée dans un composant, ni export sans consommateur hors des deux symboles du codec attendus par la tranche 4

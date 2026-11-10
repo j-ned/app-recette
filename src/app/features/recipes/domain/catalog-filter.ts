@@ -1,7 +1,8 @@
 import type { ProfileId } from '../../../core/models/profile.model';
 import type { Recipe, RecipeDifficulty } from '../../../core/models/recipe.model';
 
-type TimeLimit = 15 | 30 | 45 | 60;
+export const TIME_LIMITS = [15, 30, 45, 60] as const;
+export type TimeLimit = (typeof TIME_LIMITS)[number];
 
 type FilterableRecipe = Pick<
   Recipe,
@@ -9,7 +10,7 @@ type FilterableRecipe = Pick<
 >;
 type RecipePredicate = (recipe: FilterableRecipe) => boolean;
 
-interface CatalogCriteria {
+export interface CatalogCriteria {
   readonly maxTotalMinutes: TimeLimit | null;
   readonly difficulties: Readonly<Record<RecipeDifficulty, boolean>>;
   readonly vegetarianOnly: boolean;
@@ -36,10 +37,40 @@ export const PROFILE_FILTERS = {
 
 const keepAll = (): boolean => true;
 
-export const catalogPredicate: (
+const VEGETARIAN_TAGS: ReadonlySet<string> = new Set(['vegetarien', 'vegan', 'vegetalien']);
+
+const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+export const isVegetarian = ({ category, tags }: Pick<Recipe, 'category' | 'tags'>): boolean =>
+  category === 'Végétarien' || tags.some((tag) => VEGETARIAN_TAGS.has(fold(tag)));
+
+const constrainsDifficulty = ({ difficulties }: CatalogCriteria): boolean =>
+  Object.values(difficulties).some(Boolean);
+
+export const matchesCriteria = (criteria: CatalogCriteria): RecipePredicate => {
+  const { maxTotalMinutes, difficulties, vegetarianOnly } = criteria;
+  const anyDifficulty = constrainsDifficulty(criteria);
+  return (recipe) =>
+    (maxTotalMinutes === null || totalMinutes(recipe) <= maxTotalMinutes) &&
+    (!anyDifficulty || difficulties[recipe.difficulty]) &&
+    (!vegetarianOnly || isVegetarian(recipe));
+};
+
+export const activeCriteriaCount = (criteria: CatalogCriteria): number =>
+  [
+    criteria.maxTotalMinutes !== null,
+    constrainsDifficulty(criteria),
+    criteria.vegetarianOnly,
+  ].filter(Boolean).length;
+
+export const catalogPredicate = (
   profileId: ProfileId,
   criteria: CatalogCriteria,
-) => RecipePredicate = (profileId) => PROFILE_FILTERS[profileId] ?? keepAll;
+): RecipePredicate => {
+  const matchesProfile = PROFILE_FILTERS[profileId] ?? keepAll;
+  const meetsCriteria = matchesCriteria(criteria);
+  return (recipe) => matchesProfile(recipe) && meetsCriteria(recipe);
+};
 
 export const matchesTab =
   (tab: string, favoriteIds: ReadonlySet<string>) =>

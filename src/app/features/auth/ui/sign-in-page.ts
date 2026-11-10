@@ -5,9 +5,12 @@ import { FormRoot, form, required } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
 import { z } from 'zod';
 import { toAppError } from '../../../core/http/http-problem';
+import { NotificationStore } from '../../../core/notifications/notification-store';
 import { AuthGateway, type SignInOutcome } from '../domain/auth.gateway';
 import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
 import { type SignInFailure, signInFailureMessage } from '../domain/sign-in-failure';
+import { withSignInMarker, withoutSignInMarker } from '../domain/sign-in-marker';
+import { signedInNotice } from '../domain/signed-in-notice';
 import { BrowserLocation } from '../infra/browser-location';
 import { SessionStore } from '../session.store';
 import { AuthCard } from './auth-card';
@@ -129,11 +132,14 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
 export default class SignInPage {
   private readonly gateway = inject(AuthGateway);
   private readonly session = inject(SessionStore);
+  private readonly notifications = inject(NotificationStore);
   private readonly router = inject(Router);
   private readonly location = inject(BrowserLocation);
   private readonly route = inject(ActivatedRoute);
   private readonly returnUrl = toSignal(
-    this.route.queryParamMap.pipe(map((params) => safeReturnUrl(params.get('returnUrl')))),
+    this.route.queryParamMap.pipe(
+      map((params) => withoutSignInMarker(safeReturnUrl(params.get('returnUrl')))),
+    ),
     { requireSync: true },
   );
   protected readonly returnQuery = computed(() => returnUrlQuery(this.returnUrl()));
@@ -176,7 +182,7 @@ export default class SignInPage {
       await firstValueFrom(
         this.gateway.sendVerificationEmail({
           email: this.credentials().email,
-          callbackURL: this.returnUrl(),
+          callbackURL: withSignInMarker(this.returnUrl()),
         }),
         { defaultValue: undefined },
       );
@@ -200,7 +206,7 @@ export default class SignInPage {
       await firstValueFrom(
         this.gateway.requestMagicLink({
           email: this.credentials().email,
-          callbackURL: this.returnUrl(),
+          callbackURL: withSignInMarker(this.returnUrl()),
           errorCallbackURL: ERROR_CALLBACK_URL,
         }),
         { defaultValue: undefined },
@@ -219,7 +225,7 @@ export default class SignInPage {
     try {
       const url = await firstValueFrom(
         this.gateway.googleSignInUrl({
-          callbackURL: this.returnUrl(),
+          callbackURL: withSignInMarker(this.returnUrl()),
           errorCallbackURL: ERROR_CALLBACK_URL,
         }),
       );
@@ -247,7 +253,9 @@ export default class SignInPage {
       return;
     }
     await this.session.refresh();
-    if (this.session.isAuthenticated()) {
+    const user = this.session.user();
+    if (user !== null) {
+      this.notifications.notify(signedInNotice(user.name));
       await this.router.navigateByUrl(this.returnUrl());
     } else {
       this.failure.set({ source: 'password', error: { kind: 'server' } });

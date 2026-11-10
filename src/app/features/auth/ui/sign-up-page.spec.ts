@@ -155,7 +155,7 @@ describe('SignUpPage — /inscription', () => {
         name: NAME,
         email: EMAIL,
         password: PASSWORD,
-        callbackURL: '/recettes/nouvelle',
+        callbackURL: '/recettes/nouvelle?connexion=reussie',
       });
     });
 
@@ -168,7 +168,9 @@ describe('SignUpPage — /inscription', () => {
 
       await submit();
 
-      expect(httpMock.expectOne(SIGN_UP).request.body).toMatchObject({ callbackURL: '/' });
+      expect(httpMock.expectOne(SIGN_UP).request.body).toMatchObject({
+        callbackURL: '/?connexion=reussie',
+      });
     });
 
     it.each<[string, Reply]>([
@@ -291,6 +293,11 @@ describe('SignUpPage — /inscription', () => {
       '/connexion?returnUrl=%2Frecettes%2Fnouvelle',
     ],
     ['aucun retour', '/inscription', '/connexion'],
+    [
+      'un retour marqué, sans sa marque,',
+      '/inscription?returnUrl=%2Fcompte%2Ffavoris%3Fconnexion%3Dreussie',
+      '/connexion?returnUrl=%2Fcompte%2Ffavoris',
+    ],
     ['un retour absolu externe', '/inscription?returnUrl=https%3A%2F%2Fevil.example', '/connexion'],
     ['un retour protocol-relative', '/inscription?returnUrl=%2F%2Fevil.example', '/connexion'],
   ])(

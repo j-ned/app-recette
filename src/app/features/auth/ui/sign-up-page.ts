@@ -7,6 +7,7 @@ import { AppError, toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
 import { authErrorMessage } from '../domain/auth-error-message';
 import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
+import { withSignInMarker, withoutSignInMarker } from '../domain/sign-in-marker';
 import { AuthCard } from './auth-card';
 import { AuthField } from './auth-field';
 import { emailAddress, focusFirstInvalidField, newPassword } from './auth-form-rules';
@@ -87,7 +88,7 @@ export default class SignUpPage {
   private readonly gateway = inject(AuthGateway);
   private readonly returnUrl = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
-      map((params) => safeReturnUrl(params.get('returnUrl'))),
+      map((params) => withoutSignInMarker(safeReturnUrl(params.get('returnUrl')))),
     ),
     { requireSync: true },
   );
@@ -116,7 +117,12 @@ export default class SignUpPage {
     const { name, email, password } = this.account();
     try {
       await firstValueFrom(
-        this.gateway.signUp({ name, email, password, callbackURL: this.returnUrl() }),
+        this.gateway.signUp({
+          name,
+          email,
+          password,
+          callbackURL: withSignInMarker(this.returnUrl()),
+        }),
         { defaultValue: undefined },
       );
     } catch (cause) {

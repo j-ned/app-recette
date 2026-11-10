@@ -1,4 +1,7 @@
+import { TestBed } from '@angular/core/testing';
 import userEvent from '@testing-library/user-event';
+import { NotificationStore } from '../../../core/notifications/notification-store';
+import { shownNotices } from '../../../core/notifications/testing/shown-notices';
 import axe from 'axe-core';
 import { aSecondFactorResponse, aSessionBody, aSessionUser } from '../testing/session-body.builder';
 import {
@@ -17,6 +20,7 @@ const VERIFY_BACKUP_CODE = { method: 'POST', url: '/api/auth/two-factor/verify-b
 
 const SECOND_FACTOR = '/connexion/second-facteur?returnUrl=%2Frecettes%2Fnouvelle';
 const RESTART = '/connexion?returnUrl=%2Frecettes%2Fnouvelle';
+const notices = () => shownNotices(TestBed.inject(NotificationStore));
 
 const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 // jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
@@ -94,6 +98,41 @@ describe('SecondFactorPage — /connexion/second-facteur', () => {
       });
     });
 
+    it('souhaite la bienvenue par un seul toast de succès en revenant à l’intention initiale', async () => {
+      const { submitCode, httpMock, router, settle } = await openSecondFactor();
+
+      await submitCode('123456');
+      httpMock.expectOne(VERIFY_TOTP).flush(aSecondFactorResponse());
+      await settle();
+      expect(notices()).toEqual([]);
+      httpMock.expectOne(GET_SESSION).flush(aSessionBody({ twoFactorEnabled: true }));
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/recettes/nouvelle');
+      });
+      expect(notices()).toEqual([
+        { kind: 'success', text: 'Connexion réussie. Bienvenue, Ana Lefèvre !' },
+      ]);
+    });
+
+    it('ne garde pas la marque d’un retour de connexion dans l’adresse atteinte, d’où un second toast au rechargement', async () => {
+      const { submitCode, httpMock, router, settle } = await openSecondFactor(
+        '/connexion/second-facteur?returnUrl=%2Fcompte%2Ffavoris%3Fconnexion%3Dreussie%26tri%3Drecent',
+      );
+
+      await submitCode('123456');
+      httpMock.expectOne(VERIFY_TOTP).flush(aSecondFactorResponse());
+      await settle();
+      httpMock.expectOne(GET_SESSION).flush(aSessionBody({ twoFactorEnabled: true }));
+
+      await vi.waitFor(() => {
+        expect(router.url).toBe('/compte/favoris?tri=recent');
+      });
+      expect(notices()).toEqual([
+        { kind: 'success', text: 'Connexion réussie. Bienvenue, Ana Lefèvre !' },
+      ]);
+    });
+
     it('envoie le code sans les espaces copiés autour', async () => {
       const { submitCode, httpMock } = await openSecondFactor();
 
@@ -142,6 +181,19 @@ describe('SecondFactorPage — /connexion/second-facteur', () => {
       expect(router.url).toBe(SECOND_FACTOR);
       expect(session.state()).toEqual({ status: 'anonymous' });
     });
+
+    it('ne souhaite pas la bienvenue', async () => {
+      const { submitCode, view, httpMock, settle } = await openSecondFactor();
+
+      await submitCode('123456');
+      httpMock.expectOne(VERIFY_TOTP).flush(aSecondFactorResponse());
+      await settle();
+      httpMock.expectOne(GET_SESSION).flush(null);
+      await settle();
+
+      await view.findByRole('alert');
+      expect(notices()).toEqual([]);
+    });
   });
 
   describe('quand la saisie est invalide', () => {
@@ -177,6 +229,19 @@ describe('SecondFactorPage — /connexion/second-facteur', () => {
       httpMock.expectNone(GET_SESSION);
       expect(session.state()).toEqual({ status: 'anonymous' });
       expect(router.url).toBe(SECOND_FACTOR);
+    });
+
+    it('ne montre aucun toast, le refus restant sur le champ', async () => {
+      const { submitCode, view, httpMock, settle } = await openSecondFactor();
+
+      await submitCode('000000');
+      refuse(401, { code: 'INVALID_CODE', message: 'Invalid code' })(
+        httpMock.expectOne(VERIFY_TOTP),
+      );
+      await settle();
+
+      await refusedField(view, 'Code de vérification');
+      expect(notices()).toEqual([]);
     });
 
     it.each<[string, Reply, string]>([

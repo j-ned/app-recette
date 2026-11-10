@@ -11,9 +11,12 @@ import {
 import { type Observable, firstValueFrom, map } from 'rxjs';
 import type { AppError } from '../../../core/http/app-error';
 import { toAppError } from '../../../core/http/http-problem';
+import { NotificationStore } from '../../../core/notifications/notification-store';
 import { authErrorMessage } from '../domain/auth-error-message';
 import { AuthGateway } from '../domain/auth.gateway';
 import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
+import { withoutSignInMarker } from '../domain/sign-in-marker';
+import { signedInNotice } from '../domain/signed-in-notice';
 import { SessionStore } from '../session.store';
 import { AuthCard } from './auth-card';
 import { AuthField } from './auth-field';
@@ -114,11 +117,12 @@ const RESTART_REFUSALS: ReadonlyMap<string, string> = new Map([
 export default class SecondFactorPage {
   private readonly gateway = inject(AuthGateway);
   private readonly session = inject(SessionStore);
+  private readonly notifications = inject(NotificationStore);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
   private readonly returnUrl = toSignal(
     inject(ActivatedRoute).queryParamMap.pipe(
-      map((params) => safeReturnUrl(params.get('returnUrl'))),
+      map((params) => withoutSignInMarker(safeReturnUrl(params.get('returnUrl')))),
     ),
     { requireSync: true },
   );
@@ -169,7 +173,9 @@ export default class SecondFactorPage {
       return { kind: 'server', message: refusal.message, fieldTree: tree.code };
     }
     await this.session.refresh();
-    if (this.session.isAuthenticated()) {
+    const user = this.session.user();
+    if (user !== null) {
+      this.notifications.notify(signedInNotice(user.name));
       await this.router.navigateByUrl(this.returnUrl());
     } else {
       this.alert.set({

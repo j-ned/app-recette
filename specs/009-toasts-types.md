@@ -885,23 +885,7 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 
 ### Tranche 4bis — corrective : Correctifs de revue — RED (focus de la pile)
 
-Origine : `### Correctifs de revue (tranche 4bis) — joués au navigateur (session principale, 2026-11-10)
-
-Front seul sur 4201, événements réels (clavier et souris du panneau) :
-
-- **Fermeture au clavier** : trois erreurs n1, n2, n3 ; focus sur « Fermer » de n2, Entrée → n2
-  retiré du store, le `<li>` passe par `toast-leave`, le focus est sur « Fermer » de n3 (la garde
-  `isConnected` de `forgetFocus` ne casse pas la réparation au détachement).
-- **Scénario du reviewer** : erreur A, succès B et C ; clic souris sur « Fermer » de B, puis clic
-  dans le vide → focus sur `body` ; 6 s plus tard, la pile ne contient plus que A (C a expiré, pas
-  figé), le focus est toujours sur `body`.
-
-Résultat : **PASS**. Restent à jouer avec l'API et une session (hors portée locale sans base) :
-déconnexion (dont 401), import / création / suppression, favoris en membre ;
-`prefers-reduced-motion: reduce`.
-
-## Review code`, point 1 (bloquant) et point 2 (non bloquant, retenu). Même harnais que
-
+Origine : `## Review code`, point 1 (bloquant) et point 2 (non bloquant, retenu). Même harnais que
 T2 : `wait` (`advanceTimersByTimeAsync` puis `detectChanges`), et un bouton extérieur pour
 l'origine du focus. Une fermeture **à la souris** passe par `user.click`, qui envoie des
 événements pointeur. Une fermeture **au clavier** passe par un focus au Tab, puis `{Enter}`,
@@ -1136,22 +1120,122 @@ arrêté avec tout son groupe, et `ss -ltnp` montre ensuite le port 4201 libre.
 
 Résultat : **FAIL** sur le focus après expiration. Le rendu et la console sont conformes.
 
+### Re-revue de PR (2026-11-10, `code-reviewer`, `d558039`)
+
+Front seul sur le port 4201, API absente. Le processus a été arrêté avec tout son groupe, et
+`ss -ltnp` montre ensuite le port 4201 libre. Les événements sont réels (clavier et souris du
+panneau Chromium).
+
+- **Fermeture au clavier** : trois erreurs n1, n2, n3. Focus sur « Fermer » de n2, puis Entrée. Le
+  focus arrive sur « Fermer » de n3. La garde `isConnected` ne casse pas la réparation au
+  détachement.
+- **Scénario du point 1** : erreur A, succès B et C. Clic souris sur « Fermer » de B : le focus
+  reste sur le bouton qui sort, puis passe à `body`, et C reste `running`. Clic dans le vide, puis
+  attente de 6 s : C a expiré et le focus est toujours sur `body`.
+- **Capture d'écran** : pile A, B, C à 800 × 600. Fichier local hors dépôt :
+  `~/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794341864100-78xz4p.jpg`.
+- **Console** : seulement les 502 attendus (API absente). Aucune erreur JS.
+
+Résultat : **PASS**. Restent à jouer avec l'API : les parcours de T3 et T4, et le rendu sous
+`prefers-reduced-motion: reduce`.
+
+### Correctifs de revue (tranche 4bis) — joués au navigateur (session principale, 2026-11-10)
+
+Front seul sur 4201, événements réels (clavier et souris du panneau) :
+
+- **Fermeture au clavier** : trois erreurs n1, n2, n3 ; focus sur « Fermer » de n2, Entrée → n2
+  retiré du store, le `<li>` passe par `toast-leave`, le focus est sur « Fermer » de n3 (la garde
+  `isConnected` de `forgetFocus` ne casse pas la réparation au détachement).
+- **Scénario du reviewer** : erreur A, succès B et C ; clic souris sur « Fermer » de B, puis clic
+  dans le vide → focus sur `body` ; 6 s plus tard, la pile ne contient plus que A (C a expiré, pas
+  figé), le focus est toujours sur `body`.
+
+Résultat : **PASS**. Restent à jouer avec l'API et une session (hors portée locale sans base) :
+déconnexion (dont 401), import / création / suppression, favoris en membre ;
+`prefers-reduced-motion: reduce`.
+
 ## Review code
 
-Diff jugé : `git diff a972bd8...HEAD` (T1 à T4, commits `512dc17`, `6da30a8`, `bb67ec9` et `975c937`).
+Diff jugé (re-revue) : `git diff 975c937..d558039`, soit `toast-stack.ts`, `toast-stack.spec.ts`,
+l'ADR-0012 et la spec. La revue initiale portait sur `a972bd8...975c937` ; elle est conservée
+plus bas, sous « Revue initiale ».
+
+**Suite donnée (session principale, 2026-11-10)** : R1 corrigé — phrase « Origine : … » recollée
+d'un seul tenant, bloc navigateur 4bis déplacé sous `## Verify`, `aak-spec-lint.sh` vert
+(33 assertions). Le reviewer ayant jugé le code approuvable une fois R1 réparé, plus rien ne
+bloque. R2 à R4 et le test « réparation sans éviction après pointeur » restent en dette non
+bloquante.
 
 **Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates ont tourné après `pnpm ng cache clean` : `pnpm run icons:check` 0, `format:check` 0, `typecheck` 0, `lint` 0, `test` 0 (55 fichiers, 1238/1238), `test:server:quick` 0 (38 fichiers, 940 passed et 240 skipped), `build` 0
-**Checks mécaniques** : 12 hit(s) — immutabilite altitude presenter. Les hits `immutabilite` sont hors diff : `add-recipe-modal.ts:587-606` est hérité, et `recipe.service.ts:133` trie une copie. Les hits `altitude` sont hors diff aussi : le diff ne fait que retirer des lignes à `add-recipe-modal` et `navbar`. Les hits `presenter` sur `toast*.ts` ne relèvent que des lectures de table, pas d'une vraie dérivation. Tous sont advisory.
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates ont tourné après `pnpm ng cache clean` : `pnpm run icons:check` 0, `format:check` 0, `typecheck` 0, `lint` 0, `test` 0 (55 fichiers, 1242/1242), `test:server:quick` 0 (38 fichiers, 940 passed et 240 skipped), `build` 0
+**Checks mécaniques** : `aak-spec-lint.sh` signale 1 violation sur la spec (point R1). Le code n'a pas changé de nature depuis la revue initiale (12 hits advisory, hors diff).
 **Warnings de gate** : aucun. La sortie entière de chaque gate a été lue.
-**Rendu compilé** : ✅ (composants `shared/ui` à sélecteur élément, encapsulation standard)
-**Preuve de verify runtime** : ❌ (cf. `## Verify` › Revue de PR : la console est propre, mais le focus est déplacé après une expiration ; T3 et T4 n'ont pas été joués, faute d'API)
+**Rendu compilé** : ✅ (composants `shared/ui` à sélecteur élément)
+**Preuve de verify runtime** : ✅ (cf. `## Verify` › Re-revue de PR : PASS, console propre hors 502 attendus)
 **Score de mutation** : N/A (profil sans outil : la commande de mutation reste « à câbler »)
 **Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
 **Tests** : ✅
 **Sécurité** : ✅
-**Alignement spec** : ❌ (CA4 : point 1)
+**Alignement spec** : ❌ (point R1, documentaire)
+
+**Re-revue — jugement du correctif** :
+
+- **Point 1 (bloquant) : corrigé.** `forgetFocus` oublie maintenant le toast et l'origine quand un
+  `focusout` sans `relatedTarget` a une cible encore connectée. Le test « … quand le focus a quitté
+  la pile avant l'échéance » (`blur()` après Tab) couvre ce cas **indépendamment** de l'heuristique
+  pointeur : sans le correctif, le focus irait sur n2. Le correctif est confirmé au navigateur.
+- **Non bloquant 2 : corrigé.** Une fermeture à la souris ne répare plus le focus, donc le voisin
+  n'est plus figé. Le test qui fermait au clic est passé au clavier (Entrée et Espace). Son
+  assertion est inchangée et il en gagne une. C'est un changement de contrat tracé, pas un
+  relâchement.
+- **Non bloquants 3 et 4** : documentés (ADR-0012 › Conséquences ; `## Implémentation`).
+- **Les deux conditions non couvertes, signalées par l'implémenteur, ne bloquent pas.**
+  - **Garde `isConnected`** : jsdom ne la teste pas, mais Chromium la confirme (fermeture au
+    clavier, puis focus sur le voisin, joué deux fois : par la session principale et par la revue).
+  - **Condition « sans éviction » après une entrée pointeur** : si on la retirait, un utilisateur
+    souris dont le toast focalisé est évincé verrait son focus tomber sur `body` au lieu du voisin.
+    Ce serait une dégradation mineure, pas un vol de focus. Un test reste souhaitable :
+    `pointerdown` sur « Fermer », relâché hors du bouton, puis éviction par un 4ᵉ toast, et le
+    focus doit être sur le voisin.
+
+**Points à corriger (re-revue)** :
+
+- **R1. Bloquant, documentaire.** `specs/009-toasts-types.md:886-903` — un collage a corrompu la
+  spec. Le bloc Verify de la session principale (« Correctifs de revue (tranche 4bis) — joués au
+  navigateur ») a été inséré **au milieu** de la ligne « Origine : `## Review code`, point 1… » du
+  Plan de test de la tranche 4bis. Trois conséquences :
+  - la ligne 903 devient un faux titre `## Review code` : la spec a deux sections de ce nom ;
+  - la preuve navigateur de la session principale n'est pas sous `## Verify` ;
+  - `aak-spec-lint.sh` échoue : « preuve RED absente ou incomplète » pour la tranche 4bis, dont le
+    texte est coupé.
+
+  **Correction attendue** :
+  - recoller la phrase « Origine : `## Review code`, point 1 (bloquant) et point 2 (non bloquant,
+    retenu). Même harnais que T2… » d'un seul tenant ;
+  - déplacer le bloc « Correctifs de revue (tranche 4bis) — joués au navigateur » sous `## Verify` ;
+  - relancer `aak-spec-lint.sh` jusqu'au vert.
+
+  Aucun code n'est à changer. Une fois R1 corrigé, la branche est approuvable en l'état.
+
+**Non bloquants (re-revue)** :
+
+- **R2.** `toast-stack.ts:20-21` : `(document:pointerdown)` et `(document:keydown)` sont des
+  écouteurs Angular. En zoneless, chaque frappe ou clic n'importe où dans l'application marque la
+  vue et planifie un cycle de détection. Le coût est faible (OnPush, signals), mais il est
+  permanent. Piste : `addEventListener` natif dans le constructeur, retiré au `DestroyRef`, puisque
+  le drapeau n'est pas un état de vue.
+- **R3.** `toast-stack.ts:67-71` : certaines technologies d'assistance synthétisent un `pointerdown`
+  lors d'une activation au curseur virtuel. Dans ce cas, le focus tombe sur `body` au lieu du
+  voisin. À observer avec NVDA ou VoiceOver le jour où un test lecteur d'écran sera joué.
+- **R4.** `toast-stack.ts:67` : `evicted` vaut vrai dès qu'un id **nouveau** apparaît dans le même
+  rendu, même si le toast perdu a été fermé et non évincé. C'est un cas limite rare (fermeture à la
+  souris et nouvelle notice dans le même rendu).
+
+**Revue initiale (`a972bd8...975c937`, historique)** : verdict REJECTED, point 1 bloquant
+(corrigé en `d558039`). Les lignes de statut ci-dessous datent de cette revue.
+
+**Alignement spec (revue initiale)** : ❌ (CA4 : point 1)
 
 **Contrôles demandés** :
 

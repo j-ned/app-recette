@@ -266,10 +266,10 @@ describe('App — régions live partagées', () => {
     const { root, fixture } = await startAppAt('/');
     const before = liveRegions(root);
 
-    TestBed.inject(NotificationStore).notify(
-      'error',
-      'Le service est indisponible. Réessayez plus tard.',
-    );
+    TestBed.inject(NotificationStore).notify({
+      kind: 'error',
+      text: 'Le service est indisponible. Réessayez plus tard.',
+    });
     await fixture.whenStable();
 
     const after = liveRegions(root);
@@ -283,7 +283,7 @@ describe('App — régions live partagées', () => {
     const { root, fixture } = await startAppAt('/');
     const before = liveRegions(root);
 
-    TestBed.inject(NotificationStore).notify('info', 'Recette enregistrée.');
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
     await fixture.whenStable();
 
     const after = liveRegions(root);
@@ -296,7 +296,10 @@ describe('App — régions live partagées', () => {
   it('ne présente aucune violation axe sur / avec un message affiché', async () => {
     const { root, fixture } = await startAppAt('/');
 
-    TestBed.inject(NotificationStore).notify('error', 'Cette action ne vous est pas autorisée.');
+    TestBed.inject(NotificationStore).notify({
+      kind: 'error',
+      text: 'Cette action ne vous est pas autorisée.',
+    });
     await fixture.whenStable();
 
     const results = await axe.run(root, AXE_OPTIONS);

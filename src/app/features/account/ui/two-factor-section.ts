@@ -116,7 +116,7 @@ export class TwoFactorSection {
     if (failure !== null) return this.report(failure);
     this.prompt.set(null);
     this.setup.set(INITIAL_SETUP);
-    this.notifications.notify('info', 'La double authentification est désactivée.');
+    this.notifications.notify({ kind: 'info', text: 'La double authentification est désactivée.' });
     this.focusMainAction();
     return null;
   };

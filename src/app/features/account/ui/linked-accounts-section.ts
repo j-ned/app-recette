@@ -99,7 +99,7 @@ export class LinkedAccountsSection {
       if (failure === null) {
         this.failure.set(null);
         this.acted.emit();
-        this.notifications.notify('info', 'La méthode de connexion a été déliée.');
+        this.notifications.notify({ kind: 'info', text: 'La méthode de connexion a été déliée.' });
       } else {
         this.report(failure);
       }

@@ -5,6 +5,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { RecipeService } from './recipe.service';
 import { INITIAL_RECIPES } from '../data/initial-recipes';
 import { NotificationStore } from '../notifications/notification-store';
+import { shownNotices } from '../notifications/testing/shown-notices';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from '../../features/auth/domain/auth.gateway';
@@ -156,7 +157,7 @@ describe('RecipeService', () => {
 
         expect(service.recipes()).toEqual(before);
         expect(browserStorageSnapshot()).toBe(storageBefore);
-        expect(notifications.current()).toEqual({ kind: 'error', text: message });
+        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         await expect(created).resolves.toBeNull();
       },
     );
@@ -198,7 +199,7 @@ describe('RecipeService', () => {
         expect(service.recipes()).toEqual([OWN_RECIPE, ...DEMO_CATALOGUE]);
         expect(service.selectedRecipe()).toEqual(OWN_RECIPE);
         expect(browserStorageSnapshot()).toBe(storageBefore);
-        expect(notifications.current()).toEqual({ kind: 'error', text: message });
+        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         await expect(deleted).resolves.toBe(false);
       },
     );
@@ -227,7 +228,7 @@ describe('RecipeService', () => {
         await settle();
 
         await expect(imported).resolves.toBeNull();
-        expect(notifications.current()).toEqual({ kind: 'error', text: message });
+        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
       },
     );
 
@@ -248,10 +249,12 @@ describe('RecipeService', () => {
       await settle();
 
       await expect(imported).resolves.toBeNull();
-      expect(notifications.current()).toEqual({
-        kind: 'error',
-        text: 'Aucune recette trouvée sur cette page.',
-      });
+      expect(shownNotices(notifications)).toEqual([
+        {
+          kind: 'error',
+          text: 'Aucune recette trouvée sur cette page.',
+        },
+      ]);
     });
   });
 
@@ -273,7 +276,7 @@ describe('RecipeService', () => {
         )(httpMock.expectOne(CREATE));
         await settle();
 
-        expect(notifications.current()).toEqual({ kind: 'error', text: message });
+        expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         await expect(created).resolves.toBeNull();
       },
     );
@@ -291,10 +294,12 @@ describe('RecipeService', () => {
         refuse(status, body)(httpMock.expectOne(CREATE));
         await settle();
 
-        expect(notifications.current()).toEqual({
-          kind: 'error',
-          text: 'La demande a été refusée par le serveur.',
-        });
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'error',
+            text: 'La demande a été refusée par le serveur.',
+          },
+        ]);
         await expect(created).resolves.toBeNull();
       },
     );
@@ -312,10 +317,12 @@ describe('RecipeService', () => {
       );
       await settle();
 
-      expect(notifications.current()).toEqual({
-        kind: 'error',
-        text: 'La recette demandée est introuvable.',
-      });
+      expect(shownNotices(notifications)).toEqual([
+        {
+          kind: 'error',
+          text: 'La recette demandée est introuvable.',
+        },
+      ]);
       await expect(deleted).resolves.toBe(false);
     });
   });
@@ -330,7 +337,7 @@ describe('RecipeService', () => {
       httpMock.expectOne(CREATE).flush(saved, { status: 201, statusText: 'Created' });
 
       await expect(created).resolves.toEqual(saved);
-      expect(notifications.current()).toBeNull();
+      expect(shownNotices(notifications)).toEqual([]);
       httpMock.expectOne(LIST).flush(DEMO_CATALOGUE);
       await TestBed.inject(ApplicationRef).whenStable();
       expect(service.recipes()).toEqual(DEMO_CATALOGUE);
@@ -345,7 +352,7 @@ describe('RecipeService', () => {
       httpMock.expectOne(CREATE).flush(saved, { status: 201, statusText: 'Created' });
 
       await expect(created).resolves.toEqual(saved);
-      expect(notifications.current()).toBeNull();
+      expect(shownNotices(notifications)).toEqual([]);
       expect(service.catalogueUnavailable()).toBe(true);
       expect(service.recipes()).toEqual([]);
     });
@@ -358,7 +365,7 @@ describe('RecipeService', () => {
       httpMock.expectOne(deletion(OWN_RECIPE.id)).flush({ id: OWN_RECIPE.id });
 
       await expect(deleted).resolves.toBe(true);
-      expect(notifications.current()).toBeNull();
+      expect(shownNotices(notifications)).toEqual([]);
       httpMock.expectOne(LIST).flush([OWN_RECIPE, ...DEMO_CATALOGUE]);
       await TestBed.inject(ApplicationRef).whenStable();
       expect(service.recipes()).toEqual([OWN_RECIPE, ...DEMO_CATALOGUE]);
@@ -372,7 +379,7 @@ describe('RecipeService', () => {
       httpMock.expectOne(deletion(OWN_RECIPE.id)).flush({ id: OWN_RECIPE.id });
 
       await expect(deleted).resolves.toBe(true);
-      expect(notifications.current()).toBeNull();
+      expect(shownNotices(notifications)).toEqual([]);
       expect(service.catalogueUnavailable()).toBe(true);
     });
   });

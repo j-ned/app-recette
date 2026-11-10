@@ -160,7 +160,7 @@ export class TwoFactorWizard {
     const failure = await this.security.confirmTwoFactor(this.entry().code.trim());
     if (failure === null) {
       this.send({ type: 'confirmed' });
-      this.notifications.notify('info', 'La double authentification est activée.');
+      this.notifications.notify({ kind: 'info', text: 'La double authentification est activée.' });
       return undefined;
     }
     this.send({ type: 'code-refused' });

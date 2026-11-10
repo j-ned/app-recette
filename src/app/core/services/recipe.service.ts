@@ -186,7 +186,7 @@ export class RecipeService {
           tap({
             next: onSuccess,
             error: (cause: unknown) => {
-              this.notifications.notify('error', failureMessage(cause));
+              this.notifications.notify({ kind: 'error', text: failureMessage(cause) });
             },
           }),
         ),

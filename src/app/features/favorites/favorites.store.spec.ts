@@ -7,6 +7,7 @@ import { FavoritesGateway } from './domain/favorites.gateway';
 import { HttpFavoritesGateway } from './infra/http-favorites.gateway';
 import { appConfig } from '../../app.config';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { shownNotices } from '../../core/notifications/testing/shown-notices';
 import { AuthGateway } from '../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../auth/infra/http-auth.gateway';
 import { sessionExpiredInterceptor } from '../auth/infra/session-expired.interceptor';
@@ -179,7 +180,9 @@ describe('FavoritesStore', () => {
         reply(await nextRequest(MERGE_FAVORITES));
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+          expect(shownNotices(notifications)).toEqual([
+            { kind: 'error', text: MERGE_FAILED_MESSAGE },
+          ]);
         });
         expect(storedFavoriteIds()).toEqual(['tatin', 'curry']);
         expect(httpMock.match(MERGE_FAVORITES)).toEqual([]);
@@ -279,7 +282,7 @@ describe('FavoritesStore', () => {
         await toggled;
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry']);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -296,7 +299,7 @@ describe('FavoritesStore', () => {
         await toggled;
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         });
         expect(idsOf(store)).toEqual(['curry', 'tatin']);
       },
@@ -313,10 +316,12 @@ describe('FavoritesStore', () => {
       await toggled;
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({
-          kind: 'error',
-          text: 'Votre session a expiré. Connectez-vous pour continuer.',
-        });
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'error',
+            text: 'Votre session a expiré. Connectez-vous pour continuer.',
+          },
+        ]);
       });
       expect(session.state()).toEqual({ status: 'anonymous' });
       await vi.waitFor(() => {
@@ -436,7 +441,7 @@ describe('FavoritesStore', () => {
         reply(await nextRequest(ACCOUNT_FAVORITES));
 
         await vi.waitFor(() => {
-          expect(notifications.current()).toEqual({ kind: 'error', text: message });
+          expect(shownNotices(notifications)).toEqual([{ kind: 'error', text: message }]);
         });
         expect(idsOf(store)).toEqual([]);
         expect(localStorage.getItem(LOCAL_FAVORITES_KEY)).toBeNull();
@@ -457,10 +462,12 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({
-          kind: 'error',
-          text: 'Le service est indisponible. Réessayez plus tard.',
-        });
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'error',
+            text: 'Le service est indisponible. Réessayez plus tard.',
+          },
+        ]);
       });
       expect(idsOf(store)).toEqual(['tatin']);
     });
@@ -576,7 +583,9 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+        expect(shownNotices(notifications)).toEqual([
+          { kind: 'error', text: MERGE_FAILED_MESSAGE },
+        ]);
       });
       expect(shownWhilePending).toEqual(['curry', 'tatin']);
       expect(idsOf(store)).toEqual(['curry', 'tatin']);
@@ -607,7 +616,9 @@ describe('FavoritesStore', () => {
       );
 
       await vi.waitFor(() => {
-        expect(notifications.current()).toEqual({ kind: 'error', text: MERGE_FAILED_MESSAGE });
+        expect(shownNotices(notifications)).toEqual([
+          { kind: 'error', text: MERGE_FAILED_MESSAGE },
+        ]);
       });
       expect(idsOf(store)).toEqual(['curry', 'tatin']);
       expect(storedFavoriteIds()).toEqual(['tatin', 'curry']);
@@ -639,7 +650,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });
@@ -659,7 +670,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['risotto']);
       httpMock.verify();
     });
@@ -682,7 +693,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto', 'tatin']);
       httpMock.verify();
     });
@@ -705,7 +716,7 @@ describe('FavoritesStore', () => {
       await toggled;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });
@@ -728,7 +739,7 @@ describe('FavoritesStore', () => {
       await removed;
       await settle();
 
-      expect(notifications.current()).toEqual(UNAVAILABLE);
+      expect(shownNotices(notifications)).toEqual([UNAVAILABLE]);
       expect(idsOf(store)).toEqual(['curry', 'risotto']);
       httpMock.verify();
     });

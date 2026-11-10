@@ -75,7 +75,7 @@ export class FavoritesStore {
       this.acknowledge({ id, favorite }, viewer);
     } catch (cause) {
       this.rollBack(id, viewer);
-      this.notifications.notify('error', failureMessage(cause));
+      this.notifications.notify({ kind: 'error', text: failureMessage(cause) });
     } finally {
       this.writes = new Map([...this.writes].filter(([pendingId]) => pendingId !== id));
     }
@@ -139,7 +139,7 @@ export class FavoritesStore {
         this.pendingRead = null;
         this.acknowledged = [];
       }
-      this.notifications.notify('error', failureText(cause));
+      this.notifications.notify({ kind: 'error', text: failureText(cause) });
       return false;
     }
   }

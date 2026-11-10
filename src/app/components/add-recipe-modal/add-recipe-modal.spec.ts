@@ -213,7 +213,7 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
       refuse(422, { type: 'about:blank', title: 'Photo refusée', status: 422, code })(creation);
       await studio.settle();
 
-      expect(studio.alerts()).toStrictEqual([message]);
+      expect(studio.alerts()).toStrictEqual([`Erreur : ${message}`]);
       expect(studio.view.getByRole('dialog', { name: STUDIO })).toBeTruthy();
       expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
         'value',

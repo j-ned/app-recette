@@ -39,4 +39,11 @@ export const POLITENESS = {
   error: 'assertive',
 } as const satisfies Record<NoticeKind, Politeness>;
 
+export const NOTICE_LABEL = {
+  success: 'Succès',
+  info: 'Information',
+  warning: 'Avertissement',
+  error: 'Erreur',
+} as const satisfies Record<NoticeKind, string>;
+
 export const MAX_NOTICES = 3;

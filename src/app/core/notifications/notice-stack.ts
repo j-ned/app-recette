@@ -1,6 +1,7 @@
 import {
   MAX_NOTICES,
   NOTICE_DURATION_MS,
+  NOTICE_LABEL,
   POLITENESS,
   type HoldReason,
   type Notice,
@@ -129,5 +130,7 @@ export const expire = (stack: NoticeStack, now: number): NoticeStack =>
       notice.kind !== 'error' && notice.timing.mode === 'running' && notice.timing.deadline <= now,
   );
 
-export const announcement = (stack: NoticeStack, politeness: Politeness): string =>
-  stack.notices.find(({ id }) => id === stack.announced[politeness])?.text ?? '';
+export const announcement = (stack: NoticeStack, politeness: Politeness): string => {
+  const announced = stack.notices.find(({ id }) => id === stack.announced[politeness]);
+  return announced === undefined ? '' : `${NOTICE_LABEL[announced.kind]} : ${announced.text}`;
+};

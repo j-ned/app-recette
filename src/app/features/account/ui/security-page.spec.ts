@@ -252,7 +252,9 @@ describe('SecurityPage — /compte/securite', () => {
         },
       });
 
-      expect(view.getByRole('status').textContent.trim()).toBe('Votre mot de passe a été changé.');
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'Information : Votre mot de passe a été changé.',
+      );
       expect(changeForm().getByLabelText('Mot de passe actuel')).toHaveProperty('value', '');
       expect(changeForm().getByLabelText('Nouveau mot de passe')).toHaveProperty('value', '');
     });
@@ -382,7 +384,9 @@ describe('SecurityPage — /compte/securite', () => {
       request.flush(null, { status: 204, statusText: 'No Content' });
       await respond(linkedAccounts([aPasswordAccount()]));
 
-      expect(view.getByRole('status').textContent.trim()).toBe('Votre mot de passe a été défini.');
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'Information : Votre mot de passe a été défini.',
+      );
       expect(security().getByRole('region', { name: 'Changer mon mot de passe' })).toBeTruthy();
       expect(security().queryByRole('region', { name: 'Définir un mot de passe' })).toBeNull();
     });
@@ -450,7 +454,7 @@ describe('SecurityPage — /compte/securite', () => {
         await settle();
 
         expect(view.getByRole('status').textContent.trim()).toBe(
-          'Un lien de connexion a été envoyé à ana@example.com.',
+          'Information : Un lien de connexion a été envoyé à ana@example.com.',
         );
       });
 
@@ -813,7 +817,7 @@ describe('SecurityPage — /compte/securite', () => {
       expect(rowsIn(methods).map(textOf)).toEqual(['Mot de passe', 'Lien magique'].map(startsWith));
       expect(unlinkButtons(methods)).toEqual([]);
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'La méthode de connexion a été déliée.',
+        'Information : La méthode de connexion a été déliée.',
       );
     });
 
@@ -1020,7 +1024,9 @@ describe('SecurityPage — /compte/securite', () => {
       const after = rowsIn(devices).map(textOf);
       expect(after).toHaveLength(2);
       expect(after.some((row) => row.includes('Chrome sur Android'))).toBe(false);
-      expect(view.getByRole('status').textContent.trim()).toBe('L’appareil a été déconnecté.');
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'Information : L’appareil a été déconnecté.',
+      );
     });
 
     it('déconnecte tous les autres appareils et ne garde que celui-ci', async () => {
@@ -1043,7 +1049,7 @@ describe('SecurityPage — /compte/securite', () => {
         devices().queryByRole('button', { name: 'Déconnecter tous les autres appareils' }),
       ).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'Vos autres appareils ont été déconnectés.',
+        'Information : Vos autres appareils ont été déconnectés.',
       );
     });
 
@@ -1189,7 +1195,7 @@ describe('SecurityPage — /compte/securite', () => {
       (await pending(CHANGE_EMAIL)).flush({ status: true });
       await settle();
 
-      expect(view.getByRole('status').textContent.trim()).toBe(LINK_SENT);
+      expect(view.getByRole('status').textContent.trim()).toBe(`Information : ${LINK_SENT}`);
       expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
       expect(emailChange().queryByText(NEW_EMAIL)).toBeNull();
       expect(emailChange().getByLabelText('Nouvelle adresse email')).toHaveProperty('value', '');
@@ -1234,7 +1240,7 @@ describe('SecurityPage — /compte/securite', () => {
 
         expect(alertsIn(emailChange())).toEqual([message]);
         expect(emailChange().getByText(CURRENT_EMAIL)).toBeTruthy();
-        expect(view.queryByText(LINK_SENT)).toBeNull();
+        expect(view.queryAllByText(LINK_SENT, { exact: false })).toEqual([]);
       },
     );
 
@@ -1255,7 +1261,7 @@ describe('SecurityPage — /compte/securite', () => {
       expect(button.getAttribute('aria-busy')).toBe('true');
       for (const request of requests) request.flush({ status: true });
       await settle();
-      expect(view.getByRole('status').textContent.trim()).toBe(LINK_SENT);
+      expect(view.getByRole('status').textContent.trim()).toBe(`Information : ${LINK_SENT}`);
     });
 
     it('propose de changer d’adresse même si les méthodes de connexion sont illisibles', async () => {
@@ -1474,7 +1480,7 @@ describe('SecurityPage — /compte/securite', () => {
       );
       expect(twoFactor().queryByRole('img')).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'La double authentification est activée.',
+        'Information : La double authentification est activée.',
       );
       expect(twoFactorEnabled()).toBe(true);
     });
@@ -1640,7 +1646,7 @@ describe('SecurityPage — /compte/securite', () => {
         twoFactor().queryByRole('button', { name: 'Désactiver la double authentification' }),
       ).toBeNull();
       expect(view.getByRole('status').textContent.trim()).toBe(
-        'La double authentification est désactivée.',
+        'Information : La double authentification est désactivée.',
       );
     });
 
@@ -2060,7 +2066,9 @@ describe('SecurityPage — /compte/securite', () => {
       await leaveAfterDeletion();
 
       expect(sessionStatus()).toBe('anonymous');
-      expect(view.getByRole('status').textContent.trim()).toBe('Votre compte a été supprimé.');
+      expect(view.getByRole('status').textContent.trim()).toBe(
+        'Information : Votre compte a été supprimé.',
+      );
     });
 
     it('ne recrée pas sur l’appareil les favoris du compte supprimé', async () => {

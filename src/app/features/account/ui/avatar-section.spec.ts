@@ -152,7 +152,7 @@ describe('Photo de profil — /compte/informations', () => {
 
       expect(body).toEqual({ uploadId: ticket.id });
       expect(app.view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
-        'Photo de profil mise à jour.',
+        'Information : Photo de profil mise à jour.',
       );
       expect(app.headerPhoto()?.getAttribute('src')).toBe(ticket.publicUrl);
       expect(app.section().getByRole('img', { name: CURRENT_PHOTO }).getAttribute('src')).toBe(
@@ -237,7 +237,7 @@ describe('Photo de profil — /compte/informations', () => {
       );
 
       expect(app.view.getAllByRole('status').map((region) => region.textContent.trim())).toContain(
-        'Photo de profil retirée.',
+        'Information : Photo de profil retirée.',
       );
       expect(app.headerPhoto()).toBeNull();
       expect(app.section().queryByRole('img', { name: CURRENT_PHOTO })).toBeNull();

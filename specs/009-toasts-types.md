@@ -596,6 +596,113 @@ la nouvelle API de `NotificationStore`. Une fois ces symboles posés, les échec
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 18:32, 290 failed / 1150 total — build en échec, symboles applicatifs absents ; 860 autres verts).
 
+### Tranche 2 — les toasts s'affichent et se ferment
+
+Couche de test : composant `ToastStack` monté seul (`TestBed.createComponent`, store réel), requêtes
+par rôle et nom, `userEvent.setup({ advanceTimers })`. Projet zoneless : `vi.useFakeTimers()` posé
+dans le `beforeEach`, avant le montage ; l'horloge avance par `vi.advanceTimersByTimeAsync`, suivi de
+`fixture.whenStable()`. axe s'exécute en temps réel (`vi.useRealTimers()` juste avant `axe.run`,
+sinon il attend un minuteur figé). Un bouton « Action hors des toasts » est placé en tête du
+`<body>` : il sert d'origine du focus et d'élément hors pile pour Échap. Placement, animation et
+contraste ne sont pas observables sous jsdom : ils relèvent du Verify au navigateur.
+
+#### `src/app/shared/ui/toasts/toast-stack.spec.ts` (créé, 33 tests)
+
+| Test                                               | Scénario                                             | Assertions clés                                                                                                         |
+| -------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| intitulé et icône par type (×4)                    | une notice de chaque type                            | texte du toast `« <intitulé> : Recette enregistrée. »`, icônes du sprite `[<icône du type>, 'x']`, toutes `aria-hidden` |
+| un bouton « Fermer la notification » par toast     | succès + erreur                                      | boutons de chaque toast = `[[CLOSE], [CLOSE]]`                                                                          |
+| trois toasts au plus, le plus ancien en haut       | 4 notices non erreur                                 | `n2 n3 n4` dans l'ordre d'arrivée                                                                                       |
+| une erreur reste au 4ᵉ toast                       | erreur + 2 succès + succès                           | `Erreur : n1`, `n3`, `n4`                                                                                               |
+| fermeture au clic, liste retirée avec le dernier   | une erreur, clic sur Fermer                          | plus de liste `Notifications`, store vide                                                                               |
+| fermeture ciblée                                   | 3 toasts, fermer le 2ᵉ                               | `n1 n3`                                                                                                                 |
+| Échap sur le toast focalisé                        | focus dans le 2ᵉ, Échap                              | `n1 n3`                                                                                                                 |
+| Échap hors des toasts                              | focus sur l'élément extérieur, Échap                 | les deux toasts restent                                                                                                 |
+| un succès se ferme seul en 5 s                     | 4999 puis 1 ms                                       | présent, puis absent du DOM                                                                                             |
+| une erreur reste                                   | 1 h                                                  | toujours affichée                                                                                                       |
+| pause au survol                                    | survol à 1 s, 60 s, fin du survol                    | présent pendant le survol et 3999 ms après, absent à 4000                                                               |
+| pause au focus                                     | Tab dans le toast à 1 s, 60 s, Maj+Tab dehors        | focus revenu dehors ; présent 3999 ms après, absent à 4000                                                              |
+| fin du survol sans reprise si le focus reste       | focus + survol, fin du survol, 60 s, sortie du focus | présent après la fin du survol ; absent 7000 ms après la sortie du focus                                                |
+| focus après fermeture : toast suivant              | 3 erreurs, clic sur Fermer du 2ᵉ                     | focus sur Fermer de `n3`                                                                                                |
+| focus après fermeture du dernier : toast précédent | 2 erreurs, Échap sur `n2`                            | focus sur Fermer de `n1`                                                                                                |
+| focus rendu à l'origine quand la pile se vide      | Tab depuis l'élément extérieur, Échap                | focus sur l'élément extérieur                                                                                           |
+| origine disparue                                   | idem, élément extérieur retiré avant Échap           | le focus était sur Fermer ; pile vide ; focus sur `body`                                                                |
+| focus après éviction du toast focalisé             | focus sur `n1`, arrivée de `n4`                      | `n2 n3 n4`, focus sur Fermer de `n2`                                                                                    |
+| focus d'un toast non évincé                        | focus sur `n3`, arrivée de `n4`                      | focus inchangé                                                                                                          |
+| deux régions vivantes dès le rendu                 | aucune notice                                        | `[aria-live]` = [status, alert], `polite`/`assertive`, `aria-atomic="true"`, textes `''`                                |
+| annonce préfixée dans la seule région du type (×4) | une notice de chaque type                            | polite `Succès :` / `Information :` / `Avertissement :` / `''`, assertive `''` ou `Erreur : Fait.`                      |
+| régions sans bouton                                | succès + erreur                                      | aucun bouton dans les régions                                                                                           |
+| régions persistantes                               | erreur + succès, fermés tous les deux                | mêmes éléments (`toBe`), toujours connectés, vidés                                                                      |
+| toasts hors régions vivantes                       | succès, avertissement, erreur                        | 2 `[aria-live]` exactement, aucun `aria-live`/`status`/`alert`/`log` dans la liste, la liste sans `role`                |
+| axe sans violation (×3)                            | sans notice ; succès + info + avertissement ; erreur | 2 régions, nombre de toasts attendu, `violations` = `[]`                                                                |
+
+#### Suites existantes : nouveau contrat d'annonce
+
+À partir de T2, une région annonce `« <intitulé> : <texte> »`. Ce **changement de contrat**
+explicite (§ 3.2) modifie des valeurs attendues. Ce n'est donc pas une adaptation mécanique : les
+tests concernés sont rouges jusqu'au GREEN. Les types de T1 ne changent pas (le reclassement est en
+T3) : les succès actuels sont encore des `info` et s'annoncent « Information : … ». Aucune assertion
+n'est relâchée : chaque valeur garde l'égalité stricte et ne gagne que le préfixe.
+
+- `notice-stack.spec.ts` (8 tests) et `notification-store.spec.ts` (2 tests) : les annonces non vides
+  prennent le préfixe du type. Les annonces vides (`''`) ne changent pas.
+- `app.spec.ts` : 4 textes de région préfixés (`Erreur :` ×3, `Information :` ×1). Un test ajouté
+  vérifie le montage dans le shell : la notice apparaît dans la liste `Notifications`, se ferme au
+  clic, et la région redevient vide.
+- `security-page.spec.ts` (11 tests), `avatar-section.spec.ts` (2), `profile-info-page.spec.ts` (1),
+  `my-favorites-page.spec.ts` (1) et `add-recipe-modal.spec.ts` (4, refus de photo) : textes de
+  région préfixés.
+- `security-page.spec.ts`, refus génériques du changement d'adresse : `queryByText(LINK_SENT)` nul
+  devient `queryAllByText(LINK_SENT, { exact: false })` vide. Avec le préfixe, la requête exacte ne
+  trouverait plus jamais rien, même si le lien était annoncé, et le test passerait sans rien
+  vérifier. La requête par sous-chaîne couvre la région et le toast visible. L'assertion est plus
+  stricte.
+
+Méthode de balayage : une sonde jetable a été posée dans `live-region.ts`. Elle ajoutait le préfixe
+aux régions, plus une liste visible avec les textes et des boutons « Fermer la notification ». La
+suite complète a donné 23 échecs, tous des textes de région sans préfixe. Aucun n'était dû à un
+texte en double ou à un conflit de bouton. La sonde a ensuite été annulée avec
+`git checkout -- src/app/shared/ui/live-region.ts`. Les 23 tests sont ceux listés ci-dessus, hors
+T1. Aucune autre suite ne lit les régions du shell.
+
+#### Preuve RED (2026-11-10 18:56)
+
+- `pnpm ng cache clean` lancé avant.
+- `pnpm test` : le bundle ne se construit pas (`Could not resolve "./toast-stack"`). C'est le seul
+  symbole manquant, dû au GREEN.
+- Nature des échecs : un `toast-stack.ts` vide et jetable (`@Component({ selector:
+'app-toast-stack', template: '' })`), retiré ensuite, a permis de lancer la suite complète :
+  **67 failed / 1184 total**. On trouve 33 échecs dans `toast-stack.spec.ts`, 10 dans les specs de
+  T1 et 24 dans les suites du shell. Ce sont tous des `AssertionError` ou des
+  `TestingLibraryElementError` (élément attendu absent). Aucun délai dépassé, aucune erreur de
+  harnais.
+- Sans le fichier vide, `ng test --include` sur les 52 autres fichiers donne `34 failed | 1117
+passed (1151)`. Les 34 échecs sont les adaptations ci-dessus. Tout le reste est vert.
+- `pnpm typecheck` : 1 erreur, `TS2307 Cannot find module './toast-stack'`. `tsconfig.server.json`
+  est vert.
+- `pnpm lint` : 1 erreur, `no-unsafe-argument` sur `TestBed.createComponent(ToastStack)`. Elle vient
+  du module absent.
+- `pnpm format:check` : vert.
+
+Scaffold dû au GREEN :
+
+- `src/app/shared/ui/toasts/toast-stack.ts`, qui exporte `ToastStack` (`app-toast-stack`) ;
+- `toast.ts`, `toast-appearance.ts` ;
+- `NOTICE_LABEL` dans `notice.ts` ;
+- le préfixe dans `announcement` (`notice-stack.ts`) ;
+- les 5 icônes du manifeste + `pnpm icons:build` ;
+- `<app-toast-stack />` à la place de `<app-live-region />` dans `app.html`.
+
+Points de contrat pour l'implémentation :
+
+- le texte d'un toast doit être exactement `« <intitulé> : <texte> »`, intitulé `sr-only` compris ;
+- un toast n'a qu'un bouton ;
+- le survol est simulé sur le bouton Fermer : les gestionnaires `pointerenter`/`pointerleave`
+  posés sur l'hôte `app-toast` les reçoivent ;
+- Échap est un `keydown` qui remonte depuis le bouton focalisé.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-10 18:56, 67 failed / 1184 total — assertions comportementales, mesurées avec un `toast-stack.ts` vide et jetable ; sans lui, le bundle échoue sur le seul module `./toast-stack`).
+
 ## Implémentation
 
 ### Tranche 1
@@ -621,21 +728,60 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 3. **`@Injectable({ providedIn: 'root' })`** conservé plutôt que `@Service()`, comme le reste du
    dépôt.
 
+### Tranche 2
+
+- `ToastStack` (`app-toast-stack`) remplace `LiveRegion` dans `app.html` : deux régions `sr-only`
+  persistantes, `<ol aria-label="Notifications">` sous `@if`, `<li>` en `animate.enter` /
+  `animate.leave`. `Toast` (`app-toast`) porte la surface sur son hôte (pas de wrapper), Échap,
+  survol et focus via `host`. `TOAST_APPEARANCE` en `satisfies Record<NoticeKind, …>`,
+  `NOTICE_LABEL` dans `notice.ts`, préfixe d'annonce dans `announcement()`. `live-region.ts`
+  supprimé (aucune spec ni référence restante). 5 icônes ajoutées, sprite régénéré.
+- Animation de sortie du dernier toast : le `@if` qui retire l'`<ol>` ne la coupe pas. Lu dans
+  `@angular/core` 22.2.4 (`runLeaveAnimationsWithCallbackImpl`, `collectNestedViewAnimations`) :
+  au retrait d'une vue, Angular parcourt les nœuds descendants et les vues imbriquées (`@for`) et
+  attend leurs `animate.leave` avant de détacher. L'`<ol>` reste donc dans le DOM pendant les
+  150 ms de sortie du dernier `<li>`. Pas d'`<ol>` masquée gardée en permanence. À confirmer au
+  Verify navigateur.
+
+Écarts au plan validés par l'utilisateur (2026-11-10) :
+
+1. `(focusin)` posé sur chaque `<li>` (l'id vient du `@for`) ; `(focusout)` reste sur l'`<ol>`.
+2. Réparation du focus gardée : un `focusout` sans `relatedTarget` (retrait du DOM) n'oublie pas
+   le toast focalisé, et rien n'est fait si le focus est déjà sur un élément vivant hors pile.
+3. `Toast` expose `focus()`, appelé par `ToastStack` via `viewChildren(Toast)`.
+4. Translation d'animation en `0.5rem` au lieu de 8 px (règle « pas de px »).
+
 ## Journal des tranches
 
 - **Tranche 1 — la pile typée vit et expire seule** : GREEN 1150 / 1150 · refactor : un
   commentaire retiré (il décrivait le minuteur sans en donner la raison), reste du diff relu sans
   autre changement · serveur rapide 940 passed / 240 skipped.
+- **Tranche 2 — les toasts s'affichent et se ferment** : GREEN 1184 / 1184 · refactor : lecture de
+  `viewChildren(Toast)` sortie du suivi de l'effet de réparation du focus (lue seulement au moment
+  de déplacer le focus), reste du diff relu sans autre changement · serveur rapide 940 passed /
+  240 skipped.
 
 ## Verify
 
-Tranche 1 — **non jouée au navigateur** : le brief interdit de lancer un serveur. La preuve est
-pourtant due, parce que la tranche touche une surface déjà atteignable (`LiveRegion` et
-les 14 émetteurs).
+Tranches 1 et 2 — **jouées au navigateur** le 2026-11-10 (session principale), front seul
+`ng serve --port 4201` (API absente : 502 attendus en console, seules erreurs relevées), notices
+injectées par le store depuis la console de développement (`ng.getComponent`).
 
-Couverture d'intégration à défaut (pas une preuve runtime) : `app.spec.ts`, « App — régions live
-partagées » (shell complet monté sur `/`, deux régions persistantes, erreur dans `alert`,
-information dans `status`, axe sans violation), vert dans `pnpm test` (1150 / 1150).
+- **1280 × 800** : pile en bas à droite, marges 24 px, largeur 384 px, `z-index: 60`,
+  `pointer-events: none` sur le conteneur (clics autour non bloqués). Quatre types rendus
+  (icône, bordure colorée, texte, bouton « Fermer »).
+- **800 × 600** et **375 × 812** : pleine largeur avec marges sur mobile, aucun défilement
+  horizontal, texte sur deux lignes lisible.
+- **Éviction** : avec succès + avertissement + erreur affichés, une info ajoutée évince le succès ;
+  l'erreur reste (décision « erreurs en dernier »).
+- **Régions** : exactement deux `[aria-live]` — `status`/`polite` « Information : Un lien de
+  connexion a été envoyé à ana@example.com. », `alert`/`assertive` « Erreur : Le service est
+  indisponible. Réessayez plus tard. ».
+- **Sortie du dernier toast** : après `dismiss`, le `<li>` reste dans le DOM avec `toast-leave` et
+  une animation active, puis disparaît : le `@if` ne coupe pas l'animation.
+- **Non vérifié** : la fluidité des animations (panneau du navigateur masqué, animations
+  ralenties) et le rendu sous `prefers-reduced-motion: reduce` (règle CSS vérifiée sous
+  `@media (prefers-reduced-motion: no-preference)` seulement). Contrastes : ratios calculés au
+  plan, pas mesurés au navigateur.
 
-Résultat : pas de verdict. À jouer (`pnpm start` + API, `/` à 1280 et 375, déclencher une
-information et une erreur, vérifier les régions et la console) avant la revue.
+Résultat : **PASS** sous ces réserves.

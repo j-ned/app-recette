@@ -46,10 +46,10 @@ describe('push', () => {
   });
 
   it.each([
-    { kind: 'success', polite: 'Ajoutée.', assertive: '' },
-    { kind: 'info', polite: 'Ajoutée.', assertive: '' },
-    { kind: 'warning', polite: 'Ajoutée.', assertive: '' },
-    { kind: 'error', polite: '', assertive: 'Ajoutée.' },
+    { kind: 'success', polite: 'Succès : Ajoutée.', assertive: '' },
+    { kind: 'info', polite: 'Information : Ajoutée.', assertive: '' },
+    { kind: 'warning', polite: 'Avertissement : Ajoutée.', assertive: '' },
+    { kind: 'error', polite: '', assertive: 'Erreur : Ajoutée.' },
   ] as const)('annonce une notice $kind dans sa seule région', ({ kind, polite, assertive }) => {
     const stack = push(EMPTY, message(kind, 'Ajoutée.'), 1, 0);
 
@@ -64,8 +64,8 @@ describe('push', () => {
       message('warning', 'Avertissement.'),
     ]);
 
-    expect(announcement(stack, 'polite')).toBe('Avertissement.');
-    expect(announcement(stack, 'assertive')).toBe('Erreur.');
+    expect(announcement(stack, 'polite')).toBe('Avertissement : Avertissement.');
+    expect(announcement(stack, 'assertive')).toBe('Erreur : Erreur.');
   });
 
   describe('message identique à une notice affichée', () => {
@@ -118,7 +118,7 @@ describe('push', () => {
       const again = push(stack, message('success', 'Ancien.'), 3, 1000);
 
       expect(idsOf(again)).toEqual([1, 2]);
-      expect(announcement(again, 'polite')).toBe('Récent.');
+      expect(announcement(again, 'polite')).toBe('Information : Récent.');
     });
 
     it('ajoute un même texte sous un autre type', () => {
@@ -159,7 +159,7 @@ describe('push', () => {
 
       expect(textsOf(next)).toEqual(['Erreur 1.', 'Erreur 2.', 'Erreur 3.']);
       expect(announcement(next, 'polite')).toBe('');
-      expect(announcement(next, 'assertive')).toBe('Erreur 3.');
+      expect(announcement(next, 'assertive')).toBe('Erreur : Erreur 3.');
     });
   });
 });
@@ -183,7 +183,7 @@ describe('dismiss', () => {
   it('garde l’annonce en cours quand la notice retirée n’est pas celle annoncée', () => {
     const stack = pushAll([message('success', 'Ancien.'), message('success', 'Récent.')]);
 
-    expect(announcement(dismiss(stack, 1), 'polite')).toBe('Récent.');
+    expect(announcement(dismiss(stack, 1), 'polite')).toBe('Succès : Récent.');
   });
 
   it('laisse la pile inchangée pour un id absent', () => {

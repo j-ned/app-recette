@@ -275,7 +275,9 @@ describe('App — régions live partagées', () => {
     const after = liveRegions(root);
     expect(after.alert).toEqual(before.alert);
     expect(after.status).toEqual(before.status);
-    expect(textsOf(after.alert)).toEqual(['Le service est indisponible. Réessayez plus tard.']);
+    expect(textsOf(after.alert)).toEqual([
+      'Erreur : Le service est indisponible. Réessayez plus tard.',
+    ]);
     expect(textsOf(after.status)).toEqual(['']);
   });
 
@@ -289,8 +291,25 @@ describe('App — régions live partagées', () => {
     const after = liveRegions(root);
     expect(after.status).toEqual(before.status);
     expect(after.alert).toEqual(before.alert);
-    expect(textsOf(after.status)).toEqual(['Recette enregistrée.']);
+    expect(textsOf(after.status)).toEqual(['Information : Recette enregistrée.']);
     expect(textsOf(after.alert)).toEqual(['']);
+  });
+
+  it('montre la notice dans la pile visible du shell et la retire à la fermeture', async () => {
+    const { root, view, fixture } = await startAppAt('/');
+
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
+    await fixture.whenStable();
+    const stack = view.getByRole('list', { name: 'Notifications' });
+    const shown = within(stack)
+      .getAllByRole('listitem')
+      .map((toast) => toast.textContent.replace(/\s+/g, ' ').trim());
+    await userEvent.click(within(stack).getByRole('button', { name: 'Fermer la notification' }));
+    await fixture.whenStable();
+
+    expect(shown).toEqual(['Information : Recette enregistrée.']);
+    expect(view.queryByRole('list', { name: 'Notifications' })).toBeNull();
+    expect(textsOf(liveRegions(root).status)).toEqual(['']);
   });
 
   it('ne présente aucune violation axe sur / avec un message affiché', async () => {
@@ -329,7 +348,7 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     await settle();
 
     expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Votre session a expiré. Connectez-vous pour continuer.',
+      'Erreur : Votre session a expiré. Connectez-vous pour continuer.',
     ]);
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty('value', '');
   });
@@ -346,7 +365,7 @@ describe('App — écritures refusées depuis la fenêtre d’ajout', () => {
     await fixture.whenStable();
 
     expect(textsOf(liveRegions(root).alert)).toEqual([
-      'Trop de requêtes. Réessayez dans 30 secondes.',
+      'Erreur : Trop de requêtes. Réessayez dans 30 secondes.',
     ]);
     expect(view.getByRole('heading', { name: STUDIO })).toBeTruthy();
     expect(view.getByLabelText('Titre de la recette *')).toHaveProperty(

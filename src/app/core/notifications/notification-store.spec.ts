@@ -176,7 +176,7 @@ describe('NotificationStore', () => {
       store().notify({ kind: 'success', text: 'Ancien.' });
 
       expect(textsOf()).toEqual(['Ancien.', 'Récent.']);
-      expect(store().announcement('polite')()).toBe('Récent.');
+      expect(store().announcement('polite')()).toBe('Information : Récent.');
     });
   });
 
@@ -266,8 +266,8 @@ describe('NotificationStore', () => {
       store().notify({ kind: 'error', text: 'Erreur.' });
       store().notify({ kind: 'warning', text: 'Avertissement.' });
 
-      expect(store().announcement('polite')()).toBe('Avertissement.');
-      expect(store().announcement('assertive')()).toBe('Erreur.');
+      expect(store().announcement('polite')()).toBe('Avertissement : Avertissement.');
+      expect(store().announcement('assertive')()).toBe('Erreur : Erreur.');
     });
 
     it('vide la région de la notice annoncée fermée, sans y remettre la précédente', () => {

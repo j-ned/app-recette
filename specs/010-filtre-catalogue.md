@@ -1354,11 +1354,123 @@ Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
 - Point non bloquant 2 : `title="Filtres"` ajouté sur le bouton icône (info-bulle pour un
   utilisateur voyant). Le nom accessible ne change pas.
 
+### Troisième re-revue de PR (`6a6f883`)
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, sans API (502 attendus sur
+`/api`). URL : `/?temps=30&difficulte=facile&vegetarien=1` (badge « 3 »).
+
+- **Méthode** :
+  - mesure par `getBoundingClientRect` après **1.3 s** d'attente, car le champ de recherche a
+    une transition de largeur ;
+  - à 500 ms, une mesure prise en pleine animation donne des positions fausses (constat fait
+    pendant cette revue) ;
+  - référence `main` reconstruite dans la même page, comme lors de la seconde re-revue.
+- **Mesures** : la barre d'onglets n'est jamais plus étroite que sur `main`, et `scrollWidth`
+  est toujours égal au viewport. Résultat : PASS.
+
+  | Largeur | Recherche | Filtres | Avatar    | Avatar, `main` | Onglets ce diff / `main` | Chevauchements      |
+  | ------- | --------- | ------- | --------- | -------------- | ------------------------ | ------------------- |
+  | 320     | fermée    | visible | 276–308   | 276–308        | — / —                    | aucun (`main` : 2)  |
+  | 320     | ouverte   | masqué  | 288–320   | 300–332        | — / —                    | identiques à `main` |
+  | 375     | fermée    | visible | 331–363   | 331–363        | — / —                    | aucun               |
+  | 375     | ouverte   | masqué  | 331–363   | 331–363        | — / —                    | aucun (`main` : 2)  |
+  | 640     | fermée    | visible | 572–624   | 572–624        | — / —                    | aucun               |
+  | 640     | ouverte   | visible | 572–624   | 572–624        | — / —                    | identiques à `main` |
+  | 700     | fermée    | visible | 632–684   | 632–684        | — / —                    | aucun               |
+  | 768     | fermée    | visible | 668–720   | 668–720        | 51 / 42                  | aucun               |
+  | 768     | ouverte   | visible | 668–720   | 668–720        | 0 / 0                    | identiques à `main` |
+  | 1024    | fermée    | visible | 924–976   | 924–976        | 291 / 282                | aucun               |
+  | 1024    | ouverte   | visible | 924–976   | 924–976        | 75 / 66                  | aucun               |
+  | 1280    | fermée    | visible | 1180–1232 | 1180–1232      | 542 / 538                | aucun               |
+  | 1280    | ouverte   | visible | 1180–1232 | 1180–1232      | 331 / 322                | aucun               |
+  - À 320 px, recherche ouverte, il reste un seul chevauchement : la pastille « R » sous le
+    champ. Sur `main`, il y en avait deux (logo × loupe et logo × champ).
+  - Aux autres largeurs « ouverte », les chevauchements logo × recherche sont **identiques**
+    à `main` : ils sont préexistants, ni introduits ni aggravés.
+
+- **Capture** : `mcp-Claude_Browser-blob-1794386825418-h6vqxd.png` (320 px, recherche ouverte),
+  dans le dossier `tool-results/` de la session. On y voit le champ, « + », « Se connecter »
+  et l'avatar entièrement visible.
+- **Nom et info-bulle** : le bouton a pour nom « Filtres, 3 actifs » (texte `sr-only`) et
+  pour `title` « Filtres », qui devient la description et n'écrase pas le nom.
+- **Console** : aucune erreur JavaScript ni warning applicatif. Seules erreurs :
+  `Failed to load resource: 502 (Bad Gateway)` sur `/api`, attendues.
+- **Non observé** : l'état connecté, faute d'API.
+- **Serveur** :
+  - groupe `75414` tué (`TERM` puis `KILL`), aucun processus restant ;
+  - `ss -ltnp | grep -E ":(3000|4200|4201)\b"` ne renvoie aucune ligne ;
+  - 4201 est libre, et 3000 et 4200 n'étaient pas en écoute.
+- **Verdict verify** : **PASS**.
+  - 320 et 375 px : recherche ouverte et fermée, sans régression par rapport à `main`.
+  - Aucune régression au-dessus de `sm`.
+
 ## Review code
+
+### Troisième re-revue — `git diff 5f9e2b5..6a6f883` (2026-11-11)
+
+**Verdict** : APPROVED
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
+après `pnpm ng cache clean` (exit 0).
+
+| Commande                     | Exit | Résultat                |
+| ---------------------------- | ---- | ----------------------- |
+| `pnpm run icons:check`       | 0    | —                       |
+| `pnpm run format:check`      | 0    | —                       |
+| `pnpm run typecheck`         | 0    | —                       |
+| `pnpm run lint`              | 0    | —                       |
+| `pnpm run test`              | 0    | **1619 passed / 1619**  |
+| `pnpm run test:server:quick` | 0    | 942 passed, 240 skipped |
+| `pnpm run build`             | 0    | —                       |
+
+**Checks mécaniques** : `aak-checks.sh --diff 5f9e2b5..HEAD` (mêmes options). Résumé :
+`1 hit(s) — altitude` (`navbar.ts`, advisory, déjà connu). Aucun hit d'archéologie. Le
+commentaire de template est un WHY d'une ligne.
+
+**Warnings de gate** : aucun (0 occurrence de `warn` sur les huit journaux).
+
+**Rendu compilé** : N/A
+
+**Preuve de verify runtime** : ✅ — PASS. Cf. `## Verify` › « Troisième re-revue de PR ».
+
+**Score de mutation** : N/A (profil sans outil)
+
+**Conventions Angular 20+** : ✅
+
+- `[class.max-sm:hidden]` est une liaison de classe sur l'hôte, sans wrapper, et la classe est
+  bien générée : `display: none` est mesuré sous `sm`.
+- La condition reprend exactement celle qui affiche le champ (`isSearchOpen() ||
+recipeService.searchQuery()`).
+
+**Cross-platform** : ✅
+
+**Tests** : ✅ — aucune assertion modifiée, et les noms accessibles restent épinglés.
+
+**Sécurité** : ✅
+
+**Alignement spec** : ✅
+
+- Le bloquant de la seconde re-revue est levé : à 320 px, recherche ouverte, l'avatar est en
+  x 288–320, entièrement visible (x 300–332 sur `main`).
+- Les changements visuels sont validés par l'utilisateur et consignés.
+
+**Risque résiduel** (advisory, § 8) :
+
+- Réversibilité `continu`, sans migration ni état persistant.
+- **Non couvert au navigateur** faute d'API : l'état connecté, les carrousels, la pastille, la
+  grille filtrée et la région de statut. Ces points ne sont couverts qu'en jsdom, avec la règle
+  axe `color-contrast` coupée.
+- **Compromis assumé sous `sm`** : tant qu'une recherche porte un texte, le bouton « Filtres »
+  et son badge sont masqués. On ne peut donc pas modifier les critères, ni voir leur nombre,
+  sans vider la recherche. Les critères restent appliqués, et l'en-tête des résultats ainsi que
+  la région de statut le reflètent. À tracer si un retour utilisateur le signale.
+- **Dette préexistante, non aggravée** : de 640 à 1023 px, recherche ouverte, le champ
+  recouvre le logo comme sur `main`.
 
 ### Seconde re-revue — `git diff b99ecea..5f9e2b5` (2026-11-11)
 
-**Verdict** : REJECTED
+**Verdict** : REJECTED (remplacé par la troisième re-revue ci-dessus)
 
 **Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
 après `pnpm ng cache clean` (exit 0), avec une sortie relue.

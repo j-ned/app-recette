@@ -43,7 +43,7 @@ import { Icon } from '../../shared/ui/icon/icon';
             R
           </div>
           <span
-            class="text-xl md:text-2xl font-black tracking-wider text-red-600 uppercase drop-shadow"
+            class="sr-only sm:not-sr-only text-xl md:text-2xl font-black tracking-wider text-red-600 uppercase drop-shadow"
           >
             RECETTE<span class="text-white font-extrabold">FLIX</span>
           </span>
@@ -71,7 +71,7 @@ import { Icon } from '../../shared/ui/icon/icon';
       </div>
 
       <!-- Actions Droite : Recherche, Bouton Ajouter, Profil -->
-      <div class="flex items-center gap-2 sm:gap-3 md:gap-5">
+      <div class="flex items-center gap-1 sm:gap-3 md:gap-5">
         <!-- Barre de recherche dépliable -->
         <div class="relative flex items-center">
           <div

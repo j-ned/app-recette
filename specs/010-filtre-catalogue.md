@@ -921,6 +921,33 @@ Scaffold dû au GREEN :
 - `src/app/components/navbar/navbar.ts` : `<app-catalog-filters />` entre la recherche et « Créer Recette » ; `showCatalogue` sur `isCatalogueUrl`.
 - Icône `sliders` et `pnpm icons:build` : vérifiés par `icons:check`, sans test dédié.
 
+### Tranche 4bis — corrective : revue de code, point 2
+
+Origine : `## Review code`, point 2. `replaceUrl` est décidé sur la cible de la navigation en cours ; depuis `/compte`, deux changements enchaînés remplacent l'entrée de la page d'origine.
+
+Contrat : `replaceUrl` se décide sur la page affichée, `lastSuccessfulNavigation()?.finalUrl` ; la base des critères reste `currentNavigation()?.extractedUrl ?? lastSuccessfulNavigation()?.finalUrl`.
+
+**Facade** — `src/app/features/recipes/catalog.facade.spec.ts`, `describe('CatalogFacade — critères écrits dans l’adresse')`, 1 test ajouté :
+
+- `Retour ramène encore à la page d’origine après deux changements enchaînés sans attendre` : routes `''` et `compte`, `setUpLocationChangeListener()`, arrivée sur `/compte`, puis `updateCriteria({ maxTotalMinutes: 30 })` et `updateCriteria({ vegetarianOnly: true })` dans la même tâche, un seul `whenStable`.
+  - `urlChanges` depuis avant l'arrivée vaut `['/compte', '/?temps=30&vegetarien=1']` : la page d'origine, puis **une seule** entrée poussée pour le catalogue, sans `replace:`. La première navigation est annulée par la seconde avant d'avoir rien écrit : l'équivalent observable de « un `go` puis un `replace` » est donc un seul `go`.
+  - `router.url` vaut `'/?temps=30&vegetarien=1'` : les deux critères, aucun clic perdu.
+  - Après `goBack`, `router.url` vaut `'/compte'`.
+- L'assertion d'historique précède `goBack` : sur le code actuel, le test échoue sur elle, sans attendre un `NavigationEnd` qui ne viendrait peut-être pas.
+
+**Adaptations des suites existantes** : aucune. `expect(` existants inchangés ; 3 ajoutés.
+
+**Sweep** : `replaceUrl`, `lastSuccessfulNavigation`, `currentNavigation`, `urlChanges` sur les `*.spec.ts`. Les tests d'historique existants (« remplace l'entrée d'historique du catalogue à chaque commande », « ajoute une seule entrée depuis une autre page, que Retour referme », et le test composant depuis `/compte`) attendent entre les commandes : la page affichée et la cible coïncident, leurs oracles ne bougent pas. Ils restent verts sous sonde.
+
+**Sonde réaliste** (jetable, `catalog.facade.ts` restauré par `git checkout --`) : dans `writeCriteria`, `replaceUrl` calculé sur `this.router.lastSuccessfulNavigation()?.finalUrl` passé à `isCatalogueUrl`, la base de contenu inchangée. Résultat `pnpm run test` : **1619 passed / 1619 total**, 64 fichiers. L'oracle est donc atteignable sans casser les tests d'historique existants.
+
+**Preuve RED** :
+
+- RED confirmé via la commande test du profil le 2026-11-11 09:08, après `pnpm run ng cache clean` : **1 failed / 1619 total** (`pnpm run test`, 1 fichier en échec, 63 verts).
+- Nature de l'échec : `AssertionError` sur `urlChanges` — attendu `'/?temps=30&vegetarien=1'`, reçu `'replace: /?temps=30&vegetarien=1'`. C'est le défaut décrit : l'entrée de `/compte` est remplacée. Aucune erreur de harnais, aucun délai dépassé.
+- `pnpm run typecheck` vert ; `prettier --check` et `eslint` verts sur le fichier touché ; motif d'archéologie du profil : aucun résultat.
+- `pnpm test:server` non relancé : aucun fichier serveur touché.
+
 ## Implémentation
 
 ### Tranche 1 — le profil filtre tout le catalogue
@@ -1069,3 +1096,245 @@ replaceUrl: isCatalogueUrl(base) })`, sans `queryParamsHandling`. Avant toute na
 - **Tranche 2 — la pastille, l'état vide et l'annonce** : GREEN 1379 passed / 1379 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : ni nom cryptique, ni wrapper redondant, ni dérivation restée dans un composant)
 - **Tranche 3 — des critères lus depuis l'URL** : GREEN 1580 passed / 1580 total · refactor : renommage du prédicat de critères local à `catalogPredicate` (`matches` → `meetsCriteria`) ; passe manuelle sur le diff (`simplify` indisponible en sous-agent) : ni wrapper redondant, ni dérivation restée dans un composant, ni export sans consommateur hors des deux symboles du codec attendus par la tranche 4
 - **Tranche 4 — le panneau « Filtres »** : GREEN 1618 passed / 1618 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : écriture de l'URL déjà factorisée en un seul `writeCriteria` privé, `resetFilters` réutilise `resetCriteria`, placement du panneau porté par `host`, ni nom cryptique ni export sans consommateur)
+- **Tranche 4bis — corrective** : GREEN 1619 passed / 1619 total · refactor : `writeCriteria` ne prend plus la base en paramètre (la décision `replaceUrl` lit la page affichée)
+
+## Verify
+
+### Revue de PR
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`. L'API n'a pas été lancée, car
+elle pointe vers une vraie base Neon.
+
+- **Conditions** :
+  - les appels `/api` répondent 502, comme attendu ;
+  - le catalogue affiche donc « Catalogue indisponible » ;
+  - les carrousels, la grille, la pastille et l'état vide n'ont **pas** pu être observés au
+    navigateur ;
+  - l'état connecté (avatar dans le header) n'a pas été observé non plus.
+- **Étapes et résultats** :
+  1. **1280 px, `/`** : le bouton « Filtres » est visible après la recherche. Au clic,
+     `aria-expanded` passe à `true`, `aria-controls="catalog-filters-panel"` est posé, et le
+     panneau s'ouvre en `absolute` sous le bouton (288 px de large), sans débordement. PASS.
+  2. **Clics réels** sur « 30 min », puis « Facile », puis « Moyen » :
+     - l'URL suit, avec `/?temps=30`, puis `/?temps=30&difficulte=facile`, puis
+       `/?temps=30&difficulte=facile,moyen` ;
+     - `history.length` reste inchangé (`replaceUrl`) ;
+     - le nom du bouton vaut « Filtres, 2 actifs », et le badge visible « 2 » est
+       `aria-hidden` ;
+     - `localStorage` ne contient que `theme`, et `sessionStorage` est vide.
+
+     PASS.
+
+  3. **Échap**, focus sur la case « Moyen » : le panneau se ferme, `aria-expanded` vaut
+     `false`, `aria-controls` est retiré, et le focus revient au bouton (`:focus-visible`).
+     L'URL est inchangée. PASS.
+  4. **Depuis `/connexion?returnUrl=%2Fcompte`** :
+     - « 30 min » mène à `/?temps=30`, avec **une** entrée d'historique ajoutée ;
+     - « Végétarien uniquement » mène à `/?temps=30&vegetarien=1`, sans nouvelle entrée ;
+     - `returnUrl` n'est pas recopié ;
+     - `history.back()` ramène à `/connexion?returnUrl=%2Fcompte`.
+
+     PASS.
+
+  5. **Contraste réel** (couleurs calculées dans le navigateur, fond du panneau
+     `oklch(0.141 0.005 285.823)`) : tous les ratios atteignent le seuil, conformes au tableau
+     du § 6. PASS.
+
+     | Élément                      | Ratio | Seuil |
+     | ---------------------------- | ----- | ----- |
+     | Libellés                     | 19.90 | 4.5   |
+     | `legend`                     | 7.59  | 4.5   |
+     | Badge (blanc sur `red-600`)  | 4.77  | 4.5   |
+     | `accent` des contrôles       | 4.17  | 3     |
+     | Bordure de « Réinitialiser » | 4.12  | 3     |
+
+  6. **375 px, panneau ouvert, superposition sous le header** (risque § 8) :
+     - le panneau est `fixed`, à `left 16 / right 359 / top 64`, 396 px de haut, sans
+       défilement horizontal (`scrollWidth` 375) ;
+     - avec un `backdrop-filter` forcé sur le header (état « défilé », impossible à atteindre
+       sur une page courte), le rectangle est **identique** ;
+     - le header est en `overflow: visible`.
+
+     PASS.
+
+  7. **375 px, header** : FAIL.
+     - **Sans critère** : le bouton « Rechercher » (x 169–189) chevauche le logo
+       « RECETTEFLIX », dont le texte finit à x 189.5. La loupe se dessine sur « FLIX ».
+     - **Avec critères** : le bouton « Filtres » (x 181–235) chevauche aussi le logo.
+     - **Contre-épreuve** (hôte `app-catalog-filters` masqué pour la mesure) : la recherche
+       revient à x 205, sans chevauchement. La régression vient donc de l'insertion du bouton
+       « Filtres » dans le header.
+- **Console** :
+  - aucune erreur JavaScript ni warning applicatif ;
+  - seules erreurs, attendues : `Failed to load resource: 502 (Bad Gateway)` sur `/api`, car
+    l'API est absente ;
+  - un warning Canvas2D a été émis par le script de mesure du contraste du reviewer, pas par
+    l'app.
+- **Captures** (pane navigateur de la session, sous
+  `~/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/`) :
+  - panneau ouvert à 1280 px : `mcp-Claude_Browser-blob-1794384125549-dmg2um.jpg` ;
+  - panneau ouvert à 375 px : `mcp-Claude_Browser-blob-1794384183640-hjt0lv.jpg` ;
+  - logo chevauché à 375 px, avec critères : `mcp-Claude_Browser-blob-1794384188474-1xzyd9.png` ;
+  - logo chevauché à 375 px, sans critère : `mcp-Claude_Browser-blob-1794384205459-f2tele.jpg`.
+- **Serveur** :
+  - groupe de processus `29981` tué ;
+  - `ss -ltnp` indique que le port 4201 est libre ;
+  - les ports 3000 et 4200 n'ont pas été touchés, et aucun n'était en écoute.
+- **Verdict verify** : **FAIL**. Le comportement est conforme (étapes 1 à 6 en PASS), mais le
+  rendu à 375 px régresse (étape 7).
+
+### Correctifs de revue (tranche 4bis) — session principale, 2026-11-11
+
+- **Point 1 (bloquant) — barre mobile** : sous `sm`, le libellé du logo passe en
+  `sr-only sm:not-sr-only` (pastille « R » seule, nom accessible inchangé) et la rangée
+  d'actions passe de `gap-2` à `gap-1`. Mesuré au navigateur (front seul, 4201) par
+  `getBoundingClientRect` : 0 chevauchement à 375 et 320 px, anonyme et connecté (simulé),
+  avec et sans badge, header défilé ; `scrollWidth` = viewport ; desktop inchangé (1280 px).
+- **Point 2 — historique** : `replaceUrl` se décide sur la page affichée
+  (`lastSuccessfulNavigation()?.finalUrl`), la base des critères reste `commandBase()`.
+  Test de régression « Retour ramène encore à la page d'origine après deux changements
+  enchaînés sans attendre » : rouge avant, vert après.
+- **Point 3** : `focus-visible` sur « ✕ Réinitialiser les filtres » (`catalog-results.ts`).
+
+## Review code
+
+**Verdict** : REJECTED
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Sortie complète relue pour chaque gate,
+après `pnpm ng cache clean` (exit 0).
+
+| Commande                     | Exit | Résultat                                        |
+| ---------------------------- | ---- | ----------------------------------------------- |
+| `pnpm run icons:check`       | 0    | sprite `0f54427efb82` à jour                    |
+| `pnpm run format:check`      | 0    | —                                               |
+| `pnpm run typecheck`         | 0    | app, spec et server                             |
+| `pnpm run lint`              | 0    | —                                               |
+| `pnpm run test`              | 0    | 64 fichiers, **1618 passed / 1618**             |
+| `pnpm run test:server:quick` | 0    | 39 fichiers, 942 passed, 240 skipped (Postgres) |
+| `pnpm run build`             | 0    | initial 974.92 kB                               |
+
+**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology <motif du profil> --page-suffix -page.ts`. Résumé : `3 hit(s) — immutabilite altitude`, tous triés ci-dessous.
+
+- `[immutabilite]` `catalog.facade.ts:69` : `[...visibleRecipes()].sort(…)` trie une copie locale,
+  pas une structure partagée. Levée motivée ; `toSorted` serait plus lisible (facultatif).
+- `[altitude]` × 2 : voir « Altitude composant ».
+
+Seuils d'altitude par défaut (le profil les fixe aux défauts universels).
+
+**Warnings de gate** : aucun. Sorties relues en entier : aucun `warning` dans le build, le lint,
+le typecheck ou les tests ; aucun bruit stderr dans `ng test`.
+
+**Rendu compilé** : N/A. Aucun composant à sélecteur attribut, ni `shared/ui/**` touché hors
+manifeste d'icônes.
+
+**Preuve de verify runtime** : ❌ — FAIL au rendu à 375 px. Cf. `## Verify` › « Revue de PR »,
+étape 7.
+
+**Score de mutation** : N/A (profil sans outil : « Commande de mutation : à câbler »).
+
+**Conventions Angular 20+** : ✅ — standalone, `inject()`, `input()`/`output()`, control flow
+moderne, aucun `effect()`, aucun `subscribe()`. `CatalogFacade` est une facade au bon nom :
+elle ne possède aucun état et n'expose que des `Signal`. Aucune arête `core → features`
+ajoutée (`core/**` n'importe rien de `features/**` de nouveau). Domaine sans `@angular/*`.
+Zod depuis `unknown`. Aucun `queryParamsHandling`.
+
+**Cross-platform** : ✅ (profil `aucun`, aucun import plateforme).
+
+**Tests** : ✅
+
+- Fixtures par `aRecipe` et `someCriteria`.
+- Aucun snapshot, aucun `getByTestId`, aucun `fireEvent`, aucun helper zone.
+- `it.each` pour les cas paramétrés.
+- Migration des `computed` retirés vérifiée ligne à ligne :
+  - les 7 assertions de `heroRecipe` et `filteredRecipes` se retrouvent à l'identique dans
+    `catalog.facade.spec.ts:76-178`, avec les mêmes données et les mêmes matchers ;
+  - dans `recipe.service.spec.ts`, seuls des `setActiveCategory('Ma Liste')` de construction
+    sont retirés.
+- Adaptations `app.spec.ts` et `security-page.spec.ts` : seul le sélecteur de région change
+  (`liveRegions` devient `toastRegions` ou `toastStackOf`), sans aucune valeur attendue
+  modifiée.
+
+**Sécurité** : ✅
+
+- `parseCatalogQuery` part de `unknown`, et une clé inconnue est ignorée.
+- Pas de recopie de `token` ni de `returnUrl` : tests et navigateur, étape 4.
+- Aucun critère en stockage.
+
+**Alignement spec** : ✅ — les fichiers du § 2 sont tous présents.
+
+- CA1 : un seul point d'application. Bannière, Top 10, « Ma Liste », onglets, recherche et
+  six carrousels dérivent de `visibleRecipes`. Seuls `favoriteRecipes`
+  (`/compte/favoris`) et `recipe-detail-modal` (recettes similaires) lisent encore
+  `recipes()`, conformément à Q6.
+- Végétarien : catégorie, ou tag replié (NFD, retrait de `\p{M}`, minuscules) dans
+  `{vegetarien, vegan, vegetalien}`.
+- Écarts tracés en `## Implémentation` : `fieldset` absent pour la case seule, et `interface`
+  imposée par le lint.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/components/navbar/navbar.ts` : 300 LOC et 200 lignes de template, déjà au-dessus
+  des seuils (296 et 198 sur `main`). Le diff y ajoute encore. Candidats à la découpe :
+  - le menu de profil (`<app-profile-menu>`) ;
+  - le bloc de recherche (`<app-navbar-search>`) ;
+  - la barre d'onglets.
+- `row-slider.ts` : changement de type seul (`readonly Recipe[]`), qui n'aggrave rien. Non
+  retenu.
+
+**Risque résiduel** (advisory, § 8) :
+
+- Réversibilité `continu` pour le code (rollback Vercel). Aucune migration, aucune nouvelle clé
+  de stockage (check `[irreversible]` sans hit). Monitoring : « Vercel Observability (à mettre
+  en place) ». Une régression visuelle qui franchirait les gates ne serait signalée que par un
+  utilisateur.
+- Non couvert au navigateur, faute d'API : carrousels, pastille, état vide, grille filtrée,
+  région `status` du catalogue, et header **connecté** à 375 et 320 px. Ces points ne sont
+  couverts qu'en jsdom, avec la règle axe `color-contrast` coupée.
+
+**Points à corriger** :
+
+_Bloquant_
+
+1. **`src/app/components/navbar/navbar.ts:116`** (`<app-catalog-filters />` dans la rangée
+   d'actions), avec `src/app/features/recipes/ui/catalog-filters.ts:15-20`. Gravité :
+   **bloquante**.
+   - **Défaut** : régression visuelle à 375 px, le viewport de référence du profil. L'insertion
+     du bouton élargit la rangée de droite de 36 px, si bien que « Rechercher » (x 169–189)
+     recouvre la fin du logo « RECETTEFLIX » (x 189.5). Avec un critère actif, le bouton
+     « Filtres » et son badge (x 181–235) le recouvrent aussi. Sans ce bouton, la recherche est
+     à x 205 et rien ne se chevauche.
+   - **Correction attendue** : rendre au header sa place sous `sm`, sans retirer le bouton.
+     Pistes possibles :
+     - logo compacté sous `sm` ;
+     - écarts ou paddings réduits de la rangée d'actions ;
+     - `min-w-0` et troncature sur le bloc logo.
+   - **À vérifier ensuite au navigateur**, à 375 **et** 320 px :
+     - non connecté **et** connecté (avatar) ;
+     - avec 0 critère **et** avec le badge ;
+     - après le défilement (header `backdrop-blur`).
+
+_Non bloquants (à traiter dans la même boucle de préférence, sinon à tracer)_
+
+2. **`src/app/features/recipes/catalog.facade.ts:115-120`** (`writeCriteria`). Gravité :
+   **mineure**, défaut de **plan** (§ 5, prescription `replaceUrl: isCatalogueUrl(base)`), à
+   remonter à `architect`.
+   - **Défaut** : `replaceUrl` est calculé sur la base de la commande, c'est-à-dire la cible de
+     la navigation **en cours**. Depuis une autre page, deux changements faits avant la fin de la
+     première navigation suffisent : le second voit une base `/?…` et part en
+     `replaceUrl: true`. Il annule la première navigation, qui n'a encore rien poussé, puis
+     **remplace** l'entrée de la page d'origine. Retour ne ramène alors plus à `/compte`
+     (`router` : `isCurrentPathEqualTo(path) || replaceUrl ? replaceState : pushState`).
+     Non reproduit par un test : il s'agit d'une analyse de code.
+   - **Correction attendue** : garder la base de **contenu** sur
+     `currentNavigation()?.extractedUrl ?? lastSuccessfulNavigation()?.finalUrl`, mais
+     décider `replaceUrl` sur l'URL réellement affichée
+     (`lastSuccessfulNavigation()?.finalUrl`).
+   - **Test de régression** : deux `HTMLElement.click()` dans la même tâche depuis `/compte`
+     doivent donner une entrée poussée, puis Retour doit ramener à `/compte`.
+3. **`src/app/features/recipes/ui/catalog-results.ts:31-37`**. Gravité : **informative**.
+   - **Défaut** : le bouton « ✕ Réinitialiser les filtres » de l'en-tête n'a pas de style
+     `focus-visible`, et son texte est en `zinc-400`. Ce défaut existait sur `main` : il est
+     déplacé, pas introduit. Le bouton porte désormais plus de responsabilités (il efface aussi
+     les critères), d'où l'intérêt d'un contour cohérent avec ses voisins.
+   - **Correction attendue** : facultative dans cette PR. Sinon, la tracer.

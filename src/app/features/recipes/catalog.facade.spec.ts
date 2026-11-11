@@ -521,6 +521,31 @@ describe('CatalogFacade — critères écrits dans l’adresse', () => {
     expect(router.url).toBe('/compte');
   });
 
+  it('Retour ramène encore à la page d’origine après deux changements enchaînés sans attendre', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: '', pathMatch: 'full', children: [] },
+      { path: 'compte', children: [] },
+    ]);
+    router.setUpLocationChangeListener();
+    const location = spyLocation();
+    const start = location.urlChanges.length;
+    await arriveAt('/compte');
+
+    facade.updateCriteria({ maxTotalMinutes: 30 });
+    facade.updateCriteria({ vegetarianOnly: true });
+    await settle();
+    const changes = location.urlChanges.slice(start);
+    const shown = router.url;
+
+    expect(changes).toEqual(['/compte', '/?temps=30&vegetarien=1']);
+    expect(shown).toBe('/?temps=30&vegetarien=1');
+    await goBack(router, location);
+    await settle();
+    expect(router.url).toBe('/compte');
+  });
+
   it('réinitialise les critères seuls : onglet, recherche et profil restent', async () => {
     storeActiveProfile('kids');
     const { facade, recipes } = await startFacade(CRITERIA_CATALOGUE);

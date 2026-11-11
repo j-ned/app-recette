@@ -83,7 +83,7 @@ export class CatalogFacade {
   updateCriteria(patch: CriteriaPatch): void {
     const base = this.commandBase();
     const current = parseCatalogQuery(base?.queryParams);
-    this.writeCriteria(base, {
+    this.writeCriteria({
       ...current,
       ...patch,
       difficulties: { ...current.difficulties, ...patch.difficulties },
@@ -91,7 +91,7 @@ export class CatalogFacade {
   }
 
   resetCriteria(): void {
-    this.writeCriteria(this.commandBase(), NO_CRITERIA);
+    this.writeCriteria(NO_CRITERIA);
   }
 
   resetFilters(): void {
@@ -112,10 +112,12 @@ export class CatalogFacade {
     );
   }
 
-  private writeCriteria(base: UrlTree | undefined, next: CatalogCriteria): void {
+  // Remplacer ou empiler dépend de la page réellement affichée, pas de la cible d'une navigation encore en cours.
+  private writeCriteria(next: CatalogCriteria): void {
+    const shown = this.router.lastSuccessfulNavigation()?.finalUrl;
     void this.router.navigate(['/'], {
       queryParams: serializeCatalogQuery(next),
-      replaceUrl: base !== undefined && isCatalogueUrl(this.router.serializeUrl(base)),
+      replaceUrl: shown !== undefined && isCatalogueUrl(this.router.serializeUrl(shown)),
     });
   }
 }

@@ -31,7 +31,7 @@ import { NoMatchingRecipes } from './no-matching-recipes';
       <button
         type="button"
         (click)="catalog.resetFilters()"
-        class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+        class="text-xs text-zinc-400 hover:text-white flex items-center gap-1 rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
         ✕ Réinitialiser les filtres
       </button>

@@ -14,18 +14,17 @@ import { CatalogFiltersPanel } from './catalog-filters-panel';
     <button
       #toggleButton
       type="button"
-      class="flex items-center gap-1.5 p-1 rounded text-sm font-medium text-zinc-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      class="flex items-center p-1 rounded text-sm font-medium text-zinc-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       [attr.aria-expanded]="open()"
       [attr.aria-controls]="open() ? panelId : null"
       (click)="open.set(!open())"
     >
       <app-icon name="sliders" class="w-5 h-5" />
-      <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Filtres</span
-      ><span class="sr-only">{{ countSuffix() }}</span>
+      <span class="sr-only">Filtres{{ countSuffix() }}</span>
       @if (activeCount() > 0) {
         <span
           aria-hidden="true"
-          class="min-w-5 rounded-full bg-red-600 px-1.5 text-center text-xs font-bold text-white"
+          class="absolute -top-1 -right-0.5 min-w-4 rounded-full bg-red-600 px-1 text-center text-xs leading-4 font-bold text-white"
           >{{ activeCount() }}</span
         >
       }

@@ -14,6 +14,7 @@ import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import * as schema from '../db/schema.js';
 import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
+import { createInMemoryVoteStore } from '../feedback/vote-store.js';
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
@@ -115,6 +116,7 @@ function assemble(
   const app = createApp({
     store: ports.recipes,
     favorites: ports.favorites,
+    votes: createInMemoryVoteStore(ports.recipes),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,

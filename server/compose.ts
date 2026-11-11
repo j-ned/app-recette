@@ -9,8 +9,10 @@ import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store.js';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
 import { createDrizzleStore } from './db/drizzle-store.js';
 import { createDrizzleUploadStore } from './db/drizzle-upload-store.js';
+import { createDrizzleVoteStore } from './db/drizzle-vote-store.js';
 import type { ServerEnv } from './env.js';
 import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
+import { createInMemoryVoteStore } from './feedback/vote-store.js';
 import { createPhotoLibrary } from './images/photo-library.js';
 import { createR2ImageStorage } from './images/r2-image-storage.js';
 import { createInMemoryUploadStore } from './images/upload-store.js';
@@ -32,6 +34,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
   const store = db ? createDrizzleStore(db) : createInMemoryStore();
   const favorites = db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store);
+  const votes = db ? createDrizzleVoteStore(db) : createInMemoryVoteStore(store);
   const photos = env.r2
     ? createPhotoLibrary({
         storage: createR2ImageStorage({ r2: env.r2, fetch }),
@@ -63,6 +66,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   return createApp({
     store,
     favorites,
+    votes,
     rateLimiter,
     importRecipe: (url) => importRecipeFromUrl(url),
     allowedOrigins: env.allowedOrigins,

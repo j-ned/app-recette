@@ -1,0 +1,526 @@
+# 011 — Modales maison à la place des boîtes natives du navigateur
+
+## Description
+
+### Contexte
+
+L'app ouvre encore trois boîtes natives du navigateur, qui cassent l'ambiance RecetteFlix et dont
+le titre affiche le domaine (« recetteflix.nedellec-julien.fr ») :
+
+- `alert('Félicitations ! Bon appétit avec votre chef-d'œuvre RecetteFlix ! 🍽️✨')` à la fin du
+  mode cuisine (`components/cooking-mode/cooking-mode.ts`) ;
+- `confirm('Êtes-vous sûr de vouloir supprimer cette recette de votre catalogue ?')` dans la fiche
+  recette (`components/recipe-detail-modal/recipe-detail-modal.ts`) et dans « Mes recettes »
+  (`features/account/ui/my-recipes-page.ts`).
+
+Les modales existantes (fiche recette, « Créer Recette », mode cuisine) ne sont pas concernées :
+leur passage à `<dialog>` est une dette notée à part.
+
+### Décisions de l'utilisateur (2026-11-11)
+
+- **Périmètre** : les 3 boîtes natives, remplacées par une modale maison réutilisable au style
+  RecetteFlix (thème sombre).
+- **Fin du mode cuisine** : un écran de fin de célébration (« Bon appétit ! », nom et photo de la
+  recette), avec deux boutons, « Terminer », qui ferme le mode cuisine, et « Recommencer », qui
+  revient à la première étape. L'animation est légère et coupée sous `prefers-reduced-motion`.
+- **Suppression** : une modale de confirmation qui nomme la recette (« Supprimer « {titre} » ?
+  Cette action est définitive. »), avec un bouton rouge « Supprimer » et un bouton « Annuler ».
+  Le focus initial est sur « Annuler », et Échap annule.
+
+### Critères d'acceptation
+
+- **CA1 — Plus aucune boîte native** : aucun appel à `alert`, `confirm` ni `prompt` dans
+  `src/app`, et une garde automatisée l'interdit (règle de lint ou test).
+- **CA2 — Modale accessible** :
+  - rôle `dialog` (ou `alertdialog` pour la confirmation), `aria-modal`, nommée par son titre et
+    décrite par son message ;
+  - le focus va dans la modale à l'ouverture, Tab et Maj+Tab restent dedans, et à la fermeture il
+    revient à l'élément qui l'a ouverte ;
+  - Échap ferme la modale (annule pour la confirmation) ;
+  - le fond est inerte et ne défile pas ;
+  - contraste AA, aucune violation axe.
+- **CA3 — Confirmation de suppression** :
+  - la suppression n'a lieu qu'après « Supprimer » ;
+  - « Annuler », Échap ou un clic sur le fond n'effacent rien ;
+  - le comportement après suppression ne change pas (toast « Recette supprimée. », fermeture de la
+    fiche, liste mise à jour) ;
+  - les deux points d'entrée, la fiche et « Mes recettes », utilisent la même modale.
+- **CA4 — Écran de fin du mode cuisine** :
+  - il s'affiche à la place de l'alert quand on termine la dernière étape ;
+  - il montre le titre et la photo de la recette ;
+  - « Terminer » ferme le mode cuisine, « Recommencer » revient à l'étape 1, et Échap équivaut à
+    « Terminer ».
+- **CA5 — Mouvement** : l'apparition est animée, sans animation sous
+  `prefers-reduced-motion: reduce`.
+- **CA6 — Non-régression** : rendu vérifié au navigateur à 1280 et 375 px, les modales existantes
+  ne changent pas, et les toasts restent au-dessus.
+
+### Hors périmètre
+
+- Migration des modales existantes (fiche recette, « Créer Recette », mode cuisine) vers
+  `<dialog>`.
+- Annulation d'une suppression après coup.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0014 (`docs/adr/0014-modales-natives-dialog-et-confirmation-par-promesse.md`).
+
+### 1. Architecture
+
+```
+Fiche recette ──┐                                    app.html (hôte racine, hors sous-arbre de la fiche)
+                ├─ await ConfirmationFacade.ask(req) ──► request() ──► <app-confirm-dialog>
+Mes recettes ───┘        ▲  Promise<boolean>                            <dialog appModalDialog role="alertdialog">
+                         └──────────── answer(bool) ◄──── Annuler / Supprimer / dismissed (Échap, fond)
+
+CookingModeComponent ── finished() ──► @if ──► <app-cooking-celebration> ──► <dialog appModalDialog>
+                     ◄── (finish) / (restart) ─┘
+```
+
+- **Primitive** : directive `ModalDialog` sur `<dialog>` natif, ouvert par `showModal()` au premier
+  rendu (`afterNextRender`). Top layer, fond inerte et requête de fermeture (Échap) viennent de la
+  plateforme. La directive porte : focus initial (input `initialFocus`, élément natif via
+  variable de template — `autofocus` est interdit par `@angular-eslint/template/no-autofocus`),
+  bouclage Tab / Maj+Tab sur les éléments focalisables de la modale (`keydown`), clic sur le fond
+  (`pointerdown` **et** `click` ciblant l'élément `<dialog>` lui-même — un glisser commencé dans le
+  panneau ne ferme pas), retour du focus à l'ouvreur (`document.activeElement` capturé à la
+  construction, rendu au `DestroyRef` s'il est encore connecté — précédent `add-recipe-modal.ts`
+  l. 470-482).
+- **Une seule sortie** `dismissed` : émise sur l'événement natif `close` (Échap, ou toute requête
+  de fermeture plateforme) et sur le clic fond, seulement si l'hôte est encore connecté. On
+  n'écoute **pas** `cancel` (Chrome ignore son `preventDefault` sans activation utilisateur) et on
+  n'appelle **jamais** `close()` : la fermeture voulue est le retrait de l'élément par le
+  consommateur (`@if`), ce qui le sort du top layer sans événement. Pas d'animation de sortie :
+  la modale quitte le top layer immédiatement (cf. § 4).
+- **Confirmation** : `ConfirmationFacade.ask(request)` publie une demande en attente ; `ConfirmDialog`,
+  posé **une fois** dans `app.html`, la rend et répond par `answer(true|false)`. L'hôte racine sort
+  la modale du sous-arbre de la fiche, dont le `(keydown.escape)` posé sur le fond la fermerait
+  sinon par bulle.
+- **Fin du mode cuisine** : composant déclaratif rendu par `CookingModeComponent` sous `@if
+(finished())`, sans passer par le service (un seul consommateur, issue à deux voies).
+- **Landmarks** : aucun ajout ; `<dialog>` n'est pas un landmark. `app.html` garde l'ownership de
+  `banner` / `main` / `contentinfo`.
+- Feature non view-heavy : pas de presenter.
+
+### 2. Fichiers à créer / modifier
+
+| Fichier                                                         | Action   | Rôle                                                                                            |
+| --------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `src/testing/dialog-polyfill.ts`                                | créer    | Émulation de test de la plateforme absente de jsdom (cf. § 9) + helper `openedAsModal(dialog)`. |
+| `angular.json`                                                  | modifier | `projects.app-recette.architect.test.options.setupFiles: ["src/testing/dialog-polyfill.ts"]`.   |
+| `src/app/shared/ui/dialog/modal-dialog.ts`                      | créer    | Directive `ModalDialog` (`dialog[appModalDialog]`).                                             |
+| `src/app/core/dialogs/confirmation-request.ts`                  | créer    | Type pur `ConfirmationRequest` (sans `@angular/*`).                                             |
+| `src/app/core/dialogs/confirmation.facade.ts`                   | créer    | `ConfirmationFacade` (root) : `request`, `ask`, `answer`.                                       |
+| `src/app/shared/ui/dialog/confirm-dialog.ts`                    | créer    | `ConfirmDialog` (`app-confirm-dialog`) : rend la demande en attente.                            |
+| `src/app/features/recipes/domain/recipe-deletion.ts`            | créer    | `recipeDeletionRequest(title)` : libellés uniques des deux points d'entrée.                     |
+| `src/app/features/recipes/ui/cooking-celebration.ts`            | créer    | `CookingCelebration` (`app-cooking-celebration`) : écran « Bon appétit ! ».                     |
+| `src/app/app.html` / `src/app/app.ts`                           | modifier | Poser `<app-confirm-dialog />` près de `<app-toast-stack />` ; importer `ConfirmDialog`.        |
+| `src/app/components/recipe-detail-modal/recipe-detail-modal.ts` | modifier | `confirmDelete(recipe)` passe par `ask`.                                                        |
+| `src/app/features/account/ui/my-recipes-page.ts`                | modifier | `remove(recipe)` passe par `ask`.                                                               |
+| `src/app/components/cooking-mode/cooking-mode.ts`               | modifier | `finished` + rendu de la célébration ; `finish` / `restart` ; titre d'étape focalisable.        |
+| `src/styles.css`                                                | modifier | Blocage du défilement, keyframes d'apparition sous `prefers-reduced-motion: no-preference`.     |
+| `eslint.config.js`                                              | modifier | `'no-alert': 'error'` dans le bloc `src/**/*.ts`.                                               |
+
+Specs touchées par `qa` (indicatif) : `my-recipes-page.spec.ts` (les `vi.spyOn(window, 'confirm')`
+disparaissent au profit de clics dans l'`alertdialog`), `recipe-detail-modal.spec.ts`, nouveaux
+`confirm-dialog.spec.ts`, `cooking-mode.spec.ts` (aucun test du mode cuisine à ce jour),
+`recipe-deletion.spec.ts` (domaine pur, carve-out unitaire).
+
+### 3. Modèles de données
+
+Pas de frontière d'I/O : pas de schéma Zod. Immutabilité `strict`.
+
+```ts
+// core/dialogs/confirmation-request.ts
+export type ConfirmationRequest = Readonly<{
+  title: string; // nom accessible (aria-labelledby)
+  message: string; // description (aria-describedby)
+  confirmLabel: string; // bouton d'action, toujours destructif (rouge)
+}>;
+```
+
+- Pas de champ `tone` : les deux usages sont destructifs ; un ton neutre s'ajoutera en union
+  discriminée quand un usage l'exigera.
+- `recipeDeletionRequest(title: string): ConfirmationRequest` →
+  `{ title: 'Supprimer « {title} » ?', message: 'Cette action est définitive.', confirmLabel: 'Supprimer' }`
+  (guillemets français suivis/précédés d'une espace simple, comme les 141 occurrences de
+  `src/app`).
+- Interne à la facade : `type PendingConfirmation = Readonly<{ request: ConfirmationRequest; resolve: (confirmed: boolean) => void }>`.
+- `CookingCelebration` reçoit `recipe = input.required<Pick<Recipe, 'title' | 'imageUrl'>>()`.
+
+### 4. Réactivité et comportements
+
+- `ConfirmationFacade` : `private readonly pending = signal<PendingConfirmation | null>(null)` ;
+  exposé `readonly request: Signal<ConfirmationRequest | null>` (`computed`, jamais le
+  `WritableSignal`).
+  - `ask(request)` : si une demande est déjà en attente, la résout à `false` ; publie la nouvelle ;
+    rend sa promesse.
+  - `answer(confirmed)` : sans demande en attente, ne fait rien (idempotent : protège d'un
+    `dismissed` tardif) ; sinon vide `pending` **puis** résout.
+  - Une promesse en attente ne retient pas `whenStable` (zoneless).
+- `ConfirmDialog` : `@if (facade.request(); as request)` → `<dialog appModalDialog role="alertdialog"
+aria-modal="true" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message"
+[initialFocus]="cancel" (dismissed)="facade.answer(false)">` ; boutons, dans l'ordre DOM,
+  `#cancel` « Annuler » → `answer(false)`, « {confirmLabel} » → `answer(true)`.
+- Sites de suppression (comportement **inchangé** après confirmation — toast « Recette supprimée. »,
+  fermeture de la fiche et retrait du catalogue restent dans `RecipeService.deleteRecipe`) :
+  - fiche : `protected async confirmDelete(recipe: Recipe)` → `if (!(await
+this.confirmations.ask(recipeDeletionRequest(recipe.title)))) return; await
+this.recipeService.deleteRecipe(recipe.id);` (template : `confirmDelete(r)`) ;
+  - « Mes recettes » : `remove(recipe)` remplace seulement la ligne `confirm(...)` ; le
+    `reload()` conditionnel au succès reste.
+- `CookingModeComponent` :
+  - `protected readonly finished = signal(false)` ;
+  - `finishCooking()` → `resetTimer()` puis `finished.set(true)` (n'appelle plus `exitCookingMode`) ;
+  - `finish()` (« Terminer », Échap, fond) → `finished.set(false)`, `currentStepIndex.set(0)`,
+    `resetTimer()`, `recipeService.exitCookingMode()` — exactement la suite actuelle de `alert` ;
+  - `restart()` (« Recommencer ») → `finished.set(false)`, `currentStepIndex.set(0)`,
+    `resetTimer()`, puis `afterNextRender` focalise le titre d'étape (`h3`, `#stepHeading`,
+    `tabindex="-1"`, `focus:outline-none`) : l'ouvreur (« Recette terminée ! ») disparaît dès que
+    l'étape 1 n'est pas la dernière, et le focus se pose après la restauration de la directive.
+  - Rendu : `@if (finished()) { <app-cooking-celebration [recipe]="r" (finish)="finish()"
+(restart)="restart()" /> }` dans le conteneur existant.
+- `CookingCelebration` : `<dialog appModalDialog aria-modal="true" aria-labelledby="celebration-title"
+aria-describedby="celebration-recipe" [initialFocus]="finishButton" (dismissed)="finish.emit()">` —
+  **pas** de `role="dialog"` explicite (redondant sur `<dialog>`). Contenu : photo `imageUrl`
+  (`alt=""`, le titre est juste à côté), `h2#celebration-title` « Bon appétit ! »,
+  `p#celebration-recipe` « Vous avez terminé « {title} ». », boutons, dans l'ordre DOM,
+  `#finishButton` « Terminer » → `finish`, « Recommencer » → `restart`. Fond cliqué = Échap =
+  « Terminer ».
+- Retour du focus après coup (inchangé par rapport à aujourd'hui) : après une suppression, le
+  bouton ouvreur disparaît (fiche fermée ou liste rechargée), le focus retombe sur `body` ; après
+  « Terminer », le mode cuisine disparaît, idem. Après « Annuler » / Échap / fond, le focus
+  revient à l'ouvreur.
+
+### 5. État partagé & coordination
+
+- **`ConfirmationFacade`** (root, `core/dialogs/`) : **facade**, pas store — son API principale
+  rend une `Promise` à l'appelant (critère (c) du store non rempli) et son seul état est une
+  demande transitoire. Suffixe `Facade` (profil). Ne fait aucune I/O, donc pas de gateway.
+- `ModalDialog`, `ConfirmDialog`, `CookingCelebration` : signals locaux / inputs-outputs.
+- Frontières respectées : `shared/ui/dialog/**` n'accède ni au HTTP ni au storage ;
+  `features/recipes/domain/recipe-deletion.ts` n'importe que le type pur de `core/dialogs`.
+
+### 6. Accessibilité, styles, empilement
+
+- **Rôles et noms** : confirmation `role="alertdialog"` (autorisé sur `<dialog>`) ; célébration
+  rôle implicite `dialog`. `aria-modal="true"` explicite sur les deux (CA2 ; redondant avec
+  `showModal` mais lu par les lecteurs d'écran plus anciens). Ids statiques : une seule instance
+  de chaque à la fois.
+- **Focus initial** : « Annuler » (confirmation), « Terminer » (célébration), via `initialFocus`.
+- **Bouclage** : Tab sur le dernier focalisable → premier ; Maj+Tab sur le premier → dernier
+  (`preventDefault` + `focus()`). Couvre aussi Firefox / Safari, qui laissent sinon sortir le focus
+  vers l'interface du navigateur.
+- **Défilement du fond** (CSS seul, aucun état à restaurer) dans `styles.css` :
+  `:root:has(dialog:modal) { overflow: hidden; }`. Sans `scrollbar-gutter` : un décalage
+  horizontal de la largeur de la barre de défilement est possible à 1280 px sur les pages qui
+  défilent, à constater en CA6.
+- **Gabarit du `<dialog>`** (classes Tailwind) : `app-dialog m-auto p-0 border-0 bg-transparent text-white
+w-[min(28rem,calc(100vw-2rem))] max-h-[calc(100dvh-2rem)] backdrop:bg-black/80` ; panneau intérieur
+  `bg-zinc-900 border border-zinc-800 rounded-xl p-6` (la célébration : `w-[min(32rem,calc(100vw-2rem))]`,
+  photo `aspect-video object-cover`). À 375 px, largeur 343 px ; boutons `flex flex-col-reverse
+sm:flex-row sm:justify-end gap-3` pour garder l'action principale accessible au pouce.
+- **Boutons** : confirmer `bg-red-600 hover:bg-red-700 text-white` (en Tailwind v4, `hover:` est
+  déjà limité à `@media (hover: hover)`) ; annuler / recommencer `bg-zinc-800 hover:bg-zinc-700
+text-white` ; terminer `bg-white hover:bg-zinc-200 text-black` (précédent « Cuisiner en direct ») ;
+  tous `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`.
+- **Contraste AA** — calculé (formule WCAG 2.x, luminance relative sRGB ; hex obtenus par
+  conversion OKLCH → sRGB des tokens de `tailwindcss/theme.css` ; `zinc-100`, `zinc-300`, `red-400`
+  retombent sur les valeurs publiées en spec 009, ce qui valide la conversion) :
+
+  | Élément                             | Avant-plan           | Fond                 | Ratio   | Seuil | OK  |
+  | ----------------------------------- | -------------------- | -------------------- | ------- | ----- | --- |
+  | Texte « Supprimer »                 | `white` `#ffffff`    | `red-600` `#e7000b`  | 4.77:1  | 4.5   | oui |
+  | idem, survol                        | `white`              | `red-700` `#c10007`  | 6.42:1  | 4.5   | oui |
+  | Texte « Annuler » / « Recommencer » | `white`              | `zinc-800` `#27272a` | 14.89:1 | 4.5   | oui |
+  | idem, survol                        | `white`              | `zinc-700` `#3f3f46` | 10.44:1 | 4.5   | oui |
+  | Texte « Terminer »                  | `black`              | `white`              | 21:1    | 4.5   | oui |
+  | Titre                               | `white`              | `zinc-900` `#18181b` | 17.72:1 | 4.5   | oui |
+  | Message                             | `zinc-300` `#d4d4d8` | `zinc-900`           | 11.99:1 | 4.5   | oui |
+  | Anneau de focus                     | `white`              | `zinc-900`           | 17.72:1 | 3     | oui |
+  | Bord du bouton rouge                | `red-600`            | `zinc-900`           | 3.71:1  | 3     | oui |
+
+  Marge faible sur « Supprimer » (4.77) : ne pas descendre en `red-500` (texte blanc sur
+  `#fb2c36` non calculé ici — à calculer avant tout changement), ne pas réduire l'opacité.
+
+- **Mouvement** (CA5) dans `styles.css`, uniquement sous `@media (prefers-reduced-motion:
+no-preference)` : `dialog.app-dialog[open]` → `dialog-in` 200 ms ease-out (opacité 0 →1,
+  translation 0.5 rem, échelle 0.97 → 1) et `dialog.app-dialog[open]::backdrop` → `backdrop-in`
+  200 ms (opacité). Célébration : `celebration-pop` 600 ms sur l'emoji « 🎉 » (`aria-hidden`).
+  L'animation CSS part au passage de `display: none` à affiché (au `showModal`) — pas
+  d'`animate.enter` (la classe serait posée pendant que le `<dialog>` est encore fermé). Aucune
+  animation de sortie.
+- **Empilement (CA6)** : le `<dialog>` modal est en top layer, au-dessus de la fiche (`z-50`) et du
+  mode cuisine (`z-50`) sans z-index. Les toasts (`z-[60]`, hors top layer) passent **sous** le
+  `::backdrop` et sont inertes pendant qu'une modale est ouverte : limite acceptée (ADR-0014,
+  décision 4). Les toasts des flux de la spec naissent après la fermeture (« Recette supprimée. »
+  part après la réponse HTTP qui suit « Supprimer ») et restent donc au-dessus de la fiche comme
+  aujourd'hui. Les modales existantes ne changent pas.
+- **axe** : `axe.run` sur le `<dialog>` ouvert, options du précédent `my-recipes-page.spec.ts`
+  (WCAG 2.2 AA, `color-contrast` coupé dans jsdom, contraste couvert par le tableau ci-dessus et
+  la vérification navigateur).
+
+### 7. Garde CA1
+
+`'no-alert': 'error'` ajouté au bloc `files: ['src/**/*.ts']` d'`eslint.config.js` (règle cœur
+ESLint 10.14.0 : signale `alert` / `confirm` / `prompt`, nus ou via `window` / `globalThis` —
+vérifié dans `eslint/lib/rules/no-alert.js`). Pas de `no-restricted-syntax` (le préréglage AAK en
+fusionne déjà une liste, footgun de surcharge). Les templates Angular ne peuvent pas appeler de
+globale : pas de règle template. Les `vi.spyOn(window, 'confirm')` des specs ne sont pas des
+appels et disparaissent de toute façon avec la migration. La règle n'est activée qu'en dernière
+tranche, quand les trois sites sont migrés.
+
+### 8. Bibliothèques
+
+Aucune dépendance ajoutée. `@angular/cdk` et `@angular/aria` absents de `node_modules` ;
+`<dialog>` natif suffit (ADR-0014, alternatives). Aucune icône nouvelle.
+
+### 9. Stratégie de test (contrat pour `qa`)
+
+- **Polyfill** `src/testing/dialog-polyfill.ts`, chargé globalement par `setupFiles` ; ne
+  s'installe que si `HTMLDialogElement.prototype.showModal` manque. Émule :
+  - `showModal()` → attribut `open`, mémorise la modale (pile) ;
+  - `close(returnValue?)` → retire `open`, fixe `returnValue`, dispatch `close` ;
+  - `keydown` Échap sur `document` avec une modale ouverte → dispatch `cancel` (annulable) sur la
+    dernière modale puis, s'il n'est pas annulé, `close()` ;
+  - `returnValue` (accesseur) ;
+  - exporte `openedAsModal(dialog)` (état mémorisé ; `dialog.matches(':modal')` quand la plateforme
+    est native).
+
+  Ce n'est pas une doublure de collaborateur : c'est l'émulation d'une API de plateforme absente
+  de l'environnement, au même titre qu'un environnement jsdom.
+
+- **Ce que les tests jsdom prouvent** (par l'utilisateur, `userEvent`, requêtes par rôle/nom) :
+  - ouverture modale : `getByRole('alertdialog', { name: 'Supprimer « Tarte aux pommes » ?' })`,
+    description « Cette action est définitive. », `aria-modal="true"`, `openedAsModal` vrai ;
+  - focus initial : `document.activeElement` = « Annuler » / « Terminer » ;
+  - piège : Tab depuis le dernier bouton → premier ; Maj+Tab depuis le premier → dernier (le
+    `keydown` annulé empêche `user-event` de déplacer le focus) ;
+  - retour du focus : clic sur l'ouvreur, puis « Annuler » / Échap / fond → `activeElement` est
+    l'ouvreur ;
+  - fond : `userEvent.click(dialogElement)` (cible = le `<dialog>` lui-même) ;
+  - suppression seulement après « Supprimer » : `httpMock.expectNone(deletion(id))` pour
+    Annuler / Échap / fond, `expectOne` après « Supprimer », puis toast et liste (précédents de
+    `my-recipes-page.spec.ts`) ;
+  - célébration : titre, `img` de la recette dans le dialogue, « Terminer » / Échap / fond ferment le
+    mode cuisine, « Recommencer » ramène « ÉPISODE 1 SUR n » et focalise le titre d'étape.
+- **Ce qui reste prouvé au navigateur** (CA6, 1280 et 375 px) : inertie réelle du fond, défilement
+  bloqué, contraste rendu, animation et sa coupure sous `prefers-reduced-motion: reduce`, toasts
+  au-dessus de la fiche après suppression.
+- Rendu de la fiche dans ses tests : la fiche est rendue seule aujourd'hui ; pour la
+  confirmation, rendre aussi `ConfirmDialog` (template de test `<app-recipe-detail-modal /><app-confirm-dialog />`)
+  ou passer par le harnais `openAccountApp` (qui rend `App`).
+
+### Tranches
+
+- **Tranche 1 — « Mes recettes » demande confirmation dans une modale maison** : polyfill +
+  `setupFiles`, `ModalDialog`, `ConfirmationRequest`, `ConfirmationFacade`, `ConfirmDialog` dans
+  `app.html`, `recipeDeletionRequest`, styles (défilement, apparition), migration de
+  `my-recipes-page.ts`. **Fin** : via `openAccountApp`, CA2 (rôle, nom, description,
+  `aria-modal`, focus initial, piège, Échap, fond, retour du focus, axe sans violation) et CA3 pour
+  ce point d'entrée (rien n'est supprimé sans « Supprimer » ; après « Supprimer », requête
+  `DELETE`, toast et liste rechargée) verts ; plus aucun `confirm(` dans `my-recipes-page.ts`.
+- **Tranche 2 — la fiche recette utilise la même modale** : migration de
+  `recipe-detail-modal.ts` (`confirmDelete(recipe)`). **Fin** : depuis la fiche, la même
+  `alertdialog` s'ouvre au-dessus d'elle ; Échap annule **sans fermer la fiche** ; « Supprimer »
+  supprime, ferme la fiche et affiche le toast ; tests de la tranche 1 toujours verts.
+- **Tranche 3 — écran de fin du mode cuisine, puis garde CA1** : `CookingCelebration`,
+  modifications de `cooking-mode.ts`, `no-alert` dans `eslint.config.js`. **Fin** : CA4 vert
+  (`cooking-mode.spec.ts`) ; `pnpm lint` vert avec la règle active, et
+  `printf "alert('x');\n" | pnpm exec eslint --stdin --stdin-filename src/app/garde.ts` en échec
+  `no-alert` (sortie collée) ; `grep -rnE '\b(alert|confirm|prompt)\(' src/app --include='*.ts'`
+  ne renvoie que des specs ou des chaînes ; vérification navigateur CA5/CA6 à 1280 et 375 px.
+
+### 10. Risques & retour arrière
+
+- **Polyfill ≠ navigateur** : l'inertie, le défilement bloqué et l'ordre réel `cancel` → `close`
+  ne sont prouvés qu'au navigateur ; un écart de comportement d'Échap (Safari) passerait les
+  tests. Couvert par la vérification CA6, à faire sur Chrome **et** Safari/Firefox si possible.
+- **Toast émis pendant une modale** (tâche de fond, ex. échec de rechargement du catalogue) :
+  invisible au premier plan et non annoncé avant fermeture (limite acceptée, ADR-0014).
+- **Retour arrière** : revert des commits de la branche ; aucune donnée, migration ni stockage
+  touché. Retirer la règle `no-alert` si l'on revient aux boîtes natives.
+
+### Décisions sur le plan (2026-11-11)
+
+- **Toasts pendant une modale** (utilisateur) : la limite est acceptée. Un toast déjà affiché passe
+  sous le fond de la modale jusqu'à sa fermeture.
+- **Clic sur le fond de l'écran de fin** (utilisateur) : il est **ignoré**. On ne sort du mode
+  cuisine que par « Terminer » ou par Échap. Cette décision remplace l'équivalence avec
+  « Terminer » prévue au plan.
+- **Focus après une action qui fait disparaître le bouton d'origine** (session principale) : le
+  comportement actuel est conservé. Aucune amélioration dans cette spec.
+- **Tab qui boucle dans la modale, émulation de test globale par `setupFiles`, nom
+  `ConfirmationFacade`** (session principale) : acceptés, comme le plan les décrit.
+
+## Plan de test
+
+### Tranche 1 — « Mes recettes » demande confirmation dans une modale maison
+
+**Infrastructure de test** (classée ainsi par le § 2 et le § 9 du plan, et par la décision
+« émulation de test globale par `setupFiles` ») :
+
+- `src/testing/dialog-polyfill.ts` : émulation de `showModal()`, `close(returnValue?)`, `returnValue`
+  et d'Échap (`cancel` annulable, puis `close`) sur la modale du dessus. Elle ne s'installe que si
+  `'showModal' in HTMLDialogElement.prototype` est faux. Elle exporte `openedAsModal(dialog)`, qui
+  bascule sur `dialog.matches(':modal')` quand la plateforme est native.
+- L'événement `close` est émis **synchrone**. Le navigateur, lui, le met en file : c'est une
+  simplification assumée, sans effet sur une directive qui réagit à `close`, et elle reste neutre
+  sous les fake timers de la tranche 3.
+- Une modale retirée du DOM sort de la pile, sans événement, comme au top layer.
+- `angular.json` : `test.options.setupFiles: ["src/testing/dialog-polyfill.ts"]`. Ce câblage
+  ne produit aucun avertissement de compilation.
+
+**Domaine pur** — `src/app/features/recipes/domain/recipe-deletion.spec.ts` (carve-out, 2 tests,
+`it.each`) :
+
+- `recipeDeletionRequest(titre)` vaut exactement `{ title: 'Supprimer « {titre} » ?', message:
+'Cette action est définitive.', confirmLabel: 'Supprimer' }`. Le test porte sur deux titres, pour
+  qu'un libellé codé en dur échoue.
+
+**Facade** — `src/app/core/dialogs/confirmation.facade.spec.ts` (7 tests, `TestBed.inject`) :
+
+- Au démarrage, `request()` vaut `null`.
+- `ask(req)` publie `req` dans `request()`, et sa promesse reste en attente (course contre
+  `Promise.resolve`).
+- `answer(true)` résout `true`, `answer(false)` résout `false`, et `request()` repasse à `null`
+  (`it.each`).
+- La demande est vidée **avant** la reprise de l'appelant : dans le `then`, `request()` vaut `null`.
+- Deux demandes successives sont indépendantes : `[true, false]`, et la seconde est visible entre
+  les deux.
+- Une demande qui en remplace une autre résout la précédente à `false`. La nouvelle est publiée et
+  reste en attente.
+- `answer` sans demande en attente ne fait rien : la demande suivante est publiée et reste en
+  attente.
+
+**Page** — `src/app/features/account/ui/my-recipes-page.spec.ts` (via `openAccountApp`, qui rend
+`App`, donc l'hôte racine `ConfirmDialog`). Le helper `askToDelete(titre)` clique l'ouvreur, attend
+la stabilité, puis exige `getByRole('alertdialog', { name: 'Supprimer « titre » ?' })` et un vrai
+`HTMLDialogElement`.
+
+- **Rôle, nom et description** : `getByRole('alertdialog', { name: 'Supprimer « Tarte aux pommes » ?',
+description: 'Cette action est définitive.' })` désigne le dialogue ouvert. On vérifie aussi
+  `aria-modal="true"` et `openedAsModal(dialog)` vrai.
+- **Boutons et focus initial** : les boutons sont, dans l'ordre, `['Annuler', 'Supprimer']`, et
+  `document.activeElement` est « Annuler ».
+- **Bouclage** : depuis « Annuler », on enchaîne de vrais `userEvent.tab()`, `tab()`,
+  `tab({ shift: true })` et `tab({ shift: true })`. Le focus passe par Supprimer, Annuler,
+  Supprimer, puis Annuler.
+- **Annulation** (`it.each` sur « Annuler », Échap et un clic sur le fond, cible = le `<dialog>`) :
+  aucun `DELETE` (`httpMock.expectNone(deletion('tarte'))`), plus aucune `alertdialog`, et la
+  liste est inchangée.
+- **Retour du focus** (`it.each`, mêmes trois voies) : `document.activeElement` est le bouton
+  « Supprimer Tarte aux pommes » qui a ouvert la confirmation.
+- **Glisser** : on appuie sur le message, puis on relâche sur le fond. `user-event` émet alors
+  `click` sur l'ancêtre commun, le `<dialog>`. La confirmation reste ouverte et modale, et aucun
+  `DELETE` ne part.
+- **Suppression** : on vérifie une seule confirmation, celle de la recette, puis « Supprimer »
+  envoie `DELETE /api/recipes/tarte` et le rechargement de la liste. Ensuite, plus aucune
+  `alertdialog`, et la liste vaut `['Soupe au pistou']`.
+- **Toast** : après « Supprimer », la pile « Notifications » vaut `['Succès : Recette supprimée.']`.
+- **Focus après suppression** : la carte disparaît, et `document.activeElement` est `body`
+  (comportement actuel conservé, décision du 2026-11-11).
+- **Échec** : si `DELETE` répond 500, la liste n'est pas rechargée et reste inchangée.
+- **Deux demandes** : la première (Tarte) est annulée, la seconde (Soupe) est confirmée. Seul
+  `DELETE /api/recipes/soupe` part, et la liste vaut `['Tarte aux pommes']`.
+- **axe** : `axe.run(dialog)`, avec les options WCAG 2.2 AA du fichier, ne relève aucune violation.
+
+**Adaptations de `my-recipes-page.spec.ts`** : il ne s'agit pas d'adaptations mécaniques. C'est
+un changement de contrat, puisque `confirm` laisse place à l'`alertdialog`. Chaque test devient
+rouge par une assertion.
+
+- « supprime une recette après confirmation… » devient « …après « Supprimer » dans la
+  confirmation… ». Le `vi.spyOn(window, 'confirm')` est remplacé par des clics dans la modale.
+  `toHaveBeenCalledTimes(1)` devient `confirmations()` égal à `[dialog]` : une seule confirmation,
+  celle de la recette, ce qui est plus fort. On ajoute `confirmations()` égal à `[]` après
+  « Supprimer ». L'assertion `titles()` est inchangée.
+- « garde la recette… quand la suppression échoue » : on remplace seulement le spy par un clic sur
+  « Supprimer ». `expectNone(MY_RECIPES)` et `titles()` sont inchangés.
+- « ne supprime rien quand la confirmation est refusée » devient un `it.each` sur les trois voies
+  d'annulation. `expectNone(deletion('tarte'))` et `titles()` sont inchangés, et on ajoute
+  `confirmations()` égal à `[]`.
+- Comptage `expect(` : **27 → 42**. Les trois tests adaptés passent de 4 à 6 (+1 pour le premier,
+  +1 pour le dernier) ; les 13 autres viennent des tests neufs. `httpMock.expectNone` : 2 → 4
+  (les 2 nouveaux viennent des tests « glisser » et « deux demandes »). Aucune assertion relâchée
+  ni retirée. L'`afterEach` garde `vi.restoreAllMocks()`.
+
+**Sweeps** :
+
+- `window.confirm` et `spyOn(window` : seuls les 3 tests ci-dessus. `recipe-detail-modal.spec.ts`
+  ne simule pas `confirm`, et la fiche relève de la tranche 2.
+- Le libellé « Êtes-vous sûr… » n'est asserté par aucun test.
+- Pour l'état seedé, `ConfirmationFacade.request` vaut `null` par défaut, et l'hôte ne rend alors
+  rien. Sous la sonde réaliste, avec `<app-confirm-dialog />` posé dans `app.html`, les 66 fichiers
+  front sont verts (1646 tests). Aucune suite du shell n'est impactée.
+
+**Sonde réaliste jetable** :
+
+- Contenu : `ModalDialog`, `ConfirmationFacade`, `ConfirmDialog`, `recipeDeletionRequest`,
+  `app.html`/`app.ts` et la migration de `my-recipes-page.ts`, tels que décrits au § 4.
+- Avec la sonde, `pnpm run test` est vert : 66/66 fichiers, 1646/1646 tests. Les oracles ne se
+  contredisent pas.
+- Mutations de la directive :
+  - sans la garde `pointerdown`, le test « glisser » tombe ;
+  - sans le bouclage, le test Tab/Maj+Tab tombe ;
+  - sans la restauration du focus, les 3 tests de retour du focus tombent ;
+  - sans le focus initial, 2 tests tombent ;
+  - avec `open` au lieu de `showModal()`, 4 tests tombent (Échap, modale, glisser).
+- La sonde a ensuite été retirée fichier par fichier : `app.html`, `app.ts` et `my-recipes-page.ts`
+  restaurés depuis leur copie, et les 5 fichiers créés supprimés.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 10:49, après `pnpm run ng cache clean`, avec un scaffold **inerte** posé le
+  temps de la preuve : `ConfirmationRequest`, une `ConfirmationFacade` dont `request` reste `null`
+  et `ask` rend `false`, et un `recipeDeletionRequest` qui rend des libellés vides. Le scaffold a
+  été retiré ensuite.
+- `pnpm run typecheck` est vert. `pnpm run test` : **23 failed / 1646 total** (3 fichiers en échec,
+  63 verts). `pnpm run test:server` est vert (40 fichiers, 1202 tests). `pnpm run format:check` est
+  vert.
+- Nature des échecs : 7 `AssertionError`, côté facade et domaine, et 16
+  `TestingLibraryElementError` : « Unable to find role "alertdialog" » (comportement absent).
+  Aucune erreur de harnais.
+- `pnpm run lint` : nos fichiers de test sont sans erreur. Les seules erreurs relevées venaient des
+  paramètres `void` du scaffold jetable.
+- Sans scaffold (état rendu) :
+  - `pnpm run typecheck` échoue uniquement sur `TS2307` (`./confirmation-request`,
+    `./confirmation.facade`, `./recipe-deletion`) et sur sa cascade `TS2571` ;
+  - `pnpm run lint` échoue de même, avec 38 erreurs `no-unsafe-*` en cascade sur les deux specs
+    concernées ;
+  - `format:check` est vert.
+
+Scaffold dû au GREEN :
+
+- `src/app/core/dialogs/confirmation-request.ts` : `ConfirmationRequest`.
+- `src/app/core/dialogs/confirmation.facade.ts` : `ConfirmationFacade`, avec `request: Signal<ConfirmationRequest | null>`,
+  `ask(request): Promise<boolean>` et `answer(confirmed: boolean): void`.
+- `src/app/features/recipes/domain/recipe-deletion.ts` : `recipeDeletionRequest(title: string): ConfirmationRequest`.
+- `ModalDialog` et `ConfirmDialog` dans `src/app/shared/ui/dialog/`, `<app-confirm-dialog />` dans
+  `app.html`, et la migration de `my-recipes-page.ts`, qui n'aura plus de `confirm(`.
+- Les styles du § 6 ne sont pas couverts en jsdom (défilement et apparition) : ils sont prouvés au
+  navigateur (CA6).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 10:49, 23 failed / 1646 total — assertions comportementales, scaffold inerte posé ; typecheck, test:server et format verts).
+
+## Journal des tranches
+
+- **Tranche 1 — « Mes recettes » demande confirmation dans une modale maison** : GREEN 1646 passed / 1646 total · refactor : bouclage Tab de `ModalDialog` réécrit sans ternaire imbriqué (paire bord / cible)
+
+## Implémentation
+
+### Tranche 1
+
+- `ConfirmationFacade` déclarée par `@Injectable({ providedIn: 'root' })` (ramené par la session principale pour l'homogénéité du dépôt ; `@Service()` d'Angular 22 existe mais n'est utilisé nulle part ailleurs) (root par défaut, Angular 22) plutôt que
+  `@Injectable({ providedIn: 'root' })` : aucune option de câblage ni de portée n'est nécessaire.
+- `ModalDialog` : `initialFocus` est un `input.required<HTMLElement>()` (les deux consommateurs le
+  fournissent). Les écoutes `keydown` / `pointerdown` / `click` / `close` passent par `host`.
+  L'appui de départ est mémorisé sur `pointerdown` (cible = le `<dialog>`) et le `click` ne ferme
+  que si l'appui est parti du fond. `dismissed` n'est émis que si l'hôte est encore connecté.
+- Ensemble des éléments focalisables du bouclage : liens, boutons, champs et `[tabindex]` non
+  négatif, hors `disabled`.
+- Styles dans `src/styles.css` : `:root:has(dialog:modal) { overflow: hidden }`, keyframes
+  `dialog-in` / `backdrop-in` appliquées à `dialog.app-dialog[open]` et à son `::backdrop`, sous
+  `prefers-reduced-motion: no-preference` uniquement.
+- Vérification navigateur (inertie, défilement bloqué, animation, contraste) non jouée dans cette
+  tranche : aucun serveur autorisé par le brief. Elle reste due au CA6 (tranche 3) et porte sur une
+  surface déjà atteignable (« Mes recettes »).

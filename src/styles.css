@@ -68,6 +68,33 @@ body {
   }
 }
 
+:root:has(dialog:modal) {
+  overflow: hidden;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.97);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.app-dialog[open] {
+    animation: dialog-in 200ms ease-out;
+  }
+
+  dialog.app-dialog[open]::backdrop {
+    animation: backdrop-in 200ms ease-out;
+  }
+}
+
 /* Masquer la barre de défilement tout en permettant le scroll */
 .scrollbar-none::-webkit-scrollbar {
   display: none;

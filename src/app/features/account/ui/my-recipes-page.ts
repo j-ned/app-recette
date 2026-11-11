@@ -2,8 +2,10 @@ import { Component, inject } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import type { Recipe } from '../../../core/models/recipe.model';
+import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { SessionStore } from '../../auth/session.store';
+import { recipeDeletionRequest } from '../../recipes/domain/recipe-deletion';
 import { AccountGateway } from '../domain/account.gateway';
 import { FocusOnArrival } from './focus-on-arrival';
 
@@ -94,6 +96,7 @@ export default class MyRecipesPage {
   private readonly gateway = inject(AccountGateway);
   private readonly session = inject(SessionStore);
   private readonly recipeService = inject(RecipeService);
+  private readonly confirmations = inject(ConfirmationFacade);
 
   protected readonly myRecipes = rxResource({
     params: () => this.session.user()?.id,
@@ -105,7 +108,7 @@ export default class MyRecipesPage {
   }
 
   protected async remove(recipe: Recipe): Promise<void> {
-    if (!confirm('Êtes-vous sûr de vouloir supprimer cette recette de votre catalogue ?')) return;
+    if (!(await this.confirmations.ask(recipeDeletionRequest(recipe.title)))) return;
     if (await this.recipeService.deleteRecipe(recipe.id)) this.myRecipes.reload();
   }
 }

@@ -6,6 +6,7 @@ import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { deletion } from '../../recipes/testing/write-failures';
+import { openedAsModal } from '../../../../testing/dialog-polyfill';
 import { openAccountApp } from '../testing/account-app.harness';
 
 const MY_RECIPES = { method: 'GET', url: '/api/me/recipes' };
@@ -41,7 +42,49 @@ async function openMyRecipes(reply: Reply = answer(page([soupe, tarte]))) {
     section()
       .queryAllByRole('listitem')
       .map((item) => within(item).getByRole('heading', { level: 3 }).textContent.trim());
-  return { ...app, section, titles };
+  const confirmations = () => app.view.queryAllByRole('alertdialog');
+  const askToDelete = async (recipeTitle: string) => {
+    const opener = section().getByRole('button', { name: `Supprimer ${recipeTitle}` });
+    await userEvent.click(opener);
+    await app.settle();
+    const dialog = asDialog(
+      app.view.getByRole('alertdialog', { name: `Supprimer « ${recipeTitle} » ?` }),
+    );
+    return { opener, dialog, inside: within(dialog) };
+  };
+  return { ...app, section, titles, confirmations, askToDelete };
+}
+
+function asDialog(element: HTMLElement): HTMLDialogElement {
+  if (!(element instanceof HTMLDialogElement)) {
+    throw new Error(`<dialog> attendu, <${element.tagName.toLowerCase()}> trouvé`);
+  }
+  return element;
+}
+
+const DISMISSALS = [
+  [
+    '« Annuler »',
+    async ({ dialog }: Dismissable) => {
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    },
+  ],
+  [
+    'Échap',
+    async () => {
+      await userEvent.keyboard('{Escape}');
+    },
+  ],
+  [
+    'un clic sur le fond',
+    async ({ dialog }: Dismissable) => {
+      await userEvent.click(dialog);
+    },
+  ],
+] as const;
+
+interface Dismissable {
+  readonly dialog: HTMLDialogElement;
 }
 
 describe('MyRecipesPage — /compte/recettes', () => {
@@ -99,40 +142,174 @@ describe('MyRecipesPage — /compte/recettes', () => {
     ]);
   });
 
-  it('supprime une recette après confirmation puis recharge la liste sans elle', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const { section, respond, titles } = await openMyRecipes();
+  it('supprime une recette après « Supprimer » dans la confirmation puis recharge la liste sans elle', async () => {
+    const { respond, titles, confirmations, askToDelete } = await openMyRecipes();
+    const { dialog, inside } = await askToDelete('Tarte aux pommes');
 
-    await userEvent.click(section().getByRole('button', { name: 'Supprimer Tarte aux pommes' }));
+    expect(confirmations()).toEqual([dialog]);
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
     await respond(
       { request: deletion('tarte'), reply: answer({ id: 'tarte' }) },
       { request: MY_RECIPES, reply: answer(page([soupe])) },
     );
 
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirmations()).toEqual([]);
     expect(titles()).toEqual(['Soupe au pistou']);
   });
 
-  it('garde la recette dans la liste sans la recharger quand la suppression échoue', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const { section, respond, httpMock, titles } = await openMyRecipes();
+  it('annonce la suppression par la notification « Recette supprimée. »', async () => {
+    const { view, respond, askToDelete } = await openMyRecipes();
+    const { inside } = await askToDelete('Tarte aux pommes');
 
-    await userEvent.click(section().getByRole('button', { name: 'Supprimer Tarte aux pommes' }));
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+    await respond(
+      { request: deletion('tarte'), reply: answer({ id: 'tarte' }) },
+      { request: MY_RECIPES, reply: answer(page([soupe])) },
+    );
+
+    expect(
+      within(view.getByRole('list', { name: 'Notifications' }))
+        .getAllByRole('listitem')
+        .map((toast) => toast.textContent.replace(/\s+/g, ' ').trim()),
+    ).toEqual(['Succès : Recette supprimée.']);
+  });
+
+  it('laisse le focus retomber sur la page quand la carte supprimée disparaît', async () => {
+    const { respond, askToDelete } = await openMyRecipes();
+    const { inside } = await askToDelete('Tarte aux pommes');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+    await respond(
+      { request: deletion('tarte'), reply: answer({ id: 'tarte' }) },
+      { request: MY_RECIPES, reply: answer(page([soupe])) },
+    );
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('garde la recette dans la liste sans la recharger quand la suppression échoue', async () => {
+    const { respond, httpMock, titles, askToDelete } = await openMyRecipes();
+    const { inside } = await askToDelete('Tarte aux pommes');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
     await respond({ request: deletion('tarte'), reply: serverError });
 
     httpMock.expectNone(MY_RECIPES);
     expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
   });
 
-  it('ne supprime rien quand la confirmation est refusée', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
-    const { section, httpMock, settle, titles } = await openMyRecipes();
+  it.each(DISMISSALS)('ne supprime rien et ferme la confirmation sur %s', async (_way, dismiss) => {
+    const { httpMock, settle, titles, confirmations, askToDelete } = await openMyRecipes();
+    const opened = await askToDelete('Tarte aux pommes');
 
-    await userEvent.click(section().getByRole('button', { name: 'Supprimer Tarte aux pommes' }));
+    await dismiss(opened);
     await settle();
 
     httpMock.expectNone(deletion('tarte'));
+    expect(confirmations()).toEqual([]);
     expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
+  });
+
+  it.each(DISMISSALS)(
+    'rend le focus au bouton qui a ouvert la confirmation sur %s',
+    async (_way, dismiss) => {
+      const { settle, askToDelete } = await openMyRecipes();
+      const opened = await askToDelete('Tarte aux pommes');
+
+      await dismiss(opened);
+      await settle();
+
+      expect(document.activeElement).toBe(opened.opener);
+    },
+  );
+
+  it('ne ferme pas la confirmation quand un glisser commencé dans le panneau se relâche sur le fond', async () => {
+    const { httpMock, settle, confirmations, askToDelete } = await openMyRecipes();
+    const { dialog, inside } = await askToDelete('Tarte aux pommes');
+
+    await userEvent.pointer([
+      { keys: '[MouseLeft>]', target: inside.getByText('Cette action est définitive.') },
+      { keys: '[/MouseLeft]', target: dialog },
+    ]);
+    await settle();
+
+    expect(confirmations()).toEqual([dialog]);
+    expect(openedAsModal(dialog)).toBe(true);
+    httpMock.expectNone(deletion('tarte'));
+  });
+
+  it('ouvre une confirmation modale nommée par son titre et décrite par son message', async () => {
+    const { view, askToDelete } = await openMyRecipes();
+    const { dialog } = await askToDelete('Tarte aux pommes');
+
+    expect(
+      view.getByRole('alertdialog', {
+        name: 'Supprimer « Tarte aux pommes » ?',
+        description: 'Cette action est définitive.',
+      }),
+    ).toBe(dialog);
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(openedAsModal(dialog)).toBe(true);
+  });
+
+  it('propose « Annuler » puis « Supprimer », le focus posé sur « Annuler »', async () => {
+    const { askToDelete } = await openMyRecipes();
+    const { inside } = await askToDelete('Tarte aux pommes');
+
+    expect(inside.getAllByRole('button').map((button) => button.textContent.trim())).toEqual([
+      'Annuler',
+      'Supprimer',
+    ]);
+    expect(document.activeElement).toBe(inside.getByRole('button', { name: 'Annuler' }));
+  });
+
+  it('fait boucler Tab et Maj+Tab dans la confirmation', async () => {
+    const { askToDelete } = await openMyRecipes();
+    const { inside } = await askToDelete('Tarte aux pommes');
+    const cancel = inside.getByRole('button', { name: 'Annuler' });
+    const remove = inside.getByRole('button', { name: 'Supprimer' });
+    const visited: (Element | null)[] = [];
+
+    await userEvent.tab();
+    visited.push(document.activeElement);
+    await userEvent.tab();
+    visited.push(document.activeElement);
+    await userEvent.tab({ shift: true });
+    visited.push(document.activeElement);
+    await userEvent.tab({ shift: true });
+    visited.push(document.activeElement);
+
+    expect(visited).toEqual([remove, cancel, remove, cancel]);
+  });
+
+  it('traite une seconde demande indépendamment de la première, annulée', async () => {
+    const { httpMock, respond, settle, titles, askToDelete } = await openMyRecipes();
+    const first = await askToDelete('Tarte aux pommes');
+    await userEvent.click(first.inside.getByRole('button', { name: 'Annuler' }));
+    await settle();
+    const second = await askToDelete('Soupe au pistou');
+
+    await userEvent.click(second.inside.getByRole('button', { name: 'Supprimer' }));
+    await respond(
+      { request: deletion('soupe'), reply: answer({ id: 'soupe' }) },
+      { request: MY_RECIPES, reply: answer(page([tarte])) },
+    );
+
+    httpMock.expectNone(deletion('tarte'));
+    expect(titles()).toEqual(['Tarte aux pommes']);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe, confirmation ouverte', async () => {
+    const { askToDelete } = await openMyRecipes();
+    const { dialog } = await askToDelete('Tarte aux pommes');
+
+    const results = await axe.run(dialog, AXE_OPTIONS);
+
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 
   it('invite à créer une première recette quand le compte n’en a publié aucune', async () => {

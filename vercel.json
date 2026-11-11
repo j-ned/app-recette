@@ -2,12 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "angular",
   "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm build",
+  "buildCommand": "pnpm build && pnpm build:vercel-function",
   "outputDirectory": "dist/app-recette/browser",
   "regions": ["fra1"],
   "functions": {
-    "api/index.ts": {
-      "maxDuration": 30
+    "api/index.mjs": {
+      "maxDuration": 30,
+      "includeFiles": "api/_bundle/**"
     }
   },
   "routes": [

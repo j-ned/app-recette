@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:seed": "tsx server/db/seed.ts",
+    "build:vercel-function": "node scripts/build-vercel-function.mjs",
     "check:vercel-function": "node scripts/check-vercel-function.mjs",
     "icons:build": "node scripts/build-icon-sprite.mjs",
     "icons:check": "node scripts/build-icon-sprite.mjs --check"
@@ -61,6 +62,7 @@
     "angular-eslint": "^22.6.0",
     "axe-core": "4.14.0",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.28.2",
     "eslint": "^10.14.0",
     "jsdom": "^30.0.0",
     "postcss": "^8.5.3",

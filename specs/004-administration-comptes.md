@@ -26,6 +26,13 @@ l'objet d'une spec suivante, **004 bis**, qui s'appuiera sur le rôle posé ici.
   - un compte banni ne peut plus se connecter, mais ses contenus publics **restent visibles** ;
   - l'espace admin est une **route `/admin`** chargée à la demande, protégée par un guard, avec un
     lien dans le menu du compte visible des seuls admins.
+- 2026-11-11, après le plan technique :
+  - un admin n'agit **jamais** sur son propre compte ni sur un autre admin, pour **toutes** les
+    actions (bannir, révoquer, retirer la 2FA, supprimer) ;
+  - journal des actions admin en **logs structurés** (Vercel), sans table d'audit ;
+  - la modale de bannissement (motif + durée 1, 7, 30 jours ou sans limite) **tient lieu de
+    confirmation** ;
+  - le premier admin est promu par le **workflow GitHub** après application de 0008.
 
 ### Critères d'acceptation
 

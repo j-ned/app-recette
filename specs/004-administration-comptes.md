@@ -80,3 +80,688 @@ l'objet d'une spec suivante, **004 bis**, qui s'appuiera sur le rôle posé ici.
 - Changement d'email d'un compte par l'admin, usurpation d'identité (« impersonate »).
 - Statistiques produit (spec 005).
 - Gestion des rôles par l'interface.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0016 (`docs/adr/0016-administration-des-comptes-plugin-admin-ferme.md`).
+Faits vérifiés dans `node_modules` (better-auth 1.7.18, `@angular/router` 22.2.4) : cf. § Context
+de l'ADR ; chaque comportement de Better Auth sur lequel ce plan s'appuie y est sourcé.
+
+### 1. Architecture
+
+```
+/compte (menu « Rubriques du compte ») ── lien « Administration » si session.isAdmin()
+/admin ── canMatch: requireAdmin ── loadChildren: features/admin/admin.routes (chunk lazy)
+            AdminPage ── providers: [AdminAccountsFacade]
+              ├─ AccountSearch · AccountsTable ─ AccountActions (par ligne) · AccountsPagination
+              └─ BanDialog (dialog[appModalDialog], spec 011)
+                       │ ConfirmationFacade (ADR-0014) · NotificationStore (ADR-0012) · SessionStore
+              AdminAccountsGateway (port) ─ HttpAdminAccountsGateway (fourni par admin.routes)
+                                   ▼
+GET    /api/admin/accounts?q=&page=          DELETE /api/admin/accounts/:id/sessions
+POST   /api/admin/accounts/:id/ban           DELETE /api/admin/accounts/:id/two-factor
+DELETE /api/admin/accounts/:id/ban           DELETE /api/admin/accounts/:id
+                                   │
+adminRoutes (server/admin/admin-routes.ts) : adminAudit → limit('admin') → requireAdmin → validate
+     decideAccountAction (pur) · banStatusOf (pur) · toAdminAccountView (pur)
+                                   │
+AccountAdministration (port) ─ createBetterAuthAdministration (internalAdapter Better Auth)
+     eraseAccountData (compose.ts, ADR-0009)        users / sessions / two_factors
+                                   ▲
+Better Auth + plugin admin : hook session.create.before (BANNED_USER) ; /api/auth/admin/* → 404
+bannedSignInPolicy (hooks.after) : 403 BANNED_USER sur GET → 302 /connexion?error=BANNED_USER
+
+pnpm db:set-role (CLI) ── assignRole (Drizzle) ── users.role   ;   workflow db-set-role.yml
+```
+
+- **Serveur** : un sous-routeur Hono `adminRoutes(deps)` monté par `app.route('/api/admin', …)`
+  avant `app.notFound` (précédent `accountRoutes`). L'accès aux comptes passe par un **port**
+  `AccountAdministration` injecté via `AuthService.administration` (il n'existe qu'avec l'instance
+  Better Auth, comme `listSessions`) ; logique pure séparée des handlers (décision de droit, état de
+  bannissement, vue publique).
+- **Front** : feature `features/admin/` — `domain` pur (mapping ligne, demandes de confirmation,
+  messages d'échec, durées), `infra` (gateway HTTP validant par Zod), une **facade** scoped à la
+  page, `ui` découpée en un conteneur et cinq composants. Tout est dans un chunk chargé à la
+  demande : la gateway est fournie par `admin.routes.ts` (pas dans `app.config.ts`, qui est eager).
+- **Frontière presenter / view-model** : la dérivation (libellés d'état, dates, rôle, sessions,
+  « Vous », droit d'action) sort dans la fonction pure `toAccountRow` (`domain/account-row.ts`),
+  consommée par un `computed` de la facade ; les composants ne gardent que la glue DOM (focus,
+  dialog, formulaire). Pas de classe presenter : la facade porte les `computed` d'écran (précédent
+  spec 012).
+- **Landmarks** : `app.html` garde `banner` (navbar), `main` et `contentinfo`. `AdminPage` rend une
+  `<section aria-labelledby="admin-title">` avec `h1` ; ni `header`, ni `main`, ni `footer`.
+
+### 2. Fichiers à créer / modifier
+
+Serveur :
+
+| Fichier                                                                              | Action           | Rôle                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/db/schema.ts`                                                                | modifier         | `users` : `role`, `banned`, `banReason`, `banExpires` + `CHECK` ; `sessions` : `impersonatedBy` (cf. § 3).                                                                                                                                                                                                                                 |
+| `server/db/migrations/0008_*.sql` + `meta/0008_snapshot.json` + `meta/_journal.json` | générer          | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre le contrat § 3.                                                                                                                                                                                                                                                              |
+| `server/db/migrations.spec.ts`                                                       | modifier (qa)    | Colonnes, défauts, `CHECK`, application sur le schéma 0000 → 0007 sans perte.                                                                                                                                                                                                                                                              |
+| `src/app/core/models/user-role.model.ts`                                             | créer            | `UserRoleSchema = z.enum(['user', 'admin'])`, `UserRole` (partagé front / API / schéma DB).                                                                                                                                                                                                                                                |
+| `server/auth/auth-service.ts`                                                        | modifier         | `Viewer` utilisateur gagne `role: UserRole` ; `AdminViewer` ; `AuthService.administration`.                                                                                                                                                                                                                                                |
+| `server/auth/auth.ts`                                                                | modifier         | Plugin `admin({ bannedUserMessage })` ; `hooks.after` composé (bannissement puis 2FA) ; `getViewer` lit `role` ; `administration`.                                                                                                                                                                                                         |
+| `server/auth/banned-sign-in-policy.ts`                                               | créer            | Politique `hooks.after` : 403 `BANNED_USER` sur `/magic-link/verify` et `/verify-email` → redirection `/connexion?error=BANNED_USER`.                                                                                                                                                                                                      |
+| `server/auth/second-factor-policy.ts`                                                | modifier         | Exposer la politique sous une forme composable avec la précédente (un seul `hooks.after`).                                                                                                                                                                                                                                                 |
+| `server/auth/auth-routes.ts`                                                         | modifier         | `/admin` et `/admin/*` → 404 problem+json, avant le relais `auth.handler`.                                                                                                                                                                                                                                                                 |
+| `server/auth/session.ts`                                                             | modifier         | `requireAdmin(auth)` : 401 sans session, 403 sans le rôle, `c.var.admin: AdminViewer`.                                                                                                                                                                                                                                                     |
+| `server/auth/better-auth-administration.ts`                                          | créer            | `createBetterAuthAdministration(context, { eraseAccountData })` : implémentation du port sur `internalAdapter`.                                                                                                                                                                                                                            |
+| `server/admin/account-administration.ts`                                             | créer            | Port `AccountAdministration`, types `AdministeredAccount`, `ManageableAccount` (marque).                                                                                                                                                                                                                                                   |
+| `server/admin/account-action.ts`                                                     | créer            | `decideAccountAction(actor, target)` pur.                                                                                                                                                                                                                                                                                                  |
+| `server/admin/ban-status.ts`                                                         | créer            | `banStatusOf(account, nowMs)`, `banExpiry(durationDays, nowMs)` purs.                                                                                                                                                                                                                                                                      |
+| `server/admin/admin-account-view.ts`                                                 | créer            | `toAdminAccountView(account, actor, sessions, nowMs)` → `AdminAccountSchema.parse`.                                                                                                                                                                                                                                                        |
+| `server/admin/admin-routes.ts`                                                       | créer            | Sous-routeur des 6 routes.                                                                                                                                                                                                                                                                                                                 |
+| `server/admin/role-assignment.ts`                                                    | créer            | `assignRole(db, { email, role })` (Drizzle) → `RoleAssignmentOutcome`.                                                                                                                                                                                                                                                                     |
+| `server/admin/set-role-args.ts`                                                      | créer            | `parseSetRoleArgs(argv)` pur → arguments validés ou refus (confirmation).                                                                                                                                                                                                                                                                  |
+| `server/db/set-role.ts`                                                              | créer            | CLI mince : env, `parseSetRoleArgs`, `assignRole`, événement JSON, code de sortie.                                                                                                                                                                                                                                                         |
+| `server/security-log.ts`                                                             | modifier         | `AdminAuditEvent` dans l'union `SecurityEvent` ; `adminAudit(action)` à côté de `audit`.                                                                                                                                                                                                                                                   |
+| `server/app.ts`                                                                      | modifier         | Budget `admin` (60/min) ; montage `adminRoutes`.                                                                                                                                                                                                                                                                                           |
+| `server/testing/admin.ts`                                                            | créer (qa)       | `promoteToAdmin(db, email)` (via `assignRole`), `banned(...)` helpers de mise en place.                                                                                                                                                                                                                                                    |
+| `package.json`                                                                       | modifier         | `"db:set-role": "tsx server/db/set-role.ts"`.                                                                                                                                                                                                                                                                                              |
+| `.github/workflows/db-set-role.yml`                                                  | créer            | Dispatch manuel : répétition (branche Neon jetable) / production (phrase de confirmation).                                                                                                                                                                                                                                                 |
+| Specs (qa)                                                                           | créer / modifier | `server/admin/*.spec.ts`, `server/auth/auth-bannissement.spec.ts`, `server/auth/auth-routes.spec.ts`, `server/security-log.spec.ts`, sweep `role` des littéraux `Viewer` (`recipes/authorization.spec.ts`, `feedback/comment-authorization.spec.ts`, `auth/auth-inscription.spec.ts`) et du faux `AuthService` d'`account/avatar.spec.ts`. |
+
+Partagé :
+
+| Fichier                                                     | Action   | Rôle                                      |
+| ----------------------------------------------------------- | -------- | ----------------------------------------- |
+| `src/app/core/models/admin-account.model.ts` (+ `.spec.ts`) | créer    | Schémas Zod de l'API admin (cf. § 3).     |
+| `src/app/core/models/session.model.ts`                      | modifier | `SessionUserSchema.role: UserRoleSchema`. |
+
+Front :
+
+| Fichier                                                                                     | Action             | Rôle                                                                                                                        |
+| ------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/features/auth/session.store.ts`                                                    | modifier           | `isAdmin = computed(() => this.user()?.role === 'admin')`.                                                                  |
+| `src/app/features/auth/require-admin.guard.ts` (+ spec)                                     | créer              | `CanMatchFn` : admin → `true` ; connecté → `/` ; visiteur → `/connexion?returnUrl=/admin`.                                  |
+| `src/app/features/auth/domain/sign-in-failure.ts`, `auth-error-message.ts` (+ specs)        | modifier           | `BANNED_USER` (retour et 403) → message unique.                                                                             |
+| `src/app/features/auth/testing/session-body.builder.ts`                                     | modifier (qa)      | Défaut `role: 'user'`.                                                                                                      |
+| `src/app/app.routes.ts`                                                                     | modifier           | `{ path: 'admin', canMatch: [requireAdmin], loadChildren: () => import('./features/admin/admin.routes') }` avant `**`.      |
+| `src/app/features/admin/admin.routes.ts`                                                    | créer              | `default` : route `''` → `AdminPage`, `providers: [{ provide: AdminAccountsGateway, useClass: HttpAdminAccountsGateway }]`. |
+| `src/app/features/admin/domain/admin-accounts.gateway.ts`                                   | créer              | Port abstrait `AdminAccountsGateway`.                                                                                       |
+| `src/app/features/admin/domain/account-row.ts` (+ spec)                                     | créer              | `toAccountRow(account)` : view-model d'une ligne.                                                                           |
+| `src/app/features/admin/domain/admin-confirmations.ts` (+ spec)                             | créer              | `ConfirmationRequest` de révocation, retrait 2FA, suppression.                                                              |
+| `src/app/features/admin/domain/admin-failure.ts` (+ spec)                                   | créer              | `adminFailureNotice(cause)` : codes `SELF_TARGET`, `ADMIN_TARGET`, `TWO_FACTOR_NOT_ENABLED`, 404, sinon `failureNotice`.    |
+| `src/app/features/admin/domain/ban-duration.ts`                                             | créer              | `BAN_DURATIONS` (1, 7, 30 jours, sans limite) `as const`.                                                                   |
+| `src/app/features/admin/infra/http-admin-accounts.gateway.ts` (+ spec)                      | créer              | `HttpAdminAccountsGateway`.                                                                                                 |
+| `src/app/features/admin/admin-accounts.facade.ts`                                           | créer              | `AdminAccountsFacade` (cf. § 4-5).                                                                                          |
+| `src/app/features/admin/ui/admin-page.ts` (+ spec)                                          | créer              | Conteneur : section, titres, états, orchestration du focus et du dialog.                                                    |
+| `src/app/features/admin/ui/account-search.ts`                                               | créer              | Formulaire `role="search"`.                                                                                                 |
+| `src/app/features/admin/ui/accounts-table.ts`                                               | créer              | Tableau, région défilante, légende.                                                                                         |
+| `src/app/features/admin/ui/account-actions.ts`                                              | créer              | Boutons d'action d'une ligne.                                                                                               |
+| `src/app/features/admin/ui/ban-dialog.ts` (+ spec)                                          | créer              | Modale de bannissement (motif, durée), Signal Forms.                                                                        |
+| `src/app/features/admin/ui/accounts-pagination.ts`                                          | créer              | `nav` de pagination.                                                                                                        |
+| `src/app/features/admin/testing/admin-http.ts`                                              | créer (qa)         | `anAdminAccount()`, `anAccountPage()`, matchers de requêtes.                                                                |
+| `src/app/features/account/ui/account-page.ts`                                               | modifier           | `sections` en `computed` : entrée « Administration » (`/admin`) si `session.isAdmin()`.                                     |
+| `src/app/shared/ui/icon/icons.manifest.json` + `icon-sprite.generated.ts` (+ sprite public) | modifier / générer | `user-gear`, `user-gear-fill` (`@phosphor-icons/core` 2.1.1, `user-gear-bold.svg` présent) ; `pnpm icons:build`.            |
+
+### 3. Modèles de données
+
+**Base (Drizzle, `server/db/schema.ts`)** — colonnes du plugin `admin`, noms JS = champs attendus
+par l'adaptateur :
+
+```ts
+export const users = pgTable(
+  'users',
+  {
+    // … colonnes existantes
+    role: text('role').$type<UserRole>().notNull().default('user'),
+    banned: boolean('banned').notNull().default(false),
+    banReason: text('ban_reason'),
+    banExpires: timestamp('ban_expires', { withTimezone: true }),
+  },
+  (t) => [check('users_role_check', sql`${t.role} IN ('user', 'admin')`)],
+);
+// sessions : impersonatedBy: text('impersonated_by') — exigée par le schéma du plugin, jamais écrite.
+```
+
+- **Contrat SQL attendu de `0008`** (vérifier le fichier généré, sinon corriger le schéma et
+  régénérer) : uniquement `ALTER TABLE "users" ADD COLUMN` × 4 (`"role" text DEFAULT 'user' NOT
+NULL`, `"banned" boolean DEFAULT false NOT NULL`, `"ban_reason" text`, `"ban_expires" timestamp
+with time zone`), `ALTER TABLE "sessions" ADD COLUMN "impersonated_by" text`, `ALTER TABLE
+"users" ADD CONSTRAINT "users_role_check" CHECK (…)`. **Aucun** `DROP`, aucun `ALTER COLUMN`,
+  aucune autre table. Expand pur : l'ancien code ignore ces colonnes, les lignes existantes
+  prennent `role = 'user'`, `banned = false`.
+- Pas d'index : liste admin triée par `created_at` sur une table de quelques centaines de lignes,
+  recherche `ILIKE '%q%'` (balayage assumé, volume familial).
+
+**Schémas partagés** — `src/app/core/models/admin-account.model.ts` (types par `z.infer`,
+`Readonly<…>` sur les sorties) :
+
+- `ADMIN_PAGE_SIZE = 20` (constante, le client ne choisit pas la taille).
+- `AccountStatusSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('active') }), z.object({ kind: z.literal('banned'), reason: z.string().nullable(), expiresAt: z.iso.datetime().nullable() })])`.
+- `AdminAccountSchema = z.object({ id: z.string().min(1), name: z.string(), email: z.string(), createdAt: z.iso.datetime(), role: UserRoleSchema, status: AccountStatusSchema, twoFactorEnabled: z.boolean(), activeSessions: z.number().int().min(0), self: z.boolean(), manageable: z.boolean() })`
+  — `email` en `z.string()` (pas `z.email()` : une adresse acceptée par Better Auth ne doit pas
+  rendre la page invalide) ; `manageable` sert l'affichage seul, le serveur redécide.
+- `AdminAccountPageSchema = z.object({ items: z.array(AdminAccountSchema), total: z.number().int().min(0), page: z.number().int().min(1), pageSize: z.number().int().min(1) })`.
+- `AdminAccountQuerySchema = z.object({ q: z.string().trim().max(100).optional().transform((q) => (q === '' ? undefined : q)), page: z.coerce.number().int().min(1).max(10_000).default(1) })`.
+- `BanReasonSchema = z.string().trim().min(1, 'Indiquez le motif du bannissement.').max(200, 'Le motif ne doit pas dépasser 200 caractères.')`.
+- `BanDurationDaysSchema = z.union([z.literal(1), z.literal(7), z.literal(30), z.null()])` — `null`
+  = sans limite. Contrainte structurelle encodée dans le type : `BAN_DURATIONS` (front) est
+  `satisfies readonly { days: BanDurationDays; label: string }[]`, aucune autre durée n'est
+  représentable.
+- `BanAccountSchema = z.strictObject({ reason: BanReasonSchema, durationDays: BanDurationDaysSchema })`.
+- `session.model.ts` : `SessionUserSchema` gagne `role: UserRoleSchema` (sans défaut : l'API le
+  renvoie toujours, un champ absent est une réponse invalide).
+
+**Serveur, types internes** (`server/admin/account-administration.ts`) :
+
+- `AdministeredAccount = Readonly<{ id: AccountId; name; email; createdAt: Date; role: UserRole; banned: boolean; banReason: string | null; banExpires: Date | null; twoFactorEnabled: boolean }>`
+  — `AccountId` : marque Zod `AccountIdSchema` (identifiant lu dans l'URL, **distinct** de
+  `UserId`, qui ne vient que d'une session).
+- `ManageableAccount = AdministeredAccount & { readonly [manageable]: true }` (`unique symbol`
+  non exporté) : **seule** `decideAccountAction` la fabrique.
+- `AccountAdministration` :
+  - `list({ search: string | null; offset: number; limit: number }): Promise<{ items: readonly AdministeredAccount[]; total: number }>` ;
+  - `activeSessionCounts(ids: readonly AccountId[], now: Date): Promise<ReadonlyMap<AccountId, number>>` ;
+  - `find(id: AccountId): Promise<AdministeredAccount | null>` ;
+  - `ban(target: ManageableAccount, ban: { reason: string; expiresAt: Date | null }): Promise<void>` ;
+  - `unban(target)`, `revokeSessions(target)`, `deleteAccount(target)` : `Promise<void>` ;
+  - `removeTwoFactor(target): Promise<'removed' | 'not-enabled'>`.
+- `AdminViewer = Extract<Viewer, { kind: 'user' }> & { readonly role: 'admin' }` : les handlers
+  admin ne reçoivent qu'un acteur dont le rôle est prouvé par `requireAdmin`.
+- `decideAccountAction(actor: AdminViewer, target: AdministeredAccount | null)` →
+  `{ kind: 'not-found' } | { kind: 'self' } | { kind: 'admin-target' } | { kind: 'allowed'; target: ManageableAccount }`.
+  Règle unique pour **toutes** les actions (bannir, débannir, révoquer, retirer la 2FA,
+  supprimer) : ni soi-même, ni un compte `admin` (cf. § 9).
+- `banStatusOf({ banned, banReason, banExpires }, nowMs)` → `AccountStatus` : banni si `banned` et
+  (`banExpires === null` ou `banExpires > now`), sinon actif (échéance passée = actif, même avant
+  que le hook du plugin ne remette `banned` à `false`).
+- `banExpiry(durationDays, nowMs)` → `Date | null` (`now + jours × 86 400 000`).
+- `RoleAssignmentOutcome = { kind: 'updated'; userId } | { kind: 'unchanged'; userId } | { kind: 'not-found' }`.
+- `AdminAuditEvent = { action: 'admin-accounts-list' | 'admin-account-ban' | 'admin-account-unban' | 'admin-sessions-revoke' | 'admin-two-factor-remove' | 'admin-account-delete' | 'admin-role-change'; outcome: 'succeeded' | 'refused'; actorId?: UserId; targetId?: AccountId; at: string }`
+  — aucun champ libre (ni email, ni motif, ni terme de recherche), comme `SecurityEvent`.
+
+### 4. API, réactivité et comportements
+
+**Routes admin** (`/api/admin`, toutes : `adminAudit(action)` → `limit('admin', 60)` →
+`requireAdmin` → `validate(...)` ; `IdParamSchema` puis `AccountIdSchema` pour `:id`) :
+
+| Route                                         | Action d'audit            | Réponses                                                                            |
+| --------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------- |
+| `GET /accounts?q=&page=`                      | `admin-accounts-list`     | 200 `AdminAccountPage`, `cache-control: no-store` ; 400 ; 401 ; 403 ; 429.          |
+| `POST /accounts/:id/ban` (`BanAccountSchema`) | `admin-account-ban`       | 204 ; 400 ; 401 ; 403 (`SELF_TARGET`, `ADMIN_TARGET`, non-admin) ; 404 ; 413 ; 429. |
+| `DELETE /accounts/:id/ban`                    | `admin-account-unban`     | 204 (idempotent) ; 401 ; 403 ; 404 ; 429.                                           |
+| `DELETE /accounts/:id/sessions`               | `admin-sessions-revoke`   | 204 (idempotent) ; 401 ; 403 ; 404 ; 429.                                           |
+| `DELETE /accounts/:id/two-factor`             | `admin-two-factor-remove` | 204 ; 409 `TWO_FACTOR_NOT_ENABLED` ; 401 ; 403 ; 404 ; 429.                         |
+| `DELETE /accounts/:id`                        | `admin-account-delete`    | 204 ; 401 ; 403 ; 404 ; 429.                                                        |
+
+- **Ordre** : 401 / 403 (rôle) **avant** toute validation de corps (un non-admin n'apprend rien de
+  la forme attendue) ; puis existence avant droit : `administration.find(id)` → 404 ;
+  `decideAccountAction` → 403 problem `{ code: 'SELF_TARGET', title: 'Action impossible sur votre
+propre compte' }` / `{ code: 'ADMIN_TARGET', title: 'Action impossible sur un compte
+administrateur' }` ; puis écriture.
+- **Liste** : `offset = (page - 1) × 20` ; `internalAdapter.listUsers(20, offset, { field:
+'createdAt', direction: 'desc' }, where)` + `countTotalUsers(where)` ; `where` = deux clauses
+  `contains` `mode: 'insensitive'` `connector: 'OR'` sur `email` et `name` quand `q` est présent.
+  Sessions actives : **une** requête `adapter.findMany({ model: 'session', where: [userId in ids,
+expiresAt > now], limit: 1000 })` comptée en mémoire (pas de N+1 ; limite explicite car
+  `findMany` est borné à 100 par défaut). `self` / `manageable` / `status` calculés par les
+  fonctions pures avec la `Clock` de `AppDeps`. Page au-delà du total → 200 `items: []`.
+- **Bannir** : `banExpires = banExpiry(durationDays, clock.now())` ; `updateUser(id, { banned:
+true, banReason, banExpires })` **puis** `deleteUserSessions(id)` (même ordre que le plugin :
+  une session créée après la mise à jour est refusée par le hook, une session antérieure est
+  supprimée). Rebannir un compte banni remplace motif et échéance.
+- **Débannir** : `updateUser(id, { banned: false, banReason: null, banExpires: null })`.
+- **Révoquer** : `deleteUserSessions(id)` ; le compte reçoit 401 / `get-session` `null` à sa
+  requête suivante (aucun `cookieCache`).
+- **Retirer la 2FA** : compte sans 2FA → 409 ; sinon `updateUser(id, { twoFactorEnabled: false })`,
+  `adapter.deleteMany({ model: 'twoFactor', where: [{ field: 'userId', value: id }] })` (secret et
+  codes de secours), `deleteUserSessions(id)` — séquence du `disable` du plugin `twoFactor`, plus
+  la révocation. Le compte se reconnecte par mot de passe sans défi (un compte 2FA a toujours un
+  mot de passe : `keepsPasswordUnderTwoFactor`) et peut réactiver la 2FA.
+- **Supprimer** : `eraseAccountData(id)` (option de `createAuth`, la même fonction composée que
+  pour `/delete-user` : photos R2, favoris, votes, commentaires, recettes), puis
+  `internalAdapter.deleteUser(id)` et `deleteUserSessions(id)` — séquence de `/delete-user`
+  (ADR-0009, mêmes résidus acceptés, ligne `two_factors` emportée par la cascade Postgres).
+- **Endpoints du plugin fermés** : `authRoutes` route `/admin` et `/admin/*` (toutes méthodes) vers
+  un 404 problem+json **avant** `.on(['GET', 'POST'], '*', …)`. `update-user` (`UpdateUserSchema`
+  strict) et `sign-up/email` ne peuvent pas écrire `role` (`input: false` du plugin + schéma strict).
+- **Connexion bannie** (toutes méthodes, cf. ADR-0016 § Context) : `sign-in/email`,
+  `two-factor/verify-*`, `sign-in/social` à jeton → 403 JSON `{ code: 'BANNED_USER' }` ;
+  `callback/:id` → 302 `/connexion?error=BANNED_USER&error_description=…` (Better Auth) ;
+  `magic-link/verify`, `verify-email` → 302 `/connexion?error=BANNED_USER` (`bannedSignInPolicy`).
+  Le refus n'intervient **qu'après** la preuve (mot de passe, jeton, OAuth) : aucune énumération
+  de comptes bannis. `bannedUserMessage: 'Ce compte est suspendu.'` (lu par aucun écran : le front
+  traduit le code).
+- **Journal** : `adminAudit(action)` lit le `Viewer` avant `next()` (précédent `audit`), puis
+  enregistre `{ action, outcome, actorId?, targetId?, at: clock }` selon le statut (2xx →
+  `succeeded`, 4xx → `refused`, 3xx/5xx → rien) ; `targetId` = paramètre `:id` s'il passe
+  `AccountIdSchema`. Le script de rôle émet `admin-role-change` sur sa sortie standard.
+- **Script de rôle** : `pnpm db:set-role --email <email> --role user|admin --confirm <email>`.
+  `parseSetRoleArgs` (`node:util` `parseArgs`, Zod) refuse si `--confirm` diffère de `--email`
+  (après normalisation `trim` + minuscules) ; `assignRole` fait `UPDATE users SET role = $r,
+updated_at = now() WHERE lower(email) = $e AND role <> $r RETURNING id`, puis relit pour
+  distinguer `unchanged` de `not-found`. La CLI affiche l'hôte visé (`new URL(DATABASE_URL).host`,
+  jamais les identifiants), l'événement JSON sans email, et sort en code 1 sur refus ou compte
+  introuvable.
+- **Workflow `db-set-role.yml`** (calqué sur `db-seed.yml`, actions épinglées par SHA) : entrées
+  `target` (`repetition` | `production`), `email`, `role` (choix), `confirmation` ; première étape
+  `::add-mask::` de l'email ; entrées passées par `env:`, **jamais** interpolées `${{ }}` dans un
+  `run` (injection de script). Répétition : branche Neon jetable, `pnpm db:migrate`,
+  `pnpm db:set-role`, suppression de la branche (`if: always()`). Production : environnement
+  `production`, saisie exacte de `CHANGER UN RÔLE EN PROD`, puis `pnpm db:set-role`.
+
+**Front — réactivité** (signals d'abord ; `rxResource` car la gateway rend des `Observable`,
+précédent `FavoritesGateway`) :
+
+- `AdminAccountsFacade` (`@Injectable()`, fournie par `AdminPage`) :
+  - `query = signal<{ q: string; page: number }>({ q: '', page: 1 })` (privé) ;
+    `accounts = rxResource({ params: () => query(), stream: ({ params }) => gateway.page(params) })` ;
+  - lecture seule exposée : `rows = computed(() => accounts.value()?.items.map(toAccountRow) ?? [])`,
+    `total`, `page`, `pageCount = computed(() => Math.max(1, Math.ceil(total / pageSize)))`,
+    `searchedFor`, `loading`, `readFailed = computed(() => accounts.error() !== undefined)`,
+    `busyAccountId: Signal<string | null>` ;
+  - `search(q)` → `{ q: q.trim(), page: 1 }` ; `goTo(page)` borné à `[1, pageCount]` ;
+    `retry()` → `accounts.reload()` ;
+  - `unban(row)`, `ban(row, input)` : pas de confirmation (la modale de bannissement est la
+    confirmation, cf. ci-dessous) ; `revokeSessions(row)`, `removeTwoFactor(row)`,
+    `deleteAccount(row)` : `if (!(await confirmations.ask(request(row)))) return 'cancelled'` ;
+    puis requête ; succès → toast `success` + `accounts.reload()` ; échec →
+    `adminFailureNotice(cause)` + `accounts.reload()` sur 404 / 409. Une action déjà en vol
+    (`busyAccountId` non nul) est ignorée. Chaque méthode rend
+    `Promise<'done' | 'cancelled' | 'failed'>` : la page en déduit le focus.
+  - 403 **sans** code (le rôle a été retiré entre-temps) → `session.refresh()` ; `AdminPage` a un
+    `effect` qui quitte vers `/` dès que `session.isAdmin()` devient faux (précédent
+    `AccountPage.leaveWhenSignedOut`).
+- **Recherche** : soumise (bouton « Rechercher » / Entrée), pas de recherche à la frappe : pas de
+  minuterie, pas de rafale de requêtes contre le budget de 60/min, pas d'annonce à chaque touche.
+- **`toAccountRow(account)`** → `{ id, name, email, joinedOn (formatLongDate), roleLabel
+('Administrateur' | 'Membre'), self, manageable, banned, statusLabel ('Actif' | 'Banni'),
+banDetail ('Motif : … · jusqu’au 18 novembre 2026' | '… · sans limite' | null), twoFactorLabel
+('Activée' | 'Désactivée'), twoFactorEnabled, sessionsLabel ('Aucune session' | '1 session
+active' | 'N sessions actives'), activeSessions }`. Dates via `formatLongDate`
+  (`features/account/domain/format-date.ts`, réutilisé : module pur, même fuseau Europe/Paris).
+- **Garde** `requireAdmin: CanMatchFn` : `await session.whenKnown()` ; admin → `true` ; connecté
+  non admin → `router.createUrlTree(['/'])` (même effet qu'une URL inconnue, aucun message) ;
+  visiteur → `createUrlTree(['/connexion'], { queryParams: { returnUrl: '/admin' } })` (précédent
+  `requireSession`). `canMatch` plutôt que `canActivate` : le chunk admin n'est pas téléchargé pour
+  un non-admin.
+- **Messages de connexion** : `returnMessage('BANNED_USER')` et `authErrorMessage({ kind:
+'forbidden', code: 'BANNED_USER' }, 'sign-in' | 'verify')` → « Ce compte est suspendu. Vous ne
+  pouvez plus vous connecter pour le moment. » (sans motif ni échéance : le motif est une note
+  interne de l'administration).
+
+### 5. État partagé & coordination
+
+- **`AdminAccountsFacade`** : **facade**, pas store — instance-scopée à `AdminPage`
+  (`providers: [AdminAccountsFacade]`), elle ré-expose des slices d'un `rxResource` et coordonne
+  gateway, confirmation, notifications et session ; aucun état partagé entre composants non liés.
+  Signals exposés via `computed` / `.asReadonly()`, jamais `WritableSignal`.
+- **Port front** `AdminAccountsGateway` : `page(query)` → `Observable<AdminAccountPage>` ;
+  `ban(id, input: BanAccountInput)`, `unban(id)`, `revokeSessions(id)`, `removeTwoFactor(id)`,
+  `deleteAccount(id)` → `Observable<void>`. `HttpAdminAccountsGateway` : `HttpClient`,
+  `AdminAccountPageSchema.parse` sur la réponse, ids par `encodeURIComponent`, `q` omis s'il est
+  vide.
+- **`SessionStore`** : gagne `isAdmin` (lecture seule). Pas d'autre responsabilité.
+- **Serveur** : `AccountAdministration` est un **gateway** (frontière vers Better Auth), sans état
+  ni coordination ; les décisions vivent dans `admin-routes.ts` + fonctions pures.
+  `createBetterAuthAdministration` reçoit `() => auth.$context` et `eraseAccountData` ; il est
+  construit dans `createAuth` et exposé par `AuthService.administration`.
+
+### 6. Accessibilité, sécurité, rendu
+
+- **Structure** : `h1` « Administration », `h2` « Comptes » (`tabindex="-1"`, cible de focus) ;
+  `<form role="search">` avec `<label>` « Rechercher par nom ou email », `input type="search"`,
+  bouton « Rechercher » ; statut `<p role="status">` : « 12 comptes » / « Aucun compte ne
+  correspond à « … ». » (texte interpolé).
+- **Tableau** : `<table>` + `<caption>` « Comptes inscrits, page 2 sur 3 » ; `th scope="col"` :
+  Compte, Inscription, Rôle, État, Double authentification, Sessions, Actions ; première cellule
+  `th scope="row" id="account-{id}" tabindex="-1"` (nom, email en dessous, badge « Vous »).
+  Enveloppe `<div role="region" aria-labelledby="{caption id}" tabindex="0" class="overflow-x-auto">`
+  avec `aria-busy` pendant le chargement ; colonne « Compte » `sticky left-0` à fond opaque. À
+  375 px le tableau défile horizontalement dans sa région focusable (exception « tableaux de
+  données » du critère WCAG 1.4.10) ; aucun défilement horizontal de la page.
+- **Actions** (lignes `manageable` seulement ; sinon « — » + texte masqué « Aucune action
+  possible ») : **un seul** bouton « Bannir » / « Débannir » dont le libellé bascule (même élément,
+  le focus reste) ; « Révoquer les sessions » ; « Retirer la 2FA » si active ; « Supprimer ».
+  Texte visible, distingués par `aria-describedby="account-{id}"` (pas d'`aria-label`). Ligne en
+  vol : `aria-busy` sur la ligne, boutons inertes par garde de la facade (pas `disabled`, qui
+  ferait perdre le focus).
+- **Focus** : bannir / débannir → reste sur le bouton ; révoquer / retirer la 2FA → `th` de la
+  ligne ; supprimer → `h2` « Comptes » ; changement de page / recherche → `h2`. Annulation d'une
+  confirmation → retour à l'ouvreur (`ModalDialog`, ADR-0014).
+- **Bannissement** : `BanDialog` sur la primitive `dialog[appModalDialog]` (spec 011), rendu sous
+  `@if` par `AdminPage` hors du tableau ; titre `h2` « Bannir {nom} ? », texte « Ses sessions
+  seront révoquées et la connexion lui sera refusée. Ses recettes et commentaires restent
+  visibles. » ; `textarea` « Motif » (Signal Forms, `validateStandardSchema(path.reason,
+BanReasonSchema)`, compteur « n/200 » par `aria-describedby`, erreur sous le champ,
+  `aria-invalid`) ; `fieldset` + `legend` « Durée » : radios « 1 jour », « 7 jours » (défaut),
+  « 30 jours », « Sans limite » ; boutons « Bannir le compte » (soumission) et « Annuler ». Cette
+  modale **est** la confirmation du bannissement (titre interrogatif, conséquences, bouton
+  explicite, Échap / Annuler sans effet) : pas de seconde modale `ConfirmationFacade` à la suite.
+  Soumission valide → la page retire la modale **puis** la facade envoie la requête (le toast naît
+  après la fermeture, ADR-0014 décision 4).
+- **Confirmations** (`ConfirmationFacade.ask`) :
+  - révoquer : `{ title: 'Révoquer les sessions de {nom} ?', message: 'Toutes ses sessions seront fermées ; il sera déconnecté à sa prochaine action.', confirmLabel: 'Révoquer' }` ;
+  - 2FA : `{ title: 'Retirer la double authentification de {nom} ?', message: 'Son secret et ses codes de secours seront effacés et ses sessions fermées. Il se reconnectera avec son mot de passe et pourra la réactiver.', confirmLabel: 'Retirer' }` ;
+  - supprimer : `{ title: 'Supprimer le compte de {nom} ?', message: 'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Cette action est définitive.', confirmLabel: 'Supprimer' }`.
+- **Toasts** (`success`) : « Compte de {nom} banni. », « Compte de {nom} débanni. », « Sessions de
+  {nom} révoquées. », « Double authentification de {nom} retirée. », « Compte de {nom}
+  supprimé. ». Échecs : 404 `warning` « Ce compte n’existe plus. » ; `SELF_TARGET` / `ADMIN_TARGET`
+  `error` « Cette action est impossible sur ce compte. » ; `TWO_FACTOR_NOT_ENABLED` `info` « La
+  double authentification n’est déjà plus active. » ; sinon `failureNotice(cause)` (401, 429 avec
+  délai, réseau).
+- **États** : chargement (`aria-busy`), erreur de lecture inline « La liste des comptes n’a pas pu
+  être chargée. » + bouton « Réessayer » (pas de toast pour une lecture), vide.
+- **Contrastes** (calculés : OKLCH de `node_modules/tailwindcss/theme.css` → sRGB → luminance
+  relative WCAG, `(L1 + 0,05) / (L2 + 0,05)`, mêmes valeurs que la spec 012 pour les paires
+  communes) — fond de page `#141414` :
+
+  | Usage                                                                                             | Couleurs                                         | Ratio               | Seuil |
+  | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------- | ----- |
+  | Texte des cellules                                                                                | `zinc-300` / `#141414`                           | 12,46               | 4,5   |
+  | Email, date, sessions, compteur « n/200 »                                                         | `zinc-400` / `#141414`                           | 7,02                | 4,5   |
+  | Nom, titres                                                                                       | `white` / `#141414`                              | 18,42               | 4,5   |
+  | Badge « Banni » (fond opaque)                                                                     | `red-300` / `red-950`                            | 8,42                | 4,5   |
+  | Badge « Administrateur » (fond opaque)                                                            | `amber-300` / `amber-950`                        | 10,37               | 4,5   |
+  | Badge « Actif » (fond opaque)                                                                     | `emerald-300` / `emerald-950`                    | 9,97                | 4,5   |
+  | Modale de bannissement (fond `zinc-900`, comme `ConfirmDialog`) : texte / aide « n/200 » / erreur | `zinc-300` · `zinc-400` · `red-300` / `zinc-900` | 11,99 · 6,75 · 9,23 | 4,5   |
+  | Boutons « Bannir le compte », « Supprimer » (confirmation)                                        | `white` / `red-600`                              | 4,77                | 4,5   |
+  | Boutons secondaires                                                                               | `zinc-200` / `zinc-800`                          | 11,74               | 4,5   |
+
+  Fonds **opaques** imposés (pas de `/40`) sous les badges ; `zinc-500` sur `#141414` (3,82) est
+  **interdit** pour du texte. L'état « banni » ne repose pas que sur la couleur (libellé texte).
+
+- `focus-visible:outline-2 outline-white` sur tous les contrôles ; pas de `:hover` hors
+  `@media (hover: hover)` pour les nouveaux effets.
+- **Sécurité** : rôle vérifié côté serveur à chaque requête (`get-session` relu en base, aucun
+  `cookieCache`) ; `isAdmin` front = affichage seul ; corps, params, query validés par Zod ; 403
+  rôle **avant** la validation du corps ; CSRF `Origin` (`csrf()` sur `/api/*`, déjà en place) ;
+  `bodyLimit` 64 Ko ; problem+json sans détail interne ; `UserId` jamais lu dans l'URL (marque
+  `AccountId` distincte) ; SQL paramétré (Drizzle, adaptateur Better Auth). Textes toujours
+  interpolés, jamais `[innerHTML]` (nom, email, motif sont saisis par des tiers).
+
+### 7. Bibliothèques
+
+Aucun ajout. Plugin `admin` de `better-auth` 1.7.18 (déjà installé : `better-auth/plugins/admin`),
+Zod 4, Drizzle / drizzle-kit, Hono, `@angular/forms/signals`, `rxResource`, `node:util`
+`parseArgs`, `@phosphor-icons/core` 2.1.1 (`user-gear-bold.svg` et sa variante `fill`).
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+- **Base réelle pour l'admin** : aucun admin n'existe en mémoire (la promotion passe par
+  `assignRole`, Drizzle). Les specs de routes admin tournent sur PGlite migré
+  (`pgliteHarness`, `buildTestApp({}, { database })`), promotion par `promoteToAdmin(db, email)` ;
+  noms de `describe` **sans** « Postgres » quand le fichier doit rester dans `test:server:quick`
+  (choix de qa, à justifier par la durée mesurée). Le blocage de connexion se teste sur
+  `harnesses` (mémoire + Postgres), bannissement posé par `auth.administration.ban` sur une cible
+  obtenue par `decideAccountAction` (acteur `AdminViewer` de test) : la mémoire n'a pas d'admin,
+  le port y fonctionne quand même.
+- **Pur** (carve-out) : `decideAccountAction` (4 issues), `banStatusOf` (échéance future, passée,
+  égale à `now`, nulle, `banned: false`), `banExpiry`, `parseSetRoleArgs`, `toAccountRow`,
+  confirmations, `adminFailureNotice`, schémas Zod partagés.
+- **Migrations** : colonnes, défauts sur lignes existantes, `CHECK` refusant `role = 'owner'`,
+  application sur 0000 → 0007.
+- **Script** : `assignRole` sur PGlite (promotion, rétrogradation, inchangé, introuvable, casse de
+  l'email, rôle d'un autre compte intact).
+- **Routes** : chaque code de la table § 4 ; 401 / 403 sur **chaque** route admin (`it.each`) ;
+  15 chemins `/api/auth/admin/*` → 404 ; `update-user` et `sign-up` avec `role: 'admin'` → rôle
+  inchangé ; événements d'audit exacts (`RecordingSecurityLog`) sans email ni motif.
+- **UI** (Testing Library, `HttpTestingController`, requêtes par rôle / nom, `ConfirmDialog` rendu
+  à côté de la page) : garde, lien de menu, tableau, recherche, pagination, chaque action avec
+  confirmation acceptée / annulée, toasts, focus, axe sans violation.
+- **Navigateur** (fin T6) : parcours clavier complet, 1280 et 375 px, chunk `admin` absent du
+  chargement initial (onglet réseau / `pnpm build` : budget initial inchangé à ± 1 kB près).
+
+### Tranches
+
+- **Tranche 1 — rôle en base et liste des comptes côté serveur** : `schema.ts`, génération de
+  `0008` et relecture du SQL, `user-role.model.ts`, `admin-account.model.ts` (lecture), plugin
+  `admin` dans `createAuth`, `Viewer.role`, `requireAdmin`, `/api/auth/admin/*` fermés,
+  `AccountAdministration.list` / `activeSessionCounts`, `banStatusOf`, `toAdminAccountView`,
+  `GET /api/admin/accounts`, `adminAudit` (`admin-accounts-list`), `assignRole`,
+  `parseSetRoleArgs`, CLI `db:set-role`, workflow `db-set-role.yml`. **Fin** : `migrations.spec`
+  vert ; CA1 vert côté serveur (rôle par défaut, script, aucune route ne change un rôle, 401/403) ;
+  liste paginée, bornée, recherchable ; `pnpm check:quick` vert.
+- **Tranche 2 — l'espace `/admin` en lecture** : `session.model.ts` (`role`), `isAdmin`,
+  `requireAdmin` (guard), route lazy + `admin.routes.ts`, gateway (`page`), facade (lecture,
+  recherche, pagination), `toAccountRow`, `AdminPage`, `AccountSearch`, `AccountsTable` (sans
+  actions), `AccountsPagination`, lien « Administration », icônes. **Fin** : CA2 et CA3 verts côté
+  UI ; tests front existants verts après sweep `role` du builder de session.
+- **Tranche 3 — bannir, débannir, connexion refusée** : `BanAccountSchema`, `decideAccountAction`,
+  `banExpiry`, `ban` / `unban` du port, `POST` / `DELETE …/ban`, `bannedSignInPolicy`, messages
+  `BANNED_USER` (connexion, second facteur). **Fin** : CA4 vert côté serveur (sessions révoquées,
+  les 5 chemins de connexion refusés, contenus visibles, débannir rétablit, échéance passée,
+  soi-même / autre admin refusés, audit) et messages de la page de connexion.
+- **Tranche 4 — bannir et débannir depuis `/admin`** : port front `ban` / `unban`, `BanDialog`,
+  `AccountActions` (bouton Bannir / Débannir), `adminFailureNotice`, toasts, focus. **Fin** : CA4
+  et CA8 (bannissement) verts côté UI.
+- **Tranche 5 — sessions et second facteur** : `revokeSessions` / `removeTwoFactor` (port, routes,
+  front), confirmations, toasts, focus. **Fin** : CA5 et CA6 verts (serveur : sessions supprimées,
+  2FA effacée, reconnexion par mot de passe sans défi puis réactivation ; UI : confirmation,
+  annulation, toast, liste rafraîchie).
+- **Tranche 6 — supprimer un compte et finitions** : `deleteAccount` (port, route, front),
+  confirmation, focus sur `h2` ; passe axe et clavier de bout en bout, rendu 1280 / 375 px,
+  budget initial. **Fin** : CA7 (même cascade que l'auto-suppression, photos R2 comprises), CA8,
+  CA9 (tableau d'audit complet), CA11 verts ; `pnpm check` complet vert ; puis, **avec l'accord
+  de l'utilisateur et avant fusion**, `0008` répétée sur branche Neon jetable et appliquée en
+  production (CA10) — étape d'exploitation, hors agents.
+
+### 9. Risques & retour arrière
+
+- **Contrat du plugin** : le blocage et la forme des erreurs reposent sur better-auth 1.7.18 (hook
+  `session.create.before`, `BANNED_USER`, redirection OAuth) ; la suite « connexion bannie » et
+  la suite « endpoints admin fermés » sont les filets d'une montée de version. Course résiduelle
+  acceptée : une connexion dont le hook a lu l'utilisateur **avant** la mise à jour du
+  bannissement et insère sa session **après** `deleteUserSessions` survit (fenêtre de quelques
+  ms) ; recours : « Révoquer les sessions ».
+- **Règle « ni soi-même, ni un admin » étendue à toutes les actions** (la Description ne la pose
+  que pour bannir et supprimer) : un admin ne peut ni révoquer les sessions ni retirer la 2FA d'un
+  autre admin depuis l'interface ; recours = rétrograder par script puis agir. Pari : un seul admin
+  aujourd'hui, un admin compromis ne doit pas neutraliser les autres. Journal non durable (logs
+  Vercel, rétention de l'offre à vérifier) ; pagination par `offset` triée sur `created_at` seul
+  (deux inscriptions à la même milliseconde peuvent permuter entre deux pages) ; recherche :
+  `%` / `_` saisis sont traités en jokers par l'adaptateur (sur-ensemble, sans risque).
+- **Exploitation** : `0008` additive, appliquée en production **avant** la fusion (incident
+  PR #11), branches Neon à purger (limite 10) avant la répétition ; la promotion du premier admin
+  se fait après application de `0008` (workflow disponible une fois fusionné sur `main`, ou CLI
+  locale contre la prod avec `DATABASE_URL`). L'email saisi dans le workflow reste visible des
+  collaborateurs du dépôt dans les entrées de l'exécution (masqué dans les logs). Retour arrière :
+  revert du code, colonnes laissées en place ; budget initial (~993 kB pour un avertissement à
+  1 MB) : seuls la garde, `isAdmin`, le champ `role` du schéma et deux messages entrent dans le
+  bundle initial — à mesurer à chaque tranche front.
+
+## Plan de test
+
+Conventions : noms de tests en français, comportement observable ; serveur par `app.request()`
+(`buildTestApp`, `buildAuthApp`, sessions réelles, `RecordingSecurityLog`, `Clock` figée où le
+temps compte) ; front par Testing Library + `HttpTestingController`, requêtes par rôle et nom,
+`ConfirmDialog` et `ToastStack` rendus à côté de la page. Chaque tranche liste les **cas
+minimaux** ; qa les précise au RED et justifie tout écart.
+
+### Tranche 1 — rôle en base et liste des comptes côté serveur
+
+**Migrations** — `server/db/migrations.spec.ts` :
+
+- `ajoute rôle, bannissement et motif aux comptes, et l’usurpation aux sessions` — colonnes,
+  types, nullabilité, défauts.
+- `donne le rôle user et l’état non banni aux comptes existants` — compte inséré sur le schéma
+  0007, migration 0008 appliquée, `role = 'user'`, `banned = false`.
+- `refuse un rôle hors de user et admin` — `UPDATE … role = 'owner'` → violation de
+  `users_role_check`.
+
+**Pur** — `server/admin/ban-status.spec.ts` : `considère actif un compte non banni` ; `considère
+banni sans limite un compte banni sans échéance` ; `considère banni un compte dont l’échéance est
+future, avec motif et échéance` ; `considère actif un compte dont l’échéance est passée ou égale à
+maintenant` ; `banExpiry` : 1 / 7 / 30 jours depuis `now`, `null` sans limite.
+
+**Script** — `server/admin/role-assignment.spec.ts` (PGlite) : `promeut admin le seul compte
+désigné par son email` ; `rétrograde un admin en user` ; `rend unchanged sans écrire quand le rôle
+est déjà le bon` ; `retrouve le compte quelle que soit la casse de l’email saisi` ; `rend
+not-found pour un email inconnu sans rien modifier`. `server/admin/set-role-args.spec.ts` :
+`accepte email, rôle et confirmation identique` ; `refuse une confirmation différente de l’email`
+; `refuse une confirmation absente` ; `refuse un rôle hors de user et admin` ; `refuse un email
+invalide`.
+
+**Rôle et routes fermées** — `server/admin/admin-access.spec.ts` (PGlite) :
+
+- `donne le rôle user à un compte inscrit, et get-session l’expose` — `sign-up` puis
+  `get-session` → `user.role === 'user'`.
+- `ignore ou refuse un rôle admin envoyé à l’inscription` — `sign-up/email` avec `role: 'admin'`
+  → aucun compte admin (rôle `user` ou refus 400, jamais `admin`).
+- `refuse un rôle envoyé à update-user` — 400 (`UpdateUserSchema` strict), rôle inchangé.
+- `ferme tous les endpoints admin de Better Auth` (`it.each` des 15 chemins de 1.7.18 + `/admin`
+  - `/admin/inconnu`, en GET et POST, **avec une session admin**) → 404 problem+json, rôle de la
+    cible inchangé après `set-role`.
+- `refuse 401 chaque route admin sans session` / `refuse 403 chaque route admin à un compte user`
+  (`it.each` sur les 6 routes, corps valide) — problem+json, rien de modifié.
+- `refuse 403 avant de lire le corps d’un non-admin` — `POST …/ban` corps invalide → 403, pas 400.
+- `prend en compte une rétrogradation dès la requête suivante` — admin rétrogradé par `assignRole`
+  → 403 à la requête suivante, même session.
+
+**Liste** — `server/admin/admin-accounts-list.spec.ts` (PGlite, `Clock` figée) :
+
+- `liste les comptes du plus récent au plus ancien, 20 par page, avec le total` — 23 comptes :
+  page 1 = 20, page 2 = 3, `total: 23`, `pageSize: 20`.
+- `rend une page vide au-delà du total`.
+- `cherche sans tenir compte de la casse dans l’email ou le nom` — `q=ANA` trouve « Ana » (nom) et
+  « jeanne.ana@… » (email), pas « Bob ».
+- `rend nom, email, inscription, rôle, état, 2FA et sessions actives de chaque compte` — compte
+  banni avec motif + échéance, compte 2FA, compte à 2 sessions actives + 1 expirée → `2`.
+- `marque le compte de l’admin lui-même et les admins comme non gérables`.
+- `refuse 400 une page nulle, négative, décimale ou au-delà de 10 000, et une recherche de plus de
+100 caractères` (`it.each`).
+- `ne laisse aucune réponse en cache` — `cache-control: no-store`.
+- `journalise la consultation sans terme de recherche` — événement `{ action:
+'admin-accounts-list', outcome: 'succeeded', actorId, at }`, aucune clé `q`, aucun email ;
+  refus 403 journalisé `refused` avec `actorId`.
+- `répond 429 au-delà de 60 requêtes admin par minute et par IP`.
+
+### Tranche 2 — l'espace `/admin` en lecture
+
+**Pur** — `account-row.spec.ts` : libellés de rôle, état actif / banni (motif + « jusqu’au … » /
+« sans limite »), 2FA, sessions (0, 1, N), date d'inscription en Europe/Paris ;
+`admin-account.model.spec.ts` : parse d'une page valide, refus d'un état inconnu.
+`session.model.spec.ts` : `refuse une session sans rôle` ; `accepte user et admin`.
+
+**Garde** — `require-admin.guard.spec.ts` : `laisse entrer un admin` ; `renvoie un compte user
+vers l’accueil sans message` ; `renvoie un visiteur vers la connexion avec returnUrl=/admin` ;
+`attend que la session soit connue avant de décider`.
+
+**Menu** — `account-page.spec.ts` : `affiche le lien Administration aux seuls admins` (user : absent ;
+admin : lien vers `/admin`).
+
+**Page** — `admin-page.spec.ts` :
+
+- `affiche le titre Administration et la liste des comptes de la première page` — `h1`, `h2`
+  « Comptes », table nommée par sa légende, une ligne par compte (`rowheader` = nom), colonnes
+  attendues.
+- `annonce le nombre de comptes` — statut « 23 comptes ».
+- `cherche par nom ou email à la soumission, et repart de la première page` — requête
+  `?q=ana&page=1`, statut « 2 comptes » ; aucune requête à la frappe.
+- `annonce qu’aucun compte ne correspond`.
+- `passe à la page suivante puis précédente, boutons inactifs aux bornes, focus sur Comptes`.
+- `affiche l’état banni avec motif et échéance, le badge Vous et aucune action sur son propre
+compte ni sur un admin` (la tranche 2 n'affiche aucune action).
+- `affiche une erreur de chargement et recharge sur Réessayer` — 500 → message inline, pas de
+  toast ; « Réessayer » → nouvelle requête.
+- `quitte l’espace quand la session perd le rôle admin`.
+- `n’a aucune violation axe`.
+
+**Route lazy** — `app.routes` : `admin` utilise `loadChildren` (test sur la config des routes ou
+vérification de build : chunk distinct, consigné au journal).
+
+### Tranche 3 — bannir, débannir, connexion refusée
+
+**Pur** — `account-action.spec.ts` : `not-found` sans cible ; `self` pour l'acteur ;
+`admin-target` pour un autre admin ; `allowed` pour un user (avec la cible marquée).
+
+**Routes** — `server/admin/admin-ban.spec.ts` (PGlite, `Clock` figée) :
+
+- `bannit un compte avec motif et durée, et révoque toutes ses sessions` — 204 ; ses 2 sessions →
+  `get-session` `null` ; liste : banni, motif, échéance = now + 7 j.
+- `bannit sans limite` — `durationDays: null` → échéance nulle.
+- `remplace motif et échéance d’un compte déjà banni`.
+- `refuse 403 SELF_TARGET de se bannir soi-même` / `refuse 403 ADMIN_TARGET de bannir un autre
+admin` — rien de modifié.
+- `refuse 404 un compte inconnu` ; `refuse 400 un motif vide, de plus de 200 caractères, une durée
+hors 1, 7, 30 ou null, un champ en trop` (`it.each`).
+- `débannit et rétablit la connexion par mot de passe` ; `répond 204 au débannissement d’un compte
+non banni`.
+- `garde visibles les recettes et commentaires d’un compte banni` — `GET /api/recipes/:id` et
+  `GET …/comments` d'une recette du banni → 200, contenu intact.
+- `journalise bannissement et débannissement avec acteur et cible, sans motif`.
+
+**Connexion bannie** — `server/auth/auth-bannissement.spec.ts` (`harnesses` : mémoire et Postgres,
+bannissement posé directement par `administration.ban` via la décision, échéances relatives à
+l'heure réelle) :
+
+- `refuse la connexion par mot de passe d’un compte banni avec le code BANNED_USER` — 403, aucun
+  cookie de session.
+- `refuse le mot de passe faux d’un compte banni comme un mot de passe faux` — 401, pas
+  `BANNED_USER` (pas d'énumération).
+- `renvoie le lien magique d’un compte banni vers la connexion avec error=BANNED_USER` — 302,
+  aucun cookie de session.
+- `renvoie la connexion Google d’un compte banni vers la connexion avec error=BANNED_USER` —
+  callback simulé (`stubGoogleTokenEndpoint`).
+- `refuse la vérification du second facteur d’un compte banni entre les deux étapes` — 403
+  `BANNED_USER`.
+- `refuse la connexion automatique après vérification d’email d’un compte banni` — 302
+  `error=BANNED_USER`.
+- `laisse se connecter un compte dont le bannissement est échu`.
+
+**Front** — `sign-in-failure.spec.ts`, `auth-error-message.spec.ts` : `BANNED_USER` (retour, 403
+mot de passe, 403 second facteur) → « Ce compte est suspendu. Vous ne pouvez plus vous connecter
+pour le moment. » ; `sign-in-page.spec.ts` : `affiche le message de compte suspendu au retour
+error=BANNED_USER`.
+
+### Tranche 4 — bannir et débannir depuis `/admin`
+
+`admin-page.spec.ts` (+ `ban-dialog.spec.ts`) :
+
+- `ouvre la modale Bannir {nom} ? depuis la ligne, focus sur le motif`.
+- `exige un motif et le limite à 200 caractères` — erreur sous le champ, `aria-invalid`, aucune
+  requête.
+- `bannit avec motif et durée choisie, ferme la modale, annonce et rafraîchit la liste` — corps
+  `{ reason, durationDays: 30 }`, toast « Compte de Bob banni. » après fermeture, nouvelle requête
+  de liste, bouton devenu « Débannir » et focalisé.
+- `annule sans requête par Annuler ou Échap, focus rendu au bouton Bannir`.
+- `débannit sans confirmation et annonce`.
+- `signale un compte disparu et rafraîchit la liste` — 404 → toast `warning`.
+- `signale une action impossible sur ce compte` — 403 `ADMIN_TARGET`.
+- `ignore un second clic pendant l’envoi`.
+- `n’a aucune violation axe, modale ouverte comprise`.
+
+### Tranche 5 — sessions et second facteur
+
+**Routes** — `server/admin/admin-sessions-two-factor.spec.ts` (PGlite) :
+
+- `révoque toutes les sessions d’un compte, déconnecté à sa requête suivante` — 2 sessions →
+  `get-session` `null` sur chacune ; liste : 0 session.
+- `répond 204 à la révocation d’un compte sans session`.
+- `retire la 2FA : secret et codes effacés, sessions révoquées` — ligne `two_factors` absente,
+  `twoFactorEnabled: false`, sessions nulles.
+- `laisse le compte se reconnecter par mot de passe sans défi, puis réactiver la 2FA` —
+  `sign-in/email` → session directe (pas de `twoFactorRedirect`) ; `two-factor/enable` → 200.
+- `refuse 409 TWO_FACTOR_NOT_ENABLED un compte sans 2FA`.
+- `refuse 403 sur soi-même et sur un autre admin, 404 sur un inconnu` (`it.each` × 2 routes).
+- `journalise révocation et retrait avec acteur et cible`.
+
+**UI** — `admin-page.spec.ts` : `révoque après confirmation, annonce, rafraîchit, focus sur la
+ligne` ; `n’envoie rien quand la confirmation est annulée` ; `retire la 2FA après confirmation` ;
+`n’affiche Retirer la 2FA que si elle est active` ; `signale une 2FA déjà retirée et rafraîchit`
+(409) ; `annonce l’échec avec le délai sur 429`.
+
+### Tranche 6 — supprimer un compte et finitions
+
+**Routes** — `server/admin/admin-account-delete.spec.ts` (PGlite, `eraseAccountData` composé comme
+`compose.ts`, `InMemoryImageStorage`) :
+
+- `supprime le compte avec la même cascade que l’auto-suppression` — recettes, photos hébergées
+  (stockage vide pour ce compte), favoris, commentaires, votes, ligne `two_factors`, sessions,
+  comptes liés ; ceux d'un autre compte intacts (même jeu de données que
+  `account-deletion.spec.ts`).
+- `refuse 403 sur soi-même et sur un autre admin, 404 sur un compte déjà supprimé`.
+- `journalise la suppression avec acteur et cible, sans email`.
+
+**UI** — `admin-page.spec.ts` : `supprime après confirmation, retire la ligne, annonce, focus sur
+Comptes` ; `n’envoie rien quand la confirmation est annulée` ; `parcourt toutes les actions d’une
+ligne au clavier` ; `n’a aucune violation axe sur la page complète`.
+
+**Hors suite** (consigné au journal) : rendu 1280 et 375 px (tableau défilant dans sa région,
+aucune barre horizontale de page), parcours clavier navigateur, mesure du bundle initial avant /
+après (`pnpm build`), puis répétition de `0008` sur branche Neon jetable et application en
+production avec l'accord de l'utilisateur.

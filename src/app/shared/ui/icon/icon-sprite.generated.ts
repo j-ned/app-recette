@@ -23,10 +23,14 @@ export type IconName =
   | 'shield-check-fill'
   | 'sign-out'
   | 'sliders'
+  | 'thumbs-down'
+  | 'thumbs-down-fill'
+  | 'thumbs-up'
+  | 'thumbs-up-fill'
   | 'trash'
   | 'user'
   | 'user-fill'
   | 'warning-fill'
   | 'warning-octagon-fill'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.0f54427efb82.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.78fea959047c.svg';

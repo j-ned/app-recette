@@ -762,9 +762,143 @@ created_at DESC, id DESC` ajoute un nœud `Sort` au-dessus de l’`Index Only Sc
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 12:41, 51 failed / 1261 total côté serveur et 5 failed / 1674 total côté front — assertions comportementales, scaffold inerte posé ; typecheck, lint et format verts).
 
+### Tranche 2 — pouces dans la fiche
+
+Aide partagée — `src/app/features/recipe-feedback/testing/feedback-http.ts` : matchers
+`readVotes(id)`, `castVote(id)`, `retractVote(id)`, prédicat `isVotesRead`, builder `aTally()`
+(défauts validés par `VoteTallySchema`), `answerVotes(httpMock, tally)` (répond à toute lecture de
+compteurs en vol, sans en exiger une).
+
+**Domaine pur** — `domain/vote-tally.spec.ts` (17) :
+
+- `nextVote` › `rend $next quand le vote est $mine et que le pouce $clicked est cliqué` (`it.each`,
+  6 cas) — même pouce → `null`, sinon le pouce cliqué.
+- `withVote` › `recompte 4 pouces levés et 2 baissés quand le vote passe de $mine à $next`
+  (`it.each`, les 9 transitions `mine × next`) — `toEqual({ up, down, mine: next })` exact.
+- `withVote` › `ne descend jamais sous zéro quand le vote $mine n’est pas compté` (2 cas) — décompte
+  incohérent `{ 0, 0, mine }` : `{ 0, 0, null }` et `{ 1, 0, 1 }`.
+
+**Gateway** — `infra/http-votes.gateway.spec.ts` (9, `HttpTestingController`, `verify()`) :
+
+- `renvoie les compteurs servis pour la recette` — `GET /api/recipes/tatin/votes`.
+- `rejette des compteurs qui ne respectent pas le schéma` — `up: '3'` → `ZodError`.
+- `envoie le pouce 1|-1 et renvoie les compteurs à jour` (`it.each`) — `PUT …/vote`, corps
+  `{ value }`.
+- `retire le vote et renvoie les compteurs à jour` — `DELETE …/vote`.
+- `rejette des compteurs à jour qui ne respectent pas le schéma` — `mine: 0` → `ZodError`.
+- `encode l’identifiant de la recette dans l’adresse pour la lecture|le vote|le retrait`
+  (`it.each`) — `../r 1` → `..%2Fr%201`.
+
+**UI** — `ui/recipe-feedback.spec.ts` (25 ; hôte `<app-recipe-feedback [recipe]="recipe()" />` à
+signal source, vrai `Router` sur `/compte/favoris`, `SessionStore` réel via `HttpAuthGateway`,
+`VotesGateway` → `HttpVotesGateway`, `NotificationStore` réel). Pouces lus par nom accessible
+`/^(J’aime|Je n’aime pas) \d+$/`, état résumé `[{ name, pressed }]` dans l’ordre J’aime puis Je n’aime
+pas :
+
+- Compteurs : `place les pouces dans une section nommée par son titre de niveau 3` (région nommée
+  par le `h3`, deux pouces dedans) ; `ne lit les compteurs qu’une fois le lecteur connu, en une seule
+requête` (aucune lecture avant la session, une seule après) ; `affiche à un visiteur les compteurs
+servis, sans pouce enfoncé` (noms exacts `J’aime 12`, `Je n’aime pas 3`, `aria-pressed="false"`) ;
+  `enfonce et remplit le pouce du vote du membre (1|-1|null)` (`it.each` : `aria-pressed` et icônes
+  `thumbs-up(-fill)` / `thumbs-down(-fill)`).
+- Vote d’un membre : `lève le pouce aussitôt, avant la réponse du serveur, sans rien annoncer
+encore` (`PUT { value: 1 }` en vol → `J’aime 5` enfoncé, icône Fill, région de statut vide) ;
+  `adopte les compteurs servis et annonce le vote une fois acquitté` (réponse `{ 9, 1, 1 }` →
+  `J’aime 9`, statut « Vous aimez cette recette. », aucun toast) ; `retire le vote par un clic sur le
+pouce déjà levé` (`DELETE`, aucun `PUT`, statut « Vote retiré. ») ; `change le vote par un clic sur
+l’autre pouce` (`PUT { value: -1 }`, aucun `DELETE`, `J’aime 4` / `Je n’aime pas 3` enfoncé, statut
+  « Vous n’aimez pas cette recette. ») ; `vote au clavier : Tab mène aux pouces, Espace baisse le
+pouce` ; `revient au vote d’avant et notifie l’échec sur $label` (`it.each` sur `WRITE_FAILURES`
+  sans 401 : 403, 429 avec et sans `Retry-After`, 500, 503, panne réseau → état initial restauré,
+  toast `failureNotice` exact, statut vide).
+- Clics rapprochés : `ignore les clics sur un pouce tant que le vote précédent est en vol` (un seul
+  `PUT`, aucune autre écriture, état du premier clic) ; `accepte un nouveau vote une fois le
+précédent acquitté` (`DELETE` suivant) ; `accepte un nouveau vote après un échec` (`PUT { value:
+-1 }` après un 500) ; `ignore la réponse d’un vote arrivée après l’ouverture d’une autre recette`
+  (réponse de « gratin » arrivée sur « soupe » : compteurs de « soupe » intacts).
+- Visiteur : `invite un visiteur à se connecter sans envoyer de vote ni changer les compteurs`
+  (« Connectez-vous pour voter. » absent avant, présent après ; aucune écriture, aucun toast,
+  compteurs inchangés) ; `mène à la connexion avec le retour vers la page d’origine` (lien « Se
+  connecter » `href="/connexion?returnUrl=%2Fcompte%2Ffavoris"`, le clic y navigue).
+- Accessibilité : `ne présente aucune violation WCAG 2.2 AA détectable par axe pour un membre au
+pouce levé|un visiteur invité à se connecter` (`it.each`, contraste coupé en jsdom).
+
+**Fiche** — `recipe-detail-modal.spec.ts` (+1) : `RecipeDetailModalComponent — pouces de la recette`
+› `affiche dans la fiche les compteurs servis et le pouce du membre` (`J’aime 3` enfoncé, `Je n’aime
+pas 1` non enfoncé).
+
+**Sweep états seedés** : la fiche ouverte émet désormais `GET /api/recipes/:id/votes`, et une
+requête en vol retient la stabilité. Toute suite qui ouvre la fiche puis attend `whenStable` est
+impactée sans nommer aucun symbole du diff : `recipe-detail-modal.spec.ts` (`openDetailOf`, 15 tests existants)
+et `app-icons.spec.ts` via `openAccountApp` (3 tests : fiche ouverte depuis la bannière). Preuve
+par la sonde : sans les deux adaptations ci-dessous, ces 18 tests existants (et le nouveau) tombent
+en `Test timed out in 5000ms`. `my-recipes-page.spec.ts` › `ouvre le détail…` n’attend pas la
+stabilité après l’ouverture : vert sans adaptation. `catalog-page.spec.ts` ne rend pas la fiche.
+
+Adaptation mécanique : `recipe-detail-modal.spec.ts` — `openDetailOf` reçoit un 4ᵉ paramètre
+`tally` (défaut `aTally()`), le provider `VotesGateway → HttpVotesGateway` et un `answerVotes`
+avant `whenStable` ; `features/account/testing/account-app.harness.ts` — `answerBackground` répond
+`aTally()` aux lectures de compteurs en vol ; 2 fichiers, 3 sites, aucune valeur attendue modifiée,
+aucune assertion ajoutée ni retirée dans les tests existants (seul ajout : le nouveau test ci-dessus).
+Les deux réponses sont tolérantes (`match`) : les suites restent vertes avant comme après le GREEN.
+
+**Sonde réaliste (jetable, retirée)** — `VotesGateway`, `HttpVotesGateway`, `vote-tally.ts`,
+`RecipeVotesFacade` (rxResource conditionné à la session + `linkedSignal`, garde d’écriture en vol,
+réponse périmée ignorée), `RecipeFeedback`, quatre icônes + `pnpm run icons:build`, `app.config.ts`,
+balise dans `recipe-detail-modal.ts`. Résultat : `pnpm run test` 1726 passed / 1726 total,
+`typecheck`, `lint`, `format:check` et `icons:check` verts. Huit mutants de la facade tous tués :
+garde en vol retirée (« ignore les clics » tombe), pas de retour arrière (6 échecs), réponse
+périmée adoptée, visiteur qui écrit, lecture avant la session (« ne lit … qu’une fois » et la suite
+tombent), garde jamais libérée (2), compteurs optimistes gardés, statut annoncé avant la réponse
+(7). Restauration fichier par fichier : cinq fichiers de la sonde supprimés ; `app.config.ts`,
+`recipe-detail-modal.ts`, `icons.manifest.json`, `icon-sprite.generated.ts` et
+`public/icons/sprite.0f54427efb82.svg` recopiés depuis la sauvegarde, `sprite.78fea959047c.svg`
+supprimé.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 13:18, après `pnpm run ng cache clean`, avec un scaffold **inerte** posé le
+  temps de la preuve puis retiré : port `VotesGateway`, `HttpVotesGateway` dont les observables ne
+  répondent jamais (aucune requête), `nextVote` / `withVote` faux (pouce inversé, compteurs
+  permutés), composant `RecipeFeedback` vide avec son `input` `recipe` ; ni facade, ni icônes, ni
+  branchement dans la fiche.
+- `pnpm run typecheck`, `pnpm run lint`, `pnpm run format:check` verts.
+- `pnpm run test` : **51 failed / 1726 total** (4 fichiers en échec, 67 verts) — `vote-tally.spec`
+  16 (`AssertionError`), `http-votes.gateway.spec` 9 et `recipe-feedback.spec` 25 (requête attendue
+  absente : `Expected one matching request … found none`), `recipe-detail-modal.spec` 1
+  (`TestingLibraryElementError`, bouton `J’aime 3` absent). Aucun timeout, aucune erreur d’import,
+  de DI ou de harnais, aucun rejet non géré. Les 1674 tests existants restent verts.
+- Vert par construction (1) : `ne descend jamais sous zéro … (1 → null)`, l’inertie rendant
+  `{ 0, 0, null }` ; il tue au GREEN un `withVote` qui soustrait sans plancher.
+- Sans scaffold (état rendu) : `pnpm run typecheck` échoue uniquement sur 7 `TS2307` (`./vote-tally`,
+  `./http-votes.gateway`, `./recipe-feedback`, `../domain/votes.gateway`,
+  `../infra/http-votes.gateway`, et les deux mêmes depuis `recipe-detail-modal.spec.ts`) ;
+  `pnpm run lint` : 35 erreurs `no-unsafe-*` en cascade sur ces quatre specs ; `format:check` vert.
+- Serveur non touché par la tranche : `test:server` non rejoué.
+
+Scaffold dû au GREEN :
+
+- `features/recipe-feedback/domain/votes.gateway.ts` : `abstract class VotesGateway` (`tally`,
+  `cast(recipeId, value)`, `retract` → `Observable<VoteTally>`).
+- `features/recipe-feedback/infra/http-votes.gateway.ts` : `HttpVotesGateway` injectable (fourni
+  explicitement par le spec), `VoteTallySchema.parse`, `encodeURIComponent`.
+- `features/recipe-feedback/domain/vote-tally.ts` : `nextVote(mine, clicked)`, `withVote(tally, next)`.
+- `features/recipe-feedback/ui/recipe-feedback.ts` : `RecipeFeedback`, sélecteur
+  `app-recipe-feedback`, `input.required<Recipe>()` nommé `recipe` ; `RecipeVotesFacade`,
+  `VoteButtons`.
+- `app.config.ts` (`VotesGateway → HttpVotesGateway`), balise dans `recipe-detail-modal.ts`, quatre
+  icônes `thumbs-up(-fill)`, `thumbs-down(-fill)` + `pnpm icons:build`.
+- Piège mesuré par la sonde : Angular retire les nœuds texte faits d’espaces seuls, et le calcul du
+  nom accessible en jsdom ne garde pas d’espace entre deux `span`. `<span class="sr-only">J’aime</span>
+<span>{{ up }}</span>` donne le nom « J’aime12 ». Le compteur en nœud texte direct,
+  `<span class="sr-only">J’aime</span> {{ up }}`, donne « J’aime 12 », comme dans un navigateur.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 13:18, 51 failed / 1726 total — assertions comportementales et requêtes attendues absentes, scaffold inerte posé ; typecheck, lint et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — pouces côté serveur** : GREEN serveur 1261 passed / 1261 total, front 1674 passed / 1674 total · refactor : aucun (relecture du diff : pas de doublon interne ni de nom à reprendre ; le 404 du sous-routeur reste local, `notFound` d'`app.ts` n'étant pas exporté)
+- **Tranche 2 — pouces dans la fiche** : GREEN front 1726 passed / 1726 total · refactor : variable locale `served` de `vote()` renommée `confirmed` (elle masquait la ressource du constructeur) ; passe manuelle sans autre reprise (deux boutons gardés en clair plutôt qu'une boucle sur deux entrées)
 
 ## Implémentation
 
@@ -799,3 +933,34 @@ FILTER (WHERE user_id = $voter)`, `mapWith(Number)` sur les `bigint`), ligne rev
   aucun test ni assertion modifiés).
 - Verify runtime : non joué (aucun serveur autorisé par le brief) ; aucune surface UI atteignable
   ne change dans cette tranche, les routes sont couvertes par `app.request()`.
+
+### Tranche 2
+
+- `RecipeVotesFacade` (`features/recipe-feedback/recipe-votes.facade.ts`) : classe non `@Injectable`,
+  instanciée dans un initialiseur de champ de `RecipeFeedback` (contexte d'injection, comme le prévoit
+  le plan § 5). `rxResource` conditionné à `session.state().status !== 'loading'`, clé
+  `{ recipeId, viewer }` ; `tally = linkedSignal(() => served.hasValue() ? served.value() : null)`
+  (`value()` lève en état d'erreur). Garde d'écriture en vol par un booléen privé ; la région de
+  statut est vidée au début de chaque vote et remplie depuis le `mine` **servi** après acquittement.
+  Réponse ou échec arrivés après un changement de recette : compteurs non touchés ; l'échec est
+  tout de même notifié (le vote de la personne a échoué).
+- `HttpVotesGateway` : `@Injectable({ providedIn: 'root' })` (précédent `HttpFavoritesGateway`),
+  `VoteTallySchema.parse` sur les trois réponses, id par `encodeURIComponent`.
+- `vote-tally.ts` : `withVote` recompte chaque pouce par `max(0, n − ancien + nouveau)`.
+- UI : `RecipeFeedback` porte `role="region"` + `aria-labelledby="recipe-feedback-title"` sur son
+  hôte (pas de `<section>` enveloppante unique, règle hôte plutôt qu'enveloppe) ; titre `h3`
+  « Avis des lecteurs ». `VoteButtons` (présentationnel : `tally` en entrée, `voted` en sortie) :
+  `aria-pressed`, nom « J’aime N » / « Je n’aime pas M » par `sr-only` + compteur en nœud texte
+  direct (piège des espaces entre `span`), icônes Fill `text-green-400` / `text-red-400` sur
+  `bg-zinc-800` (ratios du plan), `hover:` Tailwind v4 (déjà sous `@media (hover: hover)`),
+  `focus-visible:outline-white`.
+- Écarts au plan (mineurs) : la région de statut et l'invitation « Connectez-vous pour voter. »
+  vivent dans le conteneur et non dans `VoteButtons`, pour que la région `role="status"` existe en
+  permanence (elle disparaîtrait avec les boutons pendant le rechargement des compteurs d'une autre
+  recette) et que le lien de connexion lise `router.url` au même endroit que le futur « Se connecter
+  pour commenter ». `pending` n'est pas exposé : aucun consommateur dans cette tranche.
+- Câblage : `app.config.ts` (`VotesGateway → HttpVotesGateway`) ; `<hr class="border-zinc-800" />`
+  puis `<app-recipe-feedback [recipe]="r" />` avant « Titres Similaires » ; manifeste + `pnpm run
+icons:build` → `public/icons/sprite.78fea959047c.svg` (remplace `sprite.0f54427efb82.svg`).
+- Verify runtime : non joué, le brief interdit de lancer un serveur. La fiche est une surface déjà
+  atteignable que la tranche modifie : preuve `## Verify` (1280 et 375 px, console) due avant revue.

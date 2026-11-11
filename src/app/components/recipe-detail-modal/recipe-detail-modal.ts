@@ -5,10 +5,11 @@ import { Recipe } from '../../core/models/recipe.model';
 import { Icon } from '../../shared/ui/icon/icon';
 import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
+import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 
 @Component({
   selector: 'app-recipe-detail-modal',
-  imports: [FavoriteToggle, Icon],
+  imports: [FavoriteToggle, Icon, RecipeFeedback],
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
@@ -263,6 +264,10 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
                 }
               </div>
             </div>
+
+            <hr class="border-zinc-800" />
+
+            <app-recipe-feedback [recipe]="r" />
 
             <!-- Recettes Similaires / Titres Similaires Netflix -->
             @if (similarRecipes().length > 0) {

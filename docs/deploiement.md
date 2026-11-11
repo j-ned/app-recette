@@ -95,8 +95,11 @@ Dans les réglages du dépôt :
 3. **Déployer** : fusionner sur `main` (Vercel déploie la production).
 4. **Recette sur la production** (voir § 5). En cas d'échec : _Instant Rollback_ du déploiement
    précédent dans Vercel (le schéma reste compatible : toutes les migrations sont additives).
-5. **Seed éventuel** des recettes de démonstration : `DATABASE_URL=<url directe> pnpm db:seed`
-   depuis un poste de confiance (sans effet sur les ids déjà présents).
+5. **Seed éventuel** des recettes de démonstration : workflow manuel **Catalogue de démonstration**
+   (`db-seed.yml`). D'abord la cible `repetition`, qui crée une branche Neon jetable, y insère le
+   catalogue, vérifie qu'un second passage n'insère rien, puis supprime la branche. Ensuite la
+   cible `production`, en saisissant exactement `SEEDER LA PROD` dans `confirmation`. Le seed
+   n'insère que les recettes sans propriétaire, et un id déjà présent n'est pas modifié.
 
 Pour chaque PR qui ajoute une migration : la preview utilise une branche Neon créée **avant** la
 migration ; appliquer `pnpm db:migrate` sur cette branche (URL dans les variables de la preview)

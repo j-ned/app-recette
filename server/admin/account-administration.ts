@@ -18,6 +18,11 @@ export type AdministeredAccount = Readonly<{
   twoFactorEnabled: boolean;
 }>;
 
+declare const manageable: unique symbol;
+
+/** Cible d'une écriture : seule `decideAccountAction` la fabrique. */
+export type ManageableAccount = AdministeredAccount & { readonly [manageable]: true };
+
 export interface AccountAdministration {
   list(query: {
     readonly search: string | null;
@@ -28,4 +33,11 @@ export interface AccountAdministration {
     ids: readonly AccountId[],
     now: Date,
   ): Promise<ReadonlyMap<AccountId, number>>;
+  find(id: AccountId): Promise<AdministeredAccount | null>;
+  /** Révoque aussi toutes ses sessions. */
+  ban(
+    target: ManageableAccount,
+    ban: { readonly reason: string; readonly expiresAt: Date | null },
+  ): Promise<void>;
+  unban(target: ManageableAccount): Promise<void>;
 }

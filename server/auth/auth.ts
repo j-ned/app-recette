@@ -1,5 +1,5 @@
 import { betterAuth } from 'better-auth';
-import { isAPIError } from 'better-auth/api';
+import { createAuthMiddleware, isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { admin } from 'better-auth/plugins/admin';
@@ -21,6 +21,7 @@ import {
   type UserId,
   type Viewer,
 } from './auth-service.js';
+import { redirectBannedLinkSignIn } from './banned-sign-in-policy.js';
 import { createBetterAuthAdministration } from './better-auth-administration.js';
 import type { EmailSender } from './email.js';
 import {
@@ -29,7 +30,7 @@ import {
   passwordResetEmail,
   verificationEmail,
 } from './email-templates.js';
-import { secondFactorPolicy } from './second-factor-policy.js';
+import { refusePasswordlessSecondFactor } from './second-factor-policy.js';
 
 export interface CreateAuthOptions {
   readonly database:
@@ -176,7 +177,14 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       // Pour son schéma et son refus de session des comptes bannis : ses routes sont fermées.
       admin({ bannedUserMessage: 'Ce compte est suspendu.' }),
     ],
-    hooks: { after: secondFactorPolicy },
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        const bannedRedirect = redirectBannedLinkSignIn(ctx);
+        if (bannedRedirect) return bannedRedirect;
+        await refusePasswordlessSecondFactor(ctx);
+        return undefined;
+      }),
+    },
     advanced: {
       useSecureCookies: options.stage !== 'local',
       cookiePrefix: 'rf',

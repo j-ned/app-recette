@@ -51,6 +51,17 @@ describe('authErrorMessage', () => {
     expect(authErrorMessage(error, action)).toBe(expected);
   });
 
+  it.each<AuthAction>(['sign-in', 'verify'])(
+    'dit que le compte est suspendu après une 403 BANNED_USER pour « %s »',
+    (action) => {
+      const error: AppError = { kind: 'forbidden', code: 'BANNED_USER' };
+
+      expect(authErrorMessage(error, action)).toBe(
+        'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.',
+      );
+    },
+  );
+
   it('annonce l’échec générique de la connexion après une 403 sans code connu', () => {
     expect(authErrorMessage({ kind: 'forbidden' }, 'sign-in')).toBe(SIGN_IN_FAILED);
   });

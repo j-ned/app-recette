@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
-import type { AccountId } from './admin/account-administration.js';
+import { AccountIdSchema, type AccountId } from './admin/account-administration.js';
 import { UserIdSchema, type AuthService, type UserId } from './auth/auth-service.js';
 import { collectRefusedUser } from './auth/refusal-scope.js';
 import { isSecondFactorRefusal } from './auth/second-factor-policy.js';
@@ -30,7 +30,8 @@ interface AccountSecurityEvent {
   readonly userId?: UserId;
 }
 
-type AdminAction = 'admin-accounts-list' | 'admin-role-change';
+type AdminAction =
+  'admin-accounts-list' | 'admin-account-ban' | 'admin-account-unban' | 'admin-role-change';
 
 /** Ni email, ni motif, ni terme de recherche : des identifiants opaques seulement. */
 export interface AdminAuditEvent {
@@ -115,13 +116,14 @@ export function adminAudit({ auth, securityLog, clock }: AdminAuditDeps) {
       await next();
       const outcome = outcomeOf(c.res.status);
       if (outcome === undefined) return;
-      const at = new Date(clock.now()).toISOString();
-      recordOrReport(
-        securityLog,
-        viewer.kind === 'user'
-          ? { action, outcome, actorId: viewer.id, at }
-          : { action, outcome, at },
-      );
+      const target = AccountIdSchema.safeParse(c.req.param('id'));
+      recordOrReport(securityLog, {
+        action,
+        outcome,
+        ...(viewer.kind === 'user' ? { actorId: viewer.id } : {}),
+        ...(target.success ? { targetId: target.data } : {}),
+        at: new Date(clock.now()).toISOString(),
+      });
     };
 }
 

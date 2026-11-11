@@ -322,6 +322,22 @@ describe('SecondFactorPage — /connexion/second-facteur', () => {
       expect(session.state()).toEqual({ status: 'anonymous' });
     });
 
+    it('annonce un compte suspendu entre le mot de passe et le code, sans ouvrir de session', async () => {
+      const { submitCode, view, httpMock, session, settle } = await openSecondFactor();
+
+      await submitCode('123456');
+      refuse(403, { code: 'BANNED_USER', message: 'Ce compte est suspendu.' })(
+        httpMock.expectOne(VERIFY_TOTP),
+      );
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe(
+        'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.',
+      );
+      expect(session.state()).toEqual({ status: 'anonymous' });
+    });
+
     it.each<[string, Reply]>([
       ['une erreur serveur', refuse(500, null)],
       ['une panne réseau', networkFailure],

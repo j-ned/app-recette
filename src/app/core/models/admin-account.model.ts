@@ -51,3 +51,19 @@ export const AdminAccountQuerySchema = z.object({
     .transform((q) => (q === '' ? undefined : q)),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
+
+const BanReasonSchema = z
+  .string()
+  .trim()
+  .min(1, 'Indiquez le motif du bannissement.')
+  .max(200, 'Le motif ne doit pas dépasser 200 caractères.');
+
+/** `null` : sans limite. Aucune autre durée n'est représentable. */
+const BanDurationDaysSchema = z.union([z.literal(1), z.literal(7), z.literal(30), z.null()]);
+
+export type BanDurationDays = z.infer<typeof BanDurationDaysSchema>;
+
+export const BanAccountSchema = z.strictObject({
+  reason: BanReasonSchema,
+  durationDays: BanDurationDaysSchema,
+});

@@ -9,7 +9,10 @@ import {
 } from '../admin/account-administration.js';
 
 interface AdapterContext {
-  readonly internalAdapter: Pick<AuthContext['internalAdapter'], 'listUsers' | 'countTotalUsers'>;
+  readonly internalAdapter: Pick<
+    AuthContext['internalAdapter'],
+    'listUsers' | 'countTotalUsers' | 'findUserById' | 'updateUser' | 'deleteUserSessions'
+  >;
   readonly adapter: Pick<AuthContext['adapter'], 'findMany'>;
 }
 
@@ -80,6 +83,29 @@ export function createBetterAuthAdministration(
         counts.set(userId, (counts.get(userId) ?? 0) + 1);
       }
       return counts;
+    },
+    async find(id) {
+      const { internalAdapter } = await context();
+      const row = await internalAdapter.findUserById(id);
+      return row === null ? null : AdministeredAccountSchema.parse(row);
+    },
+    // Même ordre que le plugin : une session ouverte après la mise à jour est refusée par son hook.
+    async ban(target, { reason, expiresAt }) {
+      const { internalAdapter } = await context();
+      await internalAdapter.updateUser(target.id, {
+        banned: true,
+        banReason: reason,
+        banExpires: expiresAt,
+      });
+      await internalAdapter.deleteUserSessions(target.id);
+    },
+    async unban(target) {
+      const { internalAdapter } = await context();
+      await internalAdapter.updateUser(target.id, {
+        banned: false,
+        banReason: null,
+        banExpires: null,
+      });
     },
   };
 }

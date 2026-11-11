@@ -1,5 +1,5 @@
 import type { AppError } from '../../../core/http/app-error';
-import { authErrorMessage } from './auth-error-message';
+import { ACCOUNT_SUSPENDED, authErrorMessage } from './auth-error-message';
 
 export type SignInFailure =
   | { readonly source: 'password' | 'magic-link' | 'google'; readonly error: AppError }
@@ -24,6 +24,8 @@ function returnMessage(code: string): string {
   switch (code) {
     case 'INVALID_TOKEN':
       return 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.';
+    case 'BANNED_USER':
+      return ACCOUNT_SUSPENDED;
     case 'second_factor_required':
       return 'Ce compte est protégé par la double authentification : connectez-vous avec votre email et votre mot de passe.';
     default:

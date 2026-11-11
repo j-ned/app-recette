@@ -5,6 +5,7 @@ const SIGN_IN_FAILED = 'La connexion a échoué. Réessayez plus tard.';
 const SEND_FAILED = 'L’envoi a échoué. Réessayez plus tard.';
 const GOOGLE_UNAVAILABLE = 'La connexion Google est indisponible pour le moment.';
 const INVALID_LINK = 'Ce lien de connexion n’est plus valide. Demandez-en un nouveau.';
+const SUSPENDED = 'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.';
 
 describe('signInFailureMessage', () => {
   describe('au retour d’un lien ou d’un fournisseur', () => {
@@ -16,6 +17,10 @@ describe('signInFailureMessage', () => {
       expect(signInFailureMessage({ source: 'return', code: 'second_factor_required' })).toBe(
         'Ce compte est protégé par la double authentification : connectez-vous avec votre email et votre mot de passe.',
       );
+    });
+
+    it('dit que le compte est suspendu pour BANNED_USER', () => {
+      expect(signInFailureMessage({ source: 'return', code: 'BANNED_USER' })).toBe(SUSPENDED);
     });
 
     it.each(['', 'invalid_token', 'access_denied', '<b>pirate</b>'])(
@@ -35,6 +40,7 @@ describe('signInFailureMessage', () => {
         'Confirmez votre adresse email avant de vous connecter.',
       ],
       ['en panne', { kind: 'server' }, SIGN_IN_FAILED],
+      ['sur un compte banni', { kind: 'forbidden', code: 'BANNED_USER' }, SUSPENDED],
     ])('emploie le vocabulaire de la connexion quand elle est %s', (_case, error, expected) => {
       expect(signInFailureMessage({ source: 'password', error })).toBe(expected);
     });

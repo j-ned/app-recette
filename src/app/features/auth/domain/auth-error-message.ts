@@ -10,6 +10,10 @@ const GENERIC_FAILURE: Readonly<Record<AuthAction, string>> = {
   verify: 'La vérification a échoué. Réessayez plus tard.',
 };
 
+/** Sans motif ni échéance : le motif est une note interne de l'administration. */
+export const ACCOUNT_SUSPENDED =
+  'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.';
+
 export function authErrorMessage(error: AppError, action: AuthAction): string {
   switch (error.kind) {
     case 'rate-limited':
@@ -19,6 +23,7 @@ export function authErrorMessage(error: AppError, action: AuthAction): string {
     case 'unauthenticated':
       return action === 'sign-in' ? 'Email ou mot de passe incorrect.' : GENERIC_FAILURE[action];
     case 'forbidden':
+      if (error.code === 'BANNED_USER') return ACCOUNT_SUSPENDED;
       return action === 'sign-in' && error.code === 'EMAIL_NOT_VERIFIED'
         ? 'Confirmez votre adresse email avant de vous connecter.'
         : GENERIC_FAILURE[action];

@@ -1,7 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { assert } from 'vitest';
 import type { UserRole } from '../../src/app/core/models/user-role.model.js';
+import { AccountIdSchema, type AdministeredAccount } from '../admin/account-administration.js';
 import { assignRole } from '../admin/role-assignment.js';
+import { UserIdSchema, type AdminViewer } from '../auth/auth-service.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { sessions, users } from '../db/schema.js';
 import type { Clock } from '../rate-limit.js';
@@ -69,6 +71,20 @@ export const aSeededAccount = (overrides: Partial<SeededAccount> = {}): SeededAc
   banExpires: null,
   twoFactorEnabled: false,
   ...overrides,
+});
+
+export const anAdministeredAccount = (
+  overrides: Partial<SeededAccount> = {},
+): AdministeredAccount => {
+  const seeded = aSeededAccount(overrides);
+  return { ...seeded, id: AccountIdSchema.parse(seeded.id) };
+};
+
+export const anAdminActor = ({ id = 'admin-1', name = 'Admin' } = {}): AdminViewer => ({
+  kind: 'user',
+  id: UserIdSchema.parse(id),
+  name,
+  role: 'admin',
 });
 
 /** Comptes posés en base sans passer par l'inscription : dates d'inscription maîtrisées. */

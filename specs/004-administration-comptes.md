@@ -830,6 +830,80 @@ mot de passe, 403 second facteur) → « Ce compte est suspendu. Vous ne pouvez 
 pour le moment. » ; `sign-in-page.spec.ts` : `affiche le message de compte suspendu au retour
 error=BANNED_USER`.
 
+**RED (qa)** — fichiers (nombre de tests neufs) :
+
+- `server/admin/account-action.spec.ts` (5) : `not-found` sans cible ; `self` pour le compte de
+  l'acteur **bien qu'il soit admin** (priorité de `self` sur `admin-target`) ; `admin-target` ;
+  `allowed` + cible rendue pour un user actif **et** pour un user déjà banni (débannir).
+- `server/admin/admin-ban.spec.ts` (25, PGlite, `Clock` figée au 2026-11-08 12:00 UTC) : ban 7 j →
+  204, les 2 sessions (lien de vérification + mot de passe) → `get-session` nul, liste
+  `{ banned, 'Spam répété', 2026-11-15T12:00Z }`, 0 session ; échéance 1 / 30 j (`it.each`) ; sans
+  limite ; motif de 200 caractères rogné accepté ; rebannir remplace motif et échéance ;
+  `SELF_TARGET` et `ADMIN_TARGET` (titres exacts du plan) sur `POST` **et** `DELETE` (`it.each`),
+  sessions et état intacts ; 404 sur `POST` et `DELETE` d'un compte inconnu, avec l'événement
+  `refused` + `targetId` ; 400 × 8 (`it.each` : motif vide, d'espaces, > 200, absent ; durée 3,
+  `'7'`, absente ; champ en trop) sans rien modifier ; débannir → connexion par mot de passe
+  rétablie (403 `BANNED_USER` avant) ; débannir un non-banni → 204, session gardée ; recette et
+  commentaire du banni lus en anonyme (200, contenu intact) ; journal ban + unban `succeeded`
+  avec `actorId` / `targetId` / `at` exacts (égalité stricte : aucun motif) ; refus `self`
+  journalisé `refused`.
+- `server/admin/admin-access.spec.ts` (+5) : lignes `POST` et `DELETE /api/admin/accounts/user-bob/ban`
+  ajoutées à `ADMIN_ROUTES` (401 / 403 × 2) ; `refuse 403 avant de lire le corps du bannissement
+d’un non-admin` (corps invalide → 403, pas 400).
+- `server/auth/auth-bannissement.spec.ts` (10 × 2 harnais = 20, mémoire et Postgres, temps réel) :
+  bannissement posé par `administration.list` → `find` → `decideAccountAction` → `ban` ; mot de
+  passe → 403 `BANNED_USER` sans session ; mot de passe faux → 401 `INVALID_EMAIL_OR_PASSWORD` ;
+  lien magique → 302 `/connexion?error=BANNED_USER` ; callback Google → 302 `/connexion` avec
+  `error=BANNED_USER` ; Google par jeton d'identité → 403 `BANNED_USER` ; `two-factor/verify-totp`
+  après bannissement entre les deux étapes → 403 `BANNED_USER` ; vérification d'email d'un compte
+  banni avant vérification → 302 `/connexion?error=BANNED_USER` ; `unban` → connexion rétablie ;
+  échéance passée d'une minute → connexion acceptée ; échéance future d'une minute → 403. Aucune
+  session ouverte vérifiée sur chaque refus (cookie absent, tout jeton émis invalide).
+- Front : `sign-in-failure.spec.ts` (+2 : retour `BANNED_USER`, 403 mot de passe) ;
+  `auth-error-message.spec.ts` (+2 : 403 `BANNED_USER` en `sign-in` et `verify`) ;
+  `sign-in-page.spec.ts` (+2 : retour `error=BANNED_USER`, 403 au mot de passe sans session ni
+  navigation) ; `second-factor-page.spec.ts` (+1 : 403 `BANNED_USER` au code, alerte, session
+  anonyme).
+- Harnais : `server/testing/admin.ts` gagne `anAdministeredAccount` (sur `aSeededAccount`, id
+  marqué `AccountId`) et `anAdminActor` (`AdminViewer` de test).
+
+Écarts et choix au RED :
+
+- Débannissement : `DELETE /accounts/:id/ban` comme le plan (§ 4), pas de route `…/unban`.
+- La règle « ni soi-même, ni un admin » est aussi épinglée sur le débannissement (décision du
+  2026-11-11, « toutes les actions »).
+- Hors plan, ajoutés : connexion Google par jeton d'identité (6ᵉ chemin, même refus 403 que le
+  plan § 4) ; débannissement et ban encore en cours dans la suite de connexion (le port `unban` et
+  la comparaison de l'échéance au temps réel y sont prouvés sur les deux harnais) ; refus au second
+  facteur côté page.
+- Temps : la suite de connexion pose ses échéances relativement à `Date.now()` (le hook du plugin
+  compare à l'horloge système). La suite de routes, à `Clock` figée au 2026-11-08, n'utilise que
+  des bannissements **sans limite** quand elle teste une connexion : un ban de 7 jours y serait
+  échu en temps réel après le 2026-11-15.
+- Les tests de connexion bannie (sauf lien magique et vérification d'email, qui exigent
+  `bannedSignInPolicy`) caractérisent le contrat du plugin : ils passeront dès que `find` / `ban`
+  existent. Ce sont les filets de montée de version voulus par le plan (§ 9).
+- Non testés : 413 (limite de corps globale, déjà couverte) et 429 (budget `admin` partagé, déjà
+  couvert par la liste).
+
+Scaffold dû au GREEN : `pnpm typecheck` ne garde que 5 erreurs, dans `tsconfig.server.json`, toutes
+de cette nature : `TS2307` sur `server/admin/account-action.ts` (×2), `TS2339` sur `find`, `ban`,
+`unban` de `AccountAdministration`. `tsconfig.app` et `tsconfig.spec` sont verts. Lint : 13 erreurs
+`no-unsafe-*`, toutes en cascade de ces symboles (`account-action.spec.ts`,
+`auth-bannissement.spec.ts`). Format vert. Les deux fichiers qui importent `account-action` ne se
+chargent pas (25 tests non collectés, rouges par module manquant, qui entrent au GREEN).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-11 21:19, 31 failed / 1527 total, et `pnpm run test` le 2026-11-11 21:28 après
+`pnpm ng cache clean`, 8 failed / 1913 total). Nature : serveur, 30 assertions (`expected 404 to be
+204`, problem 404 au lieu de 401 / 403 / 400, aucun événement d'audit) + 2 fichiers en échec
+d'import attendu ; front, 7 assertions (`Received: "La connexion a échoué. Réessayez plus tard."` /
+`"La vérification a échoué…"` au lieu du message de compte suspendu). Un échec de chaque
+exécution est un dépassement de délai sous charge dans un fichier non touché, vert relancé seul :
+`server/store.spec.ts` (hook PGlite > 30 s ; 42 passed / 42 seul) et `security-page.spec.ts` (axe
+
+> 5 s ; 168 passed / 168 seul). Les 1496 autres tests serveur et 1905 tests front restent verts.
+
 ### Tranche 4 — bannir et débannir depuis `/admin`
 
 `admin-page.spec.ts` (+ `ban-dialog.spec.ts`) :
@@ -892,6 +966,7 @@ production avec l'accord de l'utilisateur.
 
 - **Tranche 1 — rôle en base et liste des comptes côté serveur** : GREEN serveur 1497 passed / 1497 total, front 1865 passed / 1865 total · refactor : `SetRoleArgs` et `RoleAssignmentOutcome` rendus privés (aucun consommateur hors de leur fichier), lecture des booléens du plugin mise en commun (`absentAsFalse`, deux sites dans le même fichier), message de refus de `--confirm` reformulé (il répétait le nom de l'option) ; passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 2 — l’espace `/admin` en lecture** : GREEN front 1906 passed / 1906 total, serveur 1497 passed / 1497 total · refactor : signal `total` de la facade retiré (aucun consommateur), focus de « Comptes » sans `preventScroll` (le titre revient à l’écran, `scroll-mt-28` sous la barre fixe), colonnes Compte et État élargies (`min-w-56`) après lecture à 375 px ; passe manuelle (simplify indisponible en sous-agent)
+- **Tranche 3 — bannir, débannir, connexion refusée** : GREEN serveur 1552 passed / 1552 total, front 1913 passed / 1913 total · refactor : `manageable` de `toAdminAccountView` lu dans `decideAccountAction` (une seule règle « ni soi-même, ni un admin »), passe manuelle (simplify indisponible en sous-agent)
 
 ## Implémentation
 
@@ -957,6 +1032,30 @@ production avec l'accord de l'utilisateur.
   `HEAD` : `main` +0,36 kB (garde, `isAdmin`, `role`, entrée de route), feuille `styles` +1,03 kB — les utilitaires
   Tailwind des gabarits admin (badges `amber`/`emerald`, `min-w-*`, `sticky`) sont globaux, même si le code est
   lazy. Écart au « ± 1 kB » du plan, à arbitrer. Chunk lazy distinct : `admin-routes` (11,83 kB).
+
+### Tranche 3
+
+- `decideAccountAction(actor, target)` : `self` passe avant `admin-target` ; `ManageableAccount` est une marque de type
+  (`declare const manageable: unique symbol` non exporté) posée par la seule assertion de `decideAccountAction`.
+- Port : `find` (`findUserById` relu par le schéma Zod de la liste), `ban` (`updateUser` puis `deleteUserSessions`,
+  ordre du plugin), `unban` (`banned: false`, motif et échéance à `null`).
+- Routes `POST` / `DELETE /api/admin/accounts/:id/ban` : `adminAudit` → `adminLimit` → `requireAdmin` → param
+  (`IdParamSchema` puis `AccountIdSchema`) → corps `BanAccountSchema` (POST) → `find` (404) → décision (403
+  `SELF_TARGET` / `ADMIN_TARGET`) → écriture → 204. Helper local `onManageable` partagé par les deux routes.
+- `adminAudit` ajoute `targetId` quand le paramètre `:id` passe `AccountIdSchema` (refus 400 / 403 / 404 compris).
+- `BanAccountSchema`, `BanDurationDays` (exporté pour `banExpiry`) dans `admin-account.model.ts` ; `BanReasonSchema`
+  reste privé jusqu’à la tranche 4.
+- `bannedSignInPolicy` livrée sous le nom `redirectBannedLinkSignIn` (`server/auth/banned-sign-in-policy.ts`). Elle
+  **rend** une `Response` 302 au lieu de `throw ctx.redirect(…)` : vérifié dans `better-auth/dist/api/dispatch.mjs` et
+  `better-call/dist/to-response.mjs`, le statut d’origine (403) de l’endpoint refusé l’emporte sur celui de l’`APIError`
+  levée par un `hooks.after` (premier essai : `expected 403 to be 302`).
+- Un seul `hooks.after` accepté par Better Auth : `createAuth` enchaîne `redirectBannedLinkSignIn` puis
+  `refusePasswordlessSecondFactor` (ex-`secondFactorPolicy`, devenue une fonction simple). Leur type de contexte commun,
+  `AuthHookContext`, est dérivé de `createAuthMiddleware` dans `server/auth/auth-hook.ts` (fichier hors plan, deux
+  consommateurs).
+- Front : `ACCOUNT_SUSPENDED` (« Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment. ») rendu pour
+  toute 403 `BANNED_USER` quelle que soit l’action, et pour le retour `error=BANNED_USER`.
+- Bundle initial : **994,86 kB**, inchangé à l’arrondi, aucun avertissement.
 
 ## Verify
 
@@ -1030,3 +1129,46 @@ groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
 **Non vérifié au navigateur** : axe avec contraste réel (contrastes pris du calcul du plan ; axe sans contraste vert
 en jsdom), redirection d’un compte `user` (couverte par la garde en test), absence du chunk au chargement initial
 au panneau réseau (prouvée par le build : chunk `admin-routes` distinct, `main` sans code de page).
+
+### Tranche 3 (angular-expert, 2026-11-11)
+
+API seule sur `http://localhost:3001`, script jetable du scratchpad : `createApp` + `createAuth` sur **PGlite migré en
+mémoire** (aucune base distante), journal `consoleSecurityLog`, deux comptes inscrits par l’API (Ana, Bob), emails
+marqués vérifiés, Ana promue par `assignRole`. Cette tranche modifie `hooks.after` de Better Auth (toutes les
+connexions) et `adminAudit` : surfaces atteignables aujourd’hui.
+
+**Steps** (`curl`, en-tête `origin: http://localhost:4201`) :
+
+1. Connexion par mot de passe d’Ana et de Bob → 200 / 200 (chaîne `hooks.after` intacte).
+2. Bob (user) `POST /api/admin/accounts/{Ana}/ban` corps invalide → 403 « Action réservée à l’administration » (pas 400).
+3. Ana se bannit → 403 `SELF_TARGET` « Action impossible sur votre propre compte ».
+4. Ana bannit Bob 7 jours → 204 ; `get-session` avec le cookie de Bob → `null` ; liste : Bob
+   `{ kind: 'banned', reason: 'Spam répété', expiresAt: now + 7 j }`, 0 session.
+5. Bob se reconnecte → 403 `{"message":"Ce compte est suspendu.","code":"BANNED_USER"}`.
+6. Ana débannit Bob (`DELETE …/ban`) → 204 ; Bob se reconnecte → 200.
+7. `DELETE /api/admin/accounts/inconnu/ban` → 404 problem+json.
+
+**Verdict : PASS.**
+
+**Capture** (journal de l’API, extrait) :
+
+```
+{"action":"admin-account-ban","outcome":"refused","actorId":"7sqn…","targetId":"Qtll…","at":"2026-11-11T20:55:35.070Z"}
+--> POST /api/admin/accounts/Qtll…/ban 403 8ms
+{"action":"admin-account-ban","outcome":"succeeded","actorId":"Qtll…","targetId":"7sqn…","at":"2026-11-11T20:55:35.116Z"}
+--> POST /api/admin/accounts/7sqn…/ban 204 13ms
+--> POST /api/auth/sign-in/email 403 90ms
+{"action":"admin-account-unban","outcome":"succeeded","actorId":"Qtll…","targetId":"7sqn…","at":"2026-11-11T20:55:35.273Z"}
+--> DELETE /api/admin/accounts/7sqn…/ban 204 8ms
+--> POST /api/auth/sign-in/email 200 86ms
+{"action":"admin-account-unban","outcome":"refused","actorId":"Qtll…","targetId":"inconnu","at":"2026-11-11T20:55:35.380Z"}
+--> DELETE /api/admin/accounts/inconnu/ban 404 7ms
+```
+
+**Console** : propre, 0 ligne `error` / `exception` dans le journal de l’API ; aucun motif ni email dans les événements.
+Serveur arrêté par son groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+**Non vérifié par curl** : lien magique et vérification d’email d’un compte banni (302 `/connexion?error=BANNED_USER`),
+callback Google, second facteur. Les liens n’existent que dans l’expéditeur d’emails en mémoire du script ; ces
+chemins sont prouvés par `auth-bannissement.spec.ts` (mémoire et Postgres). Pas de rendu visuel : le message
+« compte suspendu » est prouvé par `sign-in-page.spec.ts` / `second-factor-page.spec.ts`.

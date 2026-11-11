@@ -9,7 +9,11 @@ import {
 } from '../testing/admin.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 
-const ADMIN_ROUTES = [{ method: 'GET', path: '/api/admin/accounts' }] as const;
+const ADMIN_ROUTES = [
+  { method: 'GET', path: '/api/admin/accounts' },
+  { method: 'POST', path: '/api/admin/accounts/user-bob/ban' },
+  { method: 'DELETE', path: '/api/admin/accounts/user-bob/ban' },
+] as const;
 
 const BETTER_AUTH_ADMIN_PATHS = [
   '/admin/set-role',
@@ -108,6 +112,17 @@ describe('Rôle des comptes et accès à l’administration', () => {
     const ana = await openSession(scene);
 
     const res = await ana.request('/api/admin/accounts?page=0&q=' + 'a'.repeat(101));
+
+    expect(await problemOf(res)).toMatchObject(aProblem(403));
+  });
+
+  it('refuse 403 avant de lire le corps du bannissement d’un non-admin', async () => {
+    const ana = await openSession(scene);
+
+    const res = await ana.request(
+      '/api/admin/accounts/user-bob/ban',
+      jsonRequest('POST', { reason: '', durationDays: 3, role: 'admin' }),
+    );
 
     expect(await problemOf(res)).toMatchObject(aProblem(403));
   });

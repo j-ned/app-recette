@@ -3,6 +3,7 @@ import {
   type AdminAccount,
 } from '../../src/app/core/models/admin-account.model.js';
 import type { AdminViewer } from '../auth/auth-service.js';
+import { decideAccountAction } from './account-action.js';
 import type { AdministeredAccount } from './account-administration.js';
 import { banStatusOf } from './ban-status.js';
 
@@ -25,6 +26,6 @@ export function toAdminAccountView(
     twoFactorEnabled: account.twoFactorEnabled,
     activeSessions,
     self,
-    manageable: !self && account.role !== 'admin',
+    manageable: decideAccountAction(actor, account).kind === 'allowed',
   });
 }

@@ -1,6 +1,6 @@
 # ADR-0014 — Modales maison : `<dialog>` natif en top layer, confirmation par promesse servie par un hôte racine
 
-- Statut : proposé (spec 011)
+- Statut : accepté (spec 011, revue APPROVED le 2026-11-11)
 - Date : 2026-11-11
 
 ## Context

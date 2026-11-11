@@ -716,8 +716,10 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 
 ### Tranche 1
 
-- `ConfirmationFacade` déclarée par `@Injectable({ providedIn: 'root' })` (ramené par la session principale pour l'homogénéité du dépôt ; `@Service()` d'Angular 22 existe mais n'est utilisé nulle part ailleurs) (root par défaut, Angular 22) plutôt que
-  `@Injectable({ providedIn: 'root' })` : aucune option de câblage ni de portée n'est nécessaire.
+- `ConfirmationFacade` est déclarée par `@Injectable({ providedIn: 'root' })`. La première
+  version utilisait `@Service()`, qui existe dans Angular 22 mais n'apparaît nulle part ailleurs
+  dans le dépôt ; la session principale l'a remplacé par `@Injectable` pour garder le code
+  homogène.
 - `ModalDialog` : `initialFocus` est un `input.required<HTMLElement>()` (les deux consommateurs le
   fournissent). Les écoutes `keydown` / `pointerdown` / `click` / `close` passent par `host`.
   L'appui de départ est mémorisé sur `pointerdown` (cible = le `<dialog>`) et le `click` ne ferme
@@ -766,3 +768,105 @@ Implémentée par la session principale :
 - Vérification navigateur CA5/CA6 (1280 et 375 px) non jouée : aucun serveur autorisé par le
   brief. Elle reste due, et porte sur des surfaces atteignables (mode cuisine, « Mes recettes »,
   fiche).
+
+## Verify
+
+### Revue de PR (2026-11-11, code-reviewer)
+
+**Verdict : PASS**, console propre (seuls les 502 attendus de `/api`, l'API n'étant pas lancée).
+
+Environnement : front seul, `pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`,
+Chromium du panneau navigateur. Sans API, pas de recette : les modales sont ouvertes par la
+console (`ng.getComponent(app-confirm-dialog).confirmations.ask(…)` et
+`ng.getComponent(app-cooking-mode).recipeService.startCookingMode(recette de démo à 1–2 étapes)`),
+les interactions passent par de vrais clics et de vraies touches.
+
+Steps et constats :
+
+1. Route `/`, 1280×800. Focus sur un bouton de la barre, puis `ask(Supprimer « Tarte aux pommes » ?)` :
+   `dialog.matches(':modal')` vrai (top layer), `role="alertdialog"`, `aria-modal="true"`,
+   focus initial sur « Annuler », `:root` en `overflow: hidden`, animations `dialog-in` 200 ms et
+   `backdrop-in` actives. Fond inerte : `elementFromPoint` sur l'ouvreur rend le backdrop,
+   `opener.focus()` est sans effet, et l'arbre d'accessibilité ne contient plus que la modale.
+2. Tab, Tab, Maj+Tab, Maj+Tab (touches réelles) : Supprimer, Annuler, Supprimer, Annuler.
+3. Échap : promesse résolue à `false`, modale retirée, focus rendu à l'ouvreur, défilement rétabli.
+4. Clic réel sur le fond : `false`, focus rendu à l'ouvreur. Glisser du message vers le fond :
+   la modale reste ouverte et modale.
+5. Deux `ask` successifs : la première promesse est résolue à `false`, la seconde est publiée
+   (titre « B ? ») et reste en attente. Clic réel sur « Supprimer » : `true`, modale retirée.
+6. Contraste mesuré sur le rendu (pixel canvas sRGB) : blanc sur `red-600` `rgb(231,0,11)`
+   **4.77:1**, survol `red-700` 6.42:1, « Annuler » 14.89:1, titre 17.72:1, message 11.99:1,
+   bord rouge sur `zinc-900` 3.71:1. Identique au tableau du plan.
+7. 375×812 : modale de 327 px, boutons pleine largeur empilés (« Supprimer » au-dessus,
+   « Annuler » dessous). Page rendue artificiellement haute (div temporaire, retirée ensuite) :
+   la molette ne fait pas défiler le fond tant que la modale est ouverte.
+8. Mode cuisine, 375 px : « Recette terminée ! » ouvre « Bon appétit ! » (`:modal`, pas de `role`
+   explicite, nom « Bon appétit ! », description « Vous avez terminé « Gratin de la maison ». »),
+   focus sur « Terminer », emoji animé `celebration-pop`. Clic réel sur le fond : ignoré, la modale
+   reste ouverte, le mode cuisine aussi (le focus passe sur le `<dialog>`, reste dans la modale).
+   « Recommencer » : écran retiré, « ÉPISODE 1 SUR 2 », focus sur le `h3` « Préparer les légumes ».
+   Nouvelle fin puis Échap : mode cuisine fermé, étape 0, minuteur 0 et arrêté.
+9. Mode cuisine, 1280 px : écran de 497 px centré, « Terminer » (anneau de focus visible) puis
+   « Recommencer ». Clic réel sur « Terminer » : mode cuisine fermé, étape 0, minuteur 0.
+10. `prefers-reduced-motion` : le panneau ne sait pas l'émuler. Vérification structurelle par le
+    CSSOM : les trois règles d'animation (`dialog.app-dialog[open]`, son `::backdrop`,
+    `.celebration-pop`) n'existent que sous `@media (prefers-reduced-motion: no-preference)`.
+
+Captures d'écran (fichiers locaux de la session) :
+
+- confirmation à 1280 px : `/home/j-ned/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794393944309-64x3uc.jpg`
+- confirmation à 375 px : `/home/j-ned/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794393984345-g6oyya.jpg`
+- écran de fin à 375 px : `/home/j-ned/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794394015465-cmsf7j.jpg`
+- écran de fin à 1280 px : `/home/j-ned/.claude/projects/-home-j-ned-Projects-RecetteFamily-app-recette/d0b0200d-106f-4e0d-b479-0d8e711513dd/tool-results/mcp-Claude_Browser-blob-1794394048793-j3togo.jpg`
+
+Console : 4 erreurs « 502 (Bad Gateway) » sur `/api` (attendues sans API), aucune autre erreur ni
+warning applicatif. Le seul warning restant (« Canvas2D … willReadFrequently ») vient du script de
+mesure du contraste de la revue, pas de l'app.
+
+Serveur arrêté ensuite : groupe de processus tué (`kill -TERM -- -<pgid>`), aucun processus
+restant, `ss -ltnp` ne montre plus d'écoute sur 4201 (ni sur 3000 et 4200).
+
+Non vérifié au navigateur : Safari et Firefox (Chromium seul), coupure réelle de l'animation sous
+`reduce` (vérifiée par le CSSOM seulement), toast « Recette supprimée. » au-dessus de la fiche après
+une vraie suppression (pas d'API ; couvert par les tests jsdom), blocage du défilement tactile iOS.
+
+## Review code
+
+**Verdict** : APPROVED
+**Gates CI locaux** : après `pnpm ng cache clean` — `pnpm run icons:check` exit 0 · `pnpm run format:check` exit 0 · `pnpm run typecheck` exit 0 (app + spec + server) · `pnpm run lint` exit 0 · `pnpm run test` exit 0 (67/67 fichiers, 1666/1666) · `pnpm run test:server` exit 0 (41/41, 1203/1203, `scripts/lint-guards.spec.ts` inclus) · `pnpm run build` exit 0 ✅
+**Checks mécaniques** : `5 hit(s) — immutabilite altitude presenter`. `immutabilite` × 3 (`src/testing/dialog-polyfill.ts:8,38,49`, `splice`/`push` sur `modals`) levé : pile privée au module, non exportée, qui émule l'état mutable du top layer dans l'infrastructure de test, pas une structure partagée de l'app. `altitude` et `presenter` : advisory (cf. plus bas).
+**Warnings de gate** : aucun (sorties entières lues : ni warning de compilation, ni stderr de test, ni warning de build).
+**Rendu compilé** : ✅ — `styles-*.css` contient `:root:has(dialog:modal){overflow:hidden}`, les règles `dialog.app-dialog[open]…` sous `prefers-reduced-motion:no-preference`, `.backdrop\:bg-black\/80::backdrop`, les largeurs `w-[min(28rem|32rem,…)]` et `.bg-red-600`. Composants à sélecteur élément ; la directive `dialog[appModalDialog]` ne porte aucun style.
+**Preuve de verify runtime** : ✅ (exécutée par la revue, PASS, console propre hors 502 attendus — cf. `## Verify` › « Revue de PR »)
+**Score de mutation** : N/A (profil incomplet : commande de mutation absente — Stryker non câblé). Les mutations manuelles des sondes `qa` (T1 à T3) sont documentées au plan de test, sans valeur de score.
+**Conventions Angular 20+** : ✅ — composants standalone, `inject()`, `input()`/`output()`, `@if`, `host: {}` pour les écoutes de la directive, `viewChild` signal, OnPush par défaut (Angular 22 neuf, pas de `changeDetection` explicite, conforme au profil). `ConfirmationFacade` : `@Injectable({ providedIn: 'root' })`, nom en `Facade` justifié (rend une `Promise`, état transitoire), n'expose que `computed` (`request`), jamais le `WritableSignal`.
+**Cross-platform** : ✅
+**Tests** : ✅ — assertions non relâchées : `my-recipes-page.spec.ts` 27 → 42 `expect(`, seule ligne retirée `expect(confirm).toHaveBeenCalledTimes(1)` remplacée par `confirmations()` égal à `[dialog]`, plus forte ; `recipe-detail-modal.spec.ts` 6 → 23, lignes retirées limitées au montage (`render` de la fiche seule, `flush([recipe])` → `flush([recipe, ...otherRecipes])`, défaut `[]`). Builder `aRecipe` partout, `it.each` pour les voies d'annulation et de sortie, `userEvent`, requêtes par rôle et nom, pas de snapshot, `vi.useRealTimers()` + `vi.restoreAllMocks()` en `afterEach`. Garde CA1 réelle : `lint-guards.spec.ts` exige exactement trois messages `no-alert` de sévérité 2 (lignes 2, 3, 4) avec `fatalErrorCount` 0 ; règle retirée ou passée en `warn` ⇒ rouge (RED du 11:24 : reçu `[]`). Émulation `<dialog>` fidèle sur ce qu'elle couvre (`InvalidStateError`, `cancel` annulable puis `close`, retrait du DOM sans événement) ; ses écarts (pas d'inertie, `close` synchrone, Échap écouté en bulle sur `document`) rendent les tests plus stricts ou laissent la preuve au navigateur, ils ne masquent pas de défaut : inertie, top layer et Échap réel vérifiés au navigateur.
+**Sécurité** : ✅ — aucun secret, aucune injection HTML (interpolations Angular seulement), `[src]` d'image lié par le sanitizer Angular, aucune frontière d'I/O nouvelle.
+**Alignement spec** : ✅ — tous les fichiers du § 2 présents, aucun fichier hors plan ; CA1 (aucun `alert`/`confirm`/`prompt` hors homonymes, garde lint + test Node), CA2 à CA6 couverts par les tests et le navigateur ; décision « fond ignoré pour la célébration » tenue (`closeOnBackdrop` à `false`) ; Échap annule la confirmation sans fermer la fiche (hôte racine, test « second Échap ») ; « Terminer » = ancien chemin (sortie, étape 0, minuteur 0 et arrêté) ; « Recommencer » focalise le `h3` d'étape.
+
+**Tests notables** :
+
+- ✨ `src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts` — montage à trois sœurs comme `app.html` : le test « second Échap » prouve l'absence de double fermeture par bulle, le vrai risque du design.
+- ✨ `scripts/lint-guards.spec.ts:25` — `fatalErrorCount` à 0 empêche un faux vert par erreur de parsing du lint typé.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/components/recipe-detail-modal/recipe-detail-modal.ts` — 385 LOC / 295 l. de template, dette antérieure ; le diff n'ajoute que 2 lignes nettes (injection et `confirmDelete`). Candidats de découpe inchangés : sous-composants (ingrédients, étapes, similaires) et presenter de dérivation. Relève de l'`intake-auditor`.
+
+**Duplication / dérivation** (advisory, non bloquant) :
+
+- ⚠️ `src/app/shared/ui/dialog/confirm-dialog.ts:18,32,39` et `src/app/features/recipes/ui/cooking-celebration.ts:17,32,39` — gabarit du `<dialog>` (`app-dialog m-auto … backdrop:bg-black/80`, seule la largeur diffère) et classes des boutons secondaires répétés à 2 sites. Sous le seuil bloquant (3 sites). Remède le jour d'une troisième modale : porter le gabarit commun par `host: { class: … }` de `ModalDialog`.
+
+**Risque résiduel** (advisory) :
+
+- réversibilité : continue (code, rollback Vercel) · monitoring : Vercel Observability, « à mettre en place »
+- aucun état persistant touché (`[irreversible]` sans hit) : un revert suffit.
+- non couvert par les gates : Safari et Firefox (ordre `cancel` → `close`, sortie du focus vers l'interface du navigateur), coupure réelle de l'animation sous `reduce`, défilement tactile iOS, toast après une vraie suppression au navigateur.
+
+**Points non bloquants** (à traiter avant fusion, ou à noter) :
+
+1. `specs/011-modales-perso.md:719-720` — phrase incohérente en section Implémentation T1 (« déclarée par `@Injectable(…)` … plutôt que `@Injectable(…)` », reste de la version `@Service()`). Réécrire en une phrase : `@Injectable({ providedIn: 'root' })`, choisi par homogénéité avec le dépôt.
+2. `docs/adr/0014-modales-natives-dialog-et-confirmation-par-promesse.md:3` — statut « proposé » : passer à « accepté » avec la fusion.
+3. `src/app/shared/ui/dialog/confirm-dialog.ts:27` et `src/app/features/recipes/ui/cooking-celebration.ts:27` — `flex-col-reverse` sous `sm` : à 375 px l'ordre visuel (action principale en haut) est l'inverse de l'ordre de tabulation (« Annuler » puis « Supprimer », qui remonte). Choix prescrit par le plan et séquence restant logique (WCAG 2.4.3 tenu, deux boutons) : à garder en tête si une modale gagne des champs.
+4. Vérification Safari/Firefox prévue au § 10 du plan, non jouée (Chromium seul) : à faire sur la preview Vercel avant de clore la spec.

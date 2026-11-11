@@ -61,7 +61,7 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.ts'],
-    rules: { 'no-console': ['error', { allow: ['error'] }] },
+    rules: { 'no-console': ['error', { allow: ['error'] }], 'no-alert': 'error' },
   },
   {
     // Logs de démarrage et d'exploitation du serveur : canal assumé, pas un résidu.

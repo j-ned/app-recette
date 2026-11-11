@@ -1,9 +1,20 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { RecipeService } from '../../core/services/recipe.service';
 import { RecipeStep } from '../../core/models/recipe.model';
+import { CookingCelebration } from '../../features/recipes/ui/cooking-celebration';
 
 @Component({
   selector: 'app-cooking-mode',
+  imports: [CookingCelebration],
   template: `
     @if (recipeService.cookingModeRecipe(); as r) {
       <div
@@ -39,7 +50,11 @@ import { RecipeStep } from '../../core/models/recipe.model';
               <span class="text-sm font-bold tracking-widest text-red-500 uppercase">
                 ÉPISODE {{ currentStepIndex() + 1 }} SUR {{ r.steps.length }}
               </span>
-              <h3 class="text-2xl sm:text-4xl font-black text-white">
+              <h3
+                #stepHeading
+                tabindex="-1"
+                class="text-2xl sm:text-4xl font-black text-white focus:outline-none"
+              >
                 {{ currentStep()?.title || 'Étape ' + (currentStepIndex() + 1) }}
               </h3>
             </div>
@@ -128,6 +143,10 @@ import { RecipeStep } from '../../core/models/recipe.model';
             ></div>
           </div>
         </div>
+
+        @if (finished()) {
+          <app-cooking-celebration [recipe]="r" (finish)="finish()" (restart)="restart()" />
+        }
       </div>
     }
   `,
@@ -135,6 +154,9 @@ import { RecipeStep } from '../../core/models/recipe.model';
 export class CookingModeComponent {
   protected readonly recipeService = inject(RecipeService);
   protected readonly currentStepIndex = signal<number>(0);
+  protected readonly finished = signal(false);
+  private readonly stepHeading = viewChild<ElementRef<HTMLElement>>('stepHeading');
+  private readonly injector = inject(Injector);
 
   // Timer state
   protected readonly timerSeconds = signal<number>(0);
@@ -170,8 +192,23 @@ export class CookingModeComponent {
   }
 
   protected finishCooking(): void {
-    alert('Félicitations ! Bon appétit avec votre chef-d’œuvre RecetteFlix ! 🍽️✨');
+    this.resetTimer();
+    this.finished.set(true);
+  }
+
+  protected finish(): void {
+    this.backToFirstStep();
     this.recipeService.exitCookingMode();
+  }
+
+  protected restart(): void {
+    this.backToFirstStep();
+    // ModalDialog rend le focus à son ouvreur en se détruisant : le titre doit passer après.
+    afterNextRender(() => this.stepHeading()?.nativeElement.focus(), { injector: this.injector });
+  }
+
+  private backToFirstStep(): void {
+    this.finished.set(false);
     this.currentStepIndex.set(0);
     this.resetTimer();
   }

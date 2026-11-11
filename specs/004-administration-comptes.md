@@ -637,6 +637,43 @@ invalide`.
   refus 403 journalisé `refused` avec `actorId`.
 - `répond 429 au-delà de 60 requêtes admin par minute et par IP`.
 
+**RED (qa)** — fichiers : `server/db/migrations.spec.ts` (+6), `server/admin/ban-status.spec.ts`
+(10), `server/admin/set-role-args.spec.ts` (9), `server/admin/role-assignment.spec.ts` (5),
+`server/admin/admin-access.spec.ts` (42 : 8 + 34 chemins fermés), `server/admin/admin-accounts-list.spec.ts`
+(17), harnais `server/testing/admin.ts` (`adminScene`, `openAdminSession`, `promoteToAdmin`,
+`roleOf`, builder `aSeededAccount`, `insertAccounts`, `insertSessions`). Écarts au plan :
+
+- 401/403 sur « chaque route admin » : la table `ADMIN_ROUTES` ne contient que
+  `GET /api/admin/accounts`, seule route de la tranche ; les tranches 3, 5 et 6 y ajoutent leur
+  ligne. « 403 avant de lire le corps » devient « 403 avant de valider la requête » (query
+  invalide d'un non-admin) ; la variante `POST …/ban` revient en tranche 3.
+- Inscription avec `role: 'admin'` : 400 épinglé (better-auth 1.7.18 `parseInputData` refuse un
+  champ `input: false` sans `defaultValue`), aucun compte créé.
+- `parseSetRoleArgs(argv)` (argv sans `node` ni script) : contrat épinglé
+  `{ kind: 'valid'; email; role } | { kind: 'refused'; … }`, email normalisé ; option inconnue
+  refusée sans exception. `assignRole` normalise aussi la casse de l'email reçu.
+- `banExpiry` testé ici (plan de test) bien que les Tranches le placent en tranche 3.
+- Sweep `Viewer.role` : `recipes/authorization.spec.ts`, `feedback/comment-authorization.spec.ts`
+  (adaptation mécanique : 5 littéraux, `role: 'user'` ajouté à l'entrée, aucune valeur attendue
+  modifiée) ; `auth/auth-inscription.spec.ts` (contrat : `getViewer` rend `role: 'user'`, valeur
+  attendue changée, rouge d'assertion). `security-log.spec.ts` : épinglage de type ré-ancré sur
+  `Exclude<SecurityEvent, AdminAuditEvent>['action']` (liste inchangée). `account/avatar.spec.ts`
+  : aucun changement (le faux `AuthService` étale `real`, `administration` suit).
+- Noms de `describe` sans « Postgres » : les suites admin tournent dans `test:server:quick`.
+
+Scaffold dû au GREEN (typecheck `tsconfig.server.json`, 14 erreurs, toutes de cette nature ;
+front `tsconfig.app/spec` verts) : modules `server/admin/{role-assignment,ban-status,set-role-args}.ts`,
+`src/app/core/models/user-role.model.ts`, colonne `users.role` du schéma Drizzle, `Viewer.role`,
+export `AdminAuditEvent` de `server/security-log.ts`. Lint : seules erreurs `no-unsafe-*` en
+cascade de ces modules absents ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-11 20:10, 8 failed / 1414 total, plus 5 fichiers en échec d'import attendu — modules
+`role-assignment`, `ban-status`, `set-role-args` absents — soit 83 tests non collectés). Nature :
+migrations → assertions (`expected [] to deeply equal …`, colonne `role` absente, `CHECK`
+absent) ; `getViewer` → assertion (`role` manquant, mémoire et Postgres) ; fichiers admin →
+module introuvable. Les 1406 autres tests restent verts.
+
 ### Tranche 2 — l'espace `/admin` en lecture
 
 **Pur** — `account-row.spec.ts` : libellés de rôle, état actif / banni (motif + « jusqu’au … » /
@@ -772,3 +809,93 @@ ligne au clavier` ; `n’a aucune violation axe sur la page complète`.
 aucune barre horizontale de page), parcours clavier navigateur, mesure du bundle initial avant /
 après (`pnpm build`), puis répétition de `0008` sur branche Neon jetable et application en
 production avec l'accord de l'utilisateur.
+
+## Journal des tranches
+
+- **Tranche 1 — rôle en base et liste des comptes côté serveur** : GREEN serveur 1497 passed / 1497 total, front 1865 passed / 1865 total · refactor : `SetRoleArgs` et `RoleAssignmentOutcome` rendus privés (aucun consommateur hors de leur fichier), lecture des booléens du plugin mise en commun (`absentAsFalse`, deux sites dans le même fichier), message de refus de `--confirm` reformulé (il répétait le nom de l'option) ; passe manuelle (simplify indisponible en sous-agent)
+
+## Implémentation
+
+### Tranche 1
+
+- Migration générée par `pnpm db:generate` : `server/db/migrations/0008_curious_the_hood.sql`
+  (+ `meta/0008_snapshot.json`, `meta/_journal.json`, formatés par Prettier). SQL relu contre le
+  contrat du § 3 : `ALTER TABLE "sessions" ADD COLUMN "impersonated_by" text`, quatre
+  `ALTER TABLE "users" ADD COLUMN` (`role` text DEFAULT 'user' NOT NULL, `banned` boolean DEFAULT
+  false NOT NULL, `ban_reason` text, `ban_expires` timestamp with time zone), puis
+  `ADD CONSTRAINT "users_role_check" CHECK ("users"."role" IN ('user', 'admin'))`. Aucun `DROP`,
+  aucun `ALTER COLUMN`, aucune autre table. **Non appliquée** sur une base distante.
+- Plugin `admin({ bannedUserMessage: 'Ce compte est suspendu.' })` ajouté à `createAuth` ; aucun
+  `hooks.after` nouveau (la politique de bannissement est en tranche 3). Endpoints du plugin
+  fermés par `.all('/admin')` + `.all('/admin/*')` → 404 problem+json, avant le relais
+  `auth.handler`.
+- `getViewer` relit le rôle par `UserRoleSchema.parse(session.user.role)` : un rôle hors de
+  `user` / `admin` lève (500) plutôt que de dégrader en silence ; la contrainte `CHECK` et le défaut
+  du plugin rendent ce cas impossible.
+- `AccountAdministration` (tranche 1 : `list`, `activeSessionCounts`) implémenté par
+  `createBetterAuthAdministration(() => auth.$context)` : lignes de l'adaptateur validées par Zod
+  (`AdministeredAccountSchema`, les colonnes du plugin ne figurent pas dans le type `User` de
+  Better Auth) ; sessions comptées en une requête `findMany` bornée à 1000.
+- `manageable` calculé dans `toAdminAccountView` (`!self && role !== 'admin'`) : `decideAccountAction`
+  arrive en tranche 3 et pourra le reprendre.
+- `adminAudit({ auth, securityLog, clock })` est une fabrique distincte de `securityAudit`, dont la
+  signature à deux arguments est épinglée par `security-log.spec.ts`. `AdminAuditEvent.action`
+  ne porte que `admin-accounts-list` et `admin-role-change` ; les tranches suivantes ajoutent les
+  leurs.
+- `admin-account.model.ts` ne porte que la lecture : `ADMIN_PAGE_SIZE`, `AdminAccountSchema`,
+  `AdminAccountQuerySchema` et les types `AccountStatus`, `AdminAccount`, `AdminAccountPage`. Le
+  schéma de page Zod (pour la gateway front) vient en tranche 2.
+- `banExpiry(durationDays: 1 | 7 | 30 | null, nowMs)` : livré ici car testé en tranche 1 ; la
+  tranche 3 le typera par `BanDurationDays`.
+- CLI `pnpm db:set-role` : refus (arguments, compte introuvable) → code 1 et événement
+  `admin-role-change` `refused` ; promotion → `succeeded` avec `targetId` ; rôle déjà attribué → code 0
+  sans événement. Hôte affiché seul, jamais l'URL complète.
+- Workflow `.github/workflows/db-set-role.yml` calqué sur `db-seed.yml` (actions épinglées par
+  SHA) : `::add-mask::` de l'email en première étape de chaque job, entrées passées par `env:`,
+  répétition = branche Neon jetable + `pnpm db:migrate` + `pnpm db:set-role` + suppression
+  `if: always()`, production derrière `CHANGER UN RÔLE EN PROD`. En répétition et en production,
+  `--confirm` reprend l'email saisi : la confirmation de production est la phrase.
+- Bundle initial : 993,43 kB (inchangé, aucun fichier front importé par l'application).
+
+## Verify
+
+### Tranche 1 (angular-expert, 2026-11-11)
+
+API seule, **en mémoire** (aucune `DATABASE_URL`, aucune base distante contactée), port 3001. Le
+front n'importe rien de cette tranche, mais `getViewer` (lu à chaque requête) et le relais
+`/api/auth/*` sont des surfaces atteignables aujourd'hui : c'est elles que vise la preuve.
+
+**Steps** (`PORT=3001 DATABASE_URL= pnpm run server`, puis `curl`) :
+
+1. `GET /api/health` → 200 ; `GET /api/recipes` anonyme → 200 (`getViewer` anonyme intact).
+2. `GET /api/admin/accounts` sans session → 401 `application/problem+json`.
+3. `POST /api/auth/admin/set-role` et `GET /api/auth/admin/list-users` → 404
+   `{"title":"Ressource introuvable","status":404}`.
+4. `POST /api/auth/sign-up/email` avec `role: 'admin'` → 400 ; sans `role` → 200, email de
+   vérification émis.
+5. Lien de vérification suivi → 302 avec cookie de session ; `GET /api/auth/get-session` → 200,
+   `user.role: "user"`, `banned: false`.
+6. Même session : `GET /api/admin/accounts` → 403 « Action réservée à l’administration » ;
+   `GET /api/me/recipes` → 200 (`requireUser` intact avec le `Viewer` qui porte le rôle).
+7. `pnpm run db:set-role --email ana@… --role admin --confirm bob@…` → refus, code 1, avant toute
+   connexion à la base.
+
+**Verdict : PASS.**
+
+**Capture** (journal serveur, extrait) :
+
+```
+<-- GET /api/admin/accounts
+{"action":"admin-accounts-list","outcome":"refused","at":"2026-11-11T19:29:05.748Z"}
+--> GET /api/admin/accounts 401 2ms
+--> POST /api/auth/admin/set-role 404 5ms
+--> POST /api/auth/sign-up/email 400 15ms
+--> POST /api/auth/sign-up/email 200 98ms
+{"action":"admin-accounts-list","outcome":"refused","actorId":"9Zgeq…","at":"2026-11-11T19:29:12.024Z"}
+--> GET /api/admin/accounts 403 3ms
+--> GET /api/me/recipes 200 2ms
+```
+
+**Console** : propre — aucune ligne `error` / `exception` dans le journal de l'API. Serveur arrêté
+par son groupe de processus ; `ss -ltnp` ne montre plus d'écouteur sur 3000, 3001, 4200 ni 4201.
+Pas de rendu visuel : la tranche n'a aucune surface front.

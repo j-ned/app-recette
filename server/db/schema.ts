@@ -22,6 +22,7 @@ import type {
 import type { UploadContentType, UploadPurpose } from '../../src/app/core/models/upload.model.js';
 import type { CommentKind } from '../../src/app/core/models/recipe-comment.model.js';
 import type { VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
+import type { UserRole } from '../../src/app/core/models/user-role.model.js';
 
 export const recipes = pgTable(
   'recipes',
@@ -80,15 +81,23 @@ const timestamps = {
 };
 
 /** Tables Better Auth : clés JS = noms de champs attendus par l'adaptateur Drizzle. */
-export const users = pgTable('users', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  emailVerified: boolean('email_verified').notNull().default(false),
-  image: text('image'),
-  twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
-  ...timestamps,
-});
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    image: text('image'),
+    twoFactorEnabled: boolean('two_factor_enabled').notNull().default(false),
+    role: text('role').$type<UserRole>().notNull().default('user'),
+    banned: boolean('banned').notNull().default(false),
+    banReason: text('ban_reason'),
+    banExpires: timestamp('ban_expires', { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [check('users_role_check', sql`${t.role} IN ('user', 'admin')`)],
+);
 
 export const sessions = pgTable(
   'sessions',
@@ -101,6 +110,7 @@ export const sessions = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    impersonatedBy: text('impersonated_by'),
     ...timestamps,
   },
   (t) => [index('sessions_user_id_idx').on(t.userId)],

@@ -2,10 +2,12 @@ import { betterAuth } from 'better-auth';
 import { isAPIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { memoryAdapter } from 'better-auth/adapters/memory';
+import { admin } from 'better-auth/plugins/admin';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { twoFactor } from 'better-auth/plugins/two-factor';
 import { createHash } from 'node:crypto';
 import { PASSWORD_LENGTH, type DeviceSession } from '../../src/app/core/models/account.model.js';
+import { UserRoleSchema } from '../../src/app/core/models/user-role.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { accounts, sessions, twoFactors, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
@@ -19,6 +21,7 @@ import {
   type UserId,
   type Viewer,
 } from './auth-service.js';
+import { createBetterAuthAdministration } from './better-auth-administration.js';
 import type { EmailSender } from './email.js';
 import {
   emailChangeConfirmationEmail,
@@ -170,6 +173,8 @@ export function createAuth(options: CreateAuthOptions): AuthService {
           emailSender.send({ to: email, ...magicLinkEmail({ url }) }),
       }),
       twoFactor({ issuer: TOTP_ISSUER, allowPasswordless: false }),
+      // Pour son schéma et son refus de session des comptes bannis : ses routes sont fermées.
+      admin({ bannedUserMessage: 'Ce compte est suspendu.' }),
     ],
     hooks: { after: secondFactorPolicy },
     advanced: {
@@ -191,7 +196,12 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     async getViewer(headers): Promise<Viewer> {
       const session = await auth.api.getSession({ headers });
       return session
-        ? { kind: 'user', id: UserIdSchema.parse(session.user.id), name: session.user.name }
+        ? {
+            kind: 'user',
+            id: UserIdSchema.parse(session.user.id),
+            name: session.user.name,
+            role: UserRoleSchema.parse(session.user.role),
+          }
         : { kind: 'anonymous' };
     },
     async setPassword(headers, newPassword): Promise<SetPasswordOutcome> {
@@ -247,5 +257,6 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         credentialAccountId: credential?.id ?? null,
       };
     },
+    administration: createBetterAuthAdministration(() => auth.$context),
   };
 }

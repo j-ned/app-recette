@@ -823,6 +823,104 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM recipe_comments`)).rows).toEqual([]);
   });
 
+  it('ajoutent rôle, bannissement et motif aux comptes, et l’usurpation aux sessions, depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const adminColumns = ['ban_expires', 'ban_reason', 'banned', 'role'];
+    expect(
+      (await columnDetailsOf(client, 'users')).filter((column) =>
+        adminColumns.includes(column.column_name),
+      ),
+    ).toEqual([
+      {
+        column_name: 'ban_expires',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+      { column_name: 'ban_reason', data_type: 'text', is_nullable: 'YES', column_default: null },
+      { column_name: 'banned', data_type: 'boolean', is_nullable: 'NO', column_default: 'false' },
+      { column_name: 'role', data_type: 'text', is_nullable: 'NO', column_default: "'user'::text" },
+    ]);
+    expect(
+      (await columnDetailsOf(client, 'sessions')).filter(
+        (column) => column.column_name === 'impersonated_by',
+      ),
+    ).toEqual([
+      {
+        column_name: 'impersonated_by',
+        data_type: 'text',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+    ]);
+  });
+
+  it('donnent le rôle user et l’état non banni aux comptes du schéma déployé (0000 → 0007), sessions intactes', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0007_hesitant_puff_adder');
+    await client.exec(`
+      INSERT INTO users (id, name, email, two_factor_enabled)
+      VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
+      INSERT INTO sessions (id, token, expires_at, user_id)
+      VALUES ('session-ana', 'jeton-ana', '2026-12-01T10:00:00Z', 'user-ana');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(
+      (
+        await client.query(
+          `SELECT id, two_factor_enabled, role, banned, ban_reason, ban_expires FROM users`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        id: 'user-ana',
+        two_factor_enabled: true,
+        role: 'user',
+        banned: false,
+        ban_reason: null,
+        ban_expires: null,
+      },
+    ]);
+    expect((await client.query(`SELECT id, user_id, impersonated_by FROM sessions`)).rows).toEqual([
+      { id: 'session-ana', user_id: 'user-ana', impersonated_by: null },
+    ]);
+  });
+
+  it.each(['owner', 'Admin', ''])(
+    'refusent le rôle « %s », hors de user et admin',
+    async (role) => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(
+        `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
+      );
+
+      await expect(
+        client.query(`UPDATE users SET role = $1 WHERE id = 'user-ana'`, [role]),
+      ).rejects.toThrow('users_role_check');
+    },
+  );
+
+  it('acceptent les rôles user et admin', async () => {
+    client = new PGlite();
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    await client.exec(`
+      INSERT INTO users (id, name, email, role) VALUES
+        ('user-ana', 'Ana', 'ana@famille.example', 'admin'),
+        ('user-bob', 'Bob', 'bob@famille.example', 'user');
+    `);
+
+    expect((await client.query(`SELECT id, role FROM users ORDER BY id`)).rows).toEqual([
+      { id: 'user-ana', role: 'admin' },
+      { id: 'user-bob', role: 'user' },
+    ]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

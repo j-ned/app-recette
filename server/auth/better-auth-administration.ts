@@ -1,0 +1,85 @@
+import type { AuthContext, Where } from 'better-auth';
+import { z } from 'zod';
+import { UserRoleSchema } from '../../src/app/core/models/user-role.model.js';
+import {
+  AccountIdSchema,
+  type AccountAdministration,
+  type AccountId,
+  type AdministeredAccount,
+} from '../admin/account-administration.js';
+
+interface AdapterContext {
+  readonly internalAdapter: Pick<AuthContext['internalAdapter'], 'listUsers' | 'countTotalUsers'>;
+  readonly adapter: Pick<AuthContext['adapter'], 'findMany'>;
+}
+
+const absentAsNull = <T extends z.ZodType>(schema: T) =>
+  schema.nullish().transform((value) => value ?? null);
+
+const absentAsFalse = z
+  .boolean()
+  .nullish()
+  .transform((value) => value ?? false);
+
+/** Ligne lue par l'adaptateur : les colonnes du plugin admin ne figurent pas dans son type `User`. */
+const AdministeredAccountSchema = z.object({
+  id: AccountIdSchema,
+  name: z.string(),
+  email: z.string(),
+  createdAt: z.date(),
+  role: UserRoleSchema,
+  banned: absentAsFalse,
+  banReason: absentAsNull(z.string()),
+  banExpires: absentAsNull(z.date()),
+  twoFactorEnabled: absentAsFalse,
+}) satisfies z.ZodType<AdministeredAccount>;
+
+const SessionOwnerSchema = z.object({ userId: AccountIdSchema });
+
+/** `findMany` s'arrête à 100 lignes par défaut : la borne est posée explicitement. */
+const MAX_COUNTED_SESSIONS = 1000;
+
+function searchClauses(search: string | null): Where[] | undefined {
+  if (search === null) return undefined;
+  return ['email', 'name'].map((field) => ({
+    field,
+    operator: 'contains',
+    value: search,
+    mode: 'insensitive',
+    connector: 'OR',
+  }));
+}
+
+/** Passe par l'adaptateur de Better Auth : un seul chemin d'accès à ses tables, mémoire comme Postgres. */
+export function createBetterAuthAdministration(
+  context: () => Promise<AdapterContext>,
+): AccountAdministration {
+  return {
+    async list({ search, offset, limit }) {
+      const { internalAdapter } = await context();
+      const where = searchClauses(search);
+      const [rows, total] = await Promise.all([
+        internalAdapter.listUsers(limit, offset, { field: 'createdAt', direction: 'desc' }, where),
+        internalAdapter.countTotalUsers(where),
+      ]);
+      return { items: z.array(AdministeredAccountSchema).parse(rows), total };
+    },
+    async activeSessionCounts(ids, now) {
+      const counts = new Map<AccountId, number>();
+      if (ids.length === 0) return counts;
+      const { adapter } = await context();
+      const sessions = await adapter.findMany({
+        model: 'session',
+        where: [
+          { field: 'userId', operator: 'in', value: [...ids] },
+          { field: 'expiresAt', operator: 'gt', value: now },
+        ],
+        limit: MAX_COUNTED_SESSIONS,
+      });
+      for (const { userId } of z.array(SessionOwnerSchema).parse(sessions)) {
+        counts.set(userId, (counts.get(userId) ?? 0) + 1);
+      }
+      return counts;
+    },
+  };
+}

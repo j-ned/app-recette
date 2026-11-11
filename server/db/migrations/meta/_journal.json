@@ -57,6 +57,13 @@
       "when": 1794397806820,
       "tag": "0007_hesitant_puff_adder",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794424631813,
+      "tag": "0008_curious_the_hood",
+      "breakpoints": true
     }
   ]
 }

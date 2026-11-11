@@ -1,0 +1,31 @@
+import { z } from 'zod';
+import type { UserRole } from '../../src/app/core/models/user-role.model.js';
+
+/** Compte visé par l'administration : distinct d'un `UserId`, qui ne vient que d'une session. */
+export const AccountIdSchema = z.string().min(1).brand<'AccountId'>();
+
+export type AccountId = z.infer<typeof AccountIdSchema>;
+
+export type AdministeredAccount = Readonly<{
+  id: AccountId;
+  name: string;
+  email: string;
+  createdAt: Date;
+  role: UserRole;
+  banned: boolean;
+  banReason: string | null;
+  banExpires: Date | null;
+  twoFactorEnabled: boolean;
+}>;
+
+export interface AccountAdministration {
+  list(query: {
+    readonly search: string | null;
+    readonly offset: number;
+    readonly limit: number;
+  }): Promise<{ readonly items: readonly AdministeredAccount[]; readonly total: number }>;
+  activeSessionCounts(
+    ids: readonly AccountId[],
+    now: Date,
+  ): Promise<ReadonlyMap<AccountId, number>>;
+}

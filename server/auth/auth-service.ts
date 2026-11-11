@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import type { DeviceSession } from '../../src/app/core/models/account.model.js';
+import type { UserRole } from '../../src/app/core/models/user-role.model.js';
+import type { AccountAdministration } from '../admin/account-administration.js';
 
 /** Seule fabrique d'un `UserId` : un identifiant lu dans une session, jamais dans un corps. */
 export const UserIdSchema = z.string().min(1).brand<'UserId'>();
@@ -8,7 +10,10 @@ export type UserId = z.infer<typeof UserIdSchema>;
 
 export type Viewer =
   | { readonly kind: 'anonymous' }
-  | { readonly kind: 'user'; readonly id: UserId; readonly name: string };
+  | { readonly kind: 'user'; readonly id: UserId; readonly name: string; readonly role: UserRole };
+
+/** Acteur d'une route admin : son rôle a été relu en base à cette requête. */
+export type AdminViewer = Extract<Viewer, { kind: 'user' }> & { readonly role: 'admin' };
 
 export type SetPasswordOutcome = 'set' | 'already-set' | 'reauth-required';
 
@@ -31,4 +36,5 @@ export interface AuthService {
     headers: Headers,
     image: string | null,
   ) => Promise<{ readonly previous: string | null }>;
+  readonly administration: AccountAdministration;
 }

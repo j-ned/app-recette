@@ -6,38 +6,67 @@
   "outputDirectory": "dist/app-recette/browser",
   "regions": ["fra1"],
   "functions": {
-    "api/index.ts": { "maxDuration": 30 }
+    "api/index.ts": {
+      "maxDuration": 30
+    }
   },
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "/api?__path=:path*" },
-    { "source": "/photos/:path*", "destination": "/api?__photo=:path*" },
-    { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
-  ],
-  "headers": [
+  "routes": [
     {
-      "source": "/(.*)",
-      "headers": [
-        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
-        {
-          "key": "Content-Security-Policy-Report-Only",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://4fa4d17032737c20927372c0811fa55e.eu.r2.cloudflarestorage.com; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-        }
-      ]
+      "src": "/(.*)",
+      "headers": {
+        "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Content-Security-Policy-Report-Only": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://4fa4d17032737c20927372c0811fa55e.eu.r2.cloudflarestorage.com; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+      },
+      "continue": true
     },
     {
-      "source": "/api/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+      "src": "/api/(.*)",
+      "headers": {
+        "Cache-Control": "no-store"
+      },
+      "continue": true
     },
     {
-      "source": "/(.*[.-][0-9a-zA-Z_-]{8,}\\.(?:js|css|woff2|svg))",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      "src": "/(.*[.-][0-9a-zA-Z_-]{8,}\\.(?:js|css|woff2|svg))",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
     },
     {
-      "source": "/index.html",
-      "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      "src": "/index\\.html",
+      "headers": {
+        "Cache-Control": "no-cache"
+      },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/api(?:/(.*))?",
+      "dest": "/api?__path=$1",
+      "check": true
+    },
+    {
+      "src": "/photos/(.*)",
+      "dest": "/api?__photo=$1",
+      "check": true
+    },
+    {
+      "src": "/((?!api(?:/|$))(?!.*\\.[a-zA-Z0-9]+$).*)",
+      "dest": "/index.html",
+      "check": true
+    },
+    {
+      "src": "/(.*)",
+      "status": 404,
+      "headers": {
+        "Cache-Control": "no-cache"
+      }
     }
   ]
 }

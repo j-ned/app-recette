@@ -30,7 +30,13 @@ import {
 import type { VoteTally } from '../../core/models/recipe-vote.model';
 import { VotesGateway } from '../../features/recipe-feedback/domain/votes.gateway';
 import { HttpVotesGateway } from '../../features/recipe-feedback/infra/http-votes.gateway';
-import { aTally, answerVotes } from '../../features/recipe-feedback/testing/feedback-http';
+import { CommentsGateway } from '../../features/recipe-feedback/domain/comments.gateway';
+import { HttpCommentsGateway } from '../../features/recipe-feedback/infra/http-comments.gateway';
+import {
+  aTally,
+  answerComments,
+  answerVotes,
+} from '../../features/recipe-feedback/testing/feedback-http';
 
 // Les modales de la fiche, de la confirmation et des notifications sont sœurs, comme dans le shell.
 const SHELL_MODALS = '<app-recipe-detail-modal /><app-confirm-dialog /><app-toast-stack />';
@@ -52,6 +58,7 @@ const openDetailOf = async (
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       { provide: VotesGateway, useClass: HttpVotesGateway },
+      { provide: CommentsGateway, useClass: HttpCommentsGateway },
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
@@ -63,6 +70,7 @@ const openDetailOf = async (
 
   TestBed.inject(RecipeService).openRecipeDetail(recipe);
   await answerVotes(httpMock, tally);
+  await answerComments(httpMock);
   await fixture.whenStable();
   const view = within(fixture.nativeElement as HTMLElement);
   expect(view.getByRole('heading', { name: 'Gratin de la maison' })).toBeTruthy();

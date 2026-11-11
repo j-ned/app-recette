@@ -895,10 +895,244 @@ Scaffold dû au GREEN :
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 13:18, 51 failed / 1726 total — assertions comportementales et requêtes attendues absentes, scaffold inerte posé ; typecheck, lint et format verts).
 
+### Tranche 3 — lire les commentaires
+
+Aides partagées :
+
+- `server/testing/comment-builder.ts` (créé, plan § 2) : `aCommentInput()`, défauts validés par
+  `CreateCommentSchema`.
+- `features/recipe-feedback/testing/feedback-http.ts` (étendu) : `commentsReadOf(req)` (recette telle
+  qu’écrite dans l’adresse, `cursor`, `limit`, lus sur `urlWithParams`, indifférent à la façon de
+  poser la requête), `readComments(id, cursor = null)`, `isCommentsRead`, builders `aComment()` /
+  `aCommentPage()` (validés par `RecipeCommentSchema` / `CommentPageSchema`), `answerComments(httpMock,
+page)` tolérant comme `answerVotes`.
+
+Contrat de port retenu (le plan laissait la forme ouverte) : `CommentStore.page(recipeId, { after:
+CommentCursor | null, limit })` → `{ items: readonly StoredComment[], next: CommentCursor | null }`,
+`next` = position `{ createdAt, id }` du dernier commentaire rendu, `null` sans suite ; la route
+l’encode. `create(recipeId, author: CommentAuthor = { id: UserId, name }, input: CreateCommentInput,
+at: Date)` → `StoredComment | null`. `CommentAuthor` est découplé de `Viewer.name` (tranche 4).
+
+**Curseur** — `server/feedback/comment-cursor.spec.ts` (16) :
+
+- `relit exactement la position qu’il désigne ($id)` (`it.each`, 3 : UUID, identifiant `>>>???~~~`
+  qui produit `+`/`/` en base64 classique, identifiant de 128 caractères).
+- `produit un jeton utilisable tel quel dans une adresse` — `^[A-Za-z0-9_-]+$`.
+- `lit un jeton base64url du JSON de la position`.
+- `refuse $label` (`it.each`, 11) — hors base64url, pas du JSON, JSON tableau, `null`, sans date, sans
+  identifiant, date « hier », identifiant vide, de 129 caractères, numérique, jeton vide → `null`.
+
+**Contrat de port** — `server/comment-store.spec.ts`, `describe.each` mémoire + Postgres (PGlite
+migré, recettes de démonstration, trois comptes), comme `vote-store.spec.ts` (11 × 2) :
+
+- `ne rend aucun commentaire, ni suite, pour une recette sans commentaire`.
+- `rend le commentaire créé avec son auteur, son type, son texte et sa date` — `create` rend
+  `{ id, recipeId, authorId, authorName: 'Ana', kind: 'suggestion', body, createdAt:
+'2026-11-11T10:00:00.000Z', updatedAt: null }` (horodatage fourni par l’appelant), relu à
+  l’identique par `page`.
+- `refuse un commentaire sur une recette inconnue, sans rien enregistrer` — `null`.
+- `classe les commentaires du plus récent au plus ancien` (créés dans le désordre).
+- `départage par identifiant décroissant les commentaires publiés au même instant`.
+- `ne rend que les commentaires de la recette demandée`.
+- `coupe la page à la limite et désigne par le curseur le dernier commentaire rendu`.
+- `ne rend pas de curseur quand la page contient exactement les derniers commentaires` — lecture
+  `limit + 1` (aucun curseur vers une page vide).
+- `reprend après le curseur, sans doublon ni trou, même à horodatage égal` — 6 commentaires dont
+  trois puis deux au même instant, pages de 2 : `[2, 2, 2]`, concaténation = lecture d’un bloc.
+- `rend une page vide, sans curseur, après le plus ancien commentaire`.
+- `oublie les commentaires d’une recette supprimée, sans toucher à ceux des autres`.
+
+Postgres seul — `CommentStore — Postgres : lecture jointe aux comptes` (fixture qui insère
+directement dans `recipe_comments`) :
+
+- `affiche le nom courant de l’auteur après un renommage` — `UPDATE users` → `Ana Martin`.
+- `lit une page et les noms de tous ses auteurs en une seule requête` — neuf commentaires de trois
+  auteurs, `logger.logQuery` de Drizzle : **une** requête pour la page de 5 (garde anti N+1).
+- `pagine sans saut ni doublon des commentaires horodatés par la base` — trois lignes insérées en un
+  `INSERT` sans `created_at` (même `now()` de transaction) : `c-c`, `c-b` puis `c-a`, sans curseur
+  final.
+- `fait disparaître les commentaires d’un compte supprimé, sans toucher à ceux des autres`.
+
+**Route** — `server/feedback/comments-routes.spec.ts` (27 ; `app.request()`, `buildTestApp({ store,
+comments })`, trois sessions réelles, commentaires amorcés par `CommentStore.create` ; aucun
+`describe` ne contient « Postgres ») :
+
+- Lecture publique : `rend une page vide à un visiteur, sans réponse partageable par un cache` (200
+  `{ items: [], nextCursor: null }`, `no-store`) ; `rend à un visiteur chaque commentaire avec le nom
+de son auteur, son type, son texte et sa date, sans aucun droit` (vue exacte `{ id, kind, body,
+authorName, createdAt, editedAt: null, canEdit: false, canDelete: false }`, plus récent d’abord) ;
+  `ne livre ni l’identifiant ni l’e-mail de l’auteur` (texte brut sans `userId`, e-mail ni
+  `authorId`) ; `pose no-store sur la page lue par une personne connectée` ; `refuse 404 les
+commentaires d’une recette inconnue` ; `ne limite pas la lecture des commentaires` (70 `GET` → 200 ;
+  discrimine un `writeLimit` de 60).
+- Droits : `annonce à $reader ses droits sur un commentaire` (`it.each`, recette de Cléo, commentaire
+  d’Ana : visiteur `false/false`, auteur `true/true`, propriétaire `false/true`, tiers `false/false`) ;
+  `ne laisse sur une recette de démonstration que l’auteur agir sur son commentaire`.
+- Pagination : `rend les 10 plus récents par défaut, puis la suite au curseur, sans curseur à la fin`
+  (12 commentaires) ; `parcourt toutes les pages sans doublon ni trou, même à horodatage égal` (7
+  commentaires, trois par minute, `limit=3` → `[3, 3, 1]`) ; `rend jusqu’à 50 commentaires par page`
+  (52 amorcés) ; `rend un seul commentaire par page à la limite basse` ; `refuse 400 une limite
+$label` (`it.each`, 5 : 0, 51, -1, 2.5, « dix ») ; `refuse 400 un curseur $label` (`it.each`, 7 :
+  hors base64url, pas du JSON, sans date, date invalide, identifiant vide, vide, > 200 caractères).
+
+**Modèle partagé** — `src/app/core/models/recipe-comment.model.spec.ts` (19) : `RecipeCommentSchema`
+accepte deux commentaires, **retire `authorId` et `email`**, refuse type inconnu, date invalide,
+`editedAt` / droit / auteur absents ; `CommentPageSchema` accepte une page avec et sans curseur,
+refuse un curseur non déclaré ; `CommentPageQuerySchema` : `{}` → `{ limit: 10 }`, `'1'` / `'50'`
+convertis, refuse 0, 51, 2.5, curseur vide et de 201 caractères. `CreateCommentSchema` /
+`CommentBodySchema` restent à tester en tranche 4 (écriture).
+
+**Domaine pur** — `domain/relative-time.spec.ts` (19) : `relativeTime` (`it.each`, 16 : futur, 0 s,
+59 s → « à l’instant » ; 60 s, 59 min 59 s, 1 h, 23 h 59, 24 h et 47 h → « hier », 6 j 23 h, 7 j →
+« la semaine dernière », 34 j, 35 j → « le mois dernier », 100 j → « il y a 3 mois », 365 j →
+« l’année dernière », 800 j) — chaque seuil du plan et `numeric: 'auto'` ; les valeurs choisies ne
+dépendent pas de la longueur retenue pour un mois. `exactDateTime` (`it.each`, 3) : heure de Paris
+en hiver, en été, et passage d’année (« 1 janvier 2027 à 00:30 »).
+`comment-row.ts` n’a pas de spec dédié : libellés de type, date relative et date exacte sont
+assertés au rendu (ci-dessous), la forme du view-model reste libre pour le specialist.
+
+**Gateway** — `infra/http-comments.gateway.spec.ts` (5, `verify()`) : `demande la première page de
+10 commentaires et la renvoie` (`GET …/tatin/comments`, `limit=10`, sans `cursor`) ; `demande la page
+suivante au curseur reçu` ; `encode l’identifiant de la recette dans l’adresse` (`..%2Fr%201`) ;
+`rejette une page qui ne respecte pas le schéma` (`ZodError`) ; `ne garde d’un commentaire reçu que
+les champs du contrat public`.
+
+**UI** — `ui/recipe-feedback.spec.ts` (+18, même hôte, `CommentsGateway → HttpCommentsGateway`,
+`Clock` figée au 2026-11-11 12:00 UTC ; commentaires lus par rôle `article`, date par `<time>`) :
+
+- Lecture : `affiche chaque commentaire avec son auteur, son type, son texte et sa date, la date
+exacte au survol` (« Bob », « Suggestion de modification », texte, `<time datetime=…
+title="11 novembre 2026 à 11:00">il y a 2 heures</time>` ; « Avis », « hier ») ; `ne lit les
+commentaires qu’une fois le lecteur connu, en une seule requête` ; `invite à laisser le premier avis
+quand la recette n’a aucun commentaire` (texte du plan § 6, aucun `article`, pas de « Voir plus ») ;
+  `affiche le HTML d’un commentaire comme du texte, sans l’interpréter` (`<img … onerror>` +
+  `<b>` : texte littéral, aucun `img` ni `b` dans l’article) ; `montre les commentaires à un visiteur
+et le mène à la connexion pour commenter` (lien « Se connecter pour commenter »
+  `/connexion?returnUrl=%2Fcompte%2Ffavoris`, le clic y navigue) ; `ne propose pas à un membre de se
+connecter pour commenter`.
+- « Voir plus » : `ajoute les pages suivantes à la suite, puis retire le bouton en fin de liste` (10 +
+  10 + 2, requêtes aux curseurs `suite-1` puis `suite-2`) ; `demande la page suivante au curseur
+reçu, 10 commentaires à la fois` ; `porte le focus sur le premier commentaire ajouté` ; `ne charge
+qu’une page pour un double clic sur « Voir plus »` ; `notifie l’échec de « Voir plus », garde la
+liste et permet de réessayer` (500 → toast `failureNotice` exact) ; `ignore une page arrivée après
+l’ouverture d’une autre recette`.
+- Échec de lecture : `annonce l’échec sur une erreur serveur|une panne réseau, sans notification, et
+propose de réessayer` (`it.each` : « Les commentaires n’ont pas pu être chargés. », bouton
+  « Réessayer », ni état vide ni toast) ; `recharge les commentaires par « Réessayer »`.
+- Accessibilité : `ne présente aucune violation WCAG 2.2 AA détectable par axe pour une liste à
+compléter par « Voir plus »|un visiteur devant une liste vide|un échec de lecture` (`it.each`,
+  contraste coupé en jsdom).
+
+**Sweeps** :
+
+- `AppDeps.comments` (requis) : `grep "createApp("` hors `app.ts` → `server/testing/test-app.ts` (code
+  de test listé au plan, à faire au GREEN), `server/testing/auth-spec-harness.ts`,
+  `server/account/account-deletion.spec.ts`, `server/compose.ts` (GREEN).
+- États seedés : la fiche ouverte émettra aussi `GET /api/recipes/:id/comments`, qui retient la
+  stabilité. Sont impactées sans nommer un symbole du diff les suites qui ouvrent la fiche puis
+  attendent `whenStable` : `recipe-feedback.spec.ts` (`openFiche` + le test « ignore la réponse d’un
+  vote… » qui ouvre « soupe »), `recipe-detail-modal.spec.ts` (`openDetailOf`), `app-icons.spec.ts`
+  via `account-app.harness.ts`. Preuve par la sonde : sans les adaptations ci-dessous, **43 tests
+  existants** de ces trois fichiers tombent en `Test timed out in 5000ms`.
+  `my-recipes-page.spec.ts` reste vert (n’attend pas la stabilité après l’ouverture).
+- Aucun test existant n’encode un contrat que la tranche change : aucune route, table, budget ni
+  libellé existant ne bouge (la région « Avis des lecteurs » et les pouces sont inchangés).
+
+Adaptation mécanique : `server/testing/auth-spec-harness.ts`, `server/account/account-deletion.spec.ts`
+— 2 sites `createApp({ … })` reçoivent `comments: createInMemoryCommentStore(<store du site>)` (+ 1
+import chacun) ; `recipe-feedback.spec.ts` — provider `CommentsGateway → HttpCommentsGateway`,
+`Clock` figée, type `Match` élargi au prédicat d’`expectOne`, `answerComments` dans `openFiche` et
+après l’ouverture de « soupe » ; `recipe-detail-modal.spec.ts` — provider `CommentsGateway` +
+`answerComments` après `answerVotes` dans `openDetailOf` ; `account-app.harness.ts` —
+`answerBackground` répond `aCommentPage()` aux lectures de commentaires en vol. 5 fichiers, 9 sites,
+aucune valeur attendue modifiée, aucune assertion ajoutée ni retirée dans les tests existants
+(`recipe-feedback.spec.ts` : 46 `expect(` dans les tests de la tranche 2 avant comme après). Les
+réponses sont tolérantes (`match`) : les suites restent vertes avant comme après le GREEN.
+
+**Sonde réaliste (jetable, retirée)** — modèle Zod complet, `comment-cursor.ts` (base64url + Zod),
+`CommentStore` mémoire (filtrage par existence, tri `createdAt DESC, id DESC`, `limit + 1`) et Drizzle
+(`innerJoin(users)`, keyset `(created_at, id) < ($t, $id)`, `INSERT … SELECT … FROM recipes`),
+`toCommentView`, route `GET` (`CommentPageQuerySchema`, 400 si curseur indécodable, 404, `no-store`),
+`AppDeps.comments`, `test-app.ts`, `compose.ts` ; front `Clock`, `relative-time.ts`, port + gateway
+HTTP, `RecipeCommentsFacade` (première page sur `rxResource` conditionné à la session, `linkedSignal`,
+garde `loadMore`, réponse périmée ignorée), liste dans `RecipeFeedback`, `app.config.ts`. Résultat :
+`pnpm run test` **1787 passed / 1787**, `pnpm run test:server` **1330 passed / 1330**, `typecheck` et
+`lint` verts. Mutants tous tués — serveur : tri sans départage par id en Drizzle (3 échecs), curseur
+rendu même sans suite (12), propriétaire ignoré pour `canDelete` (1), `<=` au lieu de `<` dans la
+reprise au curseur (4), lecture N+1 des auteurs (1), `no-store` retiré + limite 100 (3) ; front :
+réponse périmée de « Voir plus » adoptée, garde de chargement retirée, `Date.now()` au lieu de la
+`Clock`, `[innerHTML]`, échec de « Voir plus » muet, focus non posé, lien de connexion montré au
+membre (1 échec chacun). Restauration fichier par fichier : `app.ts`, `compose.ts`,
+`feedback-routes.ts`, `test-app.ts`, `app.config.ts`, `recipe-feedback.ts` recopiés depuis la
+sauvegarde ; dix fichiers de la sonde supprimés.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 14:16, après `pnpm run ng cache clean`, avec un scaffold **inerte** posé le
+  temps de la preuve puis retiré : modèle aux schémas permissifs (`createdAt` en `z.string()`,
+  `.loose()`, requête sans bornes), `encodeCursor` → `''` et `decodeCursor` → `null`, `CommentStore`
+  mémoire et Drizzle dont `page` rend toujours `{ items: [], next: null }` et `create` un
+  commentaire non enregistré, `AppDeps.comments` câblé dans `test-app.ts` et `compose.ts` ; `Clock`,
+  `relativeTime` / `exactDateTime` → `''`, port `CommentsGateway`, `HttpCommentsGateway` qui ne
+  répond jamais (aucune requête) ; ni route, ni facade, ni liste.
+- `pnpm run typecheck`, `pnpm run lint`, `pnpm run format:check` verts.
+- `pnpm run test:server` : **51 failed / 1330 total** (3 fichiers en échec, 43 verts) —
+  `comment-store.spec` 20, `comments-routes.spec` 26, `comment-cursor.spec` 5. Nature : uniquement des
+  `AssertionError` (`expected { status: 404 … } to deeply equal { status: 200 … }`, `expected [] to
+deeply equal [ 'inerte', … ]`, `expected null to be 'no-store'`, `expected '' to match
+/^[A-Za-z0-9_-]+$/`) ; aucune erreur d’import, SQL ni de harnais. Les 1261 tests existants restent
+  verts, dont les dix suites des deux harnais adaptés.
+- `pnpm run test` (front) : **49 failed / 1787 total** (4 fichiers en échec, 70 verts) — `relative-time.spec`
+  19, `recipe-feedback.spec` 18, `recipe-comment.model.spec` 7 (`AssertionError`), `http-comments.gateway.spec`
+  5 (requête attendue absente : `Expected one matching request … found none`). Aucun timeout, aucune
+  erreur de DI ni de harnais. Les 1726 tests existants restent verts.
+- Verts par construction (30) : côté serveur, les 11 refus du curseur (l’inertie rend `null`),
+  « aucun commentaire », « pas de curseur quand la page contient exactement les derniers » et « page
+  vide après le plus ancien » (mémoire + Postgres) et le 404 de route (`app.notFound` répond déjà) ;
+  côté front, les 12 cas du modèle que les schémas permissifs satisfont (acceptations, type inconnu,
+  champs absents). Ils tuent au GREEN un curseur trop laxiste, un store qui rend un curseur vers une
+  page vide, une route qui ignorerait l’existence de la recette, un schéma qui perdrait un refus.
+- Sans scaffold (état rendu) : `pnpm run typecheck` échoue uniquement sur `TS2307` (modules de la
+  tranche introuvables : `recipe-comment.model`, `core/time/clock`, `comments.gateway`,
+  `http-comments.gateway`, `relative-time`, `comment-cursor`, `comment-store`, `drizzle-comment-store`),
+  `TS2353` (`comments` absent d’`AppDeps`, 3 sites) et 9 `TS7006` en cascade dans
+  `comment-store.spec.ts` ; `pnpm run lint` : 287 erreurs `no-unsafe-*` en cascade sur les 13
+  fichiers qui importent ces modules ; `format:check` vert ; `test:server` : 932 passed, 13 fichiers
+  non collectés (module introuvable) ; `pnpm run test` : le bundle de test ne se construit pas
+  (`Could not resolve`).
+
+Scaffold dû au GREEN :
+
+- `src/app/core/models/recipe-comment.model.ts` : `CommentKindSchema` / `CommentKind`,
+  `CommentBodySchema`, `CreateCommentSchema` / `CreateCommentInput`, `RecipeCommentSchema` /
+  `RecipeComment`, `CommentPageSchema` / `CommentPage`, `CommentPageQuerySchema` (plan § 3).
+- `server/feedback/comment-cursor.ts` : `CommentCursor`, `encodeCursor`, `decodeCursor`.
+- `server/feedback/comment-store.ts` : `CommentAuthor`, `StoredComment`, `CommentStore` (`page`,
+  `create`, signatures ci-dessus), `createInMemoryCommentStore(recipes: RecipeStore)`.
+- `server/db/drizzle-comment-store.ts` : `createDrizzleCommentStore(db: AppDatabase)`.
+- `server/feedback/comment-view.ts` (`toCommentView`), route `GET /api/recipes/:id/comments` dans
+  `feedbackRoutes`, `AppDeps.comments`, `server/testing/test-app.ts` (`comments:
+createInMemoryCommentStore(store)`), `server/compose.ts`.
+- `src/app/core/time/clock.ts` : interface et `InjectionToken` **tous deux nommés `Clock`**
+  (précédent `BrowserLocation`), défaut `Date.now()`.
+- `features/recipe-feedback/domain/relative-time.ts` (`relativeTime`, `exactDateTime`),
+  `domain/comments.gateway.ts` (`abstract class CommentsGateway`, `page(recipeId, cursor: string |
+null): Observable<CommentPage>`), `infra/http-comments.gateway.ts` (`HttpCommentsGateway`
+  injectable, `limit=10`, `cursor` seulement s’il existe, `CommentPageSchema.parse`,
+  `encodeURIComponent`).
+- `RecipeCommentsFacade`, `CommentList`, `CommentItem`, lien « Se connecter pour commenter » dans
+  `RecipeFeedback`, `app.config.ts` (`CommentsGateway → HttpCommentsGateway`).
+- Piège mesuré par la sonde : la page de « Voir plus » arrive par une promesse hors `PendingTasks` ;
+  les tests attendent donc l’affichage (`vi.waitFor` sur le nombre d’`article`) et non `whenStable`
+  seul. Une facade qui passerait par une ressource suivie resterait compatible.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 14:16, 51 failed / 1330 total côté serveur et 49 failed / 1787 total côté front — assertions comportementales et requêtes attendues absentes, scaffold inerte posé ; typecheck, lint et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — pouces côté serveur** : GREEN serveur 1261 passed / 1261 total, front 1674 passed / 1674 total · refactor : aucun (relecture du diff : pas de doublon interne ni de nom à reprendre ; le 404 du sous-routeur reste local, `notFound` d'`app.ts` n'étant pas exporté)
 - **Tranche 2 — pouces dans la fiche** : GREEN front 1726 passed / 1726 total · refactor : variable locale `served` de `vote()` renommée `confirmed` (elle masquait la ressource du constructeur) ; passe manuelle sans autre reprise (deux boutons gardés en clair plutôt qu'une boucle sur deux entrées)
+- **Tranche 3 — lire les commentaires** : GREEN serveur 1330 passed / 1330 total, front 1787 passed / 1787 total · refactor : `CommentPageRequest` et `StoredCommentPage` rendus privés à `comment-store.ts` (aucun consommateur hors du fichier) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
 
 ## Implémentation
 
@@ -964,3 +1198,55 @@ FILTER (WHERE user_id = $voter)`, `mapWith(Number)` sur les `bigint`), ligne rev
 icons:build` → `public/icons/sprite.78fea959047c.svg` (remplace `sprite.0f54427efb82.svg`).
 - Verify runtime : non joué, le brief interdit de lancer un serveur. La fiche est une surface déjà
   atteignable que la tranche modifie : preuve `## Verify` (1280 et 375 px, console) due avant revue.
+
+### Tranche 3
+
+- Modèle `recipe-comment.model.ts` : schémas du plan § 3, sorties `.readonly()` (comme
+  `VoteTallySchema`). `UpdateCommentSchema` n'est pas posé : aucun consommateur avant la tranche 4.
+  `server/db/schema.ts` type désormais `recipe_comments.kind` par `CommentKind`.
+- Curseur : `encodeCursor` = base64url du JSON `{ createdAt, id }` ; `decodeCursor` refuse d'abord
+  tout caractère hors `[A-Za-z0-9_-]` (Node décode sinon en silence un base64 laxiste), puis
+  `JSON.parse` et Zod (`z.iso.datetime()`, id 1..128), `null` sinon.
+- `CommentStore` (`page`, `create`) : `StoredComment` dérivé d'un `StoredCommentSchema` Zod qui
+  revalide aussi chaque ligne Drizzle. `toPage(rows, limit)` est partagé par les deux
+  implémentations (lecture de `limit + 1` lignes, `next` = position du dernier rendu). Mémoire :
+  filtrage par existence de la recette, tri `createdAt DESC, id DESC` par comparaison de chaînes ISO
+  (toutes à la milliseconde), reprise `(createdAt, id) < curseur`.
+- Drizzle : une requête par page, `innerJoin(users)` pour le nom courant, keyset
+  `(created_at, id) < ($t::timestamptz, $id)` paramétré par `sql`, `ORDER BY created_at DESC, id
+DESC` (sans `NULLS LAST`, pour rester sur l'index de la tranche 1), `LIMIT n + 1`. `create` =
+  `INSERT … SELECT … FROM recipes WHERE id = $r RETURNING` ; le nom d'auteur rendu est celui fourni
+  par l'appelant.
+- `toCommentView(comment, viewer, recipeOwnerId)` : `canEdit` = auteur ; `canDelete` = auteur ou
+  propriétaire non nul de la recette ; `RecipeCommentSchema.parse` retire `authorId` et `recipeId`.
+  `decideCommentAction` reste en tranche 4 (actions d'écriture).
+- Route `GET /api/recipes/:id/comments` : `loadViewer`, `validate('param')`,
+  `validate('query', CommentPageQuerySchema)` (limite 1..50, 10 par défaut, curseur 1..200) ;
+  curseur indécodable → 400 problem+json (`errors[0].path = 'cursor'`) ; recette inconnue → 404 ;
+  `cache-control: no-store` ; aucun limiteur. Câblage : `AppDeps.comments`, `compose.ts` (mémoire /
+  Drizzle), `server/testing/test-app.ts` (`comments: createInMemoryCommentStore(store)`, aucune
+  assertion touchée).
+- Front : `core/time/clock.ts` (interface et jeton `Clock`, défaut `Date.now()`), `relative-time.ts`
+  (`Intl.RelativeTimeFormat` `numeric: 'auto'`, mois de 30 jours, année de 365 jours, troncature),
+  `comment-row.ts` (`toCommentRow` : libellé du type, date relative, date exacte), port
+  `CommentsGateway` et `HttpCommentsGateway` (`@Injectable({ providedIn: 'root' })`, `limit=10`,
+  `cursor` seulement s'il existe, `CommentPageSchema.parse`).
+- `RecipeCommentsFacade` (classe non `@Injectable`, instanciée par `RecipeFeedback` comme la facade
+  des votes) : `rxResource` de la première page conditionné à la session, clé `{ recipeId, viewer }` ;
+  `linkedSignal` des commentaires chargés et du curseur ; `rows` = `computed` qui lit la `Clock` ;
+  `readState` (`loading` / `failed` / `ready`) ; `loadMore()` gardé par `loadingMore`, page ignorée
+  si la recette **ou** le curseur ont changé pendant la requête, échec → `failureNotice`.
+- UI : `CommentList` (présentationnel : échec + « Réessayer », état vide, `<ul role="list">` avec
+  `aria-busy`, « Voir plus ») ; `loadMore` passé en entrée fonction (`() => Promise<boolean>`) pour
+  que la liste ne pose le focus sur le premier commentaire ajouté (`afterNextRender`) que si la page a
+  été adoptée. `CommentItem` : hôte `role="article"`, `tabindex="-1"`, `aria-labelledby` vers sa
+  ligne d'en-tête (auteur, badge, `<time datetime title>`), texte interpolé
+  `whitespace-pre-line break-words`. En-tête en `<p>` et non `<header>` : sous un `role="article"`
+  posé sur un élément non natif, un `<header>` serait exposé comme landmark `banner`.
+- Lien « Se connecter pour commenter » dans `RecipeFeedback`, montré quand la session est
+  `anonymous` (ni pendant son chargement, ni à un membre). `app.config.ts` :
+  `CommentsGateway → HttpCommentsGateway`.
+- Écarts au plan (mineurs) : la mention « (modifié) » n'est pas encore rendue (tranche 4) ;
+  `UpdateCommentSchema` reporté en tranche 4.
+- Verify runtime : non joué, le brief interdit de lancer un serveur. La fiche (surface atteignable)
+  gagne la liste des commentaires : preuve `## Verify` (1280 et 375 px, console) due avant revue.

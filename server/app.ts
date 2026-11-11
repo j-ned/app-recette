@@ -19,6 +19,7 @@ import { authRoutes } from './auth/auth-routes.js';
 import type { AuthService, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
+import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { decideWrite } from './recipes/authorization.js';
@@ -43,6 +44,7 @@ export interface AppDeps {
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
   readonly votes: VoteStore;
+  readonly comments: CommentStore;
   readonly securityLog: SecurityLog;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;

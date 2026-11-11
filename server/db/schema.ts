@@ -20,6 +20,7 @@ import type {
   RecipeStep,
 } from '../../src/app/core/models/recipe.model.js';
 import type { UploadContentType, UploadPurpose } from '../../src/app/core/models/upload.model.js';
+import type { CommentKind } from '../../src/app/core/models/recipe-comment.model.js';
 import type { VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 
 export const recipes = pgTable(
@@ -210,7 +211,7 @@ export const recipeComments = pgTable(
     authorId: text('author_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    kind: text('kind').$type<'avis' | 'suggestion'>().notNull(),
+    kind: text('kind').$type<CommentKind>().notNull(),
     body: text('body').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }),

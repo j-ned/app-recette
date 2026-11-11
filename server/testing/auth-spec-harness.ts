@@ -7,6 +7,7 @@ import { GetSessionResponseSchema } from '../../src/app/core/models/session.mode
 import { createApp } from '../app.js';
 import * as schema from '../db/schema.js';
 import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
+import { createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore } from '../feedback/vote-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import { createInMemoryStore } from '../store.js';
@@ -75,6 +76,7 @@ export function buildAuthApp(
     store,
     favorites: createInMemoryFavoriteStore(store),
     votes: createInMemoryVoteStore(store),
+    comments: createInMemoryCommentStore(store),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [config.origin],
     rateLimiter,

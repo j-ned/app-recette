@@ -1,24 +1,16 @@
-// Reproduit le chargement d'une fonction Vercel : chaque fichier est transpilé seul (aucun
-// bundling), puis chargé en ESM par Node. Un import relatif sans extension y échoue.
+// Construit la fonction Vercel comme le fait le déploiement, puis la charge telle qu'elle est
+// déployée (`api/index.mjs` et son bundle) : un bundle qui ne se charge pas échoue ici.
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const outDir = '.vercel-check';
-rmSync(outDir, { recursive: true, force: true });
-execFileSync('pnpm', ['exec', 'tsc', '-p', 'tsconfig.vercel-check.json'], { stdio: 'inherit' });
+execFileSync('node', ['scripts/build-vercel-function.mjs'], { stdio: 'inherit' });
 
 for (const name of ['DATABASE_URL', 'VERCEL', 'VERCEL_ENV', 'NODE_ENV']) delete process.env[name];
-let status;
-try {
-  const { default: handler } = await import(pathToFileURL(`${outDir}/api/index.js`).href);
-  status = (await handler.fetch(new Request('https://recette.example/api?__path=health'))).status;
-} finally {
-  rmSync(outDir, { recursive: true, force: true });
-}
+const { default: handler } = await import(pathToFileURL('api/index.mjs').href);
+const { status } = await handler.fetch(new Request('https://recette.example/api?__path=health'));
 
 if (status !== 200) {
   console.error(`Fonction Vercel : /api/health a répondu ${status}`);
   process.exit(1);
 }
-console.info('Fonction Vercel : chargée en ESM, /api/health → 200');
+console.info('Fonction Vercel : bundle chargé en ESM, /api/health → 200');

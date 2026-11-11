@@ -1,6 +1,6 @@
 # Mise en production — RecetteFlix
 
-Un seul projet Vercel sert le front Angular (statique) et l'API Hono (fonction Node `api/index.ts`)
+Un seul projet Vercel sert le front Angular (statique) et l'API Hono (fonction Node `api/index.mjs`, bundle de `server/vercel/function.ts`)
 sur **la même origine** : les cookies de session restent `SameSite=Lax` et le CSRF repose sur
 l'en-tête `Origin` (ADR-0003). Base : Neon, reliée à Vercel par l'intégration officielle.
 Migrations : workflow GitHub manuel `Migrations base de données`.
@@ -137,10 +137,11 @@ avant de la tester.
 - La règle `/api/:path*` → `/api?__path=:path*` transmet le chemin demandé en query ;
   `server/vercel/api-request.ts` reconstruit l'URL d'origine avant Hono (testé, y compris contre
   `..` et les chemins absolus). Si Vercel conserve déjà le chemin d'origine, la requête passe telle quelle.
-- Vercel transpile chaque fichier de la fonction **sans bundling** et le charge en ESM : tout
-  import relatif du graphe serveur doit porter son extension `.js`. `tsconfig.server.json` est en
-  `NodeNext` (le typecheck refuse un import sans extension) et `pnpm check:vercel-function`
-  reproduit ce chargement en local (inclus dans `pnpm check` et donc dans la CI).
-- `api/index.ts` exporte `{ fetch }` (signature Web documentée pour le runtime Node de Vercel) ;
-  son comportement réel n'est vérifiable qu'au premier déploiement preview (§ 5).
+- La fonction est **bundlée au build** par `pnpm build:vercel-function` (esbuild, découpage activé)
+  dans `api/_bundle/`, que `api/index.mjs` réexporte. Sans bundle, Node lisait un fichier par module
+  à chaque démarrage à froid (environ 1,1 s de chargement, contre 0,2 s). `tsconfig.server.json`
+  reste en `NodeNext` (imports relatifs avec extension `.js`) et `pnpm check:vercel-function`
+  construit le bundle puis charge la fonction telle que déployée (inclus dans `pnpm check` et la CI).
+- `server/vercel/function.ts` exporte `{ fetch }` (signature Web documentée pour le runtime Node de
+  Vercel) ; son comportement réel n'est vérifiable que sur un déploiement (§ 5).
 - Pas de SSR : l'app est servie en CSR, les crawlers ne voient pas de contenu rendu.

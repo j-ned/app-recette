@@ -14,7 +14,7 @@ import aak, {
 } from './.claude/eslint/aak-conventions.mjs';
 
 export default defineConfig(
-  { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/', '.claude/'] },
+  { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/', '.claude/', 'api/_bundle/'] },
   {
     files: ['**/*.ts'],
     extends: [
@@ -55,8 +55,8 @@ export default defineConfig(
   },
   ...aak,
   {
-    // Les outils (Vitest, drizzle-kit) et les fonctions Vercel (api/) imposent un export default.
-    files: ['*.config.ts', 'api/**/*.ts'],
+    // Les outils (Vitest, drizzle-kit) imposent un export default.
+    files: ['*.config.ts'],
     rules: { 'no-restricted-syntax': 'off' },
   },
   {

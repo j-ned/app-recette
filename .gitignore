@@ -44,4 +44,4 @@ __screenshots__/
 Thumbs.db
 
 # Contrôle local du chargement de la fonction Vercel
-/.vercel-check
+/api/_bundle

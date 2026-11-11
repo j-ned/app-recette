@@ -6,11 +6,5 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext"
   },
-  "include": [
-    "server/**/*.ts",
-    "api/**/*.ts",
-    "scripts/**/*.ts",
-    "vitest.server.config.ts",
-    "drizzle.config.ts"
-  ]
+  "include": ["server/**/*.ts", "scripts/**/*.ts", "vitest.server.config.ts", "drizzle.config.ts"]
 }

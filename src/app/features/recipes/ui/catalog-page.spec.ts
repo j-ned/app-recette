@@ -872,4 +872,32 @@ describe('CatalogPage — critères de l’adresse', () => {
     expect(router.url).toBe('/');
     expect(level1Titles(view)).toEqual(['Salade de lentilles']);
   });
+
+  it('ne montre pas « ✕ Réinitialiser les filtres » dans l’en-tête quand seul le profil filtre', async () => {
+    storeActiveProfile('patissier');
+
+    const { view } = await openCatalogAt('/');
+
+    expect(level1Titles(view)).toEqual(['Toutes les recettes']);
+    expect(view.queryAllByRole('button', { name: `✕ ${RESET}` })).toEqual([]);
+  });
+
+  it.each([
+    ['un critère', '/?vegetarien=1', ''],
+    ['une recherche', '/', 'gratin'],
+  ])('montre « ✕ Réinitialiser les filtres » dans l’en-tête avec %s', async (_, url, query) => {
+    const { view, fixture } = await openCatalogAt(url);
+    TestBed.inject(RecipeService).setSearchQuery(query);
+    await fixture.whenStable();
+
+    expect(view.getAllByRole('button', { name: `✕ ${RESET}` })).toHaveLength(1);
+  });
+
+  it('montre « ✕ Réinitialiser les filtres » dans l’en-tête avec un onglet choisi', async () => {
+    const { view, fixture } = await openCatalogAt('/');
+    TestBed.inject(RecipeService).setActiveCategory('Végétarien');
+    await fixture.whenStable();
+
+    expect(view.getAllByRole('button', { name: `✕ ${RESET}` })).toHaveLength(1);
+  });
 });

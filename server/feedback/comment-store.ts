@@ -50,6 +50,8 @@ export interface CommentStore {
   update(id: string, patch: UpdateCommentInput, at: Date): Promise<StoredComment | null>;
   /** `false` si le commentaire n'existait pas. */
   remove(id: string): Promise<boolean>;
+  /** Efface tous les commentaires écrits par ce compte ; sans effet s'il n'en a aucun. */
+  clearAuthoredBy(authorId: UserId): Promise<void>;
 }
 
 /** Coupe une lecture de `limit + 1` lignes en page et position de suite. */
@@ -129,6 +131,11 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
       if (!(await getById(id))) return false;
       comments = comments.filter((comment) => comment.id !== id);
       return true;
+    },
+
+    clearAuthoredBy(authorId) {
+      comments = comments.filter((comment) => comment.authorId !== authorId);
+      return Promise.resolve();
     },
   };
 }

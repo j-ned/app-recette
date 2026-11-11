@@ -340,6 +340,19 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     expect(await comments.remove('commentaire-inconnu')).toBe(false);
     expect((await comments.page(first, ALL)).items).toEqual([kept]);
   });
+
+  it('efface les commentaires du seul auteur visé sur toutes les recettes, et termine sans effet une seconde fois', async () => {
+    await post(first, ana, 1);
+    await post(second, ana, 2);
+    const kept = await post(first, bob, 3);
+
+    await comments.clearAuthoredBy(ana.id);
+    await comments.clearAuthoredBy(ana.id);
+    await comments.clearAuthoredBy(cleo.id);
+
+    expect(await comments.page(first, ALL)).toEqual({ items: [kept], next: null });
+    expect(await comments.page(second, ALL)).toEqual({ items: [], next: null });
+  });
 });
 
 describe('CommentStore — Postgres : lecture jointe aux comptes', () => {

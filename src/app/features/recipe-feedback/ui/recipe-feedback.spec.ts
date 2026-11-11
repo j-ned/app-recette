@@ -1570,3 +1570,99 @@ describe('RecipeFeedback — chargement différé des formulaires', () => {
     expect(field().value).toBe('Texte d’origine');
   });
 });
+
+const readOnly = (comment: RecipeComment) => ({ ...comment, canEdit: false, canDelete: false });
+
+const openFullBlock = async (session: object | null) => {
+  const comments = session === null ? [readOnly(MINE), readOnly(BOBS)] : [MINE, BOBS];
+  const fiche = await openComments(session, serve(aCommentPage(comments, 'suite-1')));
+  if (session !== null) {
+    await vi.waitFor(() => {
+      TestBed.tick();
+      outsideArticles(fiche.view.getAllByRole('textbox', { name: COMMENT_FIELD }));
+    });
+  }
+  return fiche;
+};
+
+const focusedName = (): string => {
+  const focused = document.activeElement;
+  if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+    return focused.labels?.[0]?.textContent.trim() ?? '';
+  }
+  return focused?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+};
+
+const tabThrough = async (count: number): Promise<string[]> => {
+  const visited: string[] = [];
+  for (let i = 0; i < count; i++) {
+    await userEvent.tab();
+    visited.push(focusedName());
+  }
+  return visited;
+};
+
+describe('RecipeFeedback — parcours complet au clavier', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('mène un membre, touche Tab après touche Tab, des pouces au formulaire, aux actions des commentaires puis à « Voir plus », qu’Entrée charge', async () => {
+    const { nextRequest } = await openFullBlock(aSessionBody());
+
+    const visited = await tabThrough(9);
+    await userEvent.keyboard('{Enter}');
+    const next = await nextRequest(readComments('gratin', 'suite-1'));
+    next.flush(aCommentPage());
+
+    expect(visited).toEqual([
+      'J’aime 0',
+      'Je n’aime pas 0',
+      'Avis',
+      COMMENT_FIELD,
+      'Publier',
+      'Modifier',
+      'Supprimer',
+      'Supprimer',
+      MORE,
+    ]);
+  });
+
+  it('mène un visiteur des pouces au lien de connexion puis à « Voir plus », sans autre arrêt', async () => {
+    await openFullBlock(null);
+
+    const visited = await tabThrough(4);
+
+    expect(visited).toEqual(['J’aime 0', 'Je n’aime pas 0', SIGN_IN_TO_COMMENT, MORE]);
+  });
+});
+
+describe('RecipeFeedback — accessibilité du bloc complet', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      state: 'un membre devant les pouces, le formulaire, ses actions et « Voir plus »',
+      session: aSessionBody(),
+    },
+    {
+      state: 'un visiteur devant les pouces, le lien de connexion, la liste et « Voir plus »',
+      session: null,
+    },
+  ])(
+    'ne présente aucune violation WCAG 2.2 AA détectable par axe pour $state',
+    async ({ session }) => {
+      const { fixture } = await openFullBlock(session);
+
+      const results = await axe.run(fixture.nativeElement as HTMLElement, AXE_OPTIONS);
+
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
+    },
+  );
+});

@@ -1432,12 +1432,169 @@ equal []`, toutes les adaptations vertes ; sous une sonde jetable `@defer (on im
   `expectOne(isVotesRead)`) avant d’y répondre. `expect(` : 1 → 1 et 28 → 28, aucune valeur attendue
   modifiée. `pnpm run test` : 1859 passed / 1859, deux exécutions.
 
+### Tranche 5 — effacement du compte et finitions
+
+Contrat de port retenu : `CommentStore.clearAuthoredBy(userId: UserId): Promise<void>` (plan § 5),
+idempotent. `VoteStore.clear` existe depuis la tranche 1 et n'est pas re-testé.
+`eraseAccountData` reçoit `comments` et `votes` dans ses ports.
+
+**Contrat de port** — `server/comment-store.spec.ts` (+1 × 2, mémoire + Postgres) :
+`efface les commentaires du seul auteur visé sur toutes les recettes, et termine sans effet une
+seconde fois`. Ana commente deux recettes, Bob une. Après `clearAuthoredBy(ana)` deux fois, puis
+celui de Cléo, qui n'a aucun commentaire, `page(first)` vaut `{ items: [celui de Bob], next: null }`
+et `page(second)` est vide.
+
+**Effacement par les ports** — `server/account/account-erasure.spec.ts` (+1 × 2, mémoire +
+Postgres). Le harnais reçoit `comments` et `votes`, Drizzle côté Postgres. Test :
+`efface les commentaires et les votes du compte, et les commentaires d’autrui sous ses recettes,
+sans toucher au reste`.
+
+- Mise en place : Ana commente la démo et le gratin de Bob, Bob commente la démo et la tarte d'Ana.
+  Ana lève le pouce sur la démo et le baisse sur le gratin ; Bob lève le pouce sur la démo et sur la
+  tarte.
+- Après `eraseAccountData(…)(ana)` :
+  - la démo ne garde que le commentaire de Bob ;
+  - le gratin et la tarte n'ont plus de commentaire ;
+  - le décompte de la démo vaut `{ up: 1, down: 0, mine: null }` pour Ana et `mine: 1` pour Bob ;
+  - le décompte du gratin vaut `{ up: 0, down: 0, mine: null }`.
+- En Postgres, `eraseAccountData` ne supprime pas la ligne `users`. Le test exige donc les appels
+  explicites, comme le prévoit le plan.
+
+**Suppression par la route Better Auth** — `server/account/account-deletion.spec.ts`
+(+1 × 2). Test : `efface les commentaires et les votes de l’auteur, et les commentaires sous ses
+recettes, sans toucher à ceux d’un autre`.
+
+- Tout passe par HTTP : `POST /api/recipes/:id/comments`, `PUT …/vote`, puis
+  `POST /api/auth/delete-user`.
+- Résultat attendu :
+  - la démo ne garde que « Bob sur la démo » ;
+  - le gratin de Bob n'a plus de commentaire ;
+  - les commentaires de la tarte supprimée répondent 404 ;
+  - les compteurs vus par Bob valent `{ up: 1, down: 0, mine: 1 }` sur la démo et zéro sur le gratin.
+
+**Câblage de l'API assemblée** — `server/compose.spec.ts`. Le test existant devient
+`efface les recettes, les commentaires et les votes d’un compte supprimé dans l’API assemblée`.
+Après la suppression, la démo commentée et votée par Ana n'a plus de commentaire, et son décompte
+vaut `{ up: 0, down: 0, mine: null }`. Ce test garde le câblage de `compose.ts` : passer les ports au
+seul harnais ne le prouverait pas.
+
+**UI** — `ui/recipe-feedback.spec.ts`, +4 (tous verts par construction, voir plus bas) :
+
+- `RecipeFeedback — parcours complet au clavier` :
+  - `mène un membre, touche Tab après touche Tab, des pouces au formulaire, aux actions des
+commentaires puis à « Voir plus », qu’Entrée charge` : l'ordre des arrêts est exactement `J’aime 0`,
+    `Je n’aime pas 0`, `Avis`, `Votre commentaire`, `Publier`, `Modifier`, `Supprimer`, `Supprimer`,
+    `Voir plus`. Le bouton radio non coché ne prend pas le focus. Entrée demande la page
+    `suite-1`.
+  - `mène un visiteur des pouces au lien de connexion puis à « Voir plus », sans autre arrêt`.
+- `RecipeFeedback — accessibilité du bloc complet` : axe sans violation pour un membre (pouces,
+  formulaire chargé, commentaires avec actions, « Voir plus ») et pour un visiteur (pouces, lien,
+  liste en lecture seule, « Voir plus ») ; `it.each` de 2 cas.
+
+**Déjà couvert, aucun test ajouté** (vérifié par `grep` des noms de test) :
+
+- Suppression d'une recette, à la fois en mémoire et en Postgres :
+  - store : `oublie les commentaires d’une recette supprimée, sans toucher à ceux des autres` et
+    `ne trouve ni un commentaire inconnu, ni un commentaire d’une recette supprimée`
+    (`comment-store.spec`), `oublie les votes d’une recette supprimée, sans toucher à ceux des autres
+recettes` (`vote-store.spec`) ;
+  - SQL : `effacent les votes et les commentaires avec leur recette ou avec leur auteur, sans toucher
+aux autres` (`migrations.spec`) ;
+  - route : `DELETE /api/recipes/:id` appelle `store.delete`, et les deux `GET` répondent déjà 404
+    pour une recette inconnue (`votes-routes.spec`, `comments-routes.spec`).
+
+  Un test de route n'apporterait rien d'observable de plus.
+
+- Cascade d'un compte supprimé en Postgres : `fait disparaître les commentaires d’un compte supprimé…`
+  (`comment-store.spec`), `fait disparaître les votes d’un compte supprimé…` (`vote-store.spec`).
+  `VoteStore.clear` est couvert par `vide les votes du seul compte visé, et termine sans effet une
+seconde fois`.
+- Clavier :
+  - `vote au clavier : Tab mène aux pouces, Espace baisse le pouce` ;
+  - `porte le focus sur le premier commentaire ajouté` ;
+  - focus après « Enregistrer », « Annuler » ou Échap, et après une suppression (tranche 4).
+- axe, déjà passé sur sept états partiels : pouce levé, visiteur invité, liste à compléter, visiteur
+  devant une liste vide, échec de lecture, formulaire en erreur, édition, confirmation ouverte. Les
+  deux cas « bloc complet » les recoupent en partie. Ils sont gardés parce que le plan demande la
+  passe de bout en bout, et aucun cas existant ne réunit formulaire, actions et « Voir plus », ni un
+  visiteur devant une liste paginée.
+- Contraste et rendu à 1280 et 375 px : vérification au navigateur, hors tests (la règle
+  `color-contrast` est coupée en jsdom).
+
+**Sweeps** :
+
+- Ports élargis (`clearAuthoredBy`, `ErasurePorts`) : `grep "eraseAccountData("` trouve
+  `compose.ts`, `account-erasure.spec` et `account-deletion.spec`. Les deux specs passent leurs
+  ports. Aucune doublure de `CommentStore` hors des implémentations mémoire et Drizzle.
+- Adaptation mécanique : dans `server/account/account-deletion.spec.ts`, `AccountData` reçoit
+  `comments` et `votes`.
+  - `assemble` passe ces ports à `createApp` au lieu de créer des stores mémoire.
+  - Le harnais Postgres et le harnais photos Postgres utilisent les stores Drizzle, par
+    `drizzleFeedback(db)`. Les harnais mémoire utilisent `memoryFeedback(recipes)`.
+  - Aucune assertion existante ne lisait les votes ni les commentaires.
+  - 5 sites, aucune valeur attendue modifiée. Les 65 `expect(` d'origine sont intacts ; le
+    fichier en compte 73 avec les 8 du nouveau test et de ses aides.
+- Changement de contrat (pas une adaptation) : le test de `compose.spec` change de titre et gagne
+  deux assertions. `expect(` passe de 21 à 23, sans aucune valeur attendue modifiée.
+
+**Sonde de discriminance (jetable, restaurée)** sur les tests UI verts par construction :
+
+- Formulaire déplacé sous la liste dans `recipe-feedback.ts` : seul le parcours clavier du membre
+  échoue (1 failed / 90).
+- `tabindex="-1"` sur « Se connecter pour commenter » : seul le parcours du visiteur échoue
+  (`AssertionError`, 1 failed / 90).
+- Texte de « Voir plus » en `aria-hidden` dans `comment-list.ts` : les deux axe « bloc complet »
+  échouent, ainsi que l'axe existant « liste à compléter ».
+
+`recipe-feedback.ts` et `comment-list.ts` ont été recopiés depuis la sauvegarde ; `cmp` les
+trouve identiques.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 16:19, après `pnpm run ng cache clean`, avec un scaffold **inerte** posé le
+  temps de la preuve puis retiré. Ce scaffold déclare `clearAuthoredBy(userId)` dans `CommentStore`
+  et l'implémente sans effet en mémoire et en Drizzle. Il ne touche ni `eraseAccountData` ni
+  `compose.ts`.
+- `pnpm run typecheck`, `pnpm run lint` et `pnpm run format:check` sont verts.
+- `pnpm run test:server` : **6 failed / 1400 total**, 4 fichiers en échec et 43 verts.
+  - Échecs : `comment-store.spec` 2, `account-erasure.spec` 2, `account-deletion.spec` 1
+    (mémoire), `compose.spec` 1.
+  - Ce sont uniquement des `AssertionError`, par exemple `expected { items: [ {…}, {…} ] } to
+deeply equal { items: [ {…} ], next: null }` ou `expected [ Array(2) ] to deeply equal [ 'Bob
+sur la démo' ]`.
+  - Les 1394 tests existants restent verts.
+- `pnpm run test` (front) : **1863 passed / 1863**. Les 4 nouveaux tests sont verts par
+  construction, et les 1859 existants restent verts.
+- Verts par construction, 5 au total :
+  - `account-deletion.spec` › Postgres : la cascade `users` de la tranche 1 suffit. Le test garde
+    le parcours HTTP complet en base réelle.
+  - Les 4 tests UI : la tranche 4 a déjà livré l'ordre du DOM et la sémantique ; la sonde ci-dessus
+    prouve qu'ils peuvent échouer.
+- Sans scaffold (état rendu) : `pnpm run typecheck` échoue uniquement sur `TS2339` (`clearAuthoredBy`
+  absent de `CommentStore`, 3 sites dans `comment-store.spec.ts`). `pnpm run lint` donne 3 erreurs
+  `no-unsafe-call` en cascade sur les mêmes lignes. `format:check` est vert.
+
+Scaffold dû au GREEN :
+
+- `server/feedback/comment-store.ts` : `clearAuthoredBy(userId: UserId): Promise<void>` dans
+  `CommentStore`, implémenté en mémoire.
+- `server/db/drizzle-comment-store.ts` : `DELETE FROM recipe_comments WHERE author_id = $1`, servi
+  par `recipe_comments_author_id_idx`.
+- `server/account/account-erasure.ts` :
+  - `ErasurePorts` gagne `comments: CommentStore` et `votes: VoteStore` ;
+  - `eraseAccountData` appelle `votes.clear` et `comments.clearAuthoredBy` avant
+    `recipes.deleteAllOwnedBy`.
+- `server/compose.ts` : `eraseAccountData({ recipes: store, favorites, comments, votes, photos })`.
+
+Tous les tests de cette tranche échouent à ce stade, sauf les 5 verts par construction listés plus haut (RED confirmé via la commande test du profil le 2026-11-11 16:19, 6 failed / 1400 total côté serveur ; côté front 1863 passed, sans nouvel échec — assertions comportementales uniquement, scaffold inerte posé ; typecheck, lint et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — pouces côté serveur** : GREEN serveur 1261 passed / 1261 total, front 1674 passed / 1674 total · refactor : aucun (relecture du diff : pas de doublon interne ni de nom à reprendre ; le 404 du sous-routeur reste local, `notFound` d'`app.ts` n'étant pas exporté)
 - **Tranche 2 — pouces dans la fiche** : GREEN front 1726 passed / 1726 total · refactor : variable locale `served` de `vote()` renommée `confirmed` (elle masquait la ressource du constructeur) ; passe manuelle sans autre reprise (deux boutons gardés en clair plutôt qu'une boucle sur deux entrées)
 - **Tranche 3 — lire les commentaires** : GREEN serveur 1330 passed / 1330 total, front 1787 passed / 1787 total · refactor : `CommentPageRequest` et `StoredCommentPage` rendus privés à `comment-store.ts` (aucun consommateur hors du fichier) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
 - **Tranche 4 — écrire, modifier, supprimer** : GREEN serveur 1394 passed / 1394 total, front 1857 passed / 1857 total · refactor : `getById` partagé en fonction locale dans les deux stores (mémoire : filtrage par existence ; Drizzle : `update` relit par la même requête jointe que `page`, colonnes mises en commun), `POST` sans relecture de la recette (l'auteur a tous les droits sur son commentaire) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
+- **Tranche 5 — effacement du compte et finitions** : GREEN 1863 passed / 1863 (front) · 1400 passed / 1400 (serveur) · refactor : aucun (ajout de `clearAuthoredBy` et branchement de deux ports)
 
 ## Implémentation
 
@@ -1629,3 +1786,15 @@ immediate)` sur les deux formulaires ramènerait le paquet, mais 28 tests de la 
 - Résultat : bundle initial à 993 ko, sans avertissement, et `main` ne contient plus aucune trace
   des formulaires. Les harnais ont été adaptés par qa pour attendre les blocs différés, sans
   aucune assertion relâchée.
+
+### Tranche 5
+
+Implémentée par la session principale :
+
+- `CommentStore.clearAuthoredBy(authorId)`, en mémoire (filtre) et en Drizzle
+  (`DELETE … WHERE author_id = $1`).
+- `eraseAccountData` reçoit `comments` et `votes`, et appelle `votes.clear` puis
+  `comments.clearAuthoredBy` avant `recipes.deleteAllOwnedBy`. Les commentaires et votes d'autrui
+  sous les recettes du compte partent avec ces recettes : par cascade en Postgres, par le filtre
+  d'existence en mémoire.
+- `compose.ts` passe ces deux ports à l'effacement.

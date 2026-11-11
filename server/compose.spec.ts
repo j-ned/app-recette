@@ -1,10 +1,16 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
+import { CommentPageSchema } from '../src/app/core/models/recipe-comment.model.js';
+import { VoteTallySchema } from '../src/app/core/models/recipe-vote.model.js';
 import { composeApp } from './compose.js';
 import { parseEnv } from './env.js';
 import { CookieJar } from './testing/cookies.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { totpCodeFor } from './testing/totp.js';
+
+const [demo] = INITIAL_RECIPES.map((recipe) => recipe.id);
+assert(demo, 'au moins une recette de démonstration');
 
 const refusingFetch: typeof fetch = () => Promise.reject(new Error('réseau interdit en test'));
 
@@ -62,7 +68,7 @@ describe('composeApp', () => {
         body: JSON.stringify(body),
       });
 
-    it('efface les recettes d’un compte supprimé dans l’API assemblée', async () => {
+    it('efface les recettes, les commentaires et les votes d’un compte supprimé dans l’API assemblée', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
       const app = composeApp({
@@ -90,6 +96,19 @@ describe('composeApp', () => {
         jar.header(),
       );
       assert(created.status === 201, `création refusée (${String(created.status)})`);
+      const commented = await postJson(
+        app,
+        `/api/recipes/${demo}/comments`,
+        { kind: 'avis', body: 'Ana sur la démo' },
+        jar.header(),
+      );
+      assert(commented.status === 201, `commentaire refusé (${String(commented.status)})`);
+      const voted = await app.request(`/api/recipes/${demo}/vote`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin: LOCAL_ORIGIN, cookie: jar.header() },
+        body: JSON.stringify({ value: 1 }),
+      });
+      assert(voted.status === 200, `vote refusé (${String(voted.status)})`);
 
       const deleted = await postJson(app, '/api/auth/delete-user', { password }, jar.header());
 
@@ -99,6 +118,13 @@ describe('composeApp', () => {
         .parse(await (await app.request('/api/recipes')).json())
         .map((recipe) => recipe.title);
       expect(titles.filter((title) => title === 'Tarte de la famille Ana')).toEqual([]);
+      const comments = CommentPageSchema.parse(
+        await (await app.request(`/api/recipes/${demo}/comments`)).json(),
+      );
+      expect(comments.items).toEqual([]);
+      expect(
+        VoteTallySchema.parse(await (await app.request(`/api/recipes/${demo}/votes`)).json()),
+      ).toEqual({ up: 0, down: 0, mine: null });
     });
 
     it('journalise la suppression en une ligne JSON sans donnée personnelle sur la sortie d’information', async () => {

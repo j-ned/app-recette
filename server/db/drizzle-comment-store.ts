@@ -108,5 +108,9 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
         .returning({ id: recipeComments.id });
       return removed.length > 0;
     },
+
+    async clearAuthoredBy(authorId) {
+      await db.delete(recipeComments).where(eq(recipeComments.authorId, authorId));
+    },
   };
 }

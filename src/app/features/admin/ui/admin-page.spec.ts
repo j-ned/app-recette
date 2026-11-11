@@ -8,6 +8,7 @@ import { openAccountApp, startAccountApp } from '../../account/testing/account-a
 import { GET_SESSION, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { SessionStore } from '../../auth/session.store';
+import { asDialog, openedAsModal } from '../../../../testing/dialog-polyfill';
 import {
   aBannedStatus,
   accountsPage,
@@ -15,6 +16,9 @@ import {
   anAccountPage,
   anAdminAccount,
   isAccountsRead,
+  isBan,
+  isUnban,
+  noContent,
   servePage,
 } from '../testing/admin-http';
 
@@ -82,6 +86,21 @@ const SECOND_PAGE = anAccountPage(
   { total: 23, page: 2 },
 );
 
+const withAccount = (page: AdminAccountPage, account: AdminAccount): AdminAccountPage => ({
+  ...page,
+  items: page.items.map((item) => (item.id === account.id ? account : item)),
+});
+
+const withoutAccount = (page: AdminAccountPage, account: AdminAccount): AdminAccountPage => ({
+  ...page,
+  items: page.items.filter((item) => item.id !== account.id),
+  total: page.total - 1,
+});
+
+const DURATION_LABELS = ['1 jour', '7 jours', '30 jours', 'Sans limite'] as const;
+const REASON_REQUIRED = 'Indiquez le motif du bannissement.';
+const REASON_TOO_LONG = 'Le motif ne doit pas dépasser 200 caractères.';
+
 const normalized = (element: Element): string => element.textContent.replace(/\s+/g, ' ').trim();
 
 const isInactive = (button: HTMLElement): boolean =>
@@ -108,6 +127,31 @@ const openAdmin = async (page: AdminAccountPage = FIRST_PAGE) => {
       throw new Error(`colonne ${String(column)} absente pour ${account.name}`);
     return cell;
   };
+  const actionsOf = (account: AdminAccount) => within(cellOf(account, 5));
+  const rowOf = (account: AdminAccount): HTMLElement => {
+    const row = rowHeaderOf(account).closest('tr');
+    if (row === null) throw new Error(`ligne de ${account.name} hors d’un tr`);
+    return row;
+  };
+  const dialogs = () => app.view.queryAllByRole('dialog');
+  const toasts = (): string[] => {
+    const list = toastStackOf(app.root).queryByRole('list', { name: 'Notifications' });
+    return list === null ? [] : within(list).getAllByRole('listitem').map(normalized);
+  };
+  const askToBan = async (account: AdminAccount) => {
+    const opener = actionsOf(account).getByRole('button', { name: 'Bannir' });
+    await userEvent.click(opener);
+    await app.settle();
+    const dialog = asDialog(app.view.getByRole('dialog', { name: `Bannir ${account.name} ?` }));
+    const inside = within(dialog);
+    const reason = () => inside.getByRole('textbox', { name: 'Motif' });
+    const submit = () => inside.getByRole('button', { name: 'Bannir le compte' });
+    return { opener, dialog, inside, reason, submit };
+  };
+  const banRequestsOf = (account: AdminAccount) => {
+    TestBed.tick();
+    return app.httpMock.match(isBan(account.id));
+  };
   const accountsHeading = () => app.main().getByRole('heading', { level: 2, name: 'Comptes' });
   const pendingRead = () => app.pending(isAccountsRead);
   const noReadInFlight = () => {
@@ -123,6 +167,12 @@ const openAdmin = async (page: AdminAccountPage = FIRST_PAGE) => {
     accountsHeading,
     pendingRead,
     noReadInFlight,
+    actionsOf,
+    rowOf,
+    dialogs,
+    toasts,
+    askToBan,
+    banRequestsOf,
   };
 };
 
@@ -165,6 +215,7 @@ describe('AdminPage — /admin', () => {
       'État',
       'Double authentification',
       'Sessions',
+      'Actions',
     ]);
     expect(within(table()).getAllByRole('rowheader')).toHaveLength(20);
     expect(within(rowHeaderOf(BOB)).getByText('bob@example.com')).toBeTruthy();
@@ -174,6 +225,7 @@ describe('AdminPage — /admin', () => {
       'Actif',
       'Désactivée',
       '2 sessions actives',
+      'Bannir',
     ]);
   });
 
@@ -275,13 +327,13 @@ describe('AdminPage — /admin', () => {
   });
 
   it('affiche l’état banni avec motif et échéance, le badge Vous et aucune action sur son propre compte ni sur un admin', async () => {
-    const { table, rowHeaderOf, dataCellsOf, cellOf } = await openAdmin();
+    const { rowHeaderOf, dataCellsOf, cellOf } = await openAdmin();
 
     expect(within(rowHeaderOf(ANA)).getByText('Vous')).toBeTruthy();
     expect(
       [BOB, CHLOE, DENIS, EMMA].map((account) => within(rowHeaderOf(account)).queryByText('Vous')),
     ).toEqual([null, null, null, null]);
-    expect(dataCellsOf(ANA).map(normalized)).toEqual([
+    expect(dataCellsOf(ANA).slice(0, 5).map(normalized)).toEqual([
       '5 janvier 2026',
       'Administrateur',
       'Actif',
@@ -297,7 +349,14 @@ describe('AdminPage — /admin', () => {
     const emmaState = cellOf(EMMA, 2);
     expect(within(emmaState).getByText('Banni')).toBeTruthy();
     expect(within(emmaState).getByText('Motif : Insultes · sans limite')).toBeTruthy();
-    expect(within(table()).queryAllByRole('button')).toEqual([]);
+    expect(
+      [ANA, DENIS].map((account) => within(cellOf(account, 5)).queryAllByRole('button')),
+    ).toEqual([[], []]);
+    expect(
+      [ANA, DENIS].map(
+        (account) => within(cellOf(account, 5)).queryByText('Aucune action possible') !== null,
+      ),
+    ).toEqual([true, true]);
   });
 
   it('affiche une erreur de chargement et recharge sur Réessayer', async () => {
@@ -351,5 +410,286 @@ describe('AdminPage — /admin', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+
+  describe('bannir et débannir', () => {
+    const BANNED_BOB = anAdminAccount({ ...BOB, status: aBannedStatus('Spam répété', null) });
+    const ACTIVE_CHLOE = anAdminAccount({ ...CHLOE, status: { kind: 'active' } });
+
+    it('propose Bannir aux membres actifs et Débannir aux bannis, chaque bouton décrit par sa ligne', async () => {
+      const { table, actionsOf } = await openAdmin();
+
+      expect(
+        [BOB, CHLOE, EMMA].map((account) =>
+          actionsOf(account).getAllByRole('button').map(normalized),
+        ),
+      ).toEqual([['Bannir'], ['Débannir'], ['Débannir']]);
+      expect(
+        within(table()).getByRole('button', { name: 'Bannir', description: /Bob Martin/ }),
+      ).toBe(actionsOf(BOB).getByRole('button', { name: 'Bannir' }));
+      expect(
+        within(table()).getByRole('button', { name: 'Débannir', description: /Chloé Durand/ }),
+      ).toBe(actionsOf(CHLOE).getByRole('button', { name: 'Débannir' }));
+    });
+
+    it('ouvre la modale Bannir Bob Martin ? depuis la ligne, hors du tableau, focus sur le motif', async () => {
+      const app = await openAdmin();
+
+      const { dialog, inside, reason } = await app.askToBan(BOB);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(app.table().contains(dialog)).toBe(false);
+      expect(document.activeElement).toBe(reason());
+      expect(
+        inside.getByText(
+          'Ses sessions seront révoquées et la connexion lui sera refusée. Ses recettes et commentaires restent visibles.',
+        ),
+      ).toBeTruthy();
+      const durations = within(inside.getByRole('group', { name: 'Durée' }));
+      expect(
+        durations
+          .getAllByRole('radio')
+          .map((radio) => [
+            DURATION_LABELS.find((name) => durations.queryByRole('radio', { name }) === radio),
+            radio instanceof HTMLInputElement && radio.checked,
+          ]),
+      ).toEqual([
+        ['1 jour', false],
+        ['7 jours', true],
+        ['30 jours', false],
+        ['Sans limite', false],
+      ]);
+      expect(inside.getAllByRole('button').map(normalized)).toEqual([
+        'Bannir le compte',
+        'Annuler',
+      ]);
+    });
+
+    it('compte les caractères du motif, annoncés avec le champ', async () => {
+      const app = await openAdmin();
+      const { inside, reason } = await app.askToBan(BOB);
+      expect(inside.getByRole('textbox', { name: 'Motif', description: /0\/200/ })).toBe(reason());
+
+      await userEvent.type(reason(), 'Spam répété');
+
+      expect(inside.getByRole('textbox', { name: 'Motif', description: /11\/200/ })).toBe(reason());
+    });
+
+    it('exige un motif : erreur sous le champ, champ invalide, aucune requête', async () => {
+      const app = await openAdmin();
+      const { dialog, inside, reason, submit } = await app.askToBan(BOB);
+
+      await userEvent.click(submit());
+      await app.settle();
+
+      expect(inside.getByText(REASON_REQUIRED)).toBeTruthy();
+      expect(reason().getAttribute('aria-invalid')).toBe('true');
+      expect(
+        inside.getByRole('textbox', { name: 'Motif', description: new RegExp(REASON_REQUIRED) }),
+      ).toBe(reason());
+      expect(app.banRequestsOf(BOB)).toEqual([]);
+      expect(app.dialogs()).toEqual([dialog]);
+    });
+
+    it.each([
+      ['fait d’espaces', '   ', REASON_REQUIRED],
+      ['de 201 caractères', 'a'.repeat(201), REASON_TOO_LONG],
+    ])('refuse un motif %s sans envoyer de requête', async (_case, typed, message) => {
+      const app = await openAdmin();
+      const { dialog, inside, reason, submit } = await app.askToBan(BOB);
+
+      await userEvent.click(reason());
+      await userEvent.paste(typed);
+      await userEvent.click(submit());
+      await app.settle();
+
+      expect(inside.getByText(message)).toBeTruthy();
+      expect(reason().getAttribute('aria-invalid')).toBe('true');
+      expect(app.banRequestsOf(BOB)).toEqual([]);
+      expect(app.dialogs()).toEqual([dialog]);
+    });
+
+    it('accepte un motif de 200 caractères', async () => {
+      const app = await openAdmin();
+      const { reason, submit } = await app.askToBan(BOB);
+
+      await userEvent.click(reason());
+      await userEvent.paste('a'.repeat(200));
+      await userEvent.click(submit());
+      const ban = await app.pending(isBan(BOB.id));
+
+      expect(ban.request.body).toEqual({ reason: 'a'.repeat(200), durationDays: 7 });
+    });
+
+    it.each([
+      ['1 jour', 1],
+      ['7 jours', 7],
+      ['30 jours', 30],
+      ['Sans limite', null],
+    ])('bannit pour la durée « %s », la modale fermée avant l’envoi', async (label, days) => {
+      const app = await openAdmin();
+      const { inside, reason, submit } = await app.askToBan(BOB);
+
+      await userEvent.type(reason(), 'Spam répété');
+      await userEvent.click(inside.getByRole('radio', { name: label }));
+      await userEvent.click(submit());
+      const ban = await app.pending(isBan(BOB.id));
+
+      expect(app.dialogs()).toEqual([]);
+      expect(ban.request.body).toEqual({ reason: 'Spam répété', durationDays: days });
+    });
+
+    it('annonce le bannissement, rafraîchit la liste et garde le focus sur le bouton devenu Débannir', async () => {
+      const app = await openAdmin();
+      const { opener, reason, submit } = await app.askToBan(BOB);
+      await userEvent.type(reason(), 'Spam répété');
+      await userEvent.click(submit());
+
+      noContent(await app.pending(isBan(BOB.id)));
+      const reread = await app.pendingRead();
+      servePage(withAccount(FIRST_PAGE, BANNED_BOB))(reread);
+      await app.settle();
+
+      expect(accountsQueryOf(reread.request)).toEqual({ page: '1' });
+      expect(app.toasts()).toEqual(['Succès : Compte de Bob Martin banni.']);
+      expect(within(app.cellOf(BOB, 2)).getByText('Banni')).toBeTruthy();
+      expect(app.actionsOf(BOB).getByRole('button', { name: 'Débannir' })).toBe(opener);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it.each([
+      [
+        'Annuler',
+        async (dialog: HTMLDialogElement) => {
+          await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+        },
+      ],
+      [
+        'Échap',
+        async () => {
+          await userEvent.keyboard('{Escape}');
+        },
+      ],
+    ])('annule sans requête par %s, focus rendu au bouton Bannir', async (_way, dismiss) => {
+      const app = await openAdmin();
+      const { opener, dialog, reason } = await app.askToBan(BOB);
+      await userEvent.type(reason(), 'Spam répété');
+
+      await dismiss(dialog);
+      await app.settle();
+
+      expect(app.dialogs()).toEqual([]);
+      expect(app.banRequestsOf(BOB)).toEqual([]);
+      expect(app.toasts()).toEqual([]);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it('débannit sans confirmation, annonce, rafraîchit et garde le focus sur le bouton devenu Bannir', async () => {
+      const app = await openAdmin();
+      const opener = app.actionsOf(CHLOE).getByRole('button', { name: 'Débannir' });
+
+      await userEvent.click(opener);
+      const unban = await app.pending(isUnban(CHLOE.id));
+      expect(app.dialogs()).toEqual([]);
+      expect(app.view.queryAllByRole('alertdialog')).toEqual([]);
+      noContent(unban);
+      servePage(withAccount(FIRST_PAGE, ACTIVE_CHLOE))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Succès : Compte de Chloé Durand débanni.']);
+      expect(normalized(within(app.cellOf(CHLOE, 2)).getByText('Actif'))).toBe('Actif');
+      expect(app.actionsOf(CHLOE).getByRole('button', { name: 'Bannir' })).toBe(opener);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it('ignore un second clic pendant l’envoi, ligne marquée occupée', async () => {
+      const app = await openAdmin();
+      const opener = app.actionsOf(CHLOE).getByRole('button', { name: 'Débannir' });
+
+      await userEvent.click(opener);
+      const unban = await app.pending(isUnban(CHLOE.id));
+      await userEvent.click(opener);
+      TestBed.tick();
+
+      expect(app.httpMock.match(isUnban(CHLOE.id))).toEqual([]);
+      expect(app.rowOf(CHLOE).getAttribute('aria-busy')).toBe('true');
+      expect(opener.hasAttribute('disabled')).toBe(false);
+
+      noContent(unban);
+      servePage(withAccount(FIRST_PAGE, ACTIVE_CHLOE))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.rowOf(CHLOE).hasAttribute('aria-busy')).toBe(false);
+    });
+
+    it('signale un compte disparu et rafraîchit la liste', async () => {
+      const app = await openAdmin();
+      const { reason, submit } = await app.askToBan(BOB);
+      await userEvent.type(reason(), 'Spam répété');
+      await userEvent.click(submit());
+
+      refuse(404, { type: 'about:blank', title: 'Ressource introuvable', status: 404 })(
+        await app.pending(isBan(BOB.id)),
+      );
+      servePage(withoutAccount(FIRST_PAGE, BOB))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Avertissement : Ce compte n’existe plus.']);
+      expect(
+        within(app.table())
+          .getAllByRole('rowheader')
+          .filter((header) => within(header).queryByText(BOB.name) !== null),
+      ).toEqual([]);
+    });
+
+    it.each(['ADMIN_TARGET', 'SELF_TARGET'])(
+      'signale une action impossible sur ce compte au refus %s, sans relire la liste',
+      async (code) => {
+        const app = await openAdmin();
+
+        await userEvent.click(app.actionsOf(CHLOE).getByRole('button', { name: 'Débannir' }));
+        refuse(403, { type: 'about:blank', title: 'Action impossible', status: 403, code })(
+          await app.pending(isUnban(CHLOE.id)),
+        );
+        await app.settle();
+
+        expect(app.toasts()).toEqual(['Erreur : Cette action est impossible sur ce compte.']);
+        expect(app.noReadInFlight()).toEqual([]);
+      },
+    );
+
+    it('relit la session et quitte l’espace quand une action est refusée faute du rôle admin', async () => {
+      const app = await openAdmin();
+
+      await userEvent.click(app.actionsOf(CHLOE).getByRole('button', { name: 'Débannir' }));
+      refuse(403, {
+        type: 'about:blank',
+        title: 'Action réservée à l’administration',
+        status: 403,
+      })(await app.pending(isUnban(CHLOE.id)));
+      await app.answer({
+        request: GET_SESSION,
+        reply: (req) => {
+          req.flush(aSessionBody({ id: 'user-ana', name: 'Ana Lefèvre', role: 'user' }));
+        },
+      });
+      await app.settle();
+
+      expect(app.router.url).toBe('/');
+    });
+
+    it('n’a aucune violation axe, modale de bannissement ouverte', async () => {
+      const app = await openAdmin();
+      const { dialog } = await app.askToBan(BOB);
+
+      const results = await axe.run(app.root, AXE_OPTIONS);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
+    });
   });
 });

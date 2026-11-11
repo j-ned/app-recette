@@ -190,7 +190,7 @@ Front :
 | `src/app/features/admin/domain/admin-accounts.gateway.ts`                                   | créer              | Port abstrait `AdminAccountsGateway`.                                                                                       |
 | `src/app/features/admin/domain/account-row.ts` (+ spec)                                     | créer              | `toAccountRow(account)` : view-model d'une ligne.                                                                           |
 | `src/app/features/admin/domain/admin-confirmations.ts` (+ spec)                             | créer              | `ConfirmationRequest` de révocation, retrait 2FA, suppression.                                                              |
-| `src/app/features/admin/domain/admin-failure.ts` (+ spec)                                   | créer              | `adminFailureNotice(cause)` : codes `SELF_TARGET`, `ADMIN_TARGET`, `TWO_FACTOR_NOT_ENABLED`, 404, sinon `failureNotice`.    |
+| `src/app/features/admin/admin-failure.ts` (+ spec)                                          | créer              | `adminFailureNotice(cause)` : codes `SELF_TARGET`, `ADMIN_TARGET`, `TWO_FACTOR_NOT_ENABLED`, 404, sinon `failureNotice`.    |
 | `src/app/features/admin/domain/ban-duration.ts`                                             | créer              | `BAN_DURATIONS` (1, 7, 30 jours, sans limite) `as const`.                                                                   |
 | `src/app/features/admin/infra/http-admin-accounts.gateway.ts` (+ spec)                      | créer              | `HttpAdminAccountsGateway`.                                                                                                 |
 | `src/app/features/admin/admin-accounts.facade.ts`                                           | créer              | `AdminAccountsFacade` (cf. § 4-5).                                                                                          |
@@ -921,6 +921,73 @@ exécution est un dépassement de délai sous charge dans un fichier non touché
 - `ignore un second clic pendant l’envoi`.
 - `n’a aucune violation axe, modale ouverte comprise`.
 
+**RED (qa)** — fichiers (nombre de tests neufs) :
+
+- `src/app/features/admin/ui/admin-page.spec.ts` (21, `describe('bannir et débannir')`, application
+  complète) : Bannir sur Bob, Débannir sur Chloé et Emma, chaque bouton décrit par sa ligne
+  (`description` = `rowheader`, nom exact sans `aria-label`) ; modale `dialog` « Bannir Bob Martin ? »
+  ouverte en modal, hors du tableau, focus sur « Motif », texte des conséquences, groupe « Durée »
+  (4 radios, « 7 jours » coché), boutons « Bannir le compte » puis « Annuler » ; compteur « 0/200 »
+  puis « 11/200 » dans la description du champ ; motif vide → « Indiquez le motif du
+  bannissement. », `aria-invalid="true"`, erreur dans la description, aucune requête, modale
+  ouverte ; motif d’espaces et de 201 caractères refusés (`it.each`) ; 200 caractères acceptés ;
+  durées 1 / 7 / 30 / sans limite → corps `{ reason, durationDays: 1 | 7 | 30 | null }` et modale
+  **déjà retirée** quand la requête part (`it.each`) ; succès → relecture `?page=1`, toast
+  « Succès : Compte de Bob Martin banni. », état « Banni », **même** bouton devenu « Débannir » et
+  focalisé ; Annuler / Échap → aucune requête, aucun toast, focus rendu à « Bannir » (`it.each`) ;
+  débannir → `DELETE` immédiat sans `dialog` ni `alertdialog`, toast « … Chloé Durand débanni. »,
+  même bouton devenu « Bannir » et focalisé ; second clic en vol ignoré, ligne `aria-busy="true"`
+  puis retiré, bouton jamais `disabled` ; 404 → « Avertissement : Ce compte n’existe plus. » +
+  relecture sans Bob ; 403 `ADMIN_TARGET` / `SELF_TARGET` → « Erreur : Cette action est
+  impossible sur ce compte. » sans relecture (`it.each`) ; 403 sans code → `get-session` relu,
+  rôle `user` → `/` ; axe sans violation, modale ouverte.
+- `src/app/features/admin/infra/http-admin-accounts.gateway.spec.ts` (+5) : `POST …/ban` avec le
+  corps (30 jours, puis `null`), `DELETE …/ban` sans corps, identifiant encodé
+  (`compte%2F%C3%A9trange`), refus 403 propagé (`HttpErrorResponse`, `code`).
+- `src/app/features/admin/admin-failure.spec.ts` (7) : 404 → `warning` « Ce compte n’existe
+  plus. » ; `SELF_TARGET` / `ADMIN_TARGET` → `error` « Cette action est impossible sur ce
+  compte. » ; 403 sans code, 429 avec `Retry-After`, réseau, 500 → messages de `failureNotice`.
+- Harnais `admin-http.ts` : `isBan(id)`, `isUnban(id)` (chemin encodé), `noContent`.
+
+Contrat modifié (colonne « Actions », choix 2 de la tranche 2, signalé) : dans `admin-page.spec.ts`,
+`affiche le titre Administration…` attend désormais 7 en-têtes (`'Actions'` ajouté) et la ligne de
+Bob finit par `'Bannir'` ; `affiche l’état banni… aucune action…` lit les 5 premières cellules
+d’Ana (`slice(0, 5)`) et remplace « aucun bouton dans le tableau » par « aucun bouton et
+« Aucune action possible » dans la cellule Actions d’Ana et de Denis ». Valeurs attendues changées
+à dessein : rouges d’assertion, comptés ci-dessous.
+
+Écarts et choix au RED :
+
+- Pas de `ban-dialog.spec.ts` : la modale est prouvée par la page (outside-in) ; un spec isolé
+  imposerait des noms d’entrées / sorties que le plan ne fixe pas. Sa seule logique propre est la
+  validation par `BanReasonSchema`, couverte par les cas de motif ci-dessus.
+- Toasts et titre portent le **nom complet** (`Bob Martin`) : le plan de test écrit « Compte de
+  Bob banni. » mais § 6 dit « {nom} » et le nom de la fixture est complet.
+- Erreur du motif liée au champ par sa description (au-delà du plan, qui ne le dit que du
+  compteur) ; pas de `maxlength` sur le `textarea` (sinon l’erreur de 200 caractères serait
+  inatteignable).
+- Durée par défaut « 7 jours » envoyée telle quelle sans toucher aux radios (cas 200 caractères).
+- 403 sans code : seule la sortie vers `/` est épinglée, pas le toast (plan muet).
+- `adminFailureNotice` : `TWO_FACTOR_NOT_ENABLED` (409) laissé à la tranche 5 qui l’introduit.
+- Refus d’un bannissement après fermeture : aucun test du focus après 404 / 403 (plan muet).
+
+Scaffold dû au GREEN : `pnpm typecheck` ne garde que 6 erreurs, dans `tsconfig.spec.json`, toutes de
+cette nature : `TS2307` sur `./admin-failure`, `TS2339` sur `ban` / `unban` de
+`HttpAdminAccountsGateway` (×5). `tsconfig.app` et `tsconfig.server` verts. Lint : 16 erreurs
+`no-unsafe-*`, toutes en cascade de ces symboles, dans ces 2 fichiers. Format vert. Le builder
+Angular ne compile pas ces 2 fichiers tant que les symboles manquent : la preuve front est prise
+sans eux (12 tests neufs, rouges par symbole manquant, qui entrent au GREEN).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+app/features/admin/domain/admin-failure.spec.ts --exclude
+app/features/admin/infra/http-admin-accounts.gateway.spec.ts` le 2026-11-11 22:16, après
+`pnpm ng cache clean`, 23 failed / 1930 total : 21 tests neufs + 2 tests adaptés de la tranche 2).
+Nature : uniquement l’absence de la colonne « Actions » — `expected [ 'Compte', … (6) ] to deeply
+equal [ 'Compte', … (7) ]` pour les en-têtes, `Error: colonne 5 absente pour Bob Martin / Chloé
+Durand / Ana Lefèvre` (helper `cellOf`, cellule introuvable) pour les 22 autres, avant toute
+interaction. Aucune erreur de harnais, de DI ni d’expiration. Les 1907 autres tests restent verts
+(79 fichiers sur 80).
+
 ### Tranche 5 — sessions et second facteur
 
 **Routes** — `server/admin/admin-sessions-two-factor.spec.ts` (PGlite) :
@@ -967,6 +1034,7 @@ production avec l'accord de l'utilisateur.
 - **Tranche 1 — rôle en base et liste des comptes côté serveur** : GREEN serveur 1497 passed / 1497 total, front 1865 passed / 1865 total · refactor : `SetRoleArgs` et `RoleAssignmentOutcome` rendus privés (aucun consommateur hors de leur fichier), lecture des booléens du plugin mise en commun (`absentAsFalse`, deux sites dans le même fichier), message de refus de `--confirm` reformulé (il répétait le nom de l'option) ; passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 2 — l’espace `/admin` en lecture** : GREEN front 1906 passed / 1906 total, serveur 1497 passed / 1497 total · refactor : signal `total` de la facade retiré (aucun consommateur), focus de « Comptes » sans `preventScroll` (le titre revient à l’écran, `scroll-mt-28` sous la barre fixe), colonnes Compte et État élargies (`min-w-56`) après lecture à 375 px ; passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 3 — bannir, débannir, connexion refusée** : GREEN serveur 1552 passed / 1552 total, front 1913 passed / 1913 total · refactor : `manageable` de `toAdminAccountView` lu dans `decideAccountAction` (une seule règle « ni soi-même, ni un admin »), passe manuelle (simplify indisponible en sous-agent)
+- **Tranche 4 — bannir et débannir depuis `/admin`** : GREEN front 1946 passed / 1946 total, serveur rapide 1223 passed / 1512 total (289 Postgres sautés par `test:server:quick`) · refactor : aucun (passe manuelle, simplify indisponible en sous-agent) ; correctif trouvé au verify, tests inchangés : région du tableau en `relative` (le texte masqué « Aucune action possible » débordait la page à 375 px)
 
 ## Implémentation
 
@@ -1056,6 +1124,36 @@ production avec l'accord de l'utilisateur.
 - Front : `ACCOUNT_SUSPENDED` (« Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment. ») rendu pour
   toute 403 `BANNED_USER` quelle que soit l’action, et pour le retour `error=BANNED_USER`.
 - Bundle initial : **994,86 kB**, inchangé à l’arrondi, aucun avertissement.
+
+### Tranche 4
+
+- Port front : `ban(id, input: BanAccountInput)` (`POST …/ban`) et `unban(id)` (`DELETE …/ban`), `Observable<void>` ;
+  `HttpAdminAccountsGateway` suit le précédent du dépôt (`<unknown>` + `map(() => undefined)` : la règle
+  `no-invalid-void-type` refuse `post<void>`). `BanReasonSchema` devient exporté et `BanAccountInput` est dérivé de
+  `BanAccountSchema` (`admin-account.model.ts`).
+- `adminFailureNotice` (`features/admin/admin-failure.ts`, hors `domain/` à cause de sa dépendance Angular) : 404 →
+  `warning`, 403 `SELF_TARGET` / `ADMIN_TARGET` → `error`, sinon `failureNotice`. `TWO_FACTOR_NOT_ENABLED` est laissé à
+  la tranche 5.
+- Facade : `busyAccountId` (lecture seule) ; `ban` / `unban` passent par un seul `act` : action déjà en vol → ignorée ;
+  succès → toast `success` « Compte de {nom} banni. / débanni. » + `reload()` ; échec → `adminFailureNotice`, puis
+  `reload()` sur 404, `session.refresh()` sur un 403 **sans** code (la page quitte alors l'espace par son `effect`
+  existant). Les méthodes rendent `Promise<void>` : le `'done' | 'cancelled' | 'failed'` du plan n'a de consommateur
+  qu'aux tranches 5 et 6 (focus après confirmation), il y arrivera.
+- `AccountActions` : un seul bouton dont le libellé bascule (même élément, le focus reste), `aria-describedby` vers
+  le `th` de la ligne ; ligne non gérable → « — » + texte masqué « Aucune action possible ». `AccountsTable` gagne la
+  colonne « Actions », `aria-busy` par ligne, et les sorties `banRequested` / `unbanRequested`.
+- `BanDialog` : `dialog[appModalDialog]` (focus initial sur « Motif »), Signal Forms (`validateStandardSchema` sur
+  `BanReasonSchema`, `onInvalid: focusFirstInvalidField`), compteur et erreur reliés par `aria-describedby`, pas de
+  `maxlength`. Durée : un bouton radio compare sa valeur DOM (texte) au modèle, le formulaire porte donc un choix
+  `'1' | '7' | '30' | 'unlimited'` et `banDurationDays` (`domain/ban-duration.ts`) le traduit en `BanDurationDays`
+  (correspondance typée par `satisfies`). Corps final produit par `BanAccountSchema.parse` (motif rogné).
+- `AdminPage` : `banTarget` (signal) rend la modale sous `@if`, hors du tableau ; soumission → la modale est retirée
+  **puis** la facade envoie ; Échap / Annuler → `banTarget` à `null`, focus rendu à l'ouvreur par `ModalDialog`. Ouvrir
+  la modale est ignoré pendant une action en vol.
+- Correctif trouvé au verify : la région défilante du tableau passe en `relative`. Sans conteneur positionné, le
+  texte `sr-only` (absolu) de la colonne « Actions » sortait de la région et élargissait la page à 1061 px à 375 px de
+  large. Classe déjà présente dans la feuille globale, aucun test modifié.
+- Bundle initial : **994,81 kB** (avant : 994,86 kB), aucun avertissement. Chunk lazy `admin-routes` : 20,14 kB.
 
 ## Verify
 
@@ -1172,3 +1270,54 @@ Serveur arrêté par son groupe de processus ; `ss -ltnp` : aucun écouteur sur 
 callback Google, second facteur. Les liens n’existent que dans l’expéditeur d’emails en mémoire du script ; ces
 chemins sont prouvés par `auth-bannissement.spec.ts` (mémoire et Postgres). Pas de rendu visuel : le message
 « compte suspendu » est prouvé par `sign-in-page.spec.ts` / `second-factor-page.spec.ts`.
+
+### Tranche 4 (angular-expert, 2026-11-11)
+
+Application réelle sur `http://localhost:4201` (`ng serve`, proxy vers 3001) et API sur 3001 lancée par un script jetable du
+scratchpad (celui de la tranche 2, journal `consoleSecurityLog`) : `createApp` + `createAuth` sur **PGlite migré en mémoire**
+(aucune base distante), Ana inscrite et promue par `assignRole`, 22 comptes insérés (dont Chloé bannie 7 jours et Denis admin).
+Surfaces touchées et atteignables : `/admin` (colonne « Actions », modale, toasts).
+
+**Steps** :
+
+1. Connexion d'Ana par `/connexion?returnUrl=%2Fadmin` → `/admin`. Ana et Denis : « — » (« Aucune action possible ») ;
+   Chloé : « Débannir » ; membres : « Bannir », chacun décrit par sa ligne (`aria-describedby="account-…"`).
+2. « Bannir » sur Membre 3 → `dialog` modal (`:modal`), focus sur « Motif », « 7 jours » coché ; motif saisi → « 33/200 ».
+3. « 30 jours » puis « Bannir le compte » → modale retirée, `POST /api/admin/accounts/seed-3/ban` 204, liste relue, toast
+   « Succès : Compte de Membre 3 banni. », état « Banni · Motif : … · jusqu’au 11 décembre 2026 » (+30 j), focus sur le
+   **même** bouton devenu « Débannir ».
+4. Entrée sur ce bouton → `DELETE …/seed-3/ban` 204 sans modale, toast « … Membre 3 débanni. », ligne « Actif », focus sur
+   le bouton redevenu « Bannir ».
+5. Membre 4, « Bannir le compte » sans motif → « Indiquez le motif du bannissement. », `aria-invalid="true"`,
+   `aria-describedby="ban-reason-counter ban-reason-error"`, focus sur « Motif », modale ouverte.
+6. Membre 5, motif saisi puis Échap → modale retirée, aucun toast, focus rendu à « Bannir » de Membre 5.
+7. 375 × 812 : largeur de page 375 px (aucun défilement horizontal), tableau défilant dans sa région (341 / 1157 px) ;
+   modale de Membre 7 à 337 px de large, boutons empilés ; « Annuler » → modale retirée, focus rendu à « Bannir ».
+8. Journal de l'API : exactement un `POST` et un `DELETE` (Membre 3), aucune requête de bannissement pour Membres 4 à 7.
+
+**Verdict : PASS** — après le correctif `relative` de la région (étape 7 : la première lecture à 375 px montrait une page de
+1061 px, cause et correctif consignés dans `## Implémentation`).
+
+**Captures** : modale de bannissement à 800 px (motif saisi, « 33/200 », « 7 jours » par défaut) et à 375 px, `/admin` à 375 px
+après correctif. Elles ont été prises dans le panneau navigateur de la session.
+
+**Capture** (journal de l'API, extrait) :
+
+```
+--> POST /api/admin/accounts/seed-3/ban 204 15ms
+{"action":"admin-accounts-list","outcome":"succeeded","actorId":"1DVT…","at":"2026-11-11T21:37:47.703Z"}
+{"action":"admin-account-unban","outcome":"succeeded","actorId":"1DVT…","targetId":"seed-3","at":"2026-11-11T21:38:04.218Z"}
+--> DELETE /api/admin/accounts/seed-3/ban 204 37ms
+```
+
+**Console** : aucune erreur (`read_console_messages`, filtre erreurs) ; 0 ligne `error` / `exception` dans les journaux de
+l'API et de `ng serve`. Serveurs arrêtés par groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+**Note d'environnement** : panneau navigateur masqué, Chrome ne rend aucune image. L'animation d'entrée des modales reste
+alors à opacité 0, et l'événement `close` qui suit l'Échap n'est pas délivré. Un `<dialog>` nu, hors de l'application, se
+comporte de la même façon. Une fois le panneau affiché, l'Échap ferme la modale normalement (étape 6). Tout `<dialog>` du
+projet subit ce comportement, `ConfirmDialog` compris : il ne vient pas de la tranche.
+
+**Non vérifié au navigateur** : 404 / 403 `ADMIN_TARGET` / 403 sans code (prouvés par `admin-page.spec.ts` ; l'API refuse
+déjà ces cas en amont de l'interface), contraste réel des nouveaux contrôles (classes reprises de `ConfirmDialog` et des
+boutons secondaires existants, ratios du plan § 6).

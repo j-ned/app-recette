@@ -52,7 +52,7 @@ export const AdminAccountQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
 
-const BanReasonSchema = z
+export const BanReasonSchema = z
   .string()
   .trim()
   .min(1, 'Indiquez le motif du bannissement.')
@@ -67,3 +67,5 @@ export const BanAccountSchema = z.strictObject({
   reason: BanReasonSchema,
   durationDays: BanDurationDaysSchema,
 });
+
+export type BanAccountInput = z.infer<typeof BanAccountSchema>;

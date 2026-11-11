@@ -1,15 +1,17 @@
-import { Component, input } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 import type { AccountRow } from '../domain/account-row';
+import { AccountActions } from './account-actions';
 
 @Component({
   selector: 'app-accounts-table',
+  imports: [AccountActions],
   host: {
     role: 'region',
     'aria-labelledby': 'accounts-caption',
     tabindex: '0',
     '[attr.aria-busy]': 'busy() || null',
     class:
-      'block overflow-x-auto rounded-lg border border-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white',
+      'relative block overflow-x-auto rounded-lg border border-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white',
   },
   template: `
     <table class="w-full min-w-[52rem] border-collapse text-left text-sm text-zinc-300">
@@ -33,11 +35,15 @@ import type { AccountRow } from '../domain/account-row';
           <th scope="col" class="px-4 py-3">État</th>
           <th scope="col" class="px-4 py-3">Double authentification</th>
           <th scope="col" class="px-4 py-3">Sessions</th>
+          <th scope="col" class="px-4 py-3">Actions</th>
         </tr>
       </thead>
       <tbody>
         @for (row of rows(); track row.id) {
-          <tr class="border-b border-white/5 align-top last:border-b-0">
+          <tr
+            [attr.aria-busy]="row.id === busyAccountId() || null"
+            class="border-b border-white/5 align-top last:border-b-0"
+          >
             <th
               scope="row"
               [id]="'account-' + row.id"
@@ -78,6 +84,13 @@ import type { AccountRow } from '../domain/account-row';
             </td>
             <td class="px-4 py-3">{{ row.twoFactorLabel }}</td>
             <td class="px-4 py-3 whitespace-nowrap text-zinc-400">{{ row.sessionsLabel }}</td>
+            <td class="px-4 py-3">
+              <app-account-actions
+                [row]="row"
+                (banRequested)="banRequested.emit(row)"
+                (unbanRequested)="unbanRequested.emit(row)"
+              />
+            </td>
           </tr>
         }
       </tbody>
@@ -89,4 +102,7 @@ export class AccountsTable {
   readonly page = input.required<number>();
   readonly pageCount = input.required<number>();
   readonly busy = input(false);
+  readonly busyAccountId = input<string | null>(null);
+  readonly banRequested = output<AccountRow>();
+  readonly unbanRequested = output<AccountRow>();
 }

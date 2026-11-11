@@ -1,14 +1,17 @@
-import { Component, ElementRef, effect, inject, viewChild } from '@angular/core';
+import { Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
+import type { BanAccountInput } from '../../../core/models/admin-account.model';
 import { SessionStore } from '../../auth/session.store';
 import { AdminAccountsFacade } from '../admin-accounts.facade';
+import type { AccountRow } from '../domain/account-row';
 import { AccountSearch } from './account-search';
 import { AccountsPagination } from './accounts-pagination';
 import { AccountsTable } from './accounts-table';
+import { BanDialog } from './ban-dialog';
 
 @Component({
   selector: 'app-admin-page',
-  imports: [AccountSearch, AccountsTable, AccountsPagination],
+  imports: [AccountSearch, AccountsTable, AccountsPagination, BanDialog],
   providers: [AdminAccountsFacade],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
@@ -45,6 +48,9 @@ import { AccountsTable } from './accounts-table';
           [page]="accounts.page()"
           [pageCount]="accounts.pageCount()"
           [busy]="accounts.loading()"
+          [busyAccountId]="accounts.busyAccountId()"
+          (banRequested)="askToBan($event)"
+          (unbanRequested)="unban($event)"
         />
         <app-accounts-pagination
           [page]="accounts.page()"
@@ -53,6 +59,13 @@ import { AccountsTable } from './accounts-table';
         />
       }
     </section>
+    @if (banTarget(); as target) {
+      <app-ban-dialog
+        [accountName]="target.name"
+        (confirmed)="ban(target, $event)"
+        (dismissed)="banTarget.set(null)"
+      />
+    }
   `,
 })
 export default class AdminPage {
@@ -60,6 +73,8 @@ export default class AdminPage {
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
   private readonly accountsHeading = viewChild.required<ElementRef<HTMLElement>>('accountsHeading');
+
+  protected readonly banTarget = signal<AccountRow | null>(null);
 
   private readonly leaveWhenNoLongerAdmin = effect(() => {
     if (!this.session.isAdmin()) void this.router.navigate(['/']);
@@ -72,6 +87,20 @@ export default class AdminPage {
 
   protected goTo(page: number): void {
     if (this.accounts.goTo(page)) this.focusAccounts();
+  }
+
+  protected askToBan(row: AccountRow): void {
+    if (this.accounts.busyAccountId() === null) this.banTarget.set(row);
+  }
+
+  // La modale quitte le top layer avant l'envoi : le toast qui suit reste visible et annoncé.
+  protected ban(row: AccountRow, input: BanAccountInput): void {
+    this.banTarget.set(null);
+    void this.accounts.ban(row, input);
+  }
+
+  protected unban(row: AccountRow): void {
+    void this.accounts.unban(row);
   }
 
   private focusAccounts(): void {

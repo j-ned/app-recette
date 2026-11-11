@@ -10,6 +10,8 @@ import {
   anAccountPage,
   anAdminAccount,
   isAccountsRead,
+  isBan,
+  isUnban,
 } from '../testing/admin-http';
 
 describe('HttpAdminAccountsGateway', () => {
@@ -68,5 +70,59 @@ describe('HttpAdminAccountsGateway', () => {
     });
 
     await expect(page).rejects.toBeInstanceOf(ZodError);
+  });
+
+  it('envoie le bannissement en POST avec le motif et la durée', async () => {
+    const done = firstValueFrom(
+      gateway.ban('account-bob', { reason: 'Spam répété', durationDays: 30 }),
+    );
+
+    const req = httpMock.expectOne(isBan('account-bob'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toEqual({ reason: 'Spam répété', durationDays: 30 });
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it('transmet un bannissement sans limite avec une durée nulle', async () => {
+    const done = firstValueFrom(gateway.ban('account-bob', { reason: 'Spam', durationDays: null }));
+
+    const req = httpMock.expectOne(isBan('account-bob'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toEqual({ reason: 'Spam', durationDays: null });
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it('envoie le débannissement en DELETE sans corps', async () => {
+    const done = firstValueFrom(gateway.unban('account-chloe'));
+
+    const req = httpMock.expectOne(isUnban('account-chloe'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toBeNull();
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it('encode l’identifiant du compte dans le chemin', () => {
+    void firstValueFrom(gateway.unban('compte/étrange'));
+
+    const req = httpMock.expectOne(isUnban('compte/étrange'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.url).toBe('/api/admin/accounts/compte%2F%C3%A9trange/ban');
+  });
+
+  it('propage le refus du serveur', async () => {
+    const done = firstValueFrom(gateway.ban('account-denis', { reason: 'Spam', durationDays: 7 }));
+
+    httpMock
+      .expectOne(isBan('account-denis'))
+      .flush(
+        { code: 'ADMIN_TARGET', title: 'Action impossible sur un compte administrateur' },
+        { status: 403, statusText: 'Forbidden' },
+      );
+
+    await expect(done).rejects.toMatchObject({ status: 403, error: { code: 'ADMIN_TARGET' } });
   });
 });

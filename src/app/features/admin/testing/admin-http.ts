@@ -15,6 +15,22 @@ const urlOf = (req: HttpRequest<unknown>): URL => new URL(req.urlWithParams, 'ht
 export const isAccountsRead = (req: HttpRequest<unknown>): boolean =>
   req.method === 'GET' && urlOf(req).pathname === ACCOUNTS_PATH;
 
+const banPathOf = (id: string): string => `${ACCOUNTS_PATH}/${encodeURIComponent(id)}/ban`;
+
+export const isBan =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'POST' && urlOf(req).pathname === banPathOf(id);
+
+export const isUnban =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === banPathOf(id);
+
+export const noContent: Reply = (req) => {
+  req.flush(null, { status: 204, statusText: 'No Content' });
+};
+
 export const accountsQueryOf = (req: HttpRequest<unknown>): Record<string, string> =>
   Object.fromEntries(urlOf(req).searchParams);
 

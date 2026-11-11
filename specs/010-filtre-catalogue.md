@@ -836,6 +836,91 @@ Scaffold dû au GREEN :
 - `catalog-results.ts` : le bouton d'en-tête appelle `resetFilters`.
 - `no-matching-recipes.ts` : bouton « Réinitialiser les filtres », rendu seulement si un critère est actif, et garder le h2 enfant direct du conteneur de l'état vide.
 
+### Tranche 4 — le panneau « Filtres »
+
+Le RED fixe deux points que le plan laissait ouverts :
+
+- `updateCriteria(patch: CriteriaPatch)`, avec `CriteriaPatch = { maxTotalMinutes?: TimeLimit | null; difficulties?: Partial<Record<RecipeDifficulty, boolean>>; vegetarianOnly?: boolean }`. Les difficultés se fusionnent **une par une** sur la base de la commande. Avec `Partial<CatalogCriteria>`, le panneau devrait recalculer l'objet complet des difficultés depuis `criteria()`, qui n'est pas encore à jour au second clic rapproché : il en perdrait un.
+- `resetFilters()` remplace aussi l'entrée d'historique sur le catalogue, ce qui ferme l'écart de la tranche 3.
+
+Outillage : `provideLocationMocks()` (`SpyLocation.urlChanges` : `go` → `'/…'`, `replaceState` → `'replace: /…'`), `router.setUpLocationChangeListener()` pour que Retour navigue sous TestBed. La nouvelle doublure partagée `testing/history.ts` (`goBack`) attend le `NavigationEnd` du retour : le routeur traite le `popstate` dans un `setTimeout` que `whenStable` ne suit pas.
+
+**Composant** — `src/app/features/recipes/ui/catalog-filters.spec.ts` (26 tests). Le harnais `openFiltersAt(url)` monte `CatalogFilters` seul, avec les routes `''`, `compte` et `reinitialiser-mot-de-passe`, puis navigue par le vrai routeur. `CRITERIA_CATALOGUE` est servi.
+
+- Bouton :
+  - fermé : `type="button"`, `aria-expanded="false"`, sans `aria-controls`, aucun `group` rendu ;
+  - nom (7 lignes `it.each`, un seul bouton `/^Filtres/`) : `/` et `?temps=25&difficulte=zz` → « Filtres » ; `?temps=30`, `?difficulte=facile,moyen` (deux difficultés = 1 critère, Q3) et `?vegetarien=1` → « Filtres, 1 actif » ; `?temps=30&difficulte=facile,moyen` → « Filtres, 2 actifs » ; les trois critères → « Filtres, 3 actifs » ;
+  - ouverture : `aria-expanded="true"`, `aria-controls` désigne l'élément qui contient le groupe « Temps total maximal », et le focus reste sur le bouton. Un second clic referme : `false`, plus d'`aria-controls`, plus de groupe ;
+  - le nom suit les clics : « Filtres » → (30 min) « Filtres, 1 actif » → (Facile) « Filtres, 2 actifs » → (Moyen) « Filtres, 2 actifs ».
+- Panneau :
+  - contrôles nommés : radios du groupe « Temps total maximal » exactement `['Sans limite', '15 min', '30 min', '45 min', '60 min']`, partageant un même attribut `name` non vide ; cases du groupe « Difficulté » `['Facile', 'Moyen', 'Difficile']`, puis « Végétarien uniquement » ; un seul bouton, « Réinitialiser » ;
+  - lecture de l'URL (3 lignes) : `/` → « Sans limite », aucune case ; les trois critères → « 30 min », Facile et Moyen, végétarien coché ; `?temps=60&difficulte=difficile` → « 60 min », Difficile ;
+  - écriture, URL relevée après chaque clic : `/?temps=30` → `&difficulte=facile` → `facile,moyen` → `&vegetarien=1` → (Facile décochée) `difficulte=moyen` → (Sans limite) `/?difficulte=moyen&vegetarien=1` → `/?difficulte=moyen` ;
+  - deux cases cochées dans la même tâche (`HTMLElement.click()`, sans attente) : `/?difficulte=facile,moyen` ;
+  - aucun paramètre étranger (2 lignes) : depuis `/?vegetarien=1&token=…&returnUrl=…`, « 30 min » → `/?temps=30&vegetarien=1` ; depuis `/reinitialiser-mot-de-passe?token=…` → `/?temps=30` ;
+  - depuis `/compte` : `urlChanges` vaut `['/?temps=30', 'replace: /?temps=30&difficulte=facile']`, puis Retour ramène à `/compte` ;
+  - « Réinitialiser » (Les Petits Chefs, trois critères, onglet Végétarien, recherche « lentilles ») : `router.url` vaut `'/'`, le bouton redevient « Filtres », l'onglet et la recherche restent, et le profil `kids` reste en mémoire et en stockage ;
+  - stockage : après trois choix (`/?temps=45&difficulte=difficile&vegetarien=1`), `browserStorageSnapshot()` ne contient aucune clé ni valeur de critère.
+- Clavier :
+  - Tab depuis le bouton : « Sans limite », Facile, Moyen, Difficile, « Végétarien uniquement », « Réinitialiser » (identité des éléments focalisés) ;
+  - flèche bas sur « Sans limite » : le focus passe sur « 15 min » et l'URL vaut `/?temps=15` ;
+  - Échap avec le focus dans le panneau : `aria-expanded="false"`, plus de groupe, focus sur le bouton, URL inchangée.
+- axe (WCAG 2.2 AA, `color-contrast` coupée sous jsdom), sur les trois critères : zéro violation, panneau fermé et ouvert (2 lignes).
+
+**Facade** — `src/app/features/recipes/catalog.facade.spec.ts`, `describe('CatalogFacade — critères écrits dans l’adresse')` (6 tests, `provideLocationMocks()` ajouté par un `beforeEach` avant `startFacade`) :
+
+- `updateCriteria({ maxTotalMinutes: 30 })` sur `/?vegetarien=1&token=jeton-7f3a9c&returnUrl=%2Fcompte` : `router.url` vaut `'/?temps=30&vegetarien=1'`, et `criteria()` vaut `someCriteria({ maxTotalMinutes: 30, vegetarianOnly: true })`.
+- Trois commandes enchaînées sans attente (Facile, Moyen, végétarien) : `/?difficulte=facile,moyen&vegetarien=1`.
+- Retrait : sur `/?temps=30&difficulte=facile,moyen`, Facile à `false`, puis le temps à `null` → `['/?temps=30&difficulte=moyen', '/?difficulte=moyen']`.
+- Historique sur `/` : `updateCriteria` ×2, `resetCriteria`, `updateCriteria`, `resetFilters` donnent exactement cinq `replace:` (`/?temps=30`, `/?temps=30&vegetarien=1`, `/`, `/?difficulte=difficile`, `/`).
+- Depuis `/compte` (`resetConfig`) : `['/?temps=30', 'replace: /?temps=30&vegetarien=1']`, puis Retour ramène à `/compte`.
+- `resetCriteria()` (Les Petits Chefs, trois critères, onglet Végétarien, recherche « lentilles ») : `router.url` vaut `'/'` et les critères `NO_CRITERIA` ; l'onglet, la recherche et le profil `kids` (mémoire et stockage) restent.
+
+**Navbar** — `src/app/components/navbar/navbar.spec.ts`, `describe('NavbarComponent — panneau « Filtres »')` (5 tests) :
+
+- Le bouton « Filtres » suit « Rechercher » et précède « Créer Recette » dans le DOM (`compareDocumentPosition`).
+- Depuis `/compte`, « Filtres » puis « 30 min » mènent à `/?temps=30`.
+- Gardes **vertes à dessein** (3) : sur `/?temps=30&vegetarien=1`, l'onglet « Tendances » et le logo gardent l'URL ; sur `/?difficulte=facile`, une recherche la garde aussi. Ces gardes protègent `showCatalogue` réécrit sur `isCatalogueUrl` : l'onglet, la recherche et le logo ne touchent pas la query (CA4).
+
+**Shell routé** — `src/app/app.spec.ts`, `describe('App — critères du catalogue portés par l’adresse')` (1 test ajouté) : sur `ALL_THREE_CRITERIA_URL`, le panneau ouvert depuis « Filtres, 3 actifs » (`aria-expanded="true"`) ne produit aucune violation axe sur toute l'app. La garde axe « panneau fermé » sur `/` existe déjà (`App — shell routé`).
+
+**Adaptations des suites existantes** :
+
+- `catalog.facade.spec.ts` : le helper `arriveAt`, local au `describe` de la tranche 3, remonte au niveau du module pour être partagé avec le nouveau `describe`. Ce déplacement ne change ni corps ni appel. `expect(` : 45 avant, 45 dans les suites existantes après, plus 13 ajoutés (58).
+- `navbar.spec.ts` : 30 `expect(` avant, mêmes 30 après, plus 4 ajoutés (34). Ajout d'un `describe` seulement.
+- `app.spec.ts` : 127 `expect(` avant, mêmes 127 après, plus 2 ajoutés (129). Ajout d'un `it` en fin de `describe` seulement.
+- Aucune valeur attendue ni assertion existante n'a bougé.
+
+**Sweeps** :
+
+- Symboles et libellés (`updateCriteria`, `resetCriteria`, `resetFilters`, `Filtres`, `Réinitialiser`, `replaceUrl`, `showCatalogue`) : `grep` sur les `*.spec.ts` de `src` et `server`. Aucune suite existante n'interroge un bouton « Filtres » ni l'historique des commandes. Le seul test qui appelle `resetFilters` hors catalogue (app, jeton) assert `router.url`, qui ne dépend pas de `replaceUrl`.
+- Insertion dans la navbar : les suites qui montent la navbar ou l'app (`navbar`, `app`, `security-page`, `avatar-section`, `profile-info-page`) n'énumèrent pas tous les boutons du `banner`, et les tests axe de l'app couvrent le bouton fermé. Sous sonde réaliste, ils restent tous verts.
+- Libellé « Réinitialiser » : les requêtes existantes visent « Réinitialiser les filtres » ou « ✕ Réinitialiser les filtres » en nom exact ; « Réinitialiser » du panneau ne les ambiguïse pas.
+
+**Sonde réaliste** (jetable, retirée fichier par fichier) : facade avec `updateCriteria`/`resetCriteria`, base `currentNavigation()?.extractedUrl ?? lastSuccessfulNavigation()?.finalUrl`, `replaceUrl: isCatalogueUrl(base)` (aussi pour `resetFilters`), `CatalogFilters`, `CatalogFiltersPanel`, insertion dans la navbar et `showCatalogue` sur `isCatalogueUrl`. Résultat : **1618 passed / 1618 total** ; `typecheck`, `lint` et `format:check` verts. Les oracles sont donc atteignables ensemble. Mutants injectés dans la sonde, tous tués :
+
+- `replaceUrl: false` → 3 tests (historique sur `/`, et Retour depuis `/compte` côté facade et côté composant) ;
+- base prise sur `lastSuccessfulNavigation` seule → 2 tests (clics et commandes enchaînés) ;
+- `queryParamsHandling: 'merge'` → 10 tests.
+
+**Preuve RED** :
+
+- RED confirmé via la commande test du profil le 2026-11-11 08:46, après `pnpm run ng cache clean`.
+- `pnpm run typecheck` échoue uniquement sur des symboles attendus au GREEN : `TS2307` `./catalog-filters` (1), `TS2339` `updateCriteria` (11) et `resetCriteria` (2) sur `CatalogFacade`, tous dans `tsconfig.spec.json`. `tsconfig.app.json` et `tsconfig.server.json` sont verts.
+- `pnpm run test` échoue au build sur ces mêmes diagnostics (`Could not resolve "./catalog-filters"`, `TS2339`).
+- `pnpm run lint` : 14 erreurs (13 `no-unsafe-call`, 1 `no-unsafe-argument`), toutes en cascade des symboles absents, dans `catalog.facade.spec.ts` et `catalog-filters.spec.ts`. Sous sonde, le lint est vert.
+- `format:check` est vert. Le motif d'archéologie du profil ne trouve rien dans les fichiers touchés.
+- Sonde neutre typée, retirée ensuite : `CatalogFilters` réduit à `<button type="button">Filtres</button>`, et `updateCriteria`/`resetCriteria` vides. Résultat : **33 failed / 1618 total**, 4 fichiers en échec et 60 verts.
+- Nature des 33 échecs : 16 `AssertionError`, 11 `TestingLibraryElementError` (contrôles du panneau ou bouton « Filtres » au nom compté introuvables) et 6 `Error: aucun panneau désigné par aria-controls`. Ce dernier est levé par le helper `panelOf` quand le bouton ne désigne aucun panneau : c'est le contrat `aria-controls`, pas une erreur de harnais. Aucune erreur de harnais, aucun délai dépassé.
+- Les 5 nouveaux tests verts sous sonde neutre sont des gardes : le nom « Filtres » sur `/` et sur des critères invalides, et les 3 gardes de la navbar. Les 1580 tests existants restent verts.
+
+Scaffold dû au GREEN :
+
+- `src/app/features/recipes/catalog.facade.ts` : `CriteriaPatch` ; `updateCriteria(patch)`, avec fusion des difficultés une par une ; `resetCriteria()`. La base est `currentNavigation()?.extractedUrl ?? lastSuccessfulNavigation()?.finalUrl`, et la navigation `navigate(['/'], { queryParams: serializeCatalogQuery(next), replaceUrl: isCatalogueUrl(base) })`, sans `queryParamsHandling`. `resetFilters` passe par la même écriture.
+- `src/app/features/recipes/ui/catalog-filters.ts` : `CatalogFilters` (export nommé, sélecteur `app-catalog-filters`) ; `src/app/features/recipes/ui/catalog-filters-panel.ts`.
+- `src/app/components/navbar/navbar.ts` : `<app-catalog-filters />` entre la recherche et « Créer Recette » ; `showCatalogue` sur `isCatalogueUrl`.
+- Icône `sliders` et `pnpm icons:build` : vérifiés par `icons:check`, sans test dédié.
+
 ## Implémentation
 
 ### Tranche 1 — le profil filtre tout le catalogue
@@ -939,8 +1024,48 @@ Scaffold dû au GREEN :
   - `serializeCatalogQuery` et `isCatalogueUrl` n'ont pas encore de consommateur applicatif :
     le panneau (`updateCriteria`) et la navbar (`showCatalogue`) les consomment en tranche 4.
 
+### Tranche 4 — le panneau « Filtres »
+
+- `CatalogFacade` :
+  - `updateCriteria(patch: CriteriaPatch)`, avec `CriteriaPatch` (interface privée au fichier :
+    aucun autre module ne l'importe) = `maxTotalMinutes?`, `difficulties?` partiel,
+    `vegetarianOnly?`. La base est lue sur
+    `currentNavigation()?.extractedUrl ?? lastSuccessfulNavigation()?.finalUrl`, décodée par
+    `parseCatalogQuery`, puis le patch y est fusionné, **difficulté par difficulté**.
+  - `resetCriteria()` écrit `NO_CRITERIA` ; `resetFilters()` remet l'onglet et la recherche, puis
+    appelle `resetCriteria()`.
+  - Une seule écriture privée : `navigate(['/'], { queryParams: serializeCatalogQuery(next),
+replaceUrl: isCatalogueUrl(base) })`, sans `queryParamsHandling`. Avant toute navigation
+    (base absente), `replaceUrl` vaut `false`.
+- `CatalogFilters` (`app-catalog-filters`) : bouton disclosure natif (`aria-expanded`,
+  `aria-controls` seulement panneau ouvert), état ouvert local en `signal`. Le nom accessible est
+  « Filtres » suivi d'un suffixe `sr-only` (« , 1 actif », « , N actifs ») ; le badge visible du
+  compte est `aria-hidden` et masqué à 0. Échap est écouté par `host` (`keydown.escape`), ferme le
+  panneau et rend le focus au bouton, toujours rendu.
+- `CatalogFiltersPanel` (`app-catalog-filters-panel`) : classes de placement portées par `host`
+  (fixe sous `sm`, absolu à partir de `sm`, fond `bg-zinc-950` opaque). Radios du temps sous un même
+  `name`, cases des difficultés dans l'ordre de `RecipeDifficultySchema.options`, case
+  « Végétarien uniquement », bouton « Réinitialiser » (`resetCriteria`). Contrôles liés en lecture
+  par `[checked]`, écriture par `(change)` vers la facade ; aucun `model()`, aucun `effect()`.
+- Navbar : `<app-catalog-filters />` entre la recherche et « Créer Recette » ; `showCatalogue`
+  s'appuie sur `isCatalogueUrl`.
+- Icône `sliders` (Phosphor `sliders-horizontal`, `bold`) ajoutée au manifeste, sprite régénéré
+  par `pnpm run icons:build` (`public/icons/sprite.0f54427efb82.svg` remplace
+  `sprite.22f47eb5acc3.svg`).
+- **Décisions du RED validées par l'utilisateur** :
+  - `CriteriaPatch` remplace `Partial<CatalogCriteria>`, et les difficultés sont fusionnées une par
+    une : sinon deux clics rapprochés perdent une case.
+  - Sur le catalogue, `resetFilters` remplace l'entrée d'historique (`replaceUrl`), ce qui ferme
+    l'écart laissé en tranche 3.
+- **Écarts au plan** :
+  - La case « Végétarien uniquement » n'est pas dans un `<fieldset>` : un groupe à une seule case
+    exigerait une légende sans contenu propre. Le § 6 ne liste d'ailleurs que deux `fieldset`.
+  - `## Verify` non produit : le brief interdit de lancer un serveur dans cette invocation. La
+    vérification au navigateur (1280 et 375 px, contraste réel) reste due avant fusion.
+
 ## Journal des tranches
 
 - **Tranche 1 — le profil filtre tout le catalogue** : GREEN 1349 passed / 1349 total · refactor : les cinq carrousels par catégorie de `CatalogPage` passent par un `visibleIn(category)` privé (5 sites d'appel dans le même fichier) ; `matchesSearch` factorise le test d'inclusion insensible à la casse
 - **Tranche 2 — la pastille, l'état vide et l'annonce** : GREEN 1379 passed / 1379 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : ni nom cryptique, ni wrapper redondant, ni dérivation restée dans un composant)
 - **Tranche 3 — des critères lus depuis l'URL** : GREEN 1580 passed / 1580 total · refactor : renommage du prédicat de critères local à `catalogPredicate` (`matches` → `meetsCriteria`) ; passe manuelle sur le diff (`simplify` indisponible en sous-agent) : ni wrapper redondant, ni dérivation restée dans un composant, ni export sans consommateur hors des deux symboles du codec attendus par la tranche 4
+- **Tranche 4 — le panneau « Filtres »** : GREEN 1618 passed / 1618 total · refactor : aucun (passe manuelle sur le diff, `simplify` indisponible en sous-agent : écriture de l'URL déjà factorisée en un seul `writeCriteria` privé, `resetFilters` réutilise `resetCriteria`, placement du panneau porté par `host`, ni nom cryptique ni export sans consommateur)

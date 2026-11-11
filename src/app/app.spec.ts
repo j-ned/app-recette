@@ -957,4 +957,25 @@ describe('App — critères du catalogue portés par l’adresse', () => {
 
     expect(router.url).toBe('/');
   });
+
+  it('ne présente aucune violation axe sur le catalogue, panneau « Filtres » ouvert', async () => {
+    const { root, view, fixture } = await startAppAt(
+      ALL_THREE_CRITERIA_URL,
+      null,
+      CRITERIA_CATALOGUE,
+    );
+
+    await userEvent.click(view.getByRole('button', { name: 'Filtres, 3 actifs' }));
+    await fixture.whenStable();
+    const results = await axe.run(root, AXE_OPTIONS);
+
+    expect(
+      view.getByRole('button', { name: 'Filtres, 3 actifs' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
 });

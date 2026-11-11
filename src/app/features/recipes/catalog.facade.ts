@@ -1,19 +1,27 @@
 import { Injectable, computed, inject } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, type UrlTree } from '@angular/router';
 import { DEFAULT_PROFILE, type KnownProfile } from '../../core/models/profile.model';
-import type { Recipe } from '../../core/models/recipe.model';
+import type { Recipe, RecipeDifficulty } from '../../core/models/recipe.model';
 import { ProfileService } from '../../core/services/profile.service';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoritesStore } from '../favorites/favorites.store';
 import {
+  NO_CRITERIA,
   PROFILE_FILTERS,
   activeCriteriaCount,
   catalogPredicate,
   matchesSearch,
   matchesTab,
   type CatalogCriteria,
+  type TimeLimit,
 } from './domain/catalog-filter';
-import { parseCatalogQuery } from './domain/catalog-query';
+import { isCatalogueUrl, parseCatalogQuery, serializeCatalogQuery } from './domain/catalog-query';
+
+interface CriteriaPatch {
+  readonly maxTotalMinutes?: TimeLimit | null;
+  readonly difficulties?: Readonly<Partial<Record<RecipeDifficulty, boolean>>>;
+  readonly vegetarianOnly?: boolean;
+}
 
 @Injectable({ providedIn: 'root' })
 export class CatalogFacade {
@@ -72,13 +80,42 @@ export class CatalogFacade {
       .filter(matchesSearch(this.catalogue.searchQuery())),
   );
 
+  updateCriteria(patch: CriteriaPatch): void {
+    const base = this.commandBase();
+    const current = parseCatalogQuery(base?.queryParams);
+    this.writeCriteria(base, {
+      ...current,
+      ...patch,
+      difficulties: { ...current.difficulties, ...patch.difficulties },
+    });
+  }
+
+  resetCriteria(): void {
+    this.writeCriteria(this.commandBase(), NO_CRITERIA);
+  }
+
   resetFilters(): void {
     this.catalogue.setActiveCategory('Tous');
     this.catalogue.setSearchQuery('');
-    void this.router.navigate(['/']);
+    this.resetCriteria();
   }
 
   clearProfile(): void {
     this.profiles.selectProfile(DEFAULT_PROFILE);
+  }
+
+  // Une navigation en cours n'a pas encore réussi : partir de sa cible évite d'écraser le clic précédent.
+  private commandBase(): UrlTree | undefined {
+    return (
+      this.router.currentNavigation()?.extractedUrl ??
+      this.router.lastSuccessfulNavigation()?.finalUrl
+    );
+  }
+
+  private writeCriteria(base: UrlTree | undefined, next: CatalogCriteria): void {
+    void this.router.navigate(['/'], {
+      queryParams: serializeCatalogQuery(next),
+      replaceUrl: base !== undefined && isCatalogueUrl(this.router.serializeUrl(base)),
+    });
   }
 }

@@ -1,5 +1,7 @@
 import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Location } from '@angular/common';
+import { SpyLocation, provideLocationMocks } from '@angular/common/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -32,6 +34,7 @@ import {
   CRITERIA_CATALOGUE,
   someCriteria,
 } from './testing/catalog-criteria';
+import { goBack } from './testing/history';
 
 const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => ({ ...recipe, canEdit: false }));
 const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
@@ -276,13 +279,13 @@ describe('CatalogFacade — le profil filtre tout le catalogue', () => {
   });
 });
 
-describe('CatalogFacade — critères lus depuis l’adresse', () => {
-  const arriveAt = async (url: string): Promise<Router> => {
-    const router = TestBed.inject(Router);
-    await router.navigateByUrl(url);
-    return router;
-  };
+const arriveAt = async (url: string): Promise<Router> => {
+  const router = TestBed.inject(Router);
+  await router.navigateByUrl(url);
+  return router;
+};
 
+describe('CatalogFacade — critères lus depuis l’adresse', () => {
   afterEach(() => {
     localStorage.clear();
   });
@@ -410,5 +413,129 @@ describe('CatalogFacade — critères lus depuis l’adresse', () => {
 
     expect(before).toEqual(someCriteria({ vegetarianOnly: true }));
     expect(router.url).toBe('/');
+  });
+});
+
+describe('CatalogFacade — critères écrits dans l’adresse', () => {
+  const settle = (): Promise<void> => TestBed.inject(ApplicationRef).whenStable();
+  const spyLocation = (): SpyLocation => {
+    const location = TestBed.inject(Location);
+    if (!(location instanceof SpyLocation)) throw new Error('Location doublée attendue');
+    return location;
+  };
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideLocationMocks()] });
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('écrit un critère en gardant les autres, sans recopier de paramètre étranger', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/?vegetarien=1&token=jeton-7f3a9c&returnUrl=%2Fcompte');
+
+    facade.updateCriteria({ maxTotalMinutes: 30 });
+    await settle();
+
+    expect(router.url).toBe('/?temps=30&vegetarien=1');
+    expect(facade.criteria()).toEqual(someCriteria({ maxTotalMinutes: 30, vegetarianOnly: true }));
+  });
+
+  it('ne perd aucun de plusieurs changements enchaînés sans attendre la navigation', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/');
+
+    facade.updateCriteria({ difficulties: { Facile: true } });
+    facade.updateCriteria({ difficulties: { Moyen: true } });
+    facade.updateCriteria({ vegetarianOnly: true });
+    await settle();
+
+    expect(router.url).toBe('/?difficulte=facile,moyen&vegetarien=1');
+  });
+
+  it('retire de l’adresse une difficulté décochée puis un temps remis sans limite', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/?temps=30&difficulte=facile,moyen');
+
+    facade.updateCriteria({ difficulties: { Facile: false } });
+    await settle();
+    const withoutEasy = router.url;
+    facade.updateCriteria({ maxTotalMinutes: null });
+    await settle();
+
+    expect([withoutEasy, router.url]).toEqual([
+      '/?temps=30&difficulte=moyen',
+      '/?difficulte=moyen',
+    ]);
+  });
+
+  it('remplace l’entrée d’historique du catalogue à chaque commande', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    await arriveAt('/');
+    const location = spyLocation();
+    const start = location.urlChanges.length;
+
+    facade.updateCriteria({ maxTotalMinutes: 30 });
+    await settle();
+    facade.updateCriteria({ vegetarianOnly: true });
+    await settle();
+    facade.resetCriteria();
+    await settle();
+    facade.updateCriteria({ difficulties: { Difficile: true } });
+    await settle();
+    facade.resetFilters();
+    await settle();
+
+    expect(location.urlChanges.slice(start)).toEqual([
+      'replace: /?temps=30',
+      'replace: /?temps=30&vegetarien=1',
+      'replace: /',
+      'replace: /?difficulte=difficile',
+      'replace: /',
+    ]);
+  });
+
+  it('ajoute une seule entrée depuis une autre page, que Retour referme', async () => {
+    const { facade } = await startFacade(CRITERIA_CATALOGUE);
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: '', pathMatch: 'full', children: [] },
+      { path: 'compte', children: [] },
+    ]);
+    router.setUpLocationChangeListener();
+    await arriveAt('/compte');
+    const location = spyLocation();
+    const start = location.urlChanges.length;
+
+    facade.updateCriteria({ maxTotalMinutes: 30 });
+    await settle();
+    facade.updateCriteria({ vegetarianOnly: true });
+    await settle();
+    const changes = location.urlChanges.slice(start);
+    await goBack(router, location);
+    await settle();
+
+    expect(changes).toEqual(['/?temps=30', 'replace: /?temps=30&vegetarien=1']);
+    expect(router.url).toBe('/compte');
+  });
+
+  it('réinitialise les critères seuls : onglet, recherche et profil restent', async () => {
+    storeActiveProfile('kids');
+    const { facade, recipes } = await startFacade(CRITERIA_CATALOGUE);
+    const router = await arriveAt('/?temps=15&difficulte=difficile&vegetarien=1');
+    recipes.setActiveCategory('Végétarien');
+    recipes.setSearchQuery('lentilles');
+
+    facade.resetCriteria();
+    await settle();
+
+    expect(router.url).toBe('/');
+    expect(facade.criteria()).toEqual(NO_CRITERIA);
+    expect(recipes.activeCategory()).toBe('Végétarien');
+    expect(recipes.searchQuery()).toBe('lentilles');
+    expect(TestBed.inject(ProfileService).activeProfile().id).toBe('kids');
+    expect(storedProfileId()).toBe('kids');
   });
 });

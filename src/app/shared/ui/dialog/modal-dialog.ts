@@ -23,6 +23,7 @@ const FOCUSABLE =
 })
 export class ModalDialog {
   readonly initialFocus = input.required<HTMLElement>();
+  readonly closeOnBackdrop = input(true);
   readonly dismissed = output();
 
   private readonly dialog = inject<ElementRef<HTMLDialogElement>>(ElementRef).nativeElement;
@@ -57,7 +58,9 @@ export class ModalDialog {
   }
 
   protected dismissOnBackdrop(event: MouseEvent): void {
-    if (event.target === this.dialog && this.pressStartedOnBackdrop) this.dismiss();
+    if (this.closeOnBackdrop() && event.target === this.dialog && this.pressStartedOnBackdrop) {
+      this.dismiss();
+    }
   }
 
   protected dismiss(): void {

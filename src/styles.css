@@ -85,6 +85,17 @@ body {
   }
 }
 
+@keyframes celebration-pop {
+  0% {
+    transform: scale(0.4) rotate(-12deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.2) rotate(6deg);
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   dialog.app-dialog[open] {
     animation: dialog-in 200ms ease-out;
@@ -92,6 +103,10 @@ body {
 
   dialog.app-dialog[open]::backdrop {
     animation: backdrop-in 200ms ease-out;
+  }
+
+  dialog.app-dialog[open] .celebration-pop {
+    animation: celebration-pop 600ms ease-out;
   }
 }
 

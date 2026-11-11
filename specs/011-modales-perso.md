@@ -592,10 +592,125 @@ Scaffold dû au GREEN : aucun nouveau symbole. Il reste la migration de
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 11:08, 11 failed / 1657 total — assertions comportementales, sans scaffold ; typecheck, lint, test:server et format verts).
 
+### Tranche 3 — écran de fin du mode cuisine, puis garde CA1
+
+**Montage** — `src/app/components/cooking-mode/cooking-mode.spec.ts` (nouveau ; aucun test du mode
+cuisine n'existait). `openCookingMode()` rend `CookingModeComponent` avec les providers HTTP de la
+fiche (session, catalogue et favoris répondus, sinon `whenStable` attend les requêtes), puis
+`RecipeService.startCookingMode(recette)`. La recette (`aRecipe`) a 3 étapes titrées, la première
+« Préparer les légumes », et la photo `https://images.example.com/gratin.jpg`. `finishLastStep()`
+clique deux fois « Étape suivante → », vérifie « ÉPISODE 3 SUR 3 », clique « 🎉 Recette terminée ! »
+et exige `getByRole('dialog', { name: 'Bon appétit !' })`, vrai `HTMLDialogElement`.
+`CookingCelebration` n'a pas de spec isolé : composant présentationnel, couvert par son parent.
+
+Tests (9, dans `describe('CookingModeComponent — écran de fin')`) :
+
+- **Ouverture** : la `dialog` nommée « Bon appétit ! » et décrite par « Vous avez terminé « Gratin
+  de la maison ». », aucune `alertdialog`, `aria-modal="true"`, `openedAsModal` vrai ; ses `img`
+  valent exactement `[[src de la recette, alt ""]]` (photo décorative, le titre est à côté) ; ses
+  boutons valent `['Terminer', 'Recommencer']`.
+- **Plus d'alert** : `vi.spyOn(window, 'alert')` n'est jamais appelé quand on termine la recette.
+- **Focus et bouclage** : `document.activeElement` est « Terminer » ; `tab()`, `tab()`,
+  `tab({ shift: true })`, `tab({ shift: true })` visitent Recommencer, Terminer, Recommencer,
+  Terminer.
+- **Sortie** (`it.each`, 2 tests : « Terminer », Échap) : plus de `dialog`, plus de titre `h2` du
+  mode cuisine, `RecipeService.cookingModeRecipe()` vaut `null` ; à la réouverture, « ÉPISODE 1
+  SUR 3 » et aucune `dialog`.
+- **Minuteur** : à la dernière étape, `vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })`
+  (seul le minuteur est simulé, l'ordonnanceur zoneless garde ses vrais `setTimeout`), « Start »,
+  3 s → « 00:03 » ; puis fin, « Terminer », réouverture et 5 s de plus → « 00:00 » et bouton
+  « Start » (minuteur remis à zéro **et** arrêté).
+- **Fond ignoré** (décision du 2026-11-11) : `userEvent.click(dialog)` laisse la `dialog`
+  connectée et modale, le mode cuisine ouvert sur la même recette, « ÉPISODE 3 SUR 3 ».
+- **Recommencer** : plus de `dialog`, « ÉPISODE 1 SUR 3 », mode cuisine ouvert, et
+  `document.activeElement` est le titre `h3` « Préparer les légumes ».
+- **axe** : `axe.run(dialog)` avec les options WCAG 2.2 AA des tranches 1-2 : aucune violation.
+
+**Garde CA1** — `scripts/lint-guards.spec.ts` (nouveau, Vitest Node via `pnpm test:server`, qui
+inclut déjà `scripts/**/*.spec.ts`) : l'API `ESLint` (`cwd` = racine du dépôt, donc
+`eslint.config.js`) lint un échantillon contenant `alert(`, `confirm(` et `window.prompt(` avec
+`lintText(…, { filePath: 'src/main.ts' })`. On attend `fatalErrorCount` 0 et exactement trois
+messages `no-alert`, lignes 2, 3, 4, sévérité 2.
+
+- Pourquoi `src/main.ts` : le lint typé (`projectService`) refuse un fichier inconnu du projet
+  TypeScript (« Parsing error: … was not found by the project service », vérifié). Le contenu est
+  remplacé par l'échantillon, le fichier sur disque n'est pas touché ; le point d'entrée est le
+  chemin le plus stable du bloc `src/**/*.ts`.
+- `fatalErrorCount` 0 garantit que l'échec vient de la règle absente, pas d'un parsing raté.
+
+**Adaptations** : aucune. Aucun test ne simule `window.alert` ni n'exerce la fin du mode cuisine.
+Comptage `expect(` : `cooking-mode.spec.ts` 0 → 29, `scripts/lint-guards.spec.ts` 0 → 2 ; aucun
+autre fichier de test modifié.
+
+**Sweeps** :
+
+- `spyOn(window`, `window.alert`, `'alert'` dans les specs : seul le nouveau test ; les autres
+  occurrences sont des rôles ARIA `alert`, sans rapport.
+- `Recette terminée`, `startCookingMode`, `cookingModeRecipe`, `exitCookingMode`, `ÉPISODE`,
+  `Quitter le lecteur` dans les specs : aucun autre test. `app-icons.spec.ts` ne touche que l'icône
+  du bouton « Cuisiner en direct » de la fiche, inchangé.
+- Le libellé « Félicitations ! Bon appétit… » n'est asserté par aucun test.
+- État seedé : `finished` vaut `false` par défaut, le mode cuisine fermé ne rend rien ; `App`
+  rend `CookingModeComponent` sans recette, donc aucune suite du shell n'est impactée (vérifié par
+  la sonde : 67/67 fichiers verts).
+- `grep -rnE '\b(alert|confirm|prompt)\(' src/app --include='*.ts'` hors specs, après sonde : seuls
+  des méthodes ou signals homonymes (`this.confirm(…)`, `alert()`, `prompt()` en template), que
+  `no-alert` ne signale pas (`pnpm lint` vert avec la règle active).
+
+**Sonde réaliste jetable** :
+
+- Contenu : `CookingCelebration` (`features/recipes/ui/cooking-celebration.ts`) conforme au § 4,
+  `cooking-mode.ts` migré (`finished`, `finishCooking`, `finish`, `restart` + `afterNextRender`
+  sur `#stepHeading` `tabindex="-1"`), `ModalDialog` avec un input `closeOnBackdrop` (défaut
+  `true`, `false` pour la célébration), `'no-alert': 'error'` dans le bloc `src/**/*.ts`.
+- Avec la sonde : `pnpm run test` 67/67 fichiers, **1666/1666** ; `pnpm run test:server` 41/41,
+  **1203/1203** ; `typecheck`, `lint`, `format:check` verts. `printf "alert('x');\n" | pnpm exec
+eslint --stdin --stdin-filename src/main.ts` → `1:1 error Unexpected alert no-alert`.
+- Mutations (chacune isolée, sonde restaurée entre deux) :
+  - fond non ignoré (`closeOnBackdrop` à `true`) : le test « fond » tombe ;
+  - sans focus du titre après « Recommencer » : le test « Recommencer » tombe ;
+  - `finish` sans retour à l'étape 1 ni remise à zéro : 3 tests tombent (2 sorties, minuteur) ;
+  - remise à zéro du minuteur seule retirée : le test minuteur tombe ;
+  - `window.alert` conservé dans `finishCooking` : le test « plus d'alert » tombe ;
+  - focus initial sur « Recommencer » : le test focus tombe ;
+  - `alt` = titre de la recette : le test d'ouverture tombe ;
+  - `dismissed` non relié (Échap ignoré) : le test Échap tombe.
+- Retrait fichier par fichier : `modal-dialog.ts`, `cooking-mode.ts`, `eslint.config.js` restaurés
+  depuis leur copie, `cooking-celebration.ts` supprimé ; `git diff --quiet` confirme les fichiers
+  suivis identiques à `HEAD`.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 11:24, après `pnpm run ng cache clean`, sans scaffold : le spec n'importe
+  aucun symbole nouveau.
+- `pnpm run typecheck`, `pnpm run lint`, `pnpm run format:check` verts.
+- `pnpm run test` : **9 failed / 1666 total** (1 fichier en échec, 66 verts). Les 9 échecs sont
+  `TestingLibraryElementError: Unable to find an accessible element with the role "dialog" and
+name "Bon appétit !"` (comportement absent : la fin appelle encore `alert`). Aucune erreur de
+  harnais ; le test minuteur franchit « 00:03 » avant d'échouer sur la modale.
+- `pnpm run test:server` : **1 failed / 1203 total** : `lint-guards.spec.ts`, `AssertionError`,
+  messages `no-alert` attendus 3, reçus `[]` (règle absente).
+- Tranches 1 et 2 vertes : `my-recipes-page.spec.ts` et `recipe-detail-modal.spec.ts` passent.
+
+Scaffold dû au GREEN (aucun symbole référencé par les tests) :
+
+- `src/app/features/recipes/ui/cooking-celebration.ts` : `CookingCelebration`
+  (`app-cooking-celebration`), `recipe = input.required<Pick<Recipe, 'title' | 'imageUrl'>>()`,
+  sorties `finish` et `restart`.
+- `src/app/components/cooking-mode/cooking-mode.ts` : `finished`, `finish()`, `restart()`, titre
+  d'étape `h3` focalisable, plus d'`alert(`.
+- `src/app/shared/ui/dialog/modal-dialog.ts` : un moyen d'ignorer le clic sur le fond pour la
+  célébration (la décision du 2026-11-11 remplace « fond = Terminer » ; la sonde a pris un input
+  `closeOnBackdrop`, défaut `true`, sans effet sur la confirmation). Choix laissé au GREEN.
+- `eslint.config.js` : `'no-alert': 'error'` dans le bloc `files: ['src/**/*.ts']`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 11:24, 9 failed / 1666 total côté front, et 1 failed / 1203 total côté serveur ; assertions comportementales, sans scaffold ; typecheck, lint et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — « Mes recettes » demande confirmation dans une modale maison** : GREEN 1646 passed / 1646 total · refactor : bouclage Tab de `ModalDialog` réécrit sans ternaire imbriqué (paire bord / cible)
 - **Tranche 2 — la fiche recette utilise la même modale** : GREEN 1657 passed / 1657 total · refactor : aucun (migration de trois lignes, aucun doublon à factoriser)
+- **Tranche 3 — écran de fin du mode cuisine, puis garde CA1** : GREEN 1666 passed / 1666 total (serveur : `lint-guards` vert) · refactor : remise à l'étape 1 commune à `finish` et `restart` sortie dans `backToFirstStep()`
 
 ## Implémentation
 
@@ -626,3 +741,28 @@ Implémentée par la session principale :
 - Le template passe la recette (`confirmDelete(r)`) au lieu de son id.
 - Aucun changement dans la fiche elle-même : la confirmation vit dans l'hôte unique du shell.
   Échap la ferme donc sans remonter jusqu'au fond de la fiche.
+
+### Tranche 3
+
+- `ModalDialog` gagne `closeOnBackdrop = input(true)` : le clic sur le fond n'émet `dismissed`
+  que si l'input est vrai. La confirmation ne le passe pas et garde son comportement ;
+  `CookingCelebration` le met à `false` (décision du 2026-11-11). Échap passe toujours par
+  l'événement natif `close`, donc équivaut à « Terminer ».
+- `CookingCelebration` (`features/recipes/ui/cooking-celebration.ts`) : `<dialog appModalDialog>`
+  sans `role` explicite, `aria-modal`, nommé par `h2#celebration-title`, décrit par
+  `p#celebration-recipe` ; photo `alt=""` ; emoji « 🎉 » `aria-hidden` animé par
+  `celebration-pop` (600 ms, dans `styles.css`, sous `prefers-reduced-motion: no-preference`) ;
+  boutons « Terminer » (focus initial) puis « Recommencer ».
+- `CookingModeComponent` : `finished` (signal), `finishCooking()` arrête et remet le minuteur à
+  zéro puis ouvre l'écran de fin ; `finish()` et `restart()` partagent `backToFirstStep()`
+  (`finished` à faux, étape 1, minuteur remis à zéro) ; `finish()` sort ensuite du mode cuisine.
+  `restart()` focalise le `h3` d'étape (`#stepHeading`, `tabindex="-1"`, `focus:outline-none`)
+  par `afterNextRender`, après la restitution du focus par `ModalDialog` à sa destruction.
+- `eslint.config.js` : `'no-alert': 'error'` dans le bloc `src/**/*.ts`.
+  `printf "alert('x');\n" | pnpm exec eslint --stdin --stdin-filename src/main.ts` →
+  `1:1 error Unexpected alert no-alert`. Le `grep` des appels `alert(` / `confirm(` / `prompt(`
+  hors specs ne renvoie que des méthodes ou signals homonymes, que la règle ne signale pas
+  (`pnpm run lint` vert).
+- Vérification navigateur CA5/CA6 (1280 et 375 px) non jouée : aucun serveur autorisé par le
+  brief. Elle reste due, et porte sur des surfaces atteignables (mode cuisine, « Mes recettes »,
+  fiche).

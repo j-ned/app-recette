@@ -6,8 +6,8 @@ import { UserIdSchema } from '../auth/auth-service.js';
 import { createInMemoryStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
-import { aTestUser, openSession, type TestSession } from '../testing/session.js';
-import { buildTestApp } from '../testing/test-app.js';
+import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
+import { buildTestApp, TEST_ORIGIN } from '../testing/test-app.js';
 import {
   type CommentAuthor,
   createInMemoryCommentStore,
@@ -311,5 +311,391 @@ describe('Commentaires — pagination', () => {
     const res = await app.request(commentsPath(demo, `cursor=${encodeURIComponent(cursor)}`));
 
     expect(await receivedProblem(res)).toEqual(problemResponse(400));
+  });
+});
+
+const commentPath = (commentId: string) => `/api/comments/${commentId}`;
+
+const jsonRequest = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+const NOW = Date.UTC(2026, 10, 11, 12, 0, 30);
+const fixedClock = { now: () => NOW };
+const NOW_ISO = '2026-11-11T12:00:30.000Z';
+
+const publish = (session: TestSession, recipeId: string, body: unknown) =>
+  session.request(commentsPath(recipeId), jsonRequest('POST', body));
+
+const edit = (session: TestSession, commentId: string, body: unknown) =>
+  session.request(commentPath(commentId), jsonRequest('PATCH', body));
+
+const erase = (session: TestSession, commentId: string) =>
+  session.request(commentPath(commentId), { method: 'DELETE' });
+
+const createdResponse = (body: unknown) => ({
+  status: 201,
+  mediaType: 'application/json',
+  body,
+});
+
+const okResponse = (body: unknown) => ({ status: 200, mediaType: 'application/json', body });
+
+const anyId = expect.stringMatching(/.+/) as unknown;
+
+async function idsOn(
+  app: { request: (path: string) => Response | Promise<Response> },
+  recipeId: string,
+) {
+  return (await pageOf(await app.request(commentsPath(recipeId, 'limit=50')))).items.map(
+    (item) => item.id,
+  );
+}
+
+describe('Commentaires — publier', () => {
+  it('publie le commentaire d’une personne connectée et rend sa vue, horodatée par l’horloge', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(ana, demo, { kind: 'suggestion', body: 'Un peu moins de crème ?' });
+
+    expect(await received(res)).toEqual(
+      createdResponse({
+        id: anyId,
+        kind: 'suggestion',
+        body: 'Un peu moins de crème ?',
+        authorName: 'Ana',
+        createdAt: NOW_ISO,
+        editedAt: null,
+        canEdit: true,
+        canDelete: true,
+      }),
+    );
+  });
+
+  it('signe le commentaire du nom de la personne connectée', async () => {
+    const { cleo } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(cleo, demo, { kind: 'avis', body: 'Parfait.' });
+
+    expect(await received(res)).toMatchObject({ status: 201, body: { authorName: 'Cléo' } });
+  });
+
+  it('place le commentaire publié en tête de la liste lue par tous', async () => {
+    const { app, ana, bob, post } = await buildCommentsApp({ clock: fixedClock });
+    const older = await post(demo, bob, 'Bob', 1);
+
+    const res = await publish(ana, demo, { kind: 'avis', body: 'Délicieux.' });
+    const created = z.object({ id: z.string() }).safeParse(await res.json()).data;
+
+    expect(res.status).toBe(201);
+    expect(await idsOn(app, demo)).toEqual([created?.id, older.id]);
+  });
+
+  it('enregistre le texte sans les espaces qui l’entourent', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(ana, demo, { kind: 'avis', body: '   Délicieux.   ' });
+
+    expect(await received(res)).toMatchObject({ status: 201, body: { body: 'Délicieux.' } });
+  });
+
+  it('accepte un texte de 500 caractères exactement', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(ana, demo, { kind: 'avis', body: 'é'.repeat(500) });
+
+    expect(res.status).toBe(201);
+  });
+
+  it('ne livre ni l’identifiant ni l’e-mail de l’auteur dans la réponse', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const text = await (await publish(ana, demo, { kind: 'avis', body: 'Parfait.' })).text();
+
+    expect(text).toContain('"authorName":"Ana"');
+    expect(text).not.toContain(ana.userId);
+    expect(text).not.toContain(ana.email);
+    expect(text).not.toContain('authorId');
+  });
+
+  it('refuse 401 un commentaire sans session, sans rien enregistrer', async () => {
+    const { app } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await app.request(
+      commentsPath(demo),
+      browserRequest(jsonRequest('POST', { kind: 'avis', body: 'Parfait.' })),
+    );
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(401));
+    expect(await idsOn(app, demo)).toEqual([]);
+  });
+
+  it('refuse 404 un commentaire sur une recette inconnue', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(ana, 'recette-inconnue', { kind: 'avis', body: 'Parfait.' });
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(404));
+  });
+
+  it.each([
+    { label: 'un type inconnu', body: { kind: 'autre', body: 'Parfait.' } },
+    { label: 'sans type', body: { body: 'Parfait.' } },
+    { label: 'un texte vide', body: { kind: 'avis', body: '' } },
+    { label: 'un texte fait d’espaces', body: { kind: 'avis', body: '   ' } },
+    { label: 'un texte de 501 caractères', body: { kind: 'avis', body: 'a'.repeat(501) } },
+    { label: 'sans texte', body: { kind: 'avis' } },
+  ])('refuse 400 $label, sans rien enregistrer', async ({ body }) => {
+    const { app, ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await publish(ana, demo, body);
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(400));
+    expect(await idsOn(app, demo)).toEqual([]);
+  });
+
+  it('répond 429 avec Retry-After au-delà de 5 commentaires par minute et par IP', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+    const publishFrom = (ip: string) =>
+      ana.request(commentsPath(demo), {
+        ...jsonRequest('POST', { kind: 'avis', body: 'Encore un avis.' }),
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      });
+
+    const statuses = [];
+    for (let i = 0; i < 5; i++) statuses.push((await publishFrom('203.0.113.7')).status);
+    const blocked = await publishFrom('203.0.113.7');
+    const otherIp = await publishFrom('198.51.100.9');
+
+    expect(statuses).toEqual(Array<number>(5).fill(201));
+    expect(blocked.headers.get('retry-after')).toBe('30');
+    expect(await receivedProblem(blocked)).toEqual(problemResponse(429));
+    expect(otherIp.status).toBe(201);
+  });
+});
+
+describe('Commentaires — modifier', () => {
+  it('laisse l’auteur modifier son texte, garde le type et date la modification', async () => {
+    const { ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1, 'Un peu moins de sel ?');
+
+    const res = await edit(ana, comment.id, { body: 'Un peu moins de poivre ?' });
+
+    expect(await received(res)).toEqual(
+      okResponse({
+        ...publicView(comment, { canEdit: true, canDelete: true }),
+        body: 'Un peu moins de poivre ?',
+        editedAt: NOW_ISO,
+      }),
+    );
+  });
+
+  it('laisse l’auteur changer le type sans toucher au texte', async () => {
+    const { ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    const res = await edit(ana, comment.id, { kind: 'suggestion' });
+
+    expect(await received(res)).toEqual(
+      okResponse({
+        ...publicView(comment, { canEdit: true, canDelete: true }),
+        kind: 'suggestion',
+        editedAt: NOW_ISO,
+      }),
+    );
+  });
+
+  it('montre la modification à tous les lecteurs', async () => {
+    const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    await edit(ana, comment.id, { kind: 'suggestion', body: 'Texte corrigé' });
+
+    expect(await received(await app.request(commentsPath(demo)))).toEqual(
+      pageResponse(
+        [
+          {
+            ...publicView(comment, noRights),
+            kind: 'suggestion',
+            body: 'Texte corrigé',
+            editedAt: NOW_ISO,
+          },
+        ],
+        null,
+      ),
+    );
+  });
+
+  it.each([
+    { who: 'la propriétaire de la recette', editor: 'cleo' },
+    { who: 'une autre personne', editor: 'bob' },
+  ] as const)('refuse 403 la modification par $who, sans rien changer', async ({ editor }) => {
+    const testApp = await buildCommentsApp({ clock: fixedClock });
+    const { app, store, ana, post } = testApp;
+    const recipe = await store.create(
+      aCreateRecipeInput(),
+      UserIdSchema.parse(testApp.cleo.userId),
+    );
+    const comment = await post(recipe.id, ana, 'Ana', 1, 'Texte d’origine');
+
+    const res = await edit(testApp[editor], comment.id, { body: 'Texte réécrit' });
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(403));
+    expect(await received(await app.request(commentsPath(recipe.id)))).toEqual(
+      pageResponse([publicView(comment, noRights)], null),
+    );
+  });
+
+  it('refuse 404 la modification d’un commentaire inconnu', async () => {
+    const { ana } = await buildCommentsApp({ clock: fixedClock });
+
+    const res = await edit(ana, 'commentaire-inconnu', { body: 'Texte' });
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(404));
+  });
+
+  it('refuse 401 une modification sans session, sans rien changer', async () => {
+    const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    const res = await app.request(
+      commentPath(comment.id),
+      browserRequest(jsonRequest('PATCH', { body: 'Texte réécrit' })),
+    );
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(401));
+    expect(await received(await app.request(commentsPath(demo)))).toEqual(
+      pageResponse([publicView(comment, noRights)], null),
+    );
+  });
+
+  it.each([
+    { label: 'rien à modifier', body: {} },
+    { label: 'un texte vide', body: { body: '' } },
+    { label: 'un texte de 501 caractères', body: { body: 'a'.repeat(501) } },
+    { label: 'un type inconnu', body: { kind: 'autre' } },
+  ])('refuse 400 $label, sans rien changer', async ({ body }) => {
+    const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    const res = await edit(ana, comment.id, body);
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(400));
+    expect(await received(await app.request(commentsPath(demo)))).toEqual(
+      pageResponse([publicView(comment, noRights)], null),
+    );
+  });
+});
+
+describe('Commentaires — supprimer', () => {
+  it('laisse l’auteur supprimer son commentaire', async () => {
+    const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+    const kept = await post(demo, ana, 'Ana', 2);
+
+    const res = await erase(ana, comment.id);
+
+    expect(res.status).toBe(204);
+    expect(await res.text()).toBe('');
+    expect(await idsOn(app, demo)).toEqual([kept.id]);
+  });
+
+  it('laisse la propriétaire de la recette supprimer le commentaire d’une autre personne', async () => {
+    const { app, store, ana, cleo, post } = await buildCommentsApp({ clock: fixedClock });
+    const recipe = await store.create(aCreateRecipeInput(), UserIdSchema.parse(cleo.userId));
+    const comment = await post(recipe.id, ana, 'Ana', 1);
+
+    const res = await erase(cleo, comment.id);
+
+    expect(res.status).toBe(204);
+    expect(await idsOn(app, recipe.id)).toEqual([]);
+  });
+
+  it('refuse 403 la suppression par une personne sans lien, sans rien supprimer', async () => {
+    const { app, store, ana, bob, cleo, post } = await buildCommentsApp({ clock: fixedClock });
+    const recipe = await store.create(aCreateRecipeInput(), UserIdSchema.parse(cleo.userId));
+    const comment = await post(recipe.id, ana, 'Ana', 1);
+
+    const res = await erase(bob, comment.id);
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(403));
+    expect(await idsOn(app, recipe.id)).toEqual([comment.id]);
+  });
+
+  it('ne laisse sur une recette de démonstration que l’auteur supprimer son commentaire', async () => {
+    const { app, ana, bob, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    const byOther = await erase(bob, comment.id);
+    const remaining = await idsOn(app, demo);
+    const byAuthor = await erase(ana, comment.id);
+
+    expect(await receivedProblem(byOther)).toEqual(problemResponse(403));
+    expect(remaining).toEqual([comment.id]);
+    expect(byAuthor.status).toBe(204);
+    expect(await idsOn(app, demo)).toEqual([]);
+  });
+
+  it('refuse 404 la suppression d’un commentaire inconnu, ou déjà supprimé', async () => {
+    const { ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+    await erase(ana, comment.id);
+
+    const unknown = await erase(ana, 'commentaire-inconnu');
+    const again = await erase(ana, comment.id);
+
+    expect(await receivedProblem(unknown)).toEqual(problemResponse(404));
+    expect(await receivedProblem(again)).toEqual(problemResponse(404));
+  });
+
+  it('refuse 401 une suppression sans session, sans rien supprimer', async () => {
+    const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+
+    const res = await app.request(commentPath(comment.id), browserRequest({ method: 'DELETE' }));
+
+    expect(await receivedProblem(res)).toEqual(problemResponse(401));
+    expect(await idsOn(app, demo)).toEqual([comment.id]);
+  });
+});
+
+describe('Commentaires — modération du débit et CORS', () => {
+  it('répond 429 au-delà de 60 modifications et suppressions par minute et par IP', async () => {
+    const { ana, post } = await buildCommentsApp({ clock: fixedClock });
+    const comment = await post(demo, ana, 'Ana', 1);
+    const editFrom = (ip: string) =>
+      ana.request(commentPath(comment.id), {
+        ...jsonRequest('PATCH', { body: 'Texte corrigé' }),
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      });
+
+    const statuses = [];
+    for (let i = 0; i < 60; i++) statuses.push((await editFrom('203.0.113.7')).status);
+    const blocked = await editFrom('203.0.113.7');
+    const otherIp = await editFrom('198.51.100.9');
+
+    expect(statuses).toEqual(Array<number>(60).fill(200));
+    expect(blocked.headers.get('retry-after')).toBe('30');
+    expect(await receivedProblem(blocked)).toEqual(problemResponse(429));
+    expect(otherIp.status).toBe(200);
+  });
+
+  it('accepte le préflight CORS d’une modification depuis une origine déclarée', async () => {
+    const { app } = await buildCommentsApp();
+
+    const res = await app.request(commentPath('c-1'), {
+      method: 'OPTIONS',
+      headers: {
+        origin: TEST_ORIGIN,
+        'access-control-request-method': 'PATCH',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+
+    expect(res.status).toBe(204);
+    expect(res.headers.get('access-control-allow-origin')).toBe(TEST_ORIGIN);
+    expect(res.headers.get('access-control-allow-methods')?.split(',')).toContain('PATCH');
   });
 });

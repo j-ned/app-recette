@@ -95,3 +95,16 @@ export async function answerComments(
   await Promise.resolve();
   for (const req of httpMock.match(isCommentsRead)) req.flush(page);
 }
+
+export const publishComment = (recipeId: string) => ({
+  method: 'POST',
+  url: `/api/recipes/${recipeId}/comments`,
+});
+export const editComment = (commentId: string) => ({
+  method: 'PATCH',
+  url: `/api/comments/${commentId}`,
+});
+export const deleteComment = (commentId: string) => ({
+  method: 'DELETE',
+  url: `/api/comments/${commentId}`,
+});

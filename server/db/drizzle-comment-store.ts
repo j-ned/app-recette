@@ -28,20 +28,31 @@ const toStoredComment = (row: CommentRow): StoredComment =>
     updatedAt: row.updatedAt?.toISOString() ?? null,
   });
 
+const joinedColumns = {
+  id: recipeComments.id,
+  recipeId: recipeComments.recipeId,
+  authorId: recipeComments.authorId,
+  authorName: users.name,
+  kind: recipeComments.kind,
+  body: recipeComments.body,
+  createdAt: recipeComments.createdAt,
+  updatedAt: recipeComments.updatedAt,
+};
+
 export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
+  const getById = async (id: string): Promise<StoredComment | null> => {
+    const [row] = await db
+      .select(joinedColumns)
+      .from(recipeComments)
+      .innerJoin(users, eq(users.id, recipeComments.authorId))
+      .where(eq(recipeComments.id, id));
+    return row ? toStoredComment(row) : null;
+  };
+
   return {
     async page(recipeId, { after, limit }) {
       const rows = await db
-        .select({
-          id: recipeComments.id,
-          recipeId: recipeComments.recipeId,
-          authorId: recipeComments.authorId,
-          authorName: users.name,
-          kind: recipeComments.kind,
-          body: recipeComments.body,
-          createdAt: recipeComments.createdAt,
-          updatedAt: recipeComments.updatedAt,
-        })
+        .select(joinedColumns)
         .from(recipeComments)
         .innerJoin(users, eq(users.id, recipeComments.authorId))
         .where(
@@ -77,6 +88,25 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
         )
         .returning();
       return row ? toStoredComment({ ...row, authorName: author.name }) : null;
+    },
+
+    getById,
+
+    async update(id, { kind, body }, at) {
+      const [row] = await db
+        .update(recipeComments)
+        .set({ kind, body, updatedAt: at })
+        .where(eq(recipeComments.id, id))
+        .returning({ id: recipeComments.id });
+      return row ? getById(row.id) : null;
+    },
+
+    async remove(id) {
+      const removed = await db
+        .delete(recipeComments)
+        .where(eq(recipeComments.id, id))
+        .returning({ id: recipeComments.id });
+      return removed.length > 0;
     },
   };
 }

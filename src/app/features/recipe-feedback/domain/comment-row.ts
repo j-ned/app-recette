@@ -10,6 +10,9 @@ export type CommentRow = Readonly<{
   createdAt: string;
   publishedAgo: string;
   publishedAt: string;
+  edited: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
 }>;
 
 const KIND_LABELS: Readonly<Record<CommentKind, string>> = {
@@ -27,5 +30,8 @@ export function toCommentRow(comment: RecipeComment, nowMs: number): CommentRow 
     createdAt: comment.createdAt,
     publishedAgo: relativeTime(comment.createdAt, nowMs),
     publishedAt: exactDateTime(comment.createdAt),
+    edited: comment.editedAt !== null,
+    canEdit: comment.canEdit,
+    canDelete: comment.canDelete,
   };
 }

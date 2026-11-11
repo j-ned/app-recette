@@ -253,6 +253,93 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     expect(await comments.page(created.id, ALL)).toEqual({ items: [], next: null });
     expect((await comments.page(first, ALL)).items).toEqual([kept]);
   });
+
+  it('relit un commentaire par son identifiant, avec le nom de son auteur', async () => {
+    const created = await post(first, ana, 1);
+    await post(first, bob, 2);
+
+    expect(await comments.getById(created.id)).toEqual(created);
+  });
+
+  it('ne trouve ni un commentaire inconnu, ni un commentaire d’une recette supprimée', async () => {
+    const recipe = await harness.recipes.create(aCreateRecipeInput(), bob.id);
+    const orphan = await post(recipe.id, ana, 1);
+    await harness.recipes.delete(recipe.id);
+
+    expect(await comments.getById('commentaire-inconnu')).toBeNull();
+    expect(await comments.getById(orphan.id)).toBeNull();
+  });
+
+  it('modifie le texte, garde le type et la date de publication, et date la modification', async () => {
+    const created = await comments.create(
+      first,
+      ana,
+      aCommentInput({ kind: 'suggestion', body: 'Un peu moins de sel ?' }),
+      atMinute(0),
+    );
+    assert(created, 'commentaire attendu');
+
+    const updated = await comments.update(
+      created.id,
+      { body: 'Un peu moins de poivre ?' },
+      atMinute(45),
+    );
+
+    const expected = {
+      ...created,
+      body: 'Un peu moins de poivre ?',
+      updatedAt: '2026-11-11T10:45:00.000Z',
+    };
+    expect(updated).toEqual(expected);
+    expect((await comments.page(first, ALL)).items).toEqual([expected]);
+  });
+
+  it('change le type sans toucher au texte', async () => {
+    const created = await post(first, ana, 1, 'Ajoutez une pincée de muscade.');
+
+    const updated = await comments.update(created.id, { kind: 'suggestion' }, atMinute(2));
+
+    expect(updated).toEqual({
+      ...created,
+      kind: 'suggestion',
+      updatedAt: '2026-11-11T10:02:00.000Z',
+    });
+  });
+
+  it('ne modifie que le commentaire visé', async () => {
+    const target = await post(first, ana, 1);
+    const other = await post(first, bob, 2);
+
+    await comments.update(target.id, { body: 'Texte corrigé' }, atMinute(3));
+
+    expect(await comments.getById(other.id)).toEqual(other);
+  });
+
+  it('refuse de modifier un commentaire inconnu', async () => {
+    await post(first, ana, 1);
+
+    expect(await comments.update('commentaire-inconnu', { body: 'Texte' }, atMinute(2))).toBeNull();
+  });
+
+  it('supprime le seul commentaire visé, puis répond qu’il n’existe plus', async () => {
+    const target = await post(first, ana, 1);
+    const kept = await post(first, bob, 2);
+
+    const removed = await comments.remove(target.id);
+    const again = await comments.remove(target.id);
+
+    expect(removed).toBe(true);
+    expect(again).toBe(false);
+    expect((await comments.page(first, ALL)).items).toEqual([kept]);
+    expect(await comments.getById(target.id)).toBeNull();
+  });
+
+  it('refuse de supprimer un commentaire inconnu', async () => {
+    const kept = await post(first, ana, 1);
+
+    expect(await comments.remove('commentaire-inconnu')).toBe(false);
+    expect((await comments.page(first, ALL)).items).toEqual([kept]);
+  });
 });
 
 describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
@@ -294,6 +381,17 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
 
     const { items } = await harness.comments.page(first, ALL);
     expect(items.map((comment) => comment.authorName)).toEqual(['Ana Martin']);
+  });
+
+  it('relit par identifiant le nom courant de l’auteur après un renommage', async () => {
+    await insertDirectly([{ id: 'c-1', authorId: ana.id, createdAt: atMinute(1) }]);
+
+    await harness.db
+      .update(schema.users)
+      .set({ name: 'Ana Martin' })
+      .where(eq(schema.users.id, ana.id));
+
+    expect((await harness.comments.getById('c-1'))?.authorName).toBe('Ana Martin');
   });
 
   it('lit une page et les noms de tous ses auteurs en une seule requête', async () => {

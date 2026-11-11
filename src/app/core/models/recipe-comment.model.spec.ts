@@ -1,7 +1,9 @@
 import {
   CommentPageQuerySchema,
   CommentPageSchema,
+  CreateCommentSchema,
   RecipeCommentSchema,
+  UpdateCommentSchema,
 } from './recipe-comment.model';
 
 const served = {
@@ -86,5 +88,69 @@ describe('CommentPageQuerySchema (paramètres de lecture d’une page)', () => {
     ['un curseur de 201 caractères', { cursor: 'A'.repeat(201) }],
   ])('refuse %s', (_case, query) => {
     expect(CommentPageQuerySchema.safeParse(query).success).toBe(false);
+  });
+});
+
+const messagesOf = (result: { error?: { issues: readonly { message: string }[] } | undefined }) =>
+  result.error?.issues.map((issue) => issue.message) ?? [];
+
+describe('CreateCommentSchema (commentaire à publier)', () => {
+  it.each([
+    [
+      { kind: 'avis', body: 'Parfait.' },
+      { kind: 'avis', body: 'Parfait.' },
+    ],
+    [
+      { kind: 'suggestion', body: '  Moins de sel ?  ' },
+      { kind: 'suggestion', body: 'Moins de sel ?' },
+    ],
+    [
+      { kind: 'avis', body: 'é'.repeat(500) },
+      { kind: 'avis', body: 'é'.repeat(500) },
+    ],
+  ])('accepte %o', (input, expected) => {
+    expect(CreateCommentSchema.parse(input)).toEqual(expected);
+  });
+
+  it.each([
+    ['un texte vide', { kind: 'avis', body: '' }, 'Écrivez votre commentaire.'],
+    ['un texte fait d’espaces', { kind: 'avis', body: '   ' }, 'Écrivez votre commentaire.'],
+    [
+      'un texte de 501 caractères',
+      { kind: 'avis', body: 'a'.repeat(501) },
+      'Le commentaire ne doit pas dépasser 500 caractères.',
+    ],
+  ])('refuse %s avec un message pour la personne', (_case, input, message) => {
+    expect(messagesOf(CreateCommentSchema.safeParse(input))).toEqual([message]);
+  });
+
+  it.each([
+    ['un type inconnu', { kind: 'autre', body: 'Parfait.' }],
+    ['un type absent', { body: 'Parfait.' }],
+    ['un texte absent', { kind: 'avis' }],
+  ])('refuse %s', (_case, input) => {
+    expect(CreateCommentSchema.safeParse(input).success).toBe(false);
+  });
+});
+
+describe('UpdateCommentSchema (modification d’un commentaire)', () => {
+  it.each([
+    [{ body: 'Texte corrigé' }],
+    [{ kind: 'suggestion' }],
+    [{ kind: 'avis', body: 'Texte corrigé' }],
+  ])('accepte %o', (patch) => {
+    expect(UpdateCommentSchema.parse(patch)).toEqual(patch);
+  });
+
+  it('refuse une modification vide', () => {
+    expect(messagesOf(UpdateCommentSchema.safeParse({}))).toEqual(['Rien à modifier.']);
+  });
+
+  it.each([
+    ['un texte vide', { body: '' }],
+    ['un texte de 501 caractères', { body: 'a'.repeat(501) }],
+    ['un type inconnu', { kind: 'autre' }],
+  ])('refuse %s', (_case, patch) => {
+    expect(UpdateCommentSchema.safeParse(patch).success).toBe(false);
   });
 });

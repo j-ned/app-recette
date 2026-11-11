@@ -7,7 +7,8 @@ export const UserIdSchema = z.string().min(1).brand<'UserId'>();
 export type UserId = z.infer<typeof UserIdSchema>;
 
 export type Viewer =
-  { readonly kind: 'anonymous' } | { readonly kind: 'user'; readonly id: UserId };
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'user'; readonly id: UserId; readonly name: string };
 
 export type SetPasswordOutcome = 'set' | 'already-set' | 'reauth-required';
 

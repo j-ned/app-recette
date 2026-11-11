@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   CommentKindSchema,
   type CreateCommentInput,
+  type UpdateCommentInput,
 } from '../../src/app/core/models/recipe-comment.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 import type { RecipeStore } from '../store.js';
@@ -43,6 +44,12 @@ export interface CommentStore {
     input: CreateCommentInput,
     at: Date,
   ): Promise<StoredComment | null>;
+  /** `null` pour un commentaire inconnu ou dont la recette n'existe plus. */
+  getById(id: string): Promise<StoredComment | null>;
+  /** `updatedAt` reçoit `at` ; `null` pour un commentaire inconnu. */
+  update(id: string, patch: UpdateCommentInput, at: Date): Promise<StoredComment | null>;
+  /** `false` si le commentaire n'existait pas. */
+  remove(id: string): Promise<boolean>;
 }
 
 /** Coupe une lecture de `limit + 1` lignes en page et position de suite. */
@@ -68,6 +75,12 @@ const isBefore = (comment: StoredComment, after: CommentCursor): boolean =>
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
 export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
   let comments: readonly StoredComment[] = [];
+
+  // Pas de clé étrangère en mémoire : le commentaire d'une recette supprimée n'existe plus.
+  const getById = async (id: string): Promise<StoredComment | null> => {
+    const found = comments.find((comment) => comment.id === id);
+    return found && (await recipes.getById(found.recipeId)) ? found : null;
+  };
 
   return {
     async page(recipeId, { after, limit }) {
@@ -95,6 +108,27 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
       };
       comments = [...comments, created];
       return created;
+    },
+
+    getById,
+
+    async update(id, patch, at) {
+      const current = await getById(id);
+      if (!current) return null;
+      const updated: StoredComment = {
+        ...current,
+        kind: patch.kind ?? current.kind,
+        body: patch.body ?? current.body,
+        updatedAt: at.toISOString(),
+      };
+      comments = comments.map((comment) => (comment.id === id ? updated : comment));
+      return updated;
+    },
+
+    async remove(id) {
+      if (!(await getById(id))) return false;
+      comments = comments.filter((comment) => comment.id !== id);
+      return true;
     },
   };
 }

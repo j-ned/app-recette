@@ -11,11 +11,17 @@ export const CommentBodySchema = z
   .min(1, 'Écrivez votre commentaire.')
   .max(500, 'Le commentaire ne doit pas dépasser 500 caractères.');
 
-export const CreateCommentSchema = z
-  .object({ kind: CommentKindSchema, body: CommentBodySchema })
-  .readonly();
+const CommentFieldsSchema = z.object({ kind: CommentKindSchema, body: CommentBodySchema });
+
+export const CreateCommentSchema = CommentFieldsSchema.readonly();
 
 export type CreateCommentInput = z.infer<typeof CreateCommentSchema>;
+
+export const UpdateCommentSchema = CommentFieldsSchema.partial()
+  .refine((patch) => patch.kind !== undefined || patch.body !== undefined, 'Rien à modifier.')
+  .readonly();
+
+export type UpdateCommentInput = z.infer<typeof UpdateCommentSchema>;
 
 export const RecipeCommentSchema = z
   .object({

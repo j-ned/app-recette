@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -35,7 +35,7 @@ import { HttpCommentsGateway } from '../../features/recipe-feedback/infra/http-c
 import {
   aTally,
   answerComments,
-  answerVotes,
+  isVotesRead,
 } from '../../features/recipe-feedback/testing/feedback-http';
 
 // Les modales de la fiche, de la confirmation et des notifications sont sœurs, comme dans le shell.
@@ -49,6 +49,7 @@ const openDetailOf = async (
 ) => {
   const recipe = aRecipe({ id: 'r-1', title: 'Gratin de la maison', canEdit });
   const { fixture } = await render(SHELL_MODALS, {
+    deferBlockBehavior: DeferBlockBehavior.Playthrough,
     imports: [RecipeDetailModalComponent, ConfirmDialog, ToastStack],
     providers: [
       provideRouter([]),
@@ -69,7 +70,11 @@ const openDetailOf = async (
   await fixture.whenStable();
 
   TestBed.inject(RecipeService).openRecipeDetail(recipe);
-  await answerVotes(httpMock, tally);
+  const votesRead = await vi.waitFor(() => {
+    TestBed.tick();
+    return httpMock.expectOne(isVotesRead);
+  });
+  votesRead.flush(tally);
   await answerComments(httpMock);
   await fixture.whenStable();
   const view = within(fixture.nativeElement as HTMLElement);
@@ -139,6 +144,40 @@ describe('RecipeDetailModalComponent — pouces de la recette', () => {
     expect(view.getByRole('button', { name: 'Je n’aime pas 1' }).getAttribute('aria-pressed')).toBe(
       'false',
     );
+  });
+});
+
+describe('RecipeDetailModalComponent — Échap dans le formulaire de commentaire', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  const commentField = (view: Awaited<ReturnType<typeof openDetailOf>>['view']) =>
+    vi.waitFor(() => {
+      TestBed.tick();
+      return view.getByRole('textbox', { name: 'Votre commentaire' });
+    });
+
+  it('garde la fiche ouverte et le brouillon sur Échap pendant l’écriture d’un commentaire', async () => {
+    const { view, fixture } = await openDetailOf(false);
+    await userEvent.click(await commentField(view));
+    await userEvent.paste('Brouillon en cours');
+
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+
+    expect(view.queryByRole('heading', { level: 2, name: 'Gratin de la maison' })).not.toBeNull();
+    expect(await commentField(view)).toHaveProperty('value', 'Brouillon en cours');
+  });
+
+  it('ferme la fiche sur Échap depuis un formulaire de commentaire vide', async () => {
+    const { view, fixture } = await openDetailOf(false);
+    await userEvent.click(await commentField(view));
+
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+
+    expect(view.queryByRole('heading', { level: 2, name: 'Gratin de la maison' })).toBeNull();
   });
 });
 

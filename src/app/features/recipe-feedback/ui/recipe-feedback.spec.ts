@@ -1,6 +1,11 @@
 import { assert } from 'vitest';
 import { Component, signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import {
+  type ComponentFixture,
+  DeferBlockBehavior,
+  DeferBlockState,
+  TestBed,
+} from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -8,6 +13,8 @@ import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { RecipeFeedback } from './recipe-feedback';
+import { ConfirmDialog } from '../../../shared/ui/dialog/confirm-dialog';
+import { asDialog } from '../../../../testing/dialog-polyfill';
 import { VotesGateway } from '../domain/votes.gateway';
 import { HttpVotesGateway } from '../infra/http-votes.gateway';
 import { CommentsGateway } from '../domain/comments.gateway';
@@ -18,7 +25,10 @@ import {
   aTally,
   answerComments,
   castVote,
+  deleteComment,
+  editComment,
   isCommentsRead,
+  publishComment,
   isVotesRead,
   readComments,
   readVotes,
@@ -59,8 +69,8 @@ const AXE_OPTIONS = {
 } as const;
 
 @Component({
-  imports: [RecipeFeedback],
-  template: `<app-recipe-feedback [recipe]="recipe()" />`,
+  imports: [RecipeFeedback, ConfirmDialog],
+  template: `<app-recipe-feedback [recipe]="recipe()" /><app-confirm-dialog />`,
 })
 class FicheHost {
   readonly recipe = signal(GRATIN);
@@ -68,8 +78,10 @@ class FicheHost {
 
 type Match = Parameters<HttpTestingController['expectOne']>[0];
 
-const mountFeedback = async () => {
+// Les blocs différés se chargent comme dans l'application, et non à la main comme par défaut dans Testing Library.
+const mountFeedback = async (deferBlockBehavior = DeferBlockBehavior.Playthrough) => {
   const { fixture } = await render(FicheHost, {
+    deferBlockBehavior,
     providers: [
       provideRouter([
         { path: 'compte/favoris', children: [] },
@@ -510,8 +522,12 @@ const serve =
 
 const serverDown = refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 });
 
-const openComments = async (session: object | null, reply: Reply) => {
-  const fiche = await mountFeedback();
+const openComments = async (
+  session: object | null,
+  reply: Reply,
+  deferBlockBehavior = DeferBlockBehavior.Playthrough,
+) => {
+  const fiche = await mountFeedback(deferBlockBehavior);
   await answerSession(fiche.httpMock, session);
   (await fiche.nextRequest(readVotes('gratin'))).flush(aTally());
   reply(await fiche.nextRequest(readComments('gratin')));
@@ -824,4 +840,733 @@ describe('RecipeFeedback — accessibilité des commentaires', () => {
       ).toEqual([]);
     },
   );
+});
+
+const COMMENT_FIELD = 'Votre commentaire';
+const TOO_LONG = 'Le commentaire ne doit pas dépasser 500 caractères.';
+const EMPTY_BODY = 'Écrivez votre commentaire.';
+const EDITED_AT = '2026-11-11T11:30:00.000Z';
+
+const MINE = aComment({
+  id: 'c-1',
+  authorName: 'Ana Lefèvre',
+  kind: 'avis',
+  body: 'Texte d’origine',
+  createdAt: '2026-11-11T10:00:00.000Z',
+  canEdit: true,
+  canDelete: true,
+});
+const BOBS = aComment({
+  id: 'c-2',
+  authorName: 'Bob',
+  kind: 'suggestion',
+  body: 'Un peu moins de crème ?',
+  createdAt: '2026-11-11T09:00:00.000Z',
+  canEdit: false,
+  canDelete: true,
+});
+
+const outsideArticles = <T extends HTMLElement>(elements: readonly T[]): T => {
+  const [element, ...others] = elements.filter((el) => el.closest('[role="article"]') === null);
+  assert(element && others.length === 0, 'un seul élément hors des commentaires attendu');
+  return element;
+};
+
+const asField = (element: HTMLElement): HTMLTextAreaElement | HTMLInputElement => {
+  assert(
+    element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement,
+    'champ de saisie attendu',
+  );
+  return element;
+};
+
+const asRadio = (element: HTMLElement): HTMLInputElement => {
+  assert(element instanceof HTMLInputElement, 'bouton radio attendu');
+  return element;
+};
+
+const describedTexts = (element: HTMLElement): string[] =>
+  (element.getAttribute('aria-describedby') ?? '')
+    .split(/\s+/)
+    .filter((id) => id !== '')
+    .map((id) => document.getElementById(id)?.textContent.trim() ?? `#${id} absent`)
+    .sort();
+
+const escapesReaching = (host: HTMLElement): { count: number } => {
+  const seen = { count: 0 };
+  host.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') seen.count++;
+  });
+  return seen;
+};
+
+const deleted: Reply = (req) => {
+  req.flush(null, { status: 204, statusText: 'No Content' });
+};
+
+const notFound = refuse(404, { type: 'about:blank', title: 'Ressource introuvable', status: 404 });
+
+const openWriting = async (
+  comments: readonly RecipeComment[] = [],
+  session: object | null = aSessionBody(),
+  deferBlockBehavior = DeferBlockBehavior.Playthrough,
+) => {
+  const fiche = await openComments(session, serve(aCommentPage(comments)), deferBlockBehavior);
+  const { view, fixture, nextRequest, httpMock } = fiche;
+
+  const creationField = () =>
+    asField(outsideArticles(view.getAllByRole('textbox', { name: COMMENT_FIELD })));
+  if (session !== null && deferBlockBehavior === DeferBlockBehavior.Playthrough) {
+    await vi.waitFor(() => {
+      TestBed.tick();
+      creationField();
+    });
+  }
+  const creationKind = (name: 'Avis' | 'Suggestion de modification') =>
+    asRadio(outsideArticles(view.getAllByRole('radio', { name })));
+  const publishButton = () => view.getByRole('button', { name: 'Publier' });
+  const draft = async (text: string) => {
+    await userEvent.click(creationField());
+    await userEvent.paste(text);
+  };
+  const articleOf = (text: string) => {
+    const article = view.queryAllByRole('article').find((a) => a.textContent.includes(text));
+    assert(article, `commentaire « ${text} » attendu`);
+    return article;
+  };
+  const articleWith = (text: string) =>
+    view.queryAllByRole('article').filter((a) => a.textContent.includes(text));
+  const startEditing = async (text: string) => {
+    const article = articleOf(text);
+    await userEvent.click(within(article).getByRole('button', { name: 'Modifier' }));
+    await fixture.whenStable();
+    const inside = within(article);
+    if (deferBlockBehavior === DeferBlockBehavior.Playthrough) {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        inside.getByRole('textbox', { name: COMMENT_FIELD });
+      });
+    }
+    return {
+      article,
+      inside,
+      field: () => asField(inside.getByRole('textbox', { name: COMMENT_FIELD })),
+      kind: (name: 'Avis' | 'Suggestion de modification') =>
+        asRadio(inside.getByRole('radio', { name })),
+    };
+  };
+  const confirmations = () => view.queryAllByRole('alertdialog');
+  const askToDelete = async (text: string, title: string) => {
+    await userEvent.click(within(articleOf(text)).getByRole('button', { name: 'Supprimer' }));
+    await fixture.whenStable();
+    const dialog = asDialog(view.getByRole('alertdialog', { name: title }));
+    return { dialog, inside: within(dialog) };
+  };
+  const writesOf = (match: Match) => httpMock.match(match);
+  const settled = async () => {
+    await fixture.whenStable();
+    TestBed.tick();
+  };
+  return {
+    ...fiche,
+    creationField,
+    creationKind,
+    publishButton,
+    draft,
+    articleOf,
+    articleWith,
+    startEditing,
+    confirmations,
+    askToDelete,
+    writesOf,
+    settled,
+    nextRequest,
+  };
+};
+
+describe('RecipeFeedback — publier un commentaire', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('propose à un membre d’écrire un avis, type « Avis » choisi par défaut, compteur à zéro', async () => {
+    const { creationField, creationKind } = await openWriting();
+
+    expect(creationField().value).toBe('');
+    expect(creationKind('Avis').checked).toBe(true);
+    expect(creationKind('Suggestion de modification').checked).toBe(false);
+    expect(describedTexts(creationField())).toEqual(['0/500']);
+  });
+
+  it('ne propose pas d’écrire à un visiteur', async () => {
+    const { view } = await openWriting([], null);
+
+    expect(view.queryByRole('textbox', { name: COMMENT_FIELD })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Publier' })).toBeNull();
+  });
+
+  it('compte les caractères saisis sur 500', async () => {
+    const { draft, creationField } = await openWriting();
+
+    await draft('Parfait, merci !');
+
+    expect(describedTexts(creationField())).toEqual(['16/500']);
+  });
+
+  it.each([
+    { label: 'un texte vide', text: '', message: EMPTY_BODY, counter: '0/500' },
+    { label: 'un texte fait d’espaces', text: '   ', message: EMPTY_BODY, counter: '3/500' },
+    {
+      label: 'un texte de 501 caractères',
+      text: 'a'.repeat(501),
+      message: TOO_LONG,
+      counter: '501/500',
+    },
+  ])(
+    'refuse $label sans rien envoyer et le dit sous le champ',
+    async ({ text, message, counter }) => {
+      const { draft, creationField, publishButton, writesOf, settled } = await openWriting();
+      if (text !== '') await draft(text);
+
+      await userEvent.click(publishButton());
+      await settled();
+
+      expect(writesOf(publishComment('gratin'))).toEqual([]);
+      expect(creationField().getAttribute('aria-invalid')).toBe('true');
+      expect(describedTexts(creationField())).toEqual([counter, message].sort());
+      expect(document.activeElement).toBe(creationField());
+    },
+  );
+
+  it('accepte un texte de 500 caractères exactement', async () => {
+    const { draft, publishButton, nextRequest } = await openWriting();
+    await draft('b'.repeat(500));
+
+    await userEvent.click(publishButton());
+    const req = await nextRequest(publishComment('gratin'));
+
+    expect(req.request.body).toEqual({ kind: 'avis', body: 'b'.repeat(500) });
+  });
+
+  it('publie le type choisi et le texte, ajoute le commentaire en tête, vide le formulaire et l’annonce', async () => {
+    const {
+      draft,
+      creationKind,
+      creationField,
+      publishButton,
+      nextRequest,
+      articles,
+      shown,
+      notices,
+      fixture,
+    } = await openWriting([BOBS]);
+    await userEvent.click(creationKind('Suggestion de modification'));
+    await draft('Ajoutez une pincée de muscade.');
+
+    await userEvent.click(publishButton());
+    const req = await nextRequest(publishComment('gratin'));
+    req.flush(
+      aComment({
+        id: 'c-9',
+        authorName: 'Ana Lefèvre',
+        kind: 'suggestion',
+        body: 'Ajoutez une pincée de muscade.',
+        createdAt: new Date(NOW).toISOString(),
+        canEdit: true,
+        canDelete: true,
+      }),
+      { status: 201, statusText: 'Created' },
+    );
+    await shown(2);
+    await fixture.whenStable();
+
+    expect(req.request.body).toEqual({
+      kind: 'suggestion',
+      body: 'Ajoutez une pincée de muscade.',
+    });
+    const [newest, older] = articles();
+    assert(newest && older, 'deux commentaires attendus');
+    expect(within(newest).getByText('Ajoutez une pincée de muscade.')).toBeTruthy();
+    expect(within(newest).getByText('Suggestion de modification')).toBeTruthy();
+    expect(within(older).getByText('Un peu moins de crème ?')).toBeTruthy();
+    expect(creationField().value).toBe('');
+    expect(creationKind('Avis').checked).toBe(true);
+    expect(describedTexts(creationField())).toEqual(['0/500']);
+    expect(notices()).toEqual([{ kind: 'success', text: 'Commentaire publié.' }]);
+  });
+
+  it('remplace l’invitation à laisser le premier avis par le commentaire publié', async () => {
+    const { view, draft, publishButton, nextRequest, shown } = await openWriting();
+    await draft('Premier avis.');
+
+    await userEvent.click(publishButton());
+    (await nextRequest(publishComment('gratin'))).flush(
+      aComment({ id: 'c-9', body: 'Premier avis.', canEdit: true, canDelete: true }),
+      { status: 201, statusText: 'Created' },
+    );
+    await shown(1);
+
+    expect(view.queryByText(EMPTY)).toBeNull();
+  });
+
+  it('n’envoie qu’une publication pour un double clic sur « Publier »', async () => {
+    const { draft, publishButton, nextRequest, writesOf } = await openWriting();
+    await draft('Parfait.');
+
+    await userEvent.dblClick(publishButton());
+    const req = await nextRequest(publishComment('gratin'));
+    const concurrent = writesOf(publishComment('gratin'));
+
+    expect(req.request.body).toEqual({ kind: 'avis', body: 'Parfait.' });
+    expect(concurrent).toEqual([]);
+  });
+
+  it.each(WRITE_FAILURES)(
+    'notifie l’échec de la publication sur $label et garde le brouillon',
+    async ({ reply, kind, message }) => {
+      const {
+        draft,
+        creationKind,
+        creationField,
+        publishButton,
+        nextRequest,
+        notices,
+        articles,
+        fixture,
+      } = await openWriting([BOBS]);
+      await userEvent.click(creationKind('Suggestion de modification'));
+      await draft('Ajoutez une pincée de muscade.');
+
+      await userEvent.click(publishButton());
+      reply(await nextRequest(publishComment('gratin')));
+      await vi.waitFor(() => {
+        expect(notices()).toEqual([{ kind, text: message }]);
+      });
+      await fixture.whenStable();
+
+      expect(creationField().value).toBe('Ajoutez une pincée de muscade.');
+      expect(creationKind('Suggestion de modification').checked).toBe(true);
+      expect(articles()).toHaveLength(1);
+    },
+  );
+});
+
+describe('RecipeFeedback — Échap dans le formulaire de publication', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('garde Échap pour le brouillon en cours, sans le laisser fermer la fiche', async () => {
+    const { draft, creationField, fixture } = await openWriting();
+    const escapes = escapesReaching(fixture.nativeElement as HTMLElement);
+    await draft('Brouillon en cours');
+
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+
+    expect(escapes.count).toBe(0);
+    expect(creationField().value).toBe('Brouillon en cours');
+  });
+
+  it('laisse Échap fermer la fiche quand le formulaire est vide', async () => {
+    const { creationField, fixture } = await openWriting();
+    const escapes = escapesReaching(fixture.nativeElement as HTMLElement);
+    await userEvent.click(creationField());
+
+    await userEvent.keyboard('{Escape}');
+
+    expect(escapes.count).toBe(1);
+  });
+});
+
+describe('RecipeFeedback — actions proposées sur un commentaire', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      label: 'à son auteur',
+      rights: { canEdit: true, canDelete: true },
+      actions: ['Modifier', 'Supprimer'],
+    },
+    {
+      label: 'à la propriétaire de la recette',
+      rights: { canEdit: false, canDelete: true },
+      actions: ['Supprimer'],
+    },
+    { label: 'aux autres lecteurs', rights: { canEdit: false, canDelete: false }, actions: [] },
+  ])('ne propose $label que les actions permises', async ({ rights, actions }) => {
+    const { articles } = await openWriting([aComment({ id: 'c-1', ...rights })]);
+
+    const [article] = articles();
+    assert(article, 'un commentaire attendu');
+    expect(
+      within(article)
+        .queryAllByRole('button')
+        .map((button) => button.textContent.trim()),
+    ).toEqual(actions);
+  });
+
+  it('distingue les boutons de chaque commentaire par son auteur, sans changer leur nom', async () => {
+    const { articleOf } = await openWriting([MINE, BOBS]);
+
+    const [mine, bobs] = [articleOf('Texte d’origine'), articleOf('Un peu moins de crème ?')].map(
+      (article) =>
+        describedTexts(within(article).getByRole('button', { name: 'Supprimer' })).join(' '),
+    );
+
+    expect(mine).toContain('Ana Lefèvre');
+    expect(bobs).toContain('Bob');
+    expect(mine).not.toContain('Bob');
+  });
+
+  it('signale « (modifié) » sur un commentaire modifié, et seulement sur lui', async () => {
+    const { articleOf } = await openWriting([aComment({ ...BOBS, editedAt: EDITED_AT }), MINE]);
+
+    expect(within(articleOf('Un peu moins de crème ?')).getByText('(modifié)')).toBeTruthy();
+    expect(within(articleOf('Texte d’origine')).queryByText('(modifié)')).toBeNull();
+  });
+});
+
+describe('RecipeFeedback — modifier son commentaire', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('remplit le formulaire avec le type et le texte du commentaire', async () => {
+    const { startEditing } = await openWriting([aComment({ ...MINE, kind: 'suggestion' })]);
+
+    const { field, kind, inside } = await startEditing('Texte d’origine');
+
+    expect(field().value).toBe('Texte d’origine');
+    expect(kind('Suggestion de modification').checked).toBe(true);
+    expect(kind('Avis').checked).toBe(false);
+    expect(inside.getByRole('button', { name: 'Enregistrer' })).toBeTruthy();
+    expect(inside.getByRole('button', { name: 'Annuler' })).toBeTruthy();
+  });
+
+  it('enregistre la modification, met la ligne à jour avec « (modifié) » et l’annonce', async () => {
+    const { startEditing, nextRequest, notices, articleOf, fixture } = await openWriting([
+      MINE,
+      BOBS,
+    ]);
+    const { field, kind, inside } = await startEditing('Texte d’origine');
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'Texte corrigé');
+    await userEvent.click(kind('Suggestion de modification'));
+
+    await userEvent.click(inside.getByRole('button', { name: 'Enregistrer' }));
+    const req = await nextRequest(editComment('c-1'));
+    req.flush(
+      aComment({ ...MINE, kind: 'suggestion', body: 'Texte corrigé', editedAt: EDITED_AT }),
+    );
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(notices()).toEqual([{ kind: 'success', text: 'Commentaire modifié.' }]);
+    });
+    await fixture.whenStable();
+
+    expect(req.request.body).toEqual({ kind: 'suggestion', body: 'Texte corrigé' });
+    const article = articleOf('Texte corrigé');
+    expect(within(article).getByText('Suggestion de modification')).toBeTruthy();
+    expect(within(article).getByText('(modifié)')).toBeTruthy();
+    expect(within(article).queryByRole('textbox')).toBeNull();
+    expect(document.activeElement).toBe(within(article).getByRole('button', { name: 'Modifier' }));
+  });
+
+  it('refuse d’enregistrer un texte vide et le dit sous le champ', async () => {
+    const { startEditing, writesOf, settled } = await openWriting([MINE]);
+    const { field, inside } = await startEditing('Texte d’origine');
+    await userEvent.clear(field());
+
+    await userEvent.click(inside.getByRole('button', { name: 'Enregistrer' }));
+    await settled();
+
+    expect(writesOf(editComment('c-1'))).toEqual([]);
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(describedTexts(field())).toContain(EMPTY_BODY);
+  });
+
+  it.each([
+    {
+      way: '« Annuler »',
+      cancel: async (article: HTMLElement) => {
+        await userEvent.click(within(article).getByRole('button', { name: 'Annuler' }));
+      },
+    },
+    {
+      way: 'Échap',
+      cancel: async () => {
+        await userEvent.keyboard('{Escape}');
+      },
+    },
+  ])(
+    'abandonne la modification sur $way, sans rien envoyer ni fermer la fiche',
+    async ({ cancel }) => {
+      const { startEditing, writesOf, articleOf, fixture } = await openWriting([MINE]);
+      const escapes = escapesReaching(fixture.nativeElement as HTMLElement);
+      const { field, article: editing } = await startEditing('Texte d’origine');
+      await userEvent.clear(field());
+      await userEvent.type(field(), 'Brouillon abandonné');
+
+      await cancel(editing);
+      await fixture.whenStable();
+
+      const article = articleOf('Texte d’origine');
+      expect(writesOf(editComment('c-1'))).toEqual([]);
+      expect(within(article).queryByRole('textbox')).toBeNull();
+      expect(within(article).queryByText('(modifié)')).toBeNull();
+      expect(escapes.count).toBe(0);
+      expect(document.activeElement).toBe(
+        within(article).getByRole('button', { name: 'Modifier' }),
+      );
+    },
+  );
+
+  it('retire le commentaire et prévient quand il n’existe plus', async () => {
+    const { startEditing, nextRequest, notices, articleWith, articles, fixture } =
+      await openWriting([MINE, BOBS]);
+    const { inside } = await startEditing('Texte d’origine');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Enregistrer' }));
+    notFound(await nextRequest(editComment('c-1')));
+    await vi.waitFor(() => {
+      expect(notices()).toEqual([{ kind: 'warning', text: 'Ce commentaire n’existe plus.' }]);
+    });
+    await fixture.whenStable();
+
+    expect(articleWith('Texte d’origine')).toEqual([]);
+    expect(articles()).toHaveLength(1);
+  });
+
+  it('notifie un autre échec de modification et garde le brouillon', async () => {
+    const { startEditing, nextRequest, notices, fixture } = await openWriting([MINE]);
+    const { field, inside } = await startEditing('Texte d’origine');
+    await userEvent.clear(field());
+    await userEvent.type(field(), 'Texte corrigé');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Enregistrer' }));
+    serverDown(await nextRequest(editComment('c-1')));
+    await vi.waitFor(() => {
+      expect(notices()).toEqual([
+        { kind: 'error', text: 'Le service est indisponible. Réessayez plus tard.' },
+      ]);
+    });
+    await fixture.whenStable();
+
+    expect(field().value).toBe('Texte corrigé');
+  });
+});
+
+describe('RecipeFeedback — supprimer un commentaire', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('demande confirmation à l’auteur dans la modale maison, focus sur « Annuler »', async () => {
+    const { askToDelete, view } = await openWriting([MINE]);
+
+    const { dialog, inside } = await askToDelete(
+      'Texte d’origine',
+      'Supprimer votre commentaire ?',
+    );
+
+    expect(
+      view.getByRole('alertdialog', {
+        name: 'Supprimer votre commentaire ?',
+        description: 'Cette action est définitive.',
+      }),
+    ).toBe(dialog);
+    expect(inside.getAllByRole('button').map((button) => button.textContent.trim())).toEqual([
+      'Annuler',
+      'Supprimer',
+    ]);
+    expect(document.activeElement).toBe(inside.getByRole('button', { name: 'Annuler' }));
+  });
+
+  it('nomme l’auteur du commentaire quand la propriétaire de la recette le supprime', async () => {
+    const { askToDelete } = await openWriting([BOBS]);
+
+    const { dialog } = await askToDelete(
+      'Un peu moins de crème ?',
+      'Supprimer le commentaire de Bob ?',
+    );
+
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('ne supprime rien sur « Annuler »', async () => {
+    const { askToDelete, writesOf, confirmations, articleWith, settled } = await openWriting([
+      MINE,
+    ]);
+    const { inside } = await askToDelete('Texte d’origine', 'Supprimer votre commentaire ?');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Annuler' }));
+    await settled();
+
+    expect(writesOf(deleteComment('c-1'))).toEqual([]);
+    expect(confirmations()).toEqual([]);
+    expect(articleWith('Texte d’origine')).toHaveLength(1);
+  });
+
+  it.each([
+    { who: 'l’auteur', comment: MINE, title: 'Supprimer votre commentaire ?' },
+    {
+      who: 'la propriétaire de la recette',
+      comment: BOBS,
+      title: 'Supprimer le commentaire de Bob ?',
+    },
+  ])(
+    'supprime après « Supprimer » par $who, retire la ligne, l’annonce et rend le focus au titre',
+    async ({ comment, title }) => {
+      const other = aComment({ id: 'c-5', body: 'Commentaire qui reste' });
+      const {
+        askToDelete,
+        nextRequest,
+        notices,
+        articles,
+        articleWith,
+        confirmations,
+        view,
+        fixture,
+      } = await openWriting([comment, other]);
+      const { inside } = await askToDelete(comment.body, title);
+
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      deleted(await nextRequest(deleteComment(comment.id)));
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(notices()).toEqual([{ kind: 'success', text: 'Commentaire supprimé.' }]);
+      });
+      await fixture.whenStable();
+
+      expect(confirmations()).toEqual([]);
+      expect(articleWith(comment.body)).toEqual([]);
+      expect(articles()).toHaveLength(1);
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(view.getByRole('heading', { level: 3 }));
+      });
+    },
+  );
+
+  it('retire le commentaire et prévient quand il n’existe déjà plus', async () => {
+    const { askToDelete, nextRequest, notices, articleWith, fixture } = await openWriting([MINE]);
+    const { inside } = await askToDelete('Texte d’origine', 'Supprimer votre commentaire ?');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+    notFound(await nextRequest(deleteComment('c-1')));
+    await vi.waitFor(() => {
+      expect(notices()).toEqual([{ kind: 'warning', text: 'Ce commentaire n’existe plus.' }]);
+    });
+    await fixture.whenStable();
+
+    expect(articleWith('Texte d’origine')).toEqual([]);
+  });
+
+  it('garde le commentaire et notifie un refus de suppression', async () => {
+    const { askToDelete, nextRequest, notices, articleWith, fixture } = await openWriting([BOBS]);
+    const { inside } = await askToDelete(
+      'Un peu moins de crème ?',
+      'Supprimer le commentaire de Bob ?',
+    );
+    const forbidden = WRITE_FAILURES.find(({ status }) => status === 403);
+    assert(forbidden, 'refus 403 attendu');
+
+    await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+    forbidden.reply(await nextRequest(deleteComment('c-2')));
+    await vi.waitFor(() => {
+      expect(notices()).toEqual([{ kind: forbidden.kind, text: forbidden.message }]);
+    });
+    await fixture.whenStable();
+
+    expect(articleWith('Un peu moins de crème ?')).toHaveLength(1);
+  });
+});
+
+describe('RecipeFeedback — accessibilité de l’écriture', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      state: 'un formulaire en erreur au-dessus de commentaires à modifier ou supprimer',
+      open: async () => {
+        const fiche = await openWriting([MINE, BOBS]);
+        await userEvent.click(fiche.publishButton());
+        await fiche.settled();
+        expect(fiche.creationField().getAttribute('aria-invalid')).toBe('true');
+        return fiche;
+      },
+    },
+    {
+      state: 'un commentaire en cours de modification',
+      open: async () => {
+        const fiche = await openWriting([MINE, BOBS]);
+        await fiche.startEditing('Texte d’origine');
+        return fiche;
+      },
+    },
+    {
+      state: 'la confirmation de suppression ouverte',
+      open: async () => {
+        const fiche = await openWriting([MINE]);
+        await fiche.askToDelete('Texte d’origine', 'Supprimer votre commentaire ?');
+        return fiche;
+      },
+    },
+  ])(
+    'ne présente aucune violation WCAG 2.2 AA détectable par axe pour $state',
+    async ({ open }) => {
+      const { fixture } = await open();
+
+      const results = await axe.run(fixture.nativeElement as HTMLElement, AXE_OPTIONS);
+
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
+const renderDeferred = async (fixture: ComponentFixture<unknown>) => {
+  for (const block of await fixture.getDeferBlocks()) await block.render(DeferBlockState.Complete);
+};
+
+describe('RecipeFeedback — chargement différé des formulaires', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('ne rend le formulaire de publication qu’une fois son bloc différé chargé', async () => {
+    const { view, fixture, creationField } = await openWriting(
+      [],
+      aSessionBody(),
+      DeferBlockBehavior.Manual,
+    );
+    const beforeLoading = view.queryAllByRole('textbox', { name: COMMENT_FIELD });
+
+    await renderDeferred(fixture);
+
+    expect(beforeLoading).toEqual([]);
+    expect(creationField().value).toBe('');
+  });
+
+  it('ne rend le formulaire de modification qu’une fois son bloc différé chargé', async () => {
+    const { fixture, startEditing } = await openWriting(
+      [MINE],
+      aSessionBody(),
+      DeferBlockBehavior.Manual,
+    );
+    const { inside, field } = await startEditing('Texte d’origine');
+    const beforeLoading = inside.queryAllByRole('textbox', { name: COMMENT_FIELD });
+
+    await renderDeferred(fixture);
+
+    expect(beforeLoading).toEqual([]);
+    expect(field().value).toBe('Texte d’origine');
+  });
 });

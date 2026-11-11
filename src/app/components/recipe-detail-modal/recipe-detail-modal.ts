@@ -267,7 +267,10 @@ import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedbac
 
             <hr class="border-zinc-800" />
 
-            <app-recipe-feedback [recipe]="r" />
+            <!-- Différé : votes et commentaires ne pèsent pas sur le bundle initial. -->
+            @defer (on immediate) {
+              <app-recipe-feedback [recipe]="r" />
+            }
 
             <!-- Recettes Similaires / Titres Similaires Netflix -->
             @if (similarRecipes().length > 0) {

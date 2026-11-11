@@ -9,21 +9,32 @@ import {
 } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
+import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { failureNotice } from '../../core/http/failure-message';
-import type { CommentPage, RecipeComment } from '../../core/models/recipe-comment.model';
+import { toAppError } from '../../core/http/http-problem';
+import type {
+  CommentPage,
+  CreateCommentInput,
+  RecipeComment,
+} from '../../core/models/recipe-comment.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
 import { Clock } from '../../core/time/clock';
 import { SessionStore } from '../auth/session.store';
 import { type CommentRow, toCommentRow } from './domain/comment-row';
+import { commentDeletionRequest } from './domain/comment-deletion';
 import { CommentsGateway } from './domain/comments.gateway';
 
 export type CommentsReadState = 'loading' | 'failed' | 'ready';
+
+/** `gone` : le commentaire n'existe plus côté serveur, sa ligne a été retirée. */
+export type CommentEditOutcome = 'saved' | 'gone' | 'failed';
 
 export class RecipeCommentsFacade {
   private readonly gateway = inject(CommentsGateway);
   private readonly session = inject(SessionStore);
   private readonly notifications = inject(NotificationStore);
   private readonly clock = inject(Clock);
+  private readonly confirmations = inject(ConfirmationFacade);
 
   private readonly recipeId: Signal<string>;
   private readonly firstPage: ResourceRef<CommentPage | undefined>;
@@ -83,5 +94,63 @@ export class RecipeCommentsFacade {
     } finally {
       this.loadingMore.set(false);
     }
+  }
+
+  /** `true` quand le commentaire est publié, en tête de liste. */
+  async publish(input: CreateCommentInput): Promise<boolean> {
+    const recipeId = this.recipeId();
+    try {
+      const created = await firstValueFrom(this.gateway.create(recipeId, input));
+      if (this.recipeId() === recipeId) this.loaded.update((shown) => [created, ...shown]);
+      this.notifications.notify({ kind: 'success', text: 'Commentaire publié.' });
+      return true;
+    } catch (cause) {
+      this.notifications.notify(failureNotice(cause));
+      return false;
+    }
+  }
+
+  async edit(commentId: string, input: CreateCommentInput): Promise<CommentEditOutcome> {
+    try {
+      const updated = await firstValueFrom(this.gateway.update(commentId, input));
+      this.loaded.update((shown) =>
+        shown.map((comment) => (comment.id === commentId ? updated : comment)),
+      );
+      this.notifications.notify({ kind: 'success', text: 'Commentaire modifié.' });
+      return 'saved';
+    } catch (cause) {
+      return this.writeFailed(commentId, cause);
+    }
+  }
+
+  /** `true` quand la ligne a quitté la liste (supprimée, ou déjà absente côté serveur). */
+  async remove(commentId: string): Promise<boolean> {
+    const comment = this.loaded().find((shown) => shown.id === commentId);
+    if (!comment || !(await this.confirmations.ask(commentDeletionRequest(comment)))) {
+      return false;
+    }
+    try {
+      await firstValueFrom(this.gateway.remove(commentId), { defaultValue: undefined });
+      this.drop(commentId);
+      this.notifications.notify({ kind: 'success', text: 'Commentaire supprimé.' });
+      return true;
+    } catch (cause) {
+      return this.writeFailed(commentId, cause) === 'gone';
+    }
+  }
+
+  // Le message générique d'un 404 parlerait d'une recette introuvable : on nomme le commentaire.
+  private writeFailed(commentId: string, cause: unknown): CommentEditOutcome {
+    if (toAppError(cause).kind !== 'not-found') {
+      this.notifications.notify(failureNotice(cause));
+      return 'failed';
+    }
+    this.drop(commentId);
+    this.notifications.notify({ kind: 'warning', text: 'Ce commentaire n’existe plus.' });
+    return 'gone';
+  }
+
+  private drop(commentId: string): void {
+    this.loaded.update((shown) => shown.filter((comment) => comment.id !== commentId));
   }
 }

@@ -57,6 +57,7 @@ const WRITES_PER_MINUTE = 60;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
 const UPLOADS_PER_MINUTE = 20;
 const VOTES_PER_MINUTE = 30;
+const COMMENTS_PER_MINUTE = 5;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -135,7 +136,7 @@ export function createApp(deps: AppDeps) {
   const origins = [...allowedOrigins];
   const corsWithCredentials = cors({
     origin: origins,
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
     credentials: true,
   });
@@ -325,7 +326,15 @@ export function createApp(deps: AppDeps) {
       }),
   );
 
-  app.route('/api', feedbackRoutes({ ...deps, voteLimit: limit('vote', VOTES_PER_MINUTE) }));
+  app.route(
+    '/api',
+    feedbackRoutes({
+      ...deps,
+      voteLimit: limit('vote', VOTES_PER_MINUTE),
+      commentLimit: limit('comment', COMMENTS_PER_MINUTE),
+      writeLimit,
+    }),
+  );
 
   app.notFound(notFound);
 

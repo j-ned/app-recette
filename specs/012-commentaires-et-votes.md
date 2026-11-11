@@ -1128,11 +1128,316 @@ null): Observable<CommentPage>`), `infra/http-comments.gateway.ts` (`HttpComment
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 14:16, 51 failed / 1330 total côté serveur et 49 failed / 1787 total côté front — assertions comportementales et requêtes attendues absentes, scaffold inerte posé ; typecheck, lint et format verts).
 
+### Tranche 4 — écrire, modifier, supprimer
+
+Aides partagées :
+
+- `server/testing/comment-builder.ts` (étendu) : `aStoredComment()`, défauts validés par
+  `StoredCommentSchema`.
+- `features/recipe-feedback/testing/feedback-http.ts` (étendu) : matchers `publishComment(recipeId)`
+  (`POST /api/recipes/:id/comments`), `editComment(id)` (`PATCH /api/comments/:id`),
+  `deleteComment(id)` (`DELETE /api/comments/:id`).
+
+Contrat de port retenu : `CommentStore.getById(id)` → `StoredComment | null` (nom d’auteur joint ;
+`null` pour une recette supprimée) ; `update(id, patch: UpdateCommentInput, at: Date)` →
+`StoredComment | null` (`updatedAt` = `at`, `createdAt` inchangé) ; `remove(id)` → `boolean`.
+`decideCommentAction(comment: StoredComment | null, recipeOwnerId: UserId | null, viewer, action)`
+→ `{ kind: 'allowed' | 'forbidden' | 'not-found' }`. Front : `CommentsGateway.create(recipeId,
+input)`, `update(commentId, input)` → `Observable<RecipeComment>`, `remove(commentId)` →
+`Observable<void>`.
+
+**Décision pure** — `server/feedback/comment-authorization.spec.ts` (13) :
+
+- `$action par $viewer sur une recette $recipe : $expected` (`it.each`, 11) — édition : seule
+  l’autrice (recette de Cléo, de démonstration ou d’Ana) ; la propriétaire et un tiers `forbidden`.
+  Suppression : autrice et propriétaire `allowed`, tiers `forbidden`, recette de démonstration :
+  autrice seule.
+- `signale un commentaire introuvable avant tout droit (edit|delete)` (`it.each`, 2) — commentaire
+  `null` demandé par un tiers → `not-found`, jamais `forbidden`.
+
+**Contrat de port** — `server/comment-store.spec.ts` (+8 × 2, mémoire + Postgres) :
+
+- `relit un commentaire par son identifiant, avec le nom de son auteur`.
+- `ne trouve ni un commentaire inconnu, ni un commentaire d’une recette supprimée` — `null` ×2.
+- `modifie le texte, garde le type et la date de publication, et date la modification` — rend
+  `{ …créé, body, updatedAt: '2026-11-11T10:45:00.000Z' }`, relu à l’identique par `page`.
+- `change le type sans toucher au texte`.
+- `ne modifie que le commentaire visé`.
+- `refuse de modifier un commentaire inconnu` — `null`.
+- `supprime le seul commentaire visé, puis répond qu’il n’existe plus` — `true`, puis `false` ;
+  l’autre reste ; `getById` → `null`.
+- `refuse de supprimer un commentaire inconnu` — `false`, rien ne bouge.
+
+Postgres seul (`CommentStore — Postgres : lecture jointe aux comptes`, +1) : `relit par identifiant
+le nom courant de l’auteur après un renommage`.
+
+**Routes** — `server/feedback/comments-routes.spec.ts` (+34 ; `Clock` figée à 12:00:30 UTC ;
+aucun `describe` ne contient « Postgres ») :
+
+- Publier (15) : `publie le commentaire d’une personne connectée et rend sa vue, horodatée par
+l’horloge` (201, vue exacte `{ id, kind, body, authorName: 'Ana', createdAt: '2026-11-11T12:00:30.000Z',
+editedAt: null, canEdit: true, canDelete: true }`) ; `signe le commentaire du nom de la personne
+connectée` (« Cléo » : `Viewer.name`) ; `place le commentaire publié en tête de la liste lue par
+tous` ; `enregistre le texte sans les espaces qui l’entourent` ; `accepte un texte de 500
+caractères exactement` ; `ne livre ni l’identifiant ni l’e-mail de l’auteur dans la réponse` ;
+  `refuse 401 un commentaire sans session, sans rien enregistrer` ; `refuse 404 un commentaire sur
+une recette inconnue` ; `refuse 400 $label, sans rien enregistrer` (`it.each`, 6 : type inconnu,
+  sans type, texte vide, fait d’espaces, 501 caractères, sans texte) ; `répond 429 avec
+Retry-After au-delà de 5 commentaires par minute et par IP` (5 × 201, le 6ᵉ → 429
+  `retry-after: 30`, une autre IP → 201 ; discrimine un budget `writeLimit`).
+- Modifier (11) : `laisse l’auteur modifier son texte, garde le type et date la modification` (200,
+  `editedAt` = horloge) ; `laisse l’auteur changer le type sans toucher au texte` ; `montre la
+modification à tous les lecteurs` ; `refuse 403 la modification par la propriétaire de la
+recette|une autre personne, sans rien changer` (`it.each`) ; `refuse 404 la modification d’un
+commentaire inconnu` ; `refuse 401 une modification sans session, sans rien changer` ; `refuse 400
+rien à modifier|un texte vide|un texte de 501 caractères|un type inconnu, sans rien changer`
+  (`it.each`, 4).
+- Supprimer (6) : `laisse l’auteur supprimer son commentaire` (204 sans corps, l’autre reste) ;
+  `laisse la propriétaire de la recette supprimer le commentaire d’une autre personne` ; `refuse 403
+la suppression par une personne sans lien, sans rien supprimer` ; `ne laisse sur une recette de
+démonstration que l’auteur supprimer son commentaire` (tiers 403, puis auteur 204) ; `refuse 404
+la suppression d’un commentaire inconnu, ou déjà supprimé` ; `refuse 401 une suppression sans
+session, sans rien supprimer`.
+- Débit et CORS (2) : `répond 429 au-delà de 60 modifications et suppressions par minute et par IP`
+  (60 × 200, le 61ᵉ → 429 `retry-after: 30`, une autre IP passe ; discrimine le budget `comment`
+  appliqué au `PATCH`) ; `accepte le préflight CORS d’une modification depuis une origine
+déclarée` (`OPTIONS` + `access-control-request-method: PATCH` → 204, `allow-origin`,
+  `allow-methods` contient `PATCH`).
+
+**Modèle partagé** — `src/app/core/models/recipe-comment.model.spec.ts` (+16) :
+`CreateCommentSchema` accepte trois saisies (texte rogné, 500 caractères accentués), refuse texte
+vide, fait d’espaces et de 501 caractères **avec le message affiché** (`Écrivez votre
+commentaire.`, `Le commentaire ne doit pas dépasser 500 caractères.`), type inconnu ou absent,
+texte absent ; `UpdateCommentSchema` accepte le texte seul, le type seul, les deux, refuse `{}`
+avec `Rien à modifier.`, un texte vide, de 501 caractères, un type inconnu.
+
+**Domaine pur** — `domain/comment-deletion.spec.ts` (3) : `commentDeletionRequest` →
+`Supprimer votre commentaire ?` quand `canEdit`, sinon `Supprimer le commentaire de {authorName} ?`
+(Bob, Cléo) ; message `Cette action est définitive.`, libellé `Supprimer`.
+
+**Gateway** — `infra/http-comments.gateway.spec.ts` (+8, `verify()`) : `publie le type et le texte
+du commentaire et renvoie le commentaire créé` ; `envoie la modification au commentaire visé et
+renvoie le commentaire modifié` (`PATCH`, corps `{ kind, body }`) ; `supprime le commentaire visé,
+sans attendre de corps en retour` (`DELETE`, 204) ; `encode l’identifiant dans l’adresse pour la
+publication|la modification` (`it.each`) ; `encode l’identifiant du commentaire dans l’adresse pour
+la suppression` ; `rejette un commentaire publié|modifié qui ne respecte pas le schéma` (`it.each`,
+`ZodError`).
+
+**UI** — `ui/recipe-feedback.spec.ts` (+41 ; même hôte, `ConfirmDialog` rendu à côté ; champ
+« Votre commentaire » (`textarea`), radios « Avis » / « Suggestion de modification », boutons
+« Publier », « Modifier », « Supprimer », « Enregistrer », « Annuler ») :
+
+- Publier (17) : `propose à un membre d’écrire un avis, type « Avis » choisi par défaut, compteur à
+zéro` (description du champ `['0/500']`) ; `ne propose pas d’écrire à un visiteur` ; `compte les
+caractères saisis sur 500` (`16/500`) ; `refuse un texte vide|fait d’espaces|de 501 caractères sans
+rien envoyer et le dit sous le champ` (`it.each`, 3 : aucun `POST`, `aria-invalid="true"`,
+  description = compteur + message exact, focus sur le champ) ; `accepte un texte de 500 caractères
+exactement` ; `publie le type choisi et le texte, ajoute le commentaire en tête, vide le formulaire
+et l’annonce` (corps `{ kind: 'suggestion', body }`, nouvel `article` en tête, champ vide, « Avis »
+  recoché, `0/500`, toast `success` « Commentaire publié. ») ; `remplace l’invitation à laisser le
+premier avis par le commentaire publié` ; `n’envoie qu’une publication pour un double clic sur
+« Publier »` ; `notifie l’échec de la publication sur $label et garde le brouillon` (`it.each` sur
+  les 7 `WRITE_FAILURES` : toast `failureNotice` exact, texte et type conservés, liste inchangée).
+- Échap en création (2) : `garde Échap pour le brouillon en cours, sans le laisser fermer la fiche`
+  (aucun `keydown` Échap ne remonte à l’hôte, brouillon intact) ; `laisse Échap fermer la fiche
+quand le formulaire est vide` (l’Échap remonte).
+- Actions proposées (5) : `ne propose à son auteur|à la propriétaire de la recette|aux autres
+lecteurs que les actions permises` (`it.each` : `['Modifier', 'Supprimer']`, `['Supprimer']`,
+  `[]`) ; `distingue les boutons de chaque commentaire par son auteur, sans changer leur nom`
+  (`aria-describedby` vers l’en-tête, nom exact « Supprimer ») ; `signale « (modifié) » sur un
+commentaire modifié, et seulement sur lui`.
+- Modifier (7) : `remplit le formulaire avec le type et le texte du commentaire` ; `enregistre la
+modification, met la ligne à jour avec « (modifié) » et l’annonce` (`PATCH { kind, body }`, toast
+  `success` « Commentaire modifié. », plus de champ dans l’`article`, focus sur « Modifier ») ;
+  `refuse d’enregistrer un texte vide et le dit sous le champ` ; `abandonne la modification sur
+« Annuler »|Échap, sans rien envoyer ni fermer la fiche` (`it.each` : aucun `PATCH`, texte
+  d’origine, aucun Échap remonté, focus sur « Modifier ») ; `retire le commentaire et prévient
+quand il n’existe plus` (404 → `warning` « Ce commentaire n’existe plus. ») ; `notifie un autre
+échec de modification et garde le brouillon` (500).
+- Supprimer (7) : `demande confirmation à l’auteur dans la modale maison, focus sur « Annuler »`
+  (`alertdialog` nommé « Supprimer votre commentaire ? », décrit « Cette action est définitive. ») ;
+  `nomme l’auteur du commentaire quand la propriétaire de la recette le supprime` ; `ne supprime
+rien sur « Annuler »` ; `supprime après « Supprimer » par l’auteur|la propriétaire de la recette,
+retire la ligne, l’annonce et rend le focus au titre` (`it.each` : `DELETE` → 204, toast `success`
+  « Commentaire supprimé. », focus sur le `h3`) ; `retire le commentaire et prévient quand il
+n’existe déjà plus` (404) ; `garde le commentaire et notifie un refus de suppression` (403).
+- Accessibilité (3) : `ne présente aucune violation WCAG 2.2 AA détectable par axe pour un
+formulaire en erreur au-dessus de commentaires à modifier ou supprimer|un commentaire en cours de
+modification|la confirmation de suppression ouverte` (`it.each`, contraste coupé en jsdom).
+
+**Fiche** — `recipe-detail-modal.spec.ts` (+2) : `RecipeDetailModalComponent — Échap dans le
+formulaire de commentaire` › `garde la fiche ouverte et le brouillon sur Échap pendant l’écriture
+d’un commentaire` ; `ferme la fiche sur Échap depuis un formulaire de commentaire vide`.
+
+**Sweeps** :
+
+- `Viewer.name` (contrat d’un type partagé) : `grep "kind: 'user'"` sur `server/` et `src/` → deux
+  littéraux dans `server/recipes/authorization.spec.ts` (adaptés, ci-dessous), l’attendu de
+  `server/auth/auth-inscription.spec.ts` l. 350 (changement de contrat, ci-dessous), `auth.ts`
+  (GREEN) et le type de `session.ts` (dérivé, sans littéral). Aucune doublure d’`AuthService` ne
+  fabrique de `Viewer` (`security-log.spec.ts` passe par la vraie auth).
+- Ports élargis : aucune doublure de `CommentStore` ni de `CommentsGateway` hors des
+  implémentations mémoire, Drizzle et HTTP (`grep implements|extends|useValue|useClass`) ; les
+  harnais câblent `createInMemoryCommentStore` / `HttpCommentsGateway`, rien à adapter.
+- États seedés : une session `authenticated` fait désormais apparaître un formulaire dans la fiche.
+  Suites qui ouvrent la fiche en membre : `recipe-feedback.spec.ts` (dont « Tab mène aux pouces » :
+  les pouces restent les premiers contrôles), `recipe-detail-modal.spec.ts` (`openDetailOf`, axe,
+  Échap), `app-icons.spec.ts` via `account-app.harness.ts`. Preuve par la sonde : `pnpm run test`
+  complet vert avec le formulaire rendu, sans adaptation. Le formulaire n’émet aucune requête à
+  l’ouverture : la stabilité n’est pas retenue.
+- CORS : aucun test ne fige la liste `allow-methods` (`grep allow-methods`) ; le préflight `POST`
+  d’`app.spec.ts` reste valable avec `PATCH` en plus.
+- Budgets : `comment` est un bucket neuf ; `writeLimit` (60) est partagé avec les écritures de
+  recettes et de favoris, dont les tests de débit existants restent sur leur propre route.
+
+Adaptation mécanique : `server/recipes/authorization.spec.ts` — 2 littéraux `Viewer` reçoivent
+`name` (`'Ana'`, `'Bob'`), 4 `expect(` avant comme après, aucune valeur attendue modifiée ;
+`ui/recipe-feedback.spec.ts` — l’hôte `FicheHost` rend `<app-confirm-dialog />` à côté de la fiche
+(+ 2 imports), 93 `expect(` dans les tests des tranches 2-3 avant comme après. 2 fichiers, 3 sites,
+aucune valeur attendue modifiée, aucune assertion ajoutée ni retirée.
+
+Changement de contrat (pas une adaptation) : `server/auth/auth-inscription.spec.ts` ›
+`identifie le lecteur à partir du cookie de session` (mémoire + Postgres) — l’attendu passe de
+`{ kind: 'user', id }` à `{ kind: 'user', id, name: session.user.name }`, comme le prévoit le plan
+(§ 2, `Viewer.name` accepté dans « Décisions sur le plan ») ; 84 `expect(` avant comme après ; rouge
+d’assertion tant que `getViewer` ne remplit pas `name`.
+
+**Sonde réaliste (jetable, retirée)** — `UpdateCommentSchema` (`partial` + `refine` « Rien à
+modifier. »), `Viewer.name` lu dans la session, `CommentStore.getById` / `update` / `remove` en
+mémoire (filtrage par existence) et en Drizzle (jointure `users.name`, `UPDATE … RETURNING` puis
+relecture jointe, `DELETE … RETURNING`), `decideCommentAction`, routes `POST` / `PATCH` / `DELETE`
+(budget `comment` 5/min, `writeLimit`, horodatage par la `Clock`, 404 avant 403), `PATCH` dans le
+CORS ; front : gateway `create` / `update` / `remove`, `commentDeletionRequest`,
+`RecipeCommentsFacade.publish` / `edit` / `remove` (ajout en tête, 404 → retrait + `warning`,
+`ConfirmationFacade`), `CommentForm` en Signal Forms (`validateStandardSchema`, `onInvalid:
+focusFirstInvalidField`, compteur et erreur en `aria-describedby`, Échap), édition en place dans
+`CommentItem`, focus sur « Modifier » puis sur le `h3`. Résultat : `pnpm run test` **1857 passed /
+1857**, `pnpm run test:server` **1394 passed / 1394**, `typecheck` et `lint` verts. Mutants tous
+tués — serveur : budget `write` au lieu de `comment` sur le `POST` (1 échec), propriétaire autorisé
+à modifier (2), propriétaire ignoré pour la suppression (2), `new Date()` au lieu de la `Clock` (1) ;
+front : Échap toujours retenu en création (2), formulaire non vidé après publication (1), ajout en
+fin de liste + 404 non traité (3), focus non rendu au titre (2), suppression sans confirmation (8).
+Restauration fichier par fichier : `server/app.ts`, `server/auth/auth-service.ts`,
+`server/auth/auth.ts`, `server/feedback/comment-store.ts`, `server/feedback/feedback-routes.ts`,
+`server/db/drizzle-comment-store.ts`, `recipe-comment.model.ts`, `comment-row.ts`,
+`comments.gateway.ts`, `http-comments.gateway.ts`, `recipe-comments.facade.ts`,
+`recipe-feedback.ts`, `comment-item.ts`, `comment-list.ts` recopiés depuis la sauvegarde ;
+`comment-authorization.ts`, `comment-deletion.ts`, `comment-form.ts` supprimés.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 15:12, après `pnpm run ng cache clean`, avec un scaffold **inerte** posé le
+  temps de la preuve puis retiré : `Viewer.name` typé mais rempli d’une chaîne vide,
+  `UpdateCommentSchema` permissif (sans `refine` ni bornes), `CommentStore.getById` → `null`,
+  `update` → `null`, `remove` → `false` (mémoire et Drizzle), `decideCommentAction` →
+  `forbidden`, `HttpCommentsGateway.create` / `update` / `remove` qui ne répondent jamais (aucune
+  requête), `commentDeletionRequest` → libellés vides ; ni route, ni budget, ni CORS, ni facade, ni
+  formulaire.
+- `pnpm run typecheck`, `pnpm run lint`, `pnpm run format:check` verts.
+- `pnpm run test:server` : **53 failed / 1394 total** (4 fichiers en échec, 43 verts) —
+  `comments-routes.spec` 31, `comment-store.spec` 11, `comment-authorization.spec` 9,
+  `auth-inscription.spec` 2 (l’attendu `name`). Nature : uniquement des `AssertionError`
+  (`expected { status: 404 … } to deeply equal { status: 201 … }`, `expected null to deeply equal
+{ … }`, `expected { kind: 'forbidden' } to deeply equal { kind: 'allowed' }`, `expected 404 to be
+201`) ; aucune erreur d’import, SQL ni de harnais. Les 1330 tests existants restent verts.
+- `pnpm run test` (front) : **55 failed / 1857 total** (5 fichiers en échec, 70 verts) —
+  `recipe-feedback.spec` 39 et `recipe-detail-modal.spec` 2 (`TestingLibraryElementError` : champ
+  « Votre commentaire », boutons « Modifier » / « Supprimer », « (modifié) » absents ;
+  `AssertionError` sur les actions proposées, `expected [] to deeply equal [ 'Supprimer' ]`), `http-comments.gateway.spec` 8 (`Expected one matching request … found none`),
+  `comment-deletion.spec` 3 et `recipe-comment.model.spec` 3 (`AssertionError`). Aucun timeout,
+  aucune erreur de DI ni de harnais. Les 1787 tests existants restent verts.
+- Verts par construction (28) : côté serveur (13), les 4 refus de `decideCommentAction` (l’inertie
+  rend `forbidden`), « ne trouve ni un commentaire inconnu… », « refuse de modifier un commentaire
+  inconnu » et « refuse de supprimer un commentaire inconnu » (mémoire + Postgres, l’inertie rend
+  `null` / `false`), les trois 404 de route (`app.notFound` répond déjà) ; côté front (15),
+  « ne propose pas d’écrire à un visiteur », « aux autres lecteurs » (aucune action), et 13 cas du
+  modèle (`CreateCommentSchema` existe depuis la tranche 3, ses messages n’étaient pas encore
+  épinglés ; acceptations et type inconnu d’`UpdateCommentSchema`). Ils tuent au GREEN une
+  décision trop permissive, un store qui trouverait un commentaire orphelin, une route qui
+  ignorerait l’existence du commentaire, un formulaire ou des actions montrés à qui n’y a pas droit.
+- Sans scaffold (état rendu) : `pnpm run typecheck` échoue uniquement sur `TS2307`
+  (`./comment-authorization.js`, `./comment-deletion`), `TS2724` (`UpdateCommentSchema`), `TS2339`
+  (`getById` / `update` / `remove` absents de `CommentStore` et `create` / `update` / `remove`
+  d’`HttpCommentsGateway`) et `TS2353` (`name` absent de `Viewer`, 5 littéraux) ; `pnpm run lint` :
+  48 erreurs `no-unsafe-*` en cascade sur `comment-store.spec`, `comment-authorization.spec`,
+  `recipe-comment.model.spec`, `comment-deletion.spec` et `http-comments.gateway.spec` ;
+  `format:check` vert.
+
+Scaffold dû au GREEN :
+
+- `src/app/core/models/recipe-comment.model.ts` : `UpdateCommentSchema` / `UpdateCommentInput`
+  (plan § 3 : `partial` + `refine` « Rien à modifier. »). `CreateCommentSchema` est `readonly()` :
+  partir de l’objet non figé pour en dériver le `partial`.
+- `server/auth/auth-service.ts` : `Viewer` utilisateur `{ kind: 'user'; id: UserId; name: string }` ;
+  `server/auth/auth.ts` : `name: session.user.name`.
+- `server/feedback/comment-store.ts` : `getById(id)`, `update(id, patch: UpdateCommentInput, at:
+Date)`, `remove(id): Promise<boolean>` (mémoire : filtrage par existence de la recette) ;
+  `server/db/drizzle-comment-store.ts` : mêmes méthodes, nom d’auteur joint.
+- `server/feedback/comment-authorization.ts` : `decideCommentAction(comment: StoredComment | null,
+recipeOwnerId: UserId | null, viewer: Extract<Viewer, { kind: 'user' }>, action: 'edit' |
+'delete')`.
+- Routes `POST /api/recipes/:id/comments` (`limit('comment', 5)`, 201), `PATCH /api/comments/:id`
+  et `DELETE /api/comments/:id` (`writeLimit`, 204 sans corps) dans `feedbackRoutes`, horodatage
+  `new Date(clock.now())` ; `'PATCH'` dans `allowMethods`.
+- Front : `CommentsGateway` + `HttpCommentsGateway` (`create(recipeId, input)`, `update(commentId,
+input)` → `RecipeCommentSchema.parse`, `remove(commentId)` → `Observable<void>`,
+  `encodeURIComponent`) ; `domain/comment-deletion.ts` (`commentDeletionRequest(comment:
+RecipeComment)`) ; `RecipeCommentsFacade.publish` / `edit` / `remove` ; `ui/comment-form.ts`
+  (champ libellé « Votre commentaire », `fieldset` « Type » à radios « Avis » / « Suggestion de
+  modification », compteur « n/500 » et erreur en `aria-describedby`, « Publier » ou « Enregistrer »
+  - « Annuler ») ; `CommentItem` (« (modifié) » quand `editedAt`, boutons selon `canEdit` /
+    `canDelete`, `aria-describedby` vers l’en-tête, édition en place) ; `h3` en `tabindex="-1"`.
+- Points d’attention relevés par la sonde : deux formulaires coexistent pendant une édition
+  (création et édition) ; les identifiants du champ, du compteur et de l’erreur sont donc propres à
+  chaque instance (le test axe « commentaire en cours de modification » le garde). Les réponses d’écriture arrivent par promesse hors `PendingTasks` : les tests
+  attendent la notification ou l’`article` (`vi.waitFor`), pas `whenStable` seul.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 15:12, 53 failed / 1394 total côté serveur et 55 failed / 1857 total côté front — assertions comportementales, éléments et requêtes attendus absents, scaffold inerte posé ; typecheck, lint et format verts).
+
+**Note — formulaires chargés en différé (budget du bundle initial)** : `CommentForm` embarque
+`@angular/forms/signals` dans la fiche chargée au démarrage (1,05 Mo contre un budget de 997 ko) ;
+la session principale garde le budget et fait différer les deux formulaires (`@defer`). Testing
+Library rend par défaut les blocs différés en `DeferBlockBehavior.Manual` : un `@defer (on
+immediate)` n’y est jamais chargé, d’où 28 tests en échec (mesuré : 28 failed / 102 total sur les
+deux fichiers, anciennes specs, sonde différée).
+
+- Adaptation mécanique : `ui/recipe-feedback.spec.ts` — `mountFeedback`, `openComments` et
+  `openWriting` reçoivent un paramètre `deferBlockBehavior` (défaut
+  `DeferBlockBehavior.Playthrough`, chargement comme dans l’application) ; `openWriting` attend le
+  champ « Votre commentaire » d’un membre (`vi.waitFor`), `startEditing` attend le champ de
+  l’`article` ; `recipe-detail-modal.spec.ts` — `openDetailOf` rend en `Playthrough`, l’aide
+  `commentField` attend le champ (`vi.waitFor`, 3 sites `await`). 2 fichiers, aucune valeur attendue
+  modifiée, aucune assertion retirée : `expect(` 171 → 175 (les 4 des deux tests de garde
+  ci-dessous) et 28 → 28.
+- Garde (+2, `RecipeFeedback — chargement différé des formulaires`, en `DeferBlockBehavior.Manual`) :
+  `ne rend le formulaire de publication qu’une fois son bloc différé chargé` et `ne rend le
+formulaire de modification qu’une fois son bloc différé chargé` — aucun champ « Votre
+  commentaire » avant `fixture.getDeferBlocks()` → `render(DeferBlockState.Complete)`, puis le champ
+  (vide en création, texte d’origine en modification). API vérifiée dans `@angular/core/testing`
+  installé (`DeferBlockBehavior`, `DeferBlockState`, `ComponentFixture.getDeferBlocks`) et option
+  `deferBlockBehavior` de `render` (Testing Library, défaut `Manual`).
+- Preuve, `pnpm run test` le 2026-11-11 : sur le code actuel (formulaires non différés),
+  2 failed / 1859 total — les deux gardes seules, `AssertionError: expected [ <textarea …> ] to deeply
+equal []`, toutes les adaptations vertes ; sous une sonde jetable `@defer (on immediate)` sur les
+  deux formulaires (`recipe-feedback.ts`, `comment-item.ts`), 1859 passed / 1859. Sonde restaurée
+  fichier par fichier depuis sa sauvegarde (`cmp` identique).
+- Fiche différée (`@defer (on immediate)` autour d’`app-recipe-feedback` dans
+  `recipe-detail-modal.ts`) : les lectures des pouces et des commentaires partent une fois le bloc
+  chargé, après la réponse que les harnais leur faisaient ; la requête restée en vol retenait
+  `whenStable` (2 tests en `Test timed out in 5000ms` : `app-icons.spec.ts`, fiche ouverte ;
+  `recipe-detail-modal.spec.ts`, premier test du fichier). Adaptation mécanique :
+  `account-app.harness.ts` — `settle` répond toujours deux fois aux lectures de fond, puis continue
+  d’y répondre (`vi.waitFor`, 4 s) jusqu’à ce que `whenStable` aboutisse ;
+  `recipe-detail-modal.spec.ts` — `openDetailOf` attend la lecture des compteurs (`vi.waitFor` +
+  `expectOne(isVotesRead)`) avant d’y répondre. `expect(` : 1 → 1 et 28 → 28, aucune valeur attendue
+  modifiée. `pnpm run test` : 1859 passed / 1859, deux exécutions.
+
 ## Journal des tranches
 
 - **Tranche 1 — pouces côté serveur** : GREEN serveur 1261 passed / 1261 total, front 1674 passed / 1674 total · refactor : aucun (relecture du diff : pas de doublon interne ni de nom à reprendre ; le 404 du sous-routeur reste local, `notFound` d'`app.ts` n'étant pas exporté)
 - **Tranche 2 — pouces dans la fiche** : GREEN front 1726 passed / 1726 total · refactor : variable locale `served` de `vote()` renommée `confirmed` (elle masquait la ressource du constructeur) ; passe manuelle sans autre reprise (deux boutons gardés en clair plutôt qu'une boucle sur deux entrées)
 - **Tranche 3 — lire les commentaires** : GREEN serveur 1330 passed / 1330 total, front 1787 passed / 1787 total · refactor : `CommentPageRequest` et `StoredCommentPage` rendus privés à `comment-store.ts` (aucun consommateur hors du fichier) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
+- **Tranche 4 — écrire, modifier, supprimer** : GREEN serveur 1394 passed / 1394 total, front 1857 passed / 1857 total · refactor : `getById` partagé en fonction locale dans les deux stores (mémoire : filtrage par existence ; Drizzle : `update` relit par la même requête jointe que `page`, colonnes mises en commun), `POST` sans relecture de la recette (l'auteur a tous les droits sur son commentaire) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
 
 ## Implémentation
 
@@ -1250,3 +1555,77 @@ DESC` (sans `NULLS LAST`, pour rester sur l'index de la tranche 1), `LIMIT n + 1
   `UpdateCommentSchema` reporté en tranche 4.
 - Verify runtime : non joué, le brief interdit de lancer un serveur. La fiche (surface atteignable)
   gagne la liste des commentaires : preuve `## Verify` (1280 et 375 px, console) due avant revue.
+
+### Tranche 4
+
+- Modèle : `UpdateCommentSchema` dérive d'un objet de base non figé (`CommentFieldsSchema`, privé)
+  dont `CreateCommentSchema` est la version `readonly()` ; `partial()` + `refine` « Rien à
+  modifier. » puis `readonly()`.
+- `Viewer` utilisateur porte `name`, lu dans `session.user.name` par `getViewer`. Le `Viewer`
+  satisfait directement `CommentAuthor` (`{ id, name }`) : la route passe le lecteur au store.
+- `CommentStore` : `getById`, `update(id, patch, at)`, `remove(id)`. Mémoire : un commentaire
+  dont la recette n'existe plus est introuvable (lecture, modification, suppression). Drizzle :
+  `getById` par la jointure `users.name` de `page` (colonnes partagées) ; `update` = `UPDATE …
+RETURNING id` (Drizzle ignore les champs `undefined` du patch) puis relecture jointe ; `remove`
+  = `DELETE … RETURNING id`.
+- `decideCommentAction` (pur) : `not-found` d'abord ; `edit` → auteur seul ; `delete` → auteur ou
+  propriétaire non nul.
+- Routes : `POST /api/recipes/:id/comments` (`limit('comment', 5)` → `signedIn` → `validate`),
+  201 avec la vue, `createdAt` = `new Date(clock.now())`, recette inconnue → 404 par l'insertion
+  conditionnée ; `PATCH` / `DELETE /api/comments/:id` sur `writeLimit`, passant par
+  `actOnComment` (commentaire → propriétaire de sa recette → décision → 404/403 → écriture ;
+  écriture qui rend `null`/`false` → 404), `DELETE` → 204 sans corps. Titres 403 du plan § 4.
+  `PATCH` ajouté à `allowMethods`. `feedbackRoutes` reçoit `clock`, `commentLimit`, `writeLimit`.
+- Front : `CommentsGateway.create` / `update` / `remove` (HTTP : `RecipeCommentSchema.parse`,
+  `encodeURIComponent`, `remove` → `Observable<void>`) ; `commentDeletionRequest` (discriminant
+  `canEdit`) ; `CommentRow` gagne `edited`, `canEdit`, `canDelete`.
+- `RecipeCommentsFacade` : `publish(input)` → `boolean` (ajout en tête si la recette n'a pas
+  changé, toast « Commentaire publié. ») ; `edit(commentId, input)` → `'saved' | 'gone' |
+'failed'` (remplacement en place, toast « Commentaire modifié. ») ; `remove(commentId)` →
+  `boolean` (ligne retirée) après `ConfirmationFacade.ask`. 404 en écriture → retrait local +
+  `warning` « Ce commentaire n’existe plus. » ; autres échecs → `failureNotice`.
+- `CommentForm` (Signal Forms, `validateStandardSchema(path.body, CommentBodySchema)`,
+  `onInvalid: focusFirstInvalidField`) : modèle `linkedSignal` de l'entrée `initial` ; envoi de
+  `CreateCommentSchema.parse(brouillon)` (texte rogné) ; double soumission bloquée par
+  `submit()` lui-même (aucun envoi tant que `submitting`) ; création réussie →
+  `form().reset(brouillon vide)` ; échec → brouillon gardé. Identifiants dérivés d'une entrée
+  `idPrefix` (`comment-new`, `comment-<id>-edit`) : uniques par instance sans état de module.
+  Compteur « n/500 » (longueur brute) et erreur en `aria-describedby`, `aria-invalid`, pas de
+  `maxlength`. Échap : en édition, annule et ne remonte pas ; en création, retenu tant que le
+  texte n'est pas vide.
+- `CommentItem` : « (modifié) » dans l'en-tête, « Modifier » / « Supprimer » selon les droits,
+  `aria-describedby` vers l'en-tête ; édition en place (actions masquées pendant l'édition, focus
+  sur le champ à l'ouverture, retour sur « Modifier » après « Enregistrer » / « Annuler » /
+  Échap) ; graine du brouillon en `computed` à égalité par valeur, pour qu'une nouvelle ligne au
+  même contenu (autre commentaire publié) ne réinitialise pas la saisie. `CommentList` relaie les
+  fonctions `edit` / `remove`.
+- `RecipeFeedback` : formulaire de création pour une session `authenticated`, sous les pouces ;
+  `h3` en `tabindex="-1"` qui reprend le focus quand une ligne disparaît (suppression, ou 404 en
+  modification ou suppression).
+- Écarts au plan (mineurs) : facade `edit` / `remove` prennent l'identifiant (la facade retrouve le
+  commentaire) ; les fonctions `save` rendent `boolean` (enregistré ou non) plutôt que
+  `'published' | 'edited' | 'failed'` ; le `POST` ne relit pas la recette (vue de l'auteur
+  indépendante du propriétaire).
+- Budget de build : `pnpm run build` passe mais avertit `bundle initial exceeded maximum budget`
+  (1,05 Mo pour un seuil d'avertissement de 1 Mo ; 997,13 ko mesurés sur `cd61a4b`) : la fiche est
+  chargée d'emblée et `CommentForm` y fait entrer `@angular/forms/signals`. Un `@defer (on
+immediate)` sur les deux formulaires ramènerait le paquet, mais 28 tests de la tranche lisent le
+  formulaire sans attendre le chargement différé : essai retiré, décision à prendre (adaptation des
+  tests par qa pour un `@defer`, ou relèvement assumé du budget).
+- Verify runtime : non joué, le brief interdit de lancer un serveur. La fiche (surface atteignable)
+  gagne le formulaire et les actions : preuve `## Verify` (1280 et 375 px, console) due avant revue.
+
+#### Tranche 4 — budget du bundle initial (session principale)
+
+- Premier essai : avec `CommentForm` rendu dans la fiche, chargée dès le départ, le bundle initial
+  montait à 1,05 Mo, au-dessus du budget de 1 Mo. Il était de 997 ko sur `cd61a4b`. On ne relève
+  pas le budget, pour ne pas affaiblir une gate.
+- Correctif :
+  - les deux formulaires passent en `@defer (on immediate)` ;
+  - `viewChild(CommentForm)` disparaît de `CommentItem`, car cette référence directe gardait
+    `@angular/forms/signals` dans `main`. `CommentForm` prend désormais le focus lui-même en
+    édition, par `afterNextRender` ;
+  - `<app-recipe-feedback>` passe en `@defer (on immediate)` dans la fiche.
+- Résultat : bundle initial à 993 ko, sans avertissement, et `main` ne contient plus aucune trace
+  des formulaires. Les harnais ont été adaptés par qa pour attendre les blocs différés, sans
+  aucune assertion relâchée.

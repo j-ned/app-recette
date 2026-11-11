@@ -35,6 +35,7 @@ export class SessionStore {
     return state.status === 'authenticated' ? state.user : null;
   });
   readonly isAuthenticated = computed(() => this.user() !== null);
+  readonly isAdmin = computed(() => this.user()?.role === 'admin');
   readonly viewerKey = computed(() => this.user()?.id ?? 'anon');
   private readonly firstRead = this.refresh();
 

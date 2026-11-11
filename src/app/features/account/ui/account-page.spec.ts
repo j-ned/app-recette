@@ -6,6 +6,7 @@ import { openAccountApp } from '../testing/account-app.harness';
 import { aDeviceSession } from '../testing/device-session.builder';
 import { aPasswordAccount } from '../testing/linked-account.builder';
 import { deviceSessions, linkedAccounts } from '../testing/security-http';
+import { spriteIconsIn } from '../../../shared/ui/icon/testing/sprite-icons';
 
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
 
@@ -195,6 +196,26 @@ describe('AccountPage — /compte', () => {
         expect(main().queryByText('AL')).toBeNull();
       },
     );
+  });
+
+  it('affiche le lien Administration aux admins, vers /admin, avec son icône décorative', async () => {
+    const { main } = await openAccountApp('/compte/informations', aSessionBody({ role: 'admin' }));
+    const nav = within(main().getByRole('navigation', { name: 'Rubriques du compte' }));
+
+    const admin = nav.getByRole('link', { name: 'Administration' });
+
+    expect(nav.getAllByRole('link').map((link) => link.textContent.trim())).toEqual([
+      'Informations',
+      'Sécurité',
+      'Mes recettes',
+      'Mes favoris',
+      'Administration',
+    ]);
+    expect(admin.getAttribute('href')).toBe('/admin');
+    expect(spriteIconsIn(admin)).toEqual(['user-gear']);
+    expect(
+      Array.from(admin.querySelectorAll('svg')).map((icon) => icon.getAttribute('aria-hidden')),
+    ).toEqual(['true']);
   });
 
   it('accompagne chaque rubrique d’une icône décorative sans changer le nom des liens', async () => {

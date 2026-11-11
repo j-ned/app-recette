@@ -708,6 +708,84 @@ compte ni sur un admin` (la tranche 2 n'affiche aucune action).
 **Route lazy** — `app.routes` : `admin` utilise `loadChildren` (test sur la config des routes ou
 vérification de build : chunk distinct, consigné au journal).
 
+**RED (qa)** — fichiers (nombre de tests neufs) :
+
+- `src/app/features/admin/ui/admin-page.spec.ts` (12) : application complète (`openAccountApp`,
+  vraies routes, chunk lazy, garde) ; visiteur → `/connexion?returnUrl=%2Fadmin` ; première
+  lecture `?page=1` sans `q` ; titres, table nommée « Comptes inscrits, page 1 sur 2 », 6 en-têtes
+  de colonne, 20 `rowheader`, cellules exactes d'une ligne ; région défilante nommée par la
+  légende (`tabindex="0"`) ; statut « 23 comptes » ; recherche au bouton (aucune requête à la
+  frappe, `?q=ana&page=1` après passage en page 2, « 2 comptes », focus `h2`) ; recherche à
+  Entrée, terme rogné, « Aucun compte ne correspond à « zoé ». » ; pagination (bornes inactives
+  sans requête, `?page=2` puis `?page=1`, légende mise à jour, focus `h2`) ; badge « Vous »,
+  bannis (motif + « jusqu’au 18 novembre 2026 » / « sans limite »), aucun bouton dans le tableau ;
+  500 → message inline sans toast, « Réessayer » relit ; rôle perdu (`session.refresh()` → user)
+  → `/` ; axe sans violation.
+- `src/app/features/admin/domain/account-row.spec.ts` (10) : view-model complet d'un membre
+  (`toEqual`), date Europe/Paris, admin soi-même non gérable, banni avec échéance (bascule de jour
+  à Paris), sans limite, 2FA active, sessions 0 / 1 / 2 / 12.
+- `src/app/features/admin/infra/http-admin-accounts.gateway.spec.ts` (4) : `q` omis s'il est
+  vide, `q` + `page` transmis, état banni rendu, page hors schéma → `ZodError`.
+- `src/app/features/auth/require-admin.guard.spec.ts` (4) : admin entre ; user → `/` sans
+  notification ; visiteur → `/connexion?returnUrl=%2Fadmin` ; attente de `whenKnown()` avant de
+  décider (aucune arrivée tant que la session est inconnue).
+- `src/app/core/models/admin-account.model.spec.ts` (4) : page valide, état inconnu, page nulle,
+  total négatif refusés.
+- `src/app/core/models/session.model.spec.ts` (+4) : session sans rôle refusée, `user` et `admin`
+  acceptés et conservés, `owner` refusé.
+- `src/app/features/account/ui/account-page.spec.ts` (+1) : lien « Administration » en dernier,
+  `href="/admin"`, icône `user-gear` décorative. L'absence chez un user reste prouvée par le test
+  existant des 4 rubriques (session par défaut `role: 'user'`).
+- `src/app/app.routes.spec.ts` (2) : `admin` en `loadChildren` avec un `canMatch`, déclarée avant
+  `**`.
+- Harnais : `src/app/features/admin/testing/admin-http.ts` (`anAdminAccount` validé par
+  `AdminAccountSchema`, `aBannedStatus`, `anAccountPage`, `isAccountsRead`, `accountsQueryOf`,
+  `servePage`, `accountsPage`) ; `account-app.harness.ts` : `RequestMatch` accepte aussi un
+  prédicat (forme acceptée par `expectOne`) ; `session-body.builder.ts` : défaut `role: 'user'` et
+  `role: UserRole` dans le type du builder.
+
+Écarts et choix au RED :
+
+- `isAdmin` n'a pas de test unitaire sur `SessionStore` : il est couvert par la garde, le menu et
+  la page (un test direct ferait échouer la compilation de toute la suite front).
+- Libellés non fixés par le plan, épinglés ici : boutons « Page précédente » / « Page suivante »
+  (inactifs = `disabled` ou `aria-disabled="true"`, sans requête au clic) ; le `nav` de pagination
+  n'est pas nommé par les tests. En tranche 2 le tableau a 6 colonnes, sans « Actions » (la
+  tranche 4 ajoutera la colonne en adaptant ce test).
+- Recherche : le focus va aussi sur `h2` « Comptes » après la réponse (plan § 6 : « changement de
+  page / recherche → `h2` »).
+- « Perte du rôle » déclenchée par `SessionStore.refresh()` répondu en `role: 'user'` : en
+  tranche 2 aucune action ne provoque de 403.
+- Non testé faute de contrat : `banDetail` d'un banni sans motif (`reason: null`) ; singulier
+  « 1 compte ».
+- Sweep `role` (le défaut du builder change le contrat de session) : aucun corps de session écrit
+  à la main dans `src/` (`grep emailVerified`) ; 18 tests existants passent rouges sur la seule clé
+  `role` attendue par `aSessionUser()` et retirée par le schéma actuel (`session.store.spec.ts` ×4,
+  `session-expired.interceptor.spec.ts` ×11, `http-auth.gateway.spec.ts` ×1,
+  `second-factor-page.spec.ts` ×1, `sign-in-page.spec.ts` ×1). Ils repassent au vert quand
+  `SessionUserSchema` porte `role`. Aucune valeur attendue n'a été modifiée.
+
+Scaffold dû au GREEN : `pnpm typecheck` ne garde que 4 erreurs, toutes de cette nature :
+`TS2307` sur `./account-row`, `./http-admin-accounts.gateway` et `./require-admin.guard`, `TS2724`
+sur `AdminAccountPageSchema`. `tsconfig.app` et `tsconfig.server` sont verts. `pnpm lint` : seules
+erreurs `no-unsafe-*` en cascade de ces symboles, dans ces 4 fichiers (`admin-account.model.spec.ts`,
+`account-row.spec.ts`, `http-admin-accounts.gateway.spec.ts`, `require-admin.guard.spec.ts`). Format
+vert. Le builder Angular refuse de compiler la suite tant que ces modules manquent : la preuve
+front est donc prise sans ces 4 fichiers (22 tests, rouges par module manquant, qui entrent au GREEN).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+app/features/admin/domain/account-row.spec.ts --exclude
+app/features/admin/infra/http-admin-accounts.gateway.spec.ts --exclude
+app/features/auth/require-admin.guard.spec.ts --exclude app/core/models/admin-account.model.spec.ts`
+le 2026-11-11 20:50, après `pnpm ng cache clean`, 37 failed / 1884 total : 19 tests neufs + 18
+existants du sweep `role`). Nature : uniquement des assertions. Page : `expected '/' to be
+'/connexion?returnUrl=%2Fadmin'` et `Expected one matching request for criteria "Match by function:
+isAccountsRead", found none` (route absente, repli `**` vers le catalogue). Menu : `Unable to find
+an accessible element with the role "link" and name "Administration"`. Routes : `expected
+'undefined' to be 'function'`, `expected undefined to be defined`. Schéma de session : `expected
+true to be false` et égalité profonde sans `role`. Sweep : égalité profonde, seule différence
+`"role": "user"`. Aucune erreur de harnais ni d'expiration. Les 1847 autres tests restent verts.
+
 ### Tranche 3 — bannir, débannir, connexion refusée
 
 **Pur** — `account-action.spec.ts` : `not-found` sans cible ; `self` pour l'acteur ;
@@ -813,6 +891,7 @@ production avec l'accord de l'utilisateur.
 ## Journal des tranches
 
 - **Tranche 1 — rôle en base et liste des comptes côté serveur** : GREEN serveur 1497 passed / 1497 total, front 1865 passed / 1865 total · refactor : `SetRoleArgs` et `RoleAssignmentOutcome` rendus privés (aucun consommateur hors de leur fichier), lecture des booléens du plugin mise en commun (`absentAsFalse`, deux sites dans le même fichier), message de refus de `--confirm` reformulé (il répétait le nom de l'option) ; passe manuelle (simplify indisponible en sous-agent)
+- **Tranche 2 — l’espace `/admin` en lecture** : GREEN front 1906 passed / 1906 total, serveur 1497 passed / 1497 total · refactor : signal `total` de la facade retiré (aucun consommateur), focus de « Comptes » sans `preventScroll` (le titre revient à l’écran, `scroll-mt-28` sous la barre fixe), colonnes Compte et État élargies (`min-w-56`) après lecture à 375 px ; passe manuelle (simplify indisponible en sous-agent)
 
 ## Implémentation
 
@@ -857,6 +936,28 @@ production avec l'accord de l'utilisateur.
   `--confirm` reprend l'email saisi : la confirmation de production est la phrase.
 - Bundle initial : 993,43 kB (inchangé, aucun fichier front importé par l'application).
 
+### Tranche 2
+
+- `admin.routes.ts` exporte `adminRoutes` en **export nommé** (`loadChildren: () => import(…).then((m) => m.adminRoutes)`) et
+  non `default` comme l’écrivait le plan : la règle de lint du dépôt réserve `export default` aux pages `*-page.ts`.
+- Gateway `HttpAdminAccountsGateway` en `@Injectable()` (sans `providedIn`) : elle n’existe que par le provider de
+  `admin.routes.ts`, donc dans le chunk lazy.
+- `AdminAccountsFacade` : `rxResource` dont la valeur porte la page **et** le terme qui l’a produite (`searchedFor`),
+  puis un `linkedSignal` garde la page affichée pendant la relecture (un changement de paramètres vide la valeur
+  d’un resource) : tableau, légende et pagination restent en place, région `aria-busy`. Le statut (`summary`) est
+  vide pendant la lecture puis réannoncé ; « 1 compte » et « Aucun compte. » (sans recherche) ajoutés hors contrat.
+- `goTo` refuse hors bornes **et** la page déjà demandée (double clic pendant la lecture) ; boutons de pagination
+  `disabled` aux bornes ; le focus va sur `h2` « Comptes » à la soumission de la recherche et au changement de page.
+- `AccountsTable` et `AccountsPagination` portent `role="region"` / `role="navigation"` sur leur hôte (pas
+  d’élément enveloppant) ; recherche en Signal Forms (`[formRoot]`, sans validation : terme rogné par la facade).
+- `banDetail` d’un banni sans motif : échéance seule (« jusqu’au … » / « sans limite »), non testé faute de contrat.
+- Menu du compte : `sections` devient un `computed` (rubriques membres + « Administration » si `isAdmin()`) ;
+  icônes `user-gear` / `user-gear-fill` ajoutées au manifeste, sprite régénéré (`public/icons/sprite.aba489f2ffd9.svg`).
+- Bundle initial : **994,86 kB** (avant : 993,43 kB, +1,43 kB, aucun avertissement). Mesuré contre un build de
+  `HEAD` : `main` +0,36 kB (garde, `isAdmin`, `role`, entrée de route), feuille `styles` +1,03 kB — les utilitaires
+  Tailwind des gabarits admin (badges `amber`/`emerald`, `min-w-*`, `sticky`) sont globaux, même si le code est
+  lazy. Écart au « ± 1 kB » du plan, à arbitrer. Chunk lazy distinct : `admin-routes` (11,83 kB).
+
 ## Verify
 
 ### Tranche 1 (angular-expert, 2026-11-11)
@@ -899,3 +1000,33 @@ front n'importe rien de cette tranche, mais `getViewer` (lu à chaque requête) 
 **Console** : propre — aucune ligne `error` / `exception` dans le journal de l'API. Serveur arrêté
 par son groupe de processus ; `ss -ltnp` ne montre plus d'écouteur sur 3000, 3001, 4200 ni 4201.
 Pas de rendu visuel : la tranche n'a aucune surface front.
+
+### Tranche 2 (angular-expert, 2026-11-11)
+
+Application réelle sur `http://localhost:4201` (`ng serve`, proxy vers 3001) et API sur 3001 lancée par un script
+jetable du scratchpad : `createApp` + `createAuth` sur **PGlite migré en mémoire** (aucune base distante), compte
+inscrit par l’API, email marqué vérifié, promu par `assignRole`, 22 comptes insérés (dont un banni 7 jours et un
+second admin).
+
+**Steps** :
+
+1. `/admin` sans session → `/connexion?returnUrl=%2Fadmin` ; connexion du compte admin → retour sur `/admin`.
+2. Page : `h1` « Administration », `h2` « Comptes », statut « 23 comptes », légende « Comptes inscrits, page 1 sur
+   2 », badge « Vous », « Administrateur », « Banni » + « Motif : Spam répété · jusqu’au 18 novembre 2026 ».
+3. « Page suivante » → légende « page 2 sur 2 », 3 lignes, focus sur « Comptes », « Page suivante » inactif.
+4. Recherche « CHLOÉ » + Entrée → « 1 compte », une ligne (Chloé Durand), focus « Comptes » ; « zoé » →
+   « Aucun compte ne correspond à « zoé ». ».
+5. 375 × 812 : aucun défilement horizontal de la page, le tableau défile dans sa région.
+6. `/compte/informations` : 5e rubrique « Administration » (`href="/admin"`, icône `user-gear`).
+
+**Verdict : PASS.**
+
+**Captures** : `/admin` à 800 px (tableau, badges, bannissement) et à 375 px (région défilante), menu du compte avec
+« Administration » — prises dans le panneau navigateur de la session.
+
+**Console** : aucune erreur (`read_console_messages`, filtre erreurs, après chaque étape). Serveurs arrêtés par
+groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+**Non vérifié au navigateur** : axe avec contraste réel (contrastes pris du calcul du plan ; axe sans contraste vert
+en jsdom), redirection d’un compte `user` (couverte par la garde en test), absence du chunk au chargement initial
+au panneau réseau (prouvée par le build : chunk `admin-routes` distinct, `main` sans code de page).

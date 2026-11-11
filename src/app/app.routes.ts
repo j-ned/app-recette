@@ -3,6 +3,7 @@ import CatalogPage from './features/recipes/ui/catalog-page';
 import { AddRecipeModalComponent } from './components/add-recipe-modal/add-recipe-modal';
 import { requireSession } from './features/auth/require-session.guard';
 import { requireAnonymous } from './features/auth/require-anonymous.guard';
+import { requireAdmin } from './features/auth/require-admin.guard';
 
 export const routes: Routes = [
   {
@@ -63,6 +64,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/account/ui/my-favorites-page'),
       },
     ],
+  },
+  {
+    path: 'admin',
+    canMatch: [requireAdmin],
+    loadChildren: () => import('./features/admin/admin.routes').then((m) => m.adminRoutes),
   },
   { path: '**', redirectTo: '' },
 ];

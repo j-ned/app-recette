@@ -1,5 +1,6 @@
 import type { Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { HttpRequest } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router } from '@angular/router';
 import { within } from '@testing-library/angular';
@@ -23,10 +24,8 @@ export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const LIST = { method: 'GET', url: '/api/recipes' };
 
-export interface RequestMatch {
-  readonly method: string;
-  readonly url: string;
-}
+export type RequestMatch =
+  { readonly method: string; readonly url: string } | ((req: HttpRequest<unknown>) => boolean);
 
 export interface ExpectedRequest {
   readonly request: RequestMatch;

@@ -31,12 +31,16 @@ export const AdminAccountSchema = z.object({
 
 export type AdminAccount = Readonly<z.infer<typeof AdminAccountSchema>>;
 
-export type AdminAccountPage = Readonly<{
-  items: readonly AdminAccount[];
-  total: number;
-  page: number;
-  pageSize: number;
-}>;
+export const AdminAccountPageSchema = z.object({
+  items: z.array(AdminAccountSchema),
+  total: z.number().int().min(0),
+  page: z.number().int().min(1),
+  pageSize: z.number().int().min(1),
+});
+
+export type AdminAccountPage = Readonly<
+  Omit<z.infer<typeof AdminAccountPageSchema>, 'items'> & { items: readonly AdminAccount[] }
+>;
 
 export const AdminAccountQuerySchema = z.object({
   q: z

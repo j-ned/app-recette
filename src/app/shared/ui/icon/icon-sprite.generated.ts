@@ -22,10 +22,11 @@ export type IconName =
   | 'shield-check'
   | 'shield-check-fill'
   | 'sign-out'
+  | 'sliders'
   | 'trash'
   | 'user'
   | 'user-fill'
   | 'warning-fill'
   | 'warning-octagon-fill'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.22f47eb5acc3.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.0f54427efb82.svg';

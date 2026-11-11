@@ -290,3 +290,59 @@ describe('NavbarComponent — navigation depuis une autre page que le catalogue'
     expect(router.url).toBe('/');
   });
 });
+
+describe('NavbarComponent — panneau « Filtres »', () => {
+  const arriveOn = async (url: string) => {
+    const harness = await renderNavbar();
+    await harness.answerSession(aSessionBody());
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl(url);
+    await harness.fixture.whenStable();
+    return { ...harness, router };
+  };
+
+  it('place le bouton « Filtres » après la recherche et avant « Créer Recette »', async () => {
+    const { view } = await arriveOn('/');
+
+    const search = view.getByRole('button', { name: 'Rechercher' });
+    const filters = view.getByRole('button', { name: 'Filtres' });
+    const create = view.getByRole('link', { name: 'Créer Recette' });
+
+    expect([
+      search.compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING,
+      filters.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ]).toEqual([Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING]);
+  });
+
+  it('ramène au catalogue filtré quand un critère est choisi depuis /compte', async () => {
+    const { view, router, fixture } = await arriveOn('/compte');
+
+    await userEvent.click(view.getByRole('button', { name: 'Filtres' }));
+    await userEvent.click(view.getByRole('radio', { name: '30 min' }));
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/?temps=30');
+  });
+
+  it.each([
+    ['l’onglet « Tendances »', 'Tendances'],
+    ['le logo', /RECETTEFLIX/i],
+  ])('garde les critères de l’adresse quand %s est cliqué', async (_case, name) => {
+    const { view, router, fixture } = await arriveOn('/?temps=30&vegetarien=1');
+
+    await userEvent.click(view.getByRole('button', { name }));
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/?temps=30&vegetarien=1');
+  });
+
+  it('garde les critères de l’adresse pendant une recherche sur le catalogue', async () => {
+    const { view, router, fixture } = await arriveOn('/?difficulte=facile');
+    await userEvent.click(view.getByRole('button', { name: 'Rechercher' }));
+
+    await userEvent.type(view.getByPlaceholderText('Titres, ingrédients, saveurs...'), 'tarte');
+    await fixture.whenStable();
+
+    expect(router.url).toBe('/?difficulte=facile');
+  });
+});

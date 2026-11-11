@@ -30,6 +30,12 @@ import { ImageEncoder } from './features/uploads/domain/image-encoder';
 import { ImageUploadGateway } from './features/uploads/domain/image-upload.gateway';
 import { FakeImageEncoder } from './features/uploads/testing/fake-image-encoder';
 import { StubImageUploadGateway } from './features/uploads/testing/stub-image-upload.gateway';
+import { CatalogFacade } from './features/recipes/catalog.facade';
+import { browserStorageSnapshot } from './features/recipes/testing/browser-storage';
+import {
+  ALL_THREE_CRITERIA_URL,
+  CRITERIA_CATALOGUE,
+} from './features/recipes/testing/catalog-criteria';
 
 describe('App', () => {
   beforeEach(async () => {
@@ -256,7 +262,7 @@ describe('App — régions live partagées', () => {
   it('expose une région de statut et une région d’alerte, vides, dans le shell sur /', async () => {
     const { root } = await startAppAt('/');
 
-    const { status, alert, announcing } = liveRegions(root);
+    const { status, alert, announcing } = toastRegions(root);
     expect(textsOf(status)).toEqual(['']);
     expect(textsOf(alert)).toEqual(['']);
     expect(status.map((region) => region.getAttribute('aria-live'))).toEqual(['polite']);
@@ -270,7 +276,7 @@ describe('App — régions live partagées', () => {
 
   it('annonce une erreur dans la seule région d’alerte, sans toucher au statut', async () => {
     const { root, fixture } = await startAppAt('/');
-    const before = liveRegions(root);
+    const before = toastRegions(root);
 
     TestBed.inject(NotificationStore).notify({
       kind: 'error',
@@ -278,7 +284,7 @@ describe('App — régions live partagées', () => {
     });
     await fixture.whenStable();
 
-    const after = liveRegions(root);
+    const after = toastRegions(root);
     expect(after.alert).toEqual(before.alert);
     expect(after.status).toEqual(before.status);
     expect(textsOf(after.alert)).toEqual([
@@ -289,12 +295,12 @@ describe('App — régions live partagées', () => {
 
   it('annonce une information dans la seule région de statut, sans toucher à l’alerte', async () => {
     const { root, fixture } = await startAppAt('/');
-    const before = liveRegions(root);
+    const before = toastRegions(root);
 
     TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
     await fixture.whenStable();
 
-    const after = liveRegions(root);
+    const after = toastRegions(root);
     expect(after.status).toEqual(before.status);
     expect(after.alert).toEqual(before.alert);
     expect(textsOf(after.status)).toEqual(['Information : Recette enregistrée.']);
@@ -315,7 +321,31 @@ describe('App — régions live partagées', () => {
 
     expect(shown).toEqual(['Information : Recette enregistrée.']);
     expect(view.queryByRole('list', { name: 'Notifications' })).toBeNull();
-    expect(textsOf(liveRegions(root).status)).toEqual(['']);
+    expect(textsOf(toastRegions(root).status)).toEqual(['']);
+  });
+
+  it('ajoute sur / une seule région de résultats, vide, propre au catalogue', async () => {
+    const { root, view } = await startAppAt('/');
+
+    const shell = toastRegions(root).status;
+    const outsideShell = liveRegions(root).status.filter((region) => !shell.includes(region));
+    expect(outsideShell.map((region) => view.getByRole('main').contains(region))).toEqual([true]);
+    expect(textsOf(outsideShell)).toEqual(['']);
+  });
+
+  it('garde le compte de résultats et la notice chacun dans sa région', async () => {
+    const { root, fixture } = await startAppAt('/');
+    const shell = toastRegions(root).status;
+    const catalogRegions = () =>
+      liveRegions(root).status.filter((region) => !shell.includes(region));
+
+    TestBed.inject(RecipeService).setSearchQuery(heroTitle);
+    await fixture.whenStable();
+    TestBed.inject(NotificationStore).notify({ kind: 'info', text: 'Recette enregistrée.' });
+    await fixture.whenStable();
+
+    expect(textsOf(catalogRegions())).toEqual(['1 recette trouvée']);
+    expect(textsOf(toastRegions(root).status)).toEqual(['Information : Recette enregistrée.']);
   });
 
   it('ne présente aucune violation axe sur / avec un message affiché', async () => {
@@ -873,5 +903,79 @@ describe('App — fenêtre d’ajout ouverte en mode import', () => {
       dialog === null ? [] : within(dialog).queryAllByRole('textbox', { name: IMPORT_FIELD }),
     ).toHaveLength(1);
     expect(document.activeElement).toBe(dialog);
+  });
+});
+
+describe('App — critères du catalogue portés par l’adresse', () => {
+  const mainOf = (root: HTMLElement) => within(within(root).getByRole('main'));
+  const headingsIn = (root: HTMLElement, level: number) =>
+    mainOf(root)
+      .queryAllByRole('heading', { level })
+      .map((heading) => heading.textContent.trim());
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('n’affiche à l’arrivée que les recettes qui satisfont les trois critères', async () => {
+    const { root } = await startAppAt(ALL_THREE_CRITERIA_URL, null, CRITERIA_CATALOGUE);
+
+    expect(headingsIn(root, 1)).toEqual(['Toutes les recettes']);
+    expect(headingsIn(root, 3)).toEqual(['Salade de lentilles', 'Spaghetti cacio e pepe']);
+  });
+
+  it('montre le catalogue non filtré pour des critères invalides', async () => {
+    const { root } = await startAppAt('/?temps=25&difficulte=zz', null, CRITERIA_CATALOGUE);
+
+    expect(headingsIn(root, 1)).toEqual(['Salade de lentilles']);
+    expect(new Set(headingsIn(root, 3))).toEqual(
+      new Set(CRITERIA_CATALOGUE.map((recipe) => recipe.title)),
+    );
+  });
+
+  it('n’écrit aucun critère dans le stockage du navigateur', async () => {
+    await startAppAt(ALL_THREE_CRITERIA_URL, null, CRITERIA_CATALOGUE);
+
+    expect(browserStorageSnapshot()).not.toMatch(
+      /temps|difficulte|vegetarien|maxTotalMinutes|difficulties|vegetarianOnly/,
+    );
+  });
+
+  it('ne recopie pas le jeton de réinitialisation du mot de passe dans l’adresse du catalogue', async () => {
+    const { router, settle } = await startAppAt(
+      '/reinitialiser-mot-de-passe?token=jeton-7f3a9c',
+      null,
+      CRITERIA_CATALOGUE,
+    );
+
+    TestBed.inject(CatalogFacade).resetFilters();
+    await vi.waitFor(() => {
+      expect(router.url.split(/[?#]/)[0]).toBe('/');
+    });
+    await settle();
+
+    expect(router.url).toBe('/');
+  });
+
+  it('ne présente aucune violation axe sur le catalogue, panneau « Filtres » ouvert', async () => {
+    const { root, view, fixture } = await startAppAt(
+      ALL_THREE_CRITERIA_URL,
+      null,
+      CRITERIA_CATALOGUE,
+    );
+
+    await userEvent.click(view.getByRole('button', { name: 'Filtres, 3 actifs' }));
+    await fixture.whenStable();
+    const results = await axe.run(root, AXE_OPTIONS);
+
+    expect(
+      view.getByRole('button', { name: 'Filtres, 3 actifs' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 });

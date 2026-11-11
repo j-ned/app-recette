@@ -14,6 +14,13 @@ export function openedAsModal(dialog: HTMLDialogElement): boolean {
   return emulated ? openModals().includes(dialog) : dialog.matches(':modal');
 }
 
+export function asDialog(element: HTMLElement): HTMLDialogElement {
+  if (!(element instanceof HTMLDialogElement)) {
+    throw new Error(`<dialog> attendu, <${element.tagName.toLowerCase()}> trouvé`);
+  }
+  return element;
+}
+
 function installDialogEmulation(): void {
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: {

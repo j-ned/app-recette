@@ -6,7 +6,7 @@ import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { deletion } from '../../recipes/testing/write-failures';
-import { openedAsModal } from '../../../../testing/dialog-polyfill';
+import { asDialog, openedAsModal } from '../../../../testing/dialog-polyfill';
 import { openAccountApp } from '../testing/account-app.harness';
 
 const MY_RECIPES = { method: 'GET', url: '/api/me/recipes' };
@@ -53,13 +53,6 @@ async function openMyRecipes(reply: Reply = answer(page([soupe, tarte]))) {
     return { opener, dialog, inside: within(dialog) };
   };
   return { ...app, section, titles, confirmations, askToDelete };
-}
-
-function asDialog(element: HTMLElement): HTMLDialogElement {
-  if (!(element instanceof HTMLDialogElement)) {
-    throw new Error(`<dialog> attendu, <${element.tagName.toLowerCase()}> trouvé`);
-  }
-  return element;
 }
 
 const DISMISSALS = [

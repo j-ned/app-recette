@@ -3,6 +3,8 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { Recipe } from '../../core/models/recipe.model';
 import { Icon } from '../../shared/ui/icon/icon';
+import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
+import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
 
 @Component({
   selector: 'app-recipe-detail-modal',
@@ -92,7 +94,7 @@ import { Icon } from '../../shared/ui/icon/icon';
                 @if (r.canEdit) {
                   <button
                     type="button"
-                    (click)="confirmDelete(r.id)"
+                    (click)="confirmDelete(r)"
                     class="w-10 h-10 rounded-full border border-zinc-700 bg-zinc-950/60 hover:bg-red-950/80 text-zinc-400 hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer"
                     title="Supprimer cette recette"
                   >
@@ -307,6 +309,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 })
 export class RecipeDetailModalComponent {
   protected readonly recipeService = inject(RecipeService);
+  private readonly confirmations = inject(ConfirmationFacade);
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier
@@ -369,10 +372,9 @@ export class RecipeDetailModalComponent {
     }
   }
 
-  protected confirmDelete(id: string): void {
-    if (confirm('Êtes-vous sûr de vouloir supprimer cette recette de votre catalogue ?')) {
-      void this.recipeService.deleteRecipe(id);
-    }
+  protected async confirmDelete(recipe: Recipe): Promise<void> {
+    if (!(await this.confirmations.ask(recipeDeletionRequest(recipe.title)))) return;
+    await this.recipeService.deleteRecipe(recipe.id);
   }
 
   /** Ferme sur clic du fond lui-même (pas du contenu) ou sur Échap remonté du contenu. */

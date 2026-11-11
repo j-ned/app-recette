@@ -502,9 +502,100 @@ Scaffold dû au GREEN :
 
 Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 10:49, 23 failed / 1646 total — assertions comportementales, scaffold inerte posé ; typecheck, test:server et format verts).
 
+### Tranche 2 — la fiche recette utilise la même modale
+
+**Montage** — `src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts`. `openDetailOf`
+rend `<app-recipe-detail-modal /><app-confirm-dialog /><app-toast-stack />`, trois sœurs comme dans
+`app.html` : la confirmation est hors du sous-arbre de la fiche, comme en production. Le helper
+`openDeletionOfMine()` ouvre la fiche « Gratin de la maison » (`r-1`, `canEdit`) dans un catalogue
+`[r-1, r-2]`. `askToDelete()` clique « Supprimer cette recette », attend la stabilité et exige
+`getByRole('alertdialog', { name: 'Supprimer « Gratin de la maison » ?' })`, qui doit être un vrai
+`HTMLDialogElement`.
+
+Tests (11, dans `describe('RecipeDetailModalComponent — confirmation de suppression')`) :
+
+- **Ouverture au-dessus de la fiche** : l'`alertdialog` nommée `Supprimer « Gratin de la maison » ?`
+  et décrite par `Cette action est définitive.`, avec `aria-modal="true"` et `openedAsModal` vrai.
+  Ses boutons valent `['Annuler', 'Supprimer']`, `document.activeElement` est « Annuler », et le
+  titre `h2` de la fiche est toujours présent.
+- **Annulation sans fermer la fiche** (`it.each`, 3 tests : Échap, « Annuler », clic sur le fond
+  de la confirmation) : `httpMock.expectNone(deletion('r-1'))`, plus aucune `alertdialog`, et le
+  titre de la fiche est toujours présent.
+- **Retour du focus** (`it.each`, 3 tests, mêmes voies) : `document.activeElement` est le bouton
+  « Supprimer cette recette » de la fiche.
+- **Second Échap** : le premier Échap ferme la confirmation et la fiche reste ouverte. Le second
+  ferme la fiche (titre absent). Aucune `alertdialog` et aucun `DELETE`.
+- **Suppression** : « Supprimer » envoie `DELETE /api/recipes/r-1`. Ensuite, plus aucune
+  `alertdialog`, la fiche est fermée et `RecipeService.recipes()` vaut `['r-2']`.
+- **Toast** : après « Supprimer », la pile « Notifications » vaut `['Succès : Recette supprimée.']`.
+- **axe** : `axe.run` sur tout le montage (fiche + confirmation ouverte), avec les options
+  WCAG 2.2 AA du fichier. Aucune violation n'est relevée.
+
+**Adaptations** (aucune valeur attendue modifiée, aucune assertion retirée) :
+
+- `recipe-detail-modal.spec.ts` : les 4 tests existants ne simulent pas `window.confirm`. Seule la
+  construction de `openDetailOf` change : elle rend le montage à trois sœurs au lieu du composant
+  seul, et prend un 3ᵉ paramètre optionnel `otherRecipes` (défaut `[]`, liste servie inchangée
+  pour eux). Ces tests restent verts sans implémentation.
+- `asDialog` passe de `my-recipes-page.spec.ts` à `src/testing/dialog-polyfill.ts`, qui exporte
+  déjà `openedAsModal`. Corps identique, partagé par les deux specs au lieu d'être dupliqué.
+- Comptage `expect(` : `recipe-detail-modal.spec.ts` **6 → 23** (+17, tous dans les tests neufs) ;
+  `httpMock.expectNone` 0 → 2. `my-recipes-page.spec.ts` inchangé : 42 `expect(`, 5 `expectNone`.
+
+Adaptation mécanique : `recipe-detail-modal.spec.ts`, `my-recipes-page.spec.ts`, `src/testing/dialog-polyfill.ts` — 1 montage repointé, 1 helper déplacé, aucune valeur attendue modifiée
+
+**Sweeps** :
+
+- `confirm(`, `'confirm'`, `spyOn(window` et le libellé « Êtes-vous sûr… » dans `src` : seul
+  l'appel applicatif de `recipe-detail-modal.ts` subsiste. Aucun test ne le simule ni ne
+  l'asserte.
+- « Supprimer cette recette » : les seuls tests qui l'utilisent sont les 2 tests existants de
+  `recipe-detail-modal.spec.ts` (bouton réservé à l'auteur). Le nom du bouton ne change pas.
+- La suppression par la fiche passe aussi par `RecipeService.deleteRecipe` (tests du service et
+  de `catalog-page.spec.ts`), dont le contrat ne change pas.
+
+**Sonde réaliste jetable** :
+
+- Contenu : la migration de `recipe-detail-modal.ts` décrite au § 4 du plan, c'est-à-dire
+  `confirmDelete(r)` et `async confirmDelete(recipe)` qui attend
+  `confirmations.ask(recipeDeletionRequest(recipe.title))` puis appelle `deleteRecipe(recipe.id)`.
+- Avec la sonde, `pnpm run test` passe : 66/66 fichiers et **1657/1657** tests. `typecheck`, `lint`
+  et `format:check` sont verts. Les oracles ne se contredisent pas, et axe ne relève aucune
+  violation sur la fiche avec la confirmation ouverte.
+- Mutations de la sonde :
+  - Échap écouté sur `document` par la fiche (bulle jusqu'à elle) : 3 tests tombent, les deux
+    voies Échap et le second Échap ;
+  - fiche fermée sur un refus : 7 tests tombent ;
+  - suppression sans attendre la réponse : 4 tests tombent ;
+  - libellé construit sur l'id : 11 tests tombent.
+- La sonde a été retirée : `recipe-detail-modal.ts` a été restauré depuis sa copie, puis
+  `git diff --quiet` a confirmé qu'il est identique à `HEAD`.
+
+**Preuve RED** :
+
+- Prise le 2026-11-11 11:08, après `pnpm run ng cache clean`, sans scaffold. Tous les symboles
+  utilisés existent depuis la tranche 1.
+- `pnpm run typecheck` est vert. `pnpm run test` : **11 failed / 1657 total** (1 fichier en échec,
+  65 verts). `pnpm run test:server` est vert (40 fichiers, 1202 tests). `pnpm run lint` et
+  `pnpm run format:check` sont verts.
+- Nature des échecs : 11 `TestingLibraryElementError` : « Unable to find an accessible element
+  with the role "alertdialog" and name "Supprimer « Gratin de la maison » ? ». C'est le
+  comportement absent : la fiche appelle encore `window.confirm`, que jsdom n'implémente pas
+  (« Not implemented: Window's confirm() method »). Aucune erreur de harnais. Les 4 tests existants
+  de la fiche et toutes les suites de la tranche 1 restent verts.
+
+Scaffold dû au GREEN : aucun nouveau symbole. Il reste la migration de
+`src/app/components/recipe-detail-modal/recipe-detail-modal.ts`. Le template appelle
+`confirmDelete(r)`, et `protected async confirmDelete(recipe: Recipe): Promise<void>` passe par
+`ConfirmationFacade.ask(recipeDeletionRequest(recipe.title))`. Ensuite, il ne reste plus de
+`confirm(` dans ce fichier.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 11:08, 11 failed / 1657 total — assertions comportementales, sans scaffold ; typecheck, lint, test:server et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — « Mes recettes » demande confirmation dans une modale maison** : GREEN 1646 passed / 1646 total · refactor : bouclage Tab de `ModalDialog` réécrit sans ternaire imbriqué (paire bord / cible)
+- **Tranche 2 — la fiche recette utilise la même modale** : GREEN 1657 passed / 1657 total · refactor : aucun (migration de trois lignes, aucun doublon à factoriser)
 
 ## Implémentation
 
@@ -524,3 +615,14 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 - Vérification navigateur (inertie, défilement bloqué, animation, contraste) non jouée dans cette
   tranche : aucun serveur autorisé par le brief. Elle reste due au CA6 (tranche 3) et porte sur une
   surface déjà atteignable (« Mes recettes »).
+
+### Tranche 2
+
+Implémentée par la session principale :
+
+- `recipe-detail-modal.ts` : `confirmDelete(recipe)` attend
+  `ConfirmationFacade.ask(recipeDeletionRequest(recipe.title))`, puis appelle
+  `deleteRecipe(recipe.id)`. Le fichier ne contient plus de `confirm(`.
+- Le template passe la recette (`confirmDelete(r)`) au lieu de son id.
+- Aucun changement dans la fiche elle-même : la confirmation vit dans l'hôte unique du shell.
+  Échap la ferme donc sans remonter jusqu'au fond de la fiche.

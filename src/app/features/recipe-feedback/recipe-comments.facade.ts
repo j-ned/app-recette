@@ -27,7 +27,7 @@ import { CommentsGateway } from './domain/comments.gateway';
 export type CommentsReadState = 'loading' | 'failed' | 'ready';
 
 /** `gone` : le commentaire n'existe plus côté serveur, sa ligne a été retirée. */
-export type CommentEditOutcome = 'saved' | 'gone' | 'failed';
+type CommentEditOutcome = 'saved' | 'gone' | 'failed';
 
 export class RecipeCommentsFacade {
   private readonly gateway = inject(CommentsGateway);

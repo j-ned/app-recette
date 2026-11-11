@@ -358,7 +358,11 @@ describe('Commentaires — publier', () => {
   it('publie le commentaire d’une personne connectée et rend sa vue, horodatée par l’horloge', async () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
 
-    const res = await publish(ana, demo, { kind: 'suggestion', body: 'Un peu moins de crème ?' });
+    const res = await publish(
+      ana,
+      demo,
+      aCommentInput({ kind: 'suggestion', body: 'Un peu moins de crème ?' }),
+    );
 
     expect(await received(res)).toEqual(
       createdResponse({
@@ -377,7 +381,7 @@ describe('Commentaires — publier', () => {
   it('signe le commentaire du nom de la personne connectée', async () => {
     const { cleo } = await buildCommentsApp({ clock: fixedClock });
 
-    const res = await publish(cleo, demo, { kind: 'avis', body: 'Parfait.' });
+    const res = await publish(cleo, demo, aCommentInput());
 
     expect(await received(res)).toMatchObject({ status: 201, body: { authorName: 'Cléo' } });
   });
@@ -386,7 +390,7 @@ describe('Commentaires — publier', () => {
     const { app, ana, bob, post } = await buildCommentsApp({ clock: fixedClock });
     const older = await post(demo, bob, 'Bob', 1);
 
-    const res = await publish(ana, demo, { kind: 'avis', body: 'Délicieux.' });
+    const res = await publish(ana, demo, aCommentInput());
     const created = z.object({ id: z.string() }).safeParse(await res.json()).data;
 
     expect(res.status).toBe(201);
@@ -396,7 +400,7 @@ describe('Commentaires — publier', () => {
   it('enregistre le texte sans les espaces qui l’entourent', async () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
 
-    const res = await publish(ana, demo, { kind: 'avis', body: '   Délicieux.   ' });
+    const res = await publish(ana, demo, { ...aCommentInput(), body: '   Délicieux.   ' });
 
     expect(await received(res)).toMatchObject({ status: 201, body: { body: 'Délicieux.' } });
   });
@@ -404,7 +408,7 @@ describe('Commentaires — publier', () => {
   it('accepte un texte de 500 caractères exactement', async () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
 
-    const res = await publish(ana, demo, { kind: 'avis', body: 'é'.repeat(500) });
+    const res = await publish(ana, demo, aCommentInput({ body: 'é'.repeat(500) }));
 
     expect(res.status).toBe(201);
   });
@@ -412,7 +416,7 @@ describe('Commentaires — publier', () => {
   it('ne livre ni l’identifiant ni l’e-mail de l’auteur dans la réponse', async () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
 
-    const text = await (await publish(ana, demo, { kind: 'avis', body: 'Parfait.' })).text();
+    const text = await (await publish(ana, demo, aCommentInput())).text();
 
     expect(text).toContain('"authorName":"Ana"');
     expect(text).not.toContain(ana.userId);
@@ -425,7 +429,7 @@ describe('Commentaires — publier', () => {
 
     const res = await app.request(
       commentsPath(demo),
-      browserRequest(jsonRequest('POST', { kind: 'avis', body: 'Parfait.' })),
+      browserRequest(jsonRequest('POST', aCommentInput())),
     );
 
     expect(await receivedProblem(res)).toEqual(problemResponse(401));
@@ -435,7 +439,7 @@ describe('Commentaires — publier', () => {
   it('refuse 404 un commentaire sur une recette inconnue', async () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
 
-    const res = await publish(ana, 'recette-inconnue', { kind: 'avis', body: 'Parfait.' });
+    const res = await publish(ana, 'recette-inconnue', aCommentInput());
 
     expect(await receivedProblem(res)).toEqual(problemResponse(404));
   });
@@ -447,6 +451,10 @@ describe('Commentaires — publier', () => {
     { label: 'un texte fait d’espaces', body: { kind: 'avis', body: '   ' } },
     { label: 'un texte de 501 caractères', body: { kind: 'avis', body: 'a'.repeat(501) } },
     { label: 'sans texte', body: { kind: 'avis' } },
+    {
+      label: 'un texte contenant un caractère NUL',
+      body: { kind: 'avis', body: 'Bon\u0000appétit' },
+    },
   ])('refuse 400 $label, sans rien enregistrer', async ({ body }) => {
     const { app, ana } = await buildCommentsApp({ clock: fixedClock });
 
@@ -460,7 +468,7 @@ describe('Commentaires — publier', () => {
     const { ana } = await buildCommentsApp({ clock: fixedClock });
     const publishFrom = (ip: string) =>
       ana.request(commentsPath(demo), {
-        ...jsonRequest('POST', { kind: 'avis', body: 'Encore un avis.' }),
+        ...jsonRequest('POST', aCommentInput()),
         headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
       });
 
@@ -576,6 +584,7 @@ describe('Commentaires — modifier', () => {
     { label: 'un texte vide', body: { body: '' } },
     { label: 'un texte de 501 caractères', body: { body: 'a'.repeat(501) } },
     { label: 'un type inconnu', body: { kind: 'autre' } },
+    { label: 'un texte contenant un caractère NUL', body: { body: 'Bon\u0000appétit' } },
   ])('refuse 400 $label, sans rien changer', async ({ body }) => {
     const { app, ana, post } = await buildCommentsApp({ clock: fixedClock });
     const comment = await post(demo, ana, 'Ana', 1);

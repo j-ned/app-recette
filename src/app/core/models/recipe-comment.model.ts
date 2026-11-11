@@ -9,7 +9,9 @@ export const CommentBodySchema = z
   .string()
   .trim()
   .min(1, 'Écrivez votre commentaire.')
-  .max(500, 'Le commentaire ne doit pas dépasser 500 caractères.');
+  .max(500, 'Le commentaire ne doit pas dépasser 500 caractères.')
+  // Postgres refuse le caractère NUL dans un `text` : on le rejette au bord plutôt qu'en 500.
+  .refine((body) => !body.includes('\u0000'), 'Le commentaire contient un caractère invalide.');
 
 const CommentFieldsSchema = z.object({ kind: CommentKindSchema, body: CommentBodySchema });
 

@@ -6,6 +6,7 @@ import { VoteTallySchema } from '../src/app/core/models/recipe-vote.model.js';
 import { composeApp } from './compose.js';
 import { parseEnv } from './env.js';
 import { CookieJar } from './testing/cookies.js';
+import { aCommentInput } from './testing/comment-builder.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { totpCodeFor } from './testing/totp.js';
 
@@ -99,7 +100,7 @@ describe('composeApp', () => {
       const commented = await postJson(
         app,
         `/api/recipes/${demo}/comments`,
-        { kind: 'avis', body: 'Ana sur la démo' },
+        aCommentInput(),
         jar.header(),
       );
       assert(commented.status === 201, `commentaire refusé (${String(commented.status)})`);

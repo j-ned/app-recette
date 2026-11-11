@@ -113,7 +113,7 @@ export class CommentForm {
     });
   }
 
-  focus(): void {
+  private focus(): void {
     this.commentForm.body().focusBoundControl();
   }
 

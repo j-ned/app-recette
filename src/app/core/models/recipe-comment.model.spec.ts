@@ -120,6 +120,11 @@ describe('CreateCommentSchema (commentaire à publier)', () => {
       { kind: 'avis', body: 'a'.repeat(501) },
       'Le commentaire ne doit pas dépasser 500 caractères.',
     ],
+    [
+      'un texte contenant un caractère NUL',
+      { kind: 'avis', body: 'Bon\u0000appétit' },
+      'Le commentaire contient un caractère invalide.',
+    ],
   ])('refuse %s avec un message pour la personne', (_case, input, message) => {
     expect(messagesOf(CreateCommentSchema.safeParse(input))).toEqual([message]);
   });
@@ -144,6 +149,12 @@ describe('UpdateCommentSchema (modification d’un commentaire)', () => {
 
   it('refuse une modification vide', () => {
     expect(messagesOf(UpdateCommentSchema.safeParse({}))).toEqual(['Rien à modifier.']);
+  });
+
+  it('refuse un texte contenant un caractère NUL avec un message pour la personne', () => {
+    expect(messagesOf(UpdateCommentSchema.safeParse({ body: 'Bon\u0000appétit' }))).toEqual([
+      'Le commentaire contient un caractère invalide.',
+    ]);
   });
 
   it.each([

@@ -1588,6 +1588,94 @@ Scaffold dû au GREEN :
 
 Tous les tests de cette tranche échouent à ce stade, sauf les 5 verts par construction listés plus haut (RED confirmé via la commande test du profil le 2026-11-11 16:19, 6 failed / 1400 total côté serveur ; côté front 1863 passed, sans nouvel échec — assertions comportementales uniquement, scaffold inerte posé ; typecheck, lint et format verts).
 
+### Tranche 5bis — corrective : revue — RED
+
+Cette tranche traite deux points de la `## Review code` : le point bloquant 1 et le point 4. Le
+point bloquant 2 (`export` de `CommentEditOutcome`, `focus()` public) relève du code applicatif,
+pas de qa. Le diff de travail montre que `recipe-comments.facade.ts` et `comment-form.ts` ont été
+modifiés en parallèle : je n'y ai pas touché.
+
+**Point bloquant 1 — builder `aCommentInput` sur les entrées de création valides** (adaptation
+mécanique) :
+
+- `server/feedback/comments-routes.spec.ts`, 9 sites :
+  - l. 361 : `aCommentInput({ kind: 'suggestion', body: 'Un peu moins de crème ?' })`, valeurs
+    vérifiées par le test ;
+  - l. 380, 389, 415, 428, 438 et 463 : `aCommentInput()`, valeur indifférente ;
+  - l. 407 : `aCommentInput({ body: 'é'.repeat(500) })` ;
+  - l. 399 : `{ ...aCommentInput(), body: '   Délicieux.   ' }`.
+- `server/compose.spec.ts:102` : `aCommentInput()`.
+- `server/account/account-deletion.spec.ts:179` : `aCommentInput({ body })`, dont les textes sont
+  vérifiés.
+- Imports ajoutés dans les deux derniers fichiers.
+
+Pour l. 399, je n'ai pas suivi la suggestion `aCommentInput({ body: '   Délicieux.   ' })`. Le
+builder passe par `CreateCommentSchema.parse`, qui rogne le texte : le serveur recevrait
+`'Délicieux.'` et le test de rognage ne prouverait plus rien. L'override appliqué **après** le
+builder garde les espaces envoyés.
+
+Restent des littéraux, comme le dit la revue : les charges invalides et les patchs partiels de
+`PATCH`.
+
+Comptes, au commit `17fd1b0` puis après la tranche. Aucune valeur attendue n'a changé, aucune
+assertion n'a été ajoutée ni retirée :
+
+| Fichier                    | `expect(` | `it` / `it.each` |
+| -------------------------- | --------- | ---------------- |
+| `comments-routes.spec.ts`  | 77 → 77   | 39 → 39          |
+| `compose.spec.ts`          | 23 → 23   | 8 → 8            |
+| `account-deletion.spec.ts` | 73 → 73   | 16 → 16          |
+
+Les tableaux `it.each` existants de `comments-routes.spec.ts` gagnent chacun une ligne pour le
+point 4, ci-dessous.
+
+Adaptation mécanique : `comments-routes.spec.ts`, `compose.spec.ts`, `account-deletion.spec.ts`
+— 11 sites repointés vers `aCommentInput`, aucune valeur attendue modifiée.
+
+**Point 4 — texte contenant un caractère NUL** : test de régression. Le symptôme : `\u0000` est
+accepté par Zod puis refusé par le type `text` de Postgres, ce qui donne un 500.
+
+- Routes (`comments-routes.spec.ts`), en mémoire. Je n'ai pas ajouté de test Postgres : la
+  validation `validate('json', …)` s'exécute avant tout accès au store, et le 400 se prouve donc
+  sans la base.
+  - Publier : le tableau `refuse 400 $label, sans rien enregistrer` gagne la ligne `un texte
+contenant un caractère NUL`, `{ kind: 'avis', body: 'Bon\u0000appétit' }`. Résultat attendu :
+    400 problem+json, liste vide.
+  - Modifier : le tableau `refuse 400 $label, sans rien changer` gagne la même ligne
+    (`{ body: 'Bon\u0000appétit' }`). Résultat attendu : 400, commentaire intact.
+- Modèle (`recipe-comment.model.spec.ts`) :
+  - `CreateCommentSchema` › `refuse %s avec un message pour la personne` gagne la ligne `un texte
+contenant un caractère NUL`. Message exact attendu : `Le commentaire contient un caractère
+invalide.` ;
+  - `UpdateCommentSchema` gagne le test `refuse un texte contenant un caractère NUL avec un message
+pour la personne`, avec le même message. `expect(` passe de 15 à 16.
+- Le caractère est écrit en séquence d'échappement `\u0000` : un comptage d'octets confirme
+  qu'aucun octet NUL réel n'est présent dans les deux fichiers.
+
+**Sonde (jetable, restaurée)** : `CommentBodySchema` reçoit `.refine((body) =>
+!body.includes('\u0000'), 'Le commentaire contient un caractère invalide.')`. Résultats :
+`comments-routes.spec` 63 passed / 63, `recipe-comment.model.spec` 37 passed / 37.
+`recipe-comment.model.ts` a été recopié depuis sa sauvegarde ; `cmp` le trouve identique.
+
+**Preuve RED**, prise le 2026-11-11 16:49 après `pnpm run ng cache clean` :
+
+- `pnpm run typecheck`, `pnpm run lint` et `pnpm run format:check` sont verts. Aucun scaffold n'est
+  nécessaire.
+- `pnpm run test:server` : **2 failed / 1402 total**, 1 fichier en échec, 46 verts. Les deux
+  échecs viennent de `comments-routes.spec` : `AssertionError: expected { status: 201, … } to
+deeply equal { status: 400, … }` pour le `POST`, et `{ status: 200, … }` pour le `PATCH`. Le
+  texte est enregistré, NUL compris.
+- `pnpm run test` (front) : **2 failed / 1865 total**, 1 fichier en échec, 74 verts. Les deux
+  échecs viennent de `recipe-comment.model.spec` : `AssertionError: expected [] to deeply equal
+[ Array(1) ]`.
+- Tous les tests existants restent verts, y compris les 11 sites repointés vers le builder.
+
+Dû au GREEN : `src/app/core/models/recipe-comment.model.ts`, où `CommentBodySchema` doit refuser
+`\u0000` avec le message `Le commentaire contient un caractère invalide.`. `CreateCommentSchema`
+et `UpdateCommentSchema` en héritent, ainsi que la validation en ligne du formulaire.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via la commande test du profil le 2026-11-11 16:49, 2 failed / 1402 total côté serveur et 2 failed / 1865 total côté front — assertions comportementales uniquement ; typecheck, lint et format verts).
+
 ## Journal des tranches
 
 - **Tranche 1 — pouces côté serveur** : GREEN serveur 1261 passed / 1261 total, front 1674 passed / 1674 total · refactor : aucun (relecture du diff : pas de doublon interne ni de nom à reprendre ; le 404 du sous-routeur reste local, `notFound` d'`app.ts` n'étant pas exporté)
@@ -1595,6 +1683,7 @@ Tous les tests de cette tranche échouent à ce stade, sauf les 5 verts par cons
 - **Tranche 3 — lire les commentaires** : GREEN serveur 1330 passed / 1330 total, front 1787 passed / 1787 total · refactor : `CommentPageRequest` et `StoredCommentPage` rendus privés à `comment-store.ts` (aucun consommateur hors du fichier) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
 - **Tranche 4 — écrire, modifier, supprimer** : GREEN serveur 1394 passed / 1394 total, front 1857 passed / 1857 total · refactor : `getById` partagé en fonction locale dans les deux stores (mémoire : filtrage par existence ; Drizzle : `update` relit par la même requête jointe que `page`, colonnes mises en commun), `POST` sans relecture de la recette (l'auteur a tous les droits sur son commentaire) ; passe manuelle (simplify indisponible en sous-agent), sans autre reprise
 - **Tranche 5 — effacement du compte et finitions** : GREEN 1863 passed / 1863 (front) · 1400 passed / 1400 (serveur) · refactor : aucun (ajout de `clearAuthoredBy` et branchement de deux ports)
+- **Tranche 5bis — corrective** : GREEN 1865 passed / 1865 (front) · 1402 passed / 1402 (serveur) · refactor : aucun
 
 ## Implémentation
 
@@ -1798,3 +1887,228 @@ Implémentée par la session principale :
   sous les recettes du compte partent avec ces recettes : par cascade en Postgres, par le filtre
   d'existence en mémoire.
 - `compose.ts` passe ces deux ports à l'effacement.
+
+## Verify
+
+### Revue de PR (code-reviewer, 2026-11-11)
+
+Front seul, sans API (consigne : l'API pointe vers une vraie base Neon). Les 502 de `/api/*` sont
+attendus.
+
+**Steps**
+
+1. `pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, puis ouverture de
+   `http://localhost:4201/`. Le catalogue affiche « Catalogue indisponible » (502, attendu).
+2. Ouverture de la fiche depuis la console de dev :
+   `ng.getComponent(app-recipe-detail-modal).recipeService.openRecipeDetail(<recette « gratin »>)`.
+   Le bloc différé `<app-recipe-feedback>` se charge. Il émet `GET /api/recipes/gratin/votes` et
+   `GET /api/recipes/gratin/comments?limit=10`, tous deux en 502. Rendu observé : titre « Avis des
+   lecteurs », lien « Se connecter pour commenter », état « Les commentaires n’ont pas pu être
+   chargés. » et bouton « Réessayer ». Les pouces sont absents : un échec de lecture des compteurs
+   ne s'affiche pas (cf. Review code, point non bloquant 3).
+3. État simulé par la console, en écrivant dans les signaux des facades :
+   - compteurs `{ up: 12, down: 3, mine: 1 }` ;
+   - trois commentaires, dont un corps `<img src=x onerror=…><b>…</b>`, un commentaire modifié et
+     un « Suggestion de modification » ;
+   - curseur de suite.
+
+   Résultat : le texte hostile est rendu littéralement. Il y a 0 `img` dans le bloc et
+   `window.__pwned` reste `null`.
+
+4. Session passée à `authenticated` (signal du `SessionStore`). Le formulaire de création, chargé en
+   différé, apparaît. Les boutons sont `J’aime 12 [pressed=false]` et
+   `Je n’aime pas 3 [pressed=true]`, puis Publier, Modifier, Supprimer ×2 et Voir plus.
+5. « Publier » à vide : l'erreur en ligne « Écrivez votre commentaire. » apparaît, avec
+   `aria-invalid="true"` et `aria-describedby="comment-new-counter comment-new-error"`.
+   « Modifier » : le formulaire d'édition se charge et prend le focus
+   (`document.activeElement = comment-c1-edit-body`).
+6. axe-core (WCAG 2.0, 2.1 et 2.2 A/AA), lancé **dans le navigateur, règle `color-contrast`
+   incluse**, sur deux états :
+   - lecture (visiteur, liste, texte hostile) : 0 violation, `color-contrast` en _pass_ ;
+   - membre (formulaire en erreur, édition ouverte) : 0 violation, `color-contrast` en _pass_.
+7. Rendu à 1280 × 800 et à 375 × 812 : à 375 px, `scrollWidth` = 375, sans défilement horizontal.
+   Les pouces, les boutons radio, le champ, le compteur et l'erreur restent lisibles.
+8. Build de production : le bloc différé est effectif.
+   - Le bundle initial pèse 993,33 kB, sans avertissement de budget.
+   - « Avis des lecteurs » n'apparaît que dans le bloc paresseux `recipe-feedback`
+     (`chunk-CVUiMpWj.js`, 15,86 kB).
+   - « Votre commentaire » n'apparaît que dans le bloc `comment-form` (`chunk-BrV94J6z.js`,
+     4,45 kB).
+   - `main` et les fragments initiaux n'en contiennent aucune trace. Il n'y a aucun `innerHTML`
+     dans les deux blocs.
+
+**Captures** (screenshot du panneau navigateur) :
+
+- état d'échec visiteur ;
+- liste avec pouce levé à 800 px ;
+- formulaire membre en erreur à 1280 px ;
+- même état à 375 px.
+
+Elles sont jointes à la session de revue, dans le répertoire `tool-results` de la session.
+
+**Console** : aucune erreur JavaScript, aucun warning Angular. On n'y trouve que :
+
+- les `Failed to load resource … 502` attendus de `/api/*` ;
+- l'info dev `NG0751`. Sous HMR, les dépendances `@defer` sont chargées d'emblée. Le différé est
+  donc prouvé par le build de production (step 8), pas par `ng serve`.
+
+Un toast « Le service est indisponible » apparaît. Il vient de `GET /api/me/favorites` (favoris,
+hors diff), déclenché par la session simulée.
+
+**Arrêt** : tout le groupe de processus de `ng serve` est tué. `ss -ltnp` ne montre plus d'écoute
+sur 3000, 4200 ou 4201 (« port 4201 libre »). L'API n'a jamais été lancée, et les ports 3000 et
+4200 n'ont pas été touchés.
+
+**Verdict verify runtime : PASS.** La console est propre hors 502 attendus. Couverture limitée par
+l'absence d'API : les écritures réelles (vote, publication, modification, suppression) et la
+pagination « Voir plus » réseau sont prouvées par `recipe-feedback.spec.ts` et
+`comments-routes.spec.ts`, **pas** au navigateur.
+
+## Review code
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Après `pnpm ng cache clean` :
+
+- `pnpm run icons:check` : exit 0 ;
+- `format:check` : exit 0 ;
+- `typecheck` : exit 0. C'est la source de vérité, specs incluses : `tsconfig.app`, `spec` et
+  `server` ;
+- `lint` : exit 0, zéro warning ;
+- `test` : exit 0, 75 fichiers, 1863 / 1863 ;
+- `test:server` : exit 0, 47 fichiers, 1400 / 1400, PGlite inclus ;
+- `build` : exit 0, initial 993,33 kB ;
+- `check:vercel-function` : exit 0.
+  **Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology <motif profil> --page-suffix -page.ts`. Résumé : « 9 hit(s) — immutabilite altitude presenter » ; seuils d'altitude aux défauts universels (profil). Tri :
+- `immutabilite` (3 hits), levés :
+  - `comment-store.ts:94` : `.sort` sur le tableau neuf rendu par `.filter`, aucune structure
+    partagée ;
+  - `auth-spec-harness.ts:128` et `:288` : hors diff, déjà présents (seul l'import du harnais
+    change).
+- `altitude` et `presenter` : advisory, cf. ci-dessous.
+  **Warnings de gate** : aucun. Les sorties test, test:server et build ne contiennent aucune ligne `warn`, et le build n'émet aucun avertissement de budget.
+  **Rendu compilé** : ✅. Aucun composant à sélecteur attribut. Le bloc différé est vérifié dans `dist/app-recette/browser` (cf. `## Verify`, step 8).
+  **Preuve de verify runtime** : ✅. Front seul, en PASS, console propre hors 502 attendus. La couverture est partielle sans API (cf. `## Verify`).
+  **Score de mutation** : N/A (profil sans outil — « Commande de mutation : <à câbler> », étape sautée)
+  **Conventions Angular 20+** : ❌ (point bloquant 2)
+  **Cross-platform** : ✅
+  **Tests** : ❌ (point bloquant 1)
+  **Sécurité** : ✅
+  **Alignement spec** : ✅ (écarts documentés dans `## Implémentation` : `comment-row.ts` et `comment-form.ts` sans spec dédié, couverts par le rendu ; retours `boolean` ; statut hors `VoteButtons`)
+
+Ce qui a été vérifié et tient :
+
+- **Droits par ressource** : `actOnComment` suit l'ordre `getById` → propriétaire de la recette →
+  `decideCommentAction`. `not-found` passe avant `forbidden`. L'édition est réservée à l'auteur. La
+  suppression revient à l'auteur ou au propriétaire non nul. Une écriture concurrente qui rend
+  `null` ou `false` donne 404.
+- **Aucune fuite** : `RecipeCommentSchema.parse` retire `authorId` et `recipeId`. Les tests
+  vérifient l'absence de l'identifiant et de l'e-mail sur `GET` et `POST`.
+- **Validation et transport** : Zod sur `param`, `query`, `json`, et sur le curseur (base64url
+  strict, puis JSON, puis Zod, sinon 400). Limites de débit : `comment` 5, `vote` 30 (`PUT` et
+  `DELETE` confondus), `writeLimit` 60. `no-store` sur les deux `GET`. `PATCH` dans le CORS, avec
+  préflight testé. Drizzle et `sql` paramétré uniquement.
+- **Migration 0007** : strictement additive. Les CHECK, les quatre FK `ON DELETE cascade` et
+  l'index `DESC NULLS FIRST` sont alignés sur `ORDER BY … DESC`. Pas de N+1 : le test vérifie une
+  seule requête par page.
+- **Effacement du compte** : votes, puis commentaires, puis recettes (les cascades emportent ceux
+  d'autrui).
+- **Front** : vote optimiste avec retour arrière, une écriture à la fois, réponse périmée ignorée.
+  Brouillon gardé en cas d'échec. Échap retenu. `ConfirmationFacade`. Focus, `aria-pressed`, région
+  de statut.
+- **Tests** : aucune assertion relâchée dans les suites adaptées. Les seules lignes retirées sont
+  des signatures, remplacées par des attentes plus strictes : `Viewer.name` attendu, `whenStable`
+  encadré par un `vi.waitFor` borné. Les attentes des blocs différés passent par
+  `vi.waitFor(TestBed.tick + requête)` (conditionnelles, sans `sleep`) et par
+  `DeferBlockBehavior.Manual` pour prouver le différé.
+- **`guardrail-allow` de `comment-cursor.ts:23`** : justifié. `JSON.parse` sur une chaîne ne lève
+  que `SyntaxError`, et `null` est la décision métier « curseur invalide → 400 ». Ce n'est pas une
+  erreur avalée.
+
+**Tests notables** :
+
+- ✨ `server/comment-store.spec.ts:410` : la page et les noms de ses auteurs sont lus en une seule
+  requête. Le test compte les requêtes et épingle donc l'absence de N+1.
+- ✨ `src/app/features/recipe-feedback/ui/recipe-feedback.spec.ts:1543-1570` : le différé est
+  prouvé en `DeferBlockBehavior.Manual`. Le champ est absent avant `render(Complete)` et présent
+  après.
+- ✨ `server/feedback/comments-routes.spec.ts:231` : le parcours complet ne produit ni doublon ni
+  trou, même à horodatage égal.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/components/recipe-detail-modal/recipe-detail-modal.ts` : 393 LOC, 302 lignes de
+  template. Le fichier dépassait déjà le seuil avant le diff, qui y ajoute 7 lignes (`<hr>` et
+  `@defer`). Dette connue (plan § 9) : extraire les sections ingrédients, étapes et similaires en
+  sous-composants.
+- `presenter` sur `comment-form`, `comment-item`, `recipe-feedback`, `vote-buttons` : faux signal.
+  Les « dérivations » sont des identifiants DOM et des booléens d'une ligne. La dérivation réelle
+  vit déjà dans `domain/` (`toCommentRow`, `withVote`, `nextVote`).
+
+**Risque résiduel** (advisory, § 8) :
+
+- **Réversibilité** : continue pour le code, **irréversible** pour la migration Neon. Monitoring
+  Vercel Observability « à mettre en place » : une régression qui franchit les gates ne sera
+  signalée que par un utilisateur.
+- ⚠️ `server/db/migrations/0007_hesitant_puff_adder.sql` : additive. Un revert du code laisse les
+  deux tables, inertes. Elles ne disparaissent qu'avec une migration `0008` destructive dédiée.
+  **CA6 : à appliquer en production, avec l'accord de l'utilisateur, avant la fusion.** Ce n'est
+  pas fait à ce jour.
+- **Non couvert par les gates** :
+  - écritures réelles au navigateur (aucune API en revue) ;
+  - le comportement Neon HTTP réel. Testé sur PGlite et répété sur une branche Neon jetable,
+    selon le brief.
+
+**Points à corriger** (bloquants, gravité mineure, aucun ne touche la correction ni la sécurité) :
+
+1. **Le builder `aCommentInput` existe mais n'est pas utilisé pour des entrées de création
+   valides.** Ces fixtures sont nouvelles dans le diff et le builder est importé dans le même
+   fichier (`comments-routes.spec.ts:7`). Sites concernés :
+   - `server/feedback/comments-routes.spec.ts:361, 380, 389, 399, 407, 415, 428, 438, 463` ;
+   - `server/compose.spec.ts:102` ;
+   - `server/account/account-deletion.spec.ts:179`.
+
+   Correction attendue : `aCommentInput()` quand la valeur est indifférente, `aCommentInput({ body:
+'   Délicieux.   ' })` ou `aCommentInput({ kind: 'suggestion', body: '…' })` quand elle est
+   assertée, et en serveur un import de `server/testing/comment-builder.ts`.
+
+   Restent légitimement des littéraux : les charges **invalides** (l. 444-449, 576-578) et les
+   **patchs partiels** de `PATCH` (l. 484, 499, 514, 543, 554, 565, 670), car aucun builder ne les
+   couvre.
+
+2. **API sans consommateur** :
+   - `src/app/features/recipe-feedback/recipe-comments.facade.ts:30` : `export type
+CommentEditOutcome` n'est importé nulle part hors du fichier. Correction : retirer l'`export`.
+   - `src/app/features/recipe-feedback/ui/comment-form.ts:116` (`focus(): void`) : méthode
+     publique dont le seul appel est interne (l. 112). Son appelant externe (`viewChild` dans
+     `CommentItem`) a disparu avec le correctif de budget. Correction : la passer en `private`.
+
+**Non bloquant** (à trancher par la session principale, rétro ou BACKLOG) : 3. `recipe-votes.facade.ts:39-47` et `recipe-feedback.ts:39-41` : un échec de lecture des
+compteurs est muet. Les pouces disparaissent, sans message ni « Réessayer », alors que la liste
+des commentaires a son état d'échec. Le comportement a été observé au navigateur. Le plan ne
+l'exigeait pas. Suggestion : exposer `readFailed` et un `retry()` symétriques à
+`RecipeCommentsFacade`. 4. `CommentBodySchema` (`recipe-comment.model.ts:8`) accepte un caractère NUL (`\u0000`), que le
+type `text` de Postgres refuse. Résultat : 500 générique au lieu de 400. Il n'y a pas de fuite
+(`onError`), mais c'est un défaut de robustesse ASVS V5. Ce comportement est déduit du type
+`text`, pas reproduit pendant la revue. Il est probablement partagé avec les champs de recette.
+Suggestion : `.refine` sans `\u0000`, avec un test de route 400. 5. `server/feedback/comment-store.ts:73-75` (mémoire, dev uniquement) : `isBefore` compare des
+chaînes ISO. Un curseur forgé avec une autre précision (sans millisecondes) donnerait une
+reprise approximative. Postgres compare en `timestamptz`, il n'est donc pas concerné. Le curseur
+n'est pas signé (ADR-0015) : c'est sans incidence de sécurité. 6. Le tableau de contrastes du plan § 6 est calculé sur `zinc-900`, alors que les cartes de
+commentaire sont en `zinc-800`. Calcul de vérification : `zinc-400` sur `zinc-800` donne environ
+5,7, au-dessus de 4,5. axe au navigateur passe `color-contrast` sur tous les états rendus.
+L'écart est sans conséquence, mais le tableau est à corriger pour la traçabilité.
+
+### Tranche 5bis — corrective (revue)
+
+Session principale :
+
+- Point bloquant 2 : `CommentEditOutcome` n'est plus exporté, et `CommentForm.focus()` passe en
+  `private`.
+- Point 4 : `CommentBodySchema` refuse le caractère NUL (« Le commentaire contient un caractère
+  invalide. »). Résultat : 400 au lieu d'un 500 Postgres, sur `POST` et `PATCH`.
+- Point bloquant 1 : traité côté tests par qa (`aCommentInput`, sans aucune assertion modifiée).
+- Dette notée, non bloquante :
+  - point 3 : pas d'état d'échec ni de bouton « Réessayer » pour la lecture des votes ;
+  - point 5 : curseur du store mémoire comparé sur des chaînes ISO (en développement seulement) ;
+  - point 6 : tableau de contraste calculé sur `zinc-900` au lieu de `zinc-800` (axe passe) ;
+  - point 7 : `recipe-detail-modal.ts` dépasse 390 lignes.

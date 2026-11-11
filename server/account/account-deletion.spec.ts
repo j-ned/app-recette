@@ -27,6 +27,7 @@ import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../ra
 import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
+import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -176,7 +177,7 @@ async function addFavorite(session: TestSession, recipeId: string): Promise<void
 async function comment(session: TestSession, recipeId: string, body: string): Promise<void> {
   const res = await session.request(
     `/api/recipes/${recipeId}/comments`,
-    json({ kind: 'avis', body }),
+    json(aCommentInput({ body })),
   );
   assert(res.status === 201, `commentaire refusé (${String(res.status)})`);
 }

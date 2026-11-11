@@ -1276,11 +1276,166 @@ Dette, recherche dépliée sous 400 px : le champ recouvre la pastille et, à 32
 de l'écran. Le défaut existait déjà sur `main` et il est atténué ici. Le corriger demande un choix
 de design (masquer des éléments pendant la recherche).
 
+### Seconde re-revue de PR (`5f9e2b5`)
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, sans API (502 attendus sur
+`/api`).
+
+- **Méthode** :
+  - mesure par `getBoundingClientRect` des `a`/`button` du header, plus la barre d'onglets
+    et le badge ;
+  - **référence `main` reconstruite dans la même page**, en rétablissant le balisage de
+    `main` pour la mesure : hôte `app-catalog-filters` masqué, `gap-2`, libellé du logo et
+    « Recette » visibles ;
+  - « Chevauchement » = intersection de deux boîtes.
+- **Barre fermée, balayage** : aucun chevauchement à toutes les largeurs mesurées, et
+  `scrollWidth` égal au viewport. PASS.
+  - Largeurs : 320, 375, 420, 520, 640, 700, 736, 768, 810, 900, 1024, 1152 et 1280 px.
+  - URLs : `/` et `/?temps=30&difficulte=facile&vegetarien=1` (badge « 3 »).
+  - Le badge déborde de 2 px du bouton, sans toucher de voisin.
+  - À 320 px, `main` chevauchait déjà : le logo recouvrait « Rechercher » et « Créer ». Ce
+    chevauchement disparaît.
+- **Barre d'onglets** : jamais plus étroite que sur `main`. PASS.
+
+  | Largeur | Ce diff | `main` |
+  | ------- | ------- | ------ |
+  | 768     | 51 px   | 42 px  |
+  | 810     | 93 px   | 84 px  |
+  | 900     | 183 px  | 174 px |
+  | 1024    | 291 px  | 282 px |
+  | 1152    | 419 px  | 410 px |
+  | 1280    | 542 px  | 538 px |
+
+  Sous 768 px, la barre est masquée dans les deux cas (`hidden md:flex`).
+
+- **Noms accessibles** : PASS.
+  - « Créer Recette » : le texte visible est « + Créer », ce qui respecte WCAG 2.5.3 (le nom
+    commence par le libellé visible). Les tests `navbar.spec.ts` épinglent ce nom.
+  - Le nom du bouton vaut « Filtres, 3 actifs », et le badge reste `aria-hidden`.
+  - Nom calculé en excluant `aria-hidden`.
+- **Recherche dépliée** : FAIL à 320 px, comparé à `main`.
+
+  | Largeur | Bord droit, ce diff | Bord droit, `main` |
+  | ------- | ------------------- | ------------------ |
+  | 375 px  | x 363               | x 363              |
+  | 320 px  | x 352               | x 332              |
+  - **375 px** : identique à `main`, l'avatar tient dans l'écran.
+  - **320 px** : sur `main`, l'avatar (x 300–332) restait visible sur 20 px, donc cliquable.
+    Ici, il sort **entièrement** de l'écran (x 320–352). Le menu « Qui cuisine ce soir ? »
+    devient inaccessible tant que la recherche est ouverte.
+  - La mention « atténué » de la section précédente est donc exacte à 375 px, mais pas à
+    320 px.
+  - **Captures** : `mcp-Claude_Browser-blob-1794386369104-nwlgoz.png` (375 px) et
+    `mcp-Claude_Browser-blob-1794386369105-uvswcq.png` (320 px), dans le dossier
+    `tool-results/` de la session.
+
+- **Rendu desktop** : 768 px avec badge, `mcp-Claude_Browser-blob-1794386362168-oh57eo.png`.
+  On y voit le logo complet, « Accueil », la loupe, l'icône Filtres avec la pastille « 3 »,
+  « + Créer », « Se connecter » et l'avatar.
+- **Console** :
+  - aucune erreur JavaScript ni warning applicatif ;
+  - seules erreurs : `Failed to load resource: 502 (Bad Gateway)` sur `/api`, attendues ;
+  - un warning Canvas2D vient du script de contraste du reviewer (revue initiale).
+- **Non observé** : l'état connecté, faute d'API.
+- **Serveur** : groupe `66061` tué (`TERM` puis `KILL`), aucun processus restant.
+  `ss -ltnp | grep -E ":(3000|4200|4201)\b"` ne renvoie aucune ligne : 4201 est libre, et
+  3000 et 4200 n'étaient pas en écoute.
+- **Verdict verify** : **FAIL**, limité à la recherche dépliée à 320 px. La barre fermée est
+  en PASS de 320 à 1280 px, la barre d'onglets aussi, et les noms accessibles aussi.
+
+### Correctif de la seconde re-revue (recherche dépliée à 320 px) — session principale, 2026-11-11
+
+- Sous `sm`, `app-catalog-filters` est masqué (`max-sm:hidden`) pendant que la recherche est
+  dépliée ou porte un texte. La place libérée garde l'avatar à l'écran.
+- Mesure au navigateur (front seul, 4201), à 320 px, recherche ouverte, avec badge : bord droit
+  maximal à x 320, avatar en 288–320, entièrement visible. Sur `main`, il était en 300–332. À
+  700 px, « Filtres » reste visible (380–408). Pas de débordement horizontal.
+- Point non bloquant 2 : `title="Filtres"` ajouté sur le bouton icône (info-bulle pour un
+  utilisateur voyant). Le nom accessible ne change pas.
+
 ## Review code
+
+### Seconde re-revue — `git diff b99ecea..5f9e2b5` (2026-11-11)
+
+**Verdict** : REJECTED
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
+après `pnpm ng cache clean` (exit 0), avec une sortie relue.
+
+| Commande                     | Exit | Résultat                |
+| ---------------------------- | ---- | ----------------------- |
+| `pnpm run icons:check`       | 0    | —                       |
+| `pnpm run format:check`      | 0    | —                       |
+| `pnpm run typecheck`         | 0    | —                       |
+| `pnpm run lint`              | 0    | —                       |
+| `pnpm run test`              | 0    | **1619 passed / 1619**  |
+| `pnpm run test:server:quick` | 0    | 942 passed, 240 skipped |
+| `pnpm run build`             | 0    | —                       |
+
+**Checks mécaniques** : `aak-checks.sh --diff b99ecea..5f9e2b5` (mêmes options). Résumé :
+`1 hit(s) — altitude` (`navbar.ts`, advisory, déjà connu). Aucun hit d'archéologie.
+
+**Warnings de gate** : aucun (`grep -ci warn` vaut 0 sur les huit journaux).
+
+**Rendu compilé** : N/A
+
+**Preuve de verify runtime** : ❌ — FAIL limité à la recherche dépliée à 320 px. Le reste est
+en PASS. Cf. `## Verify` › « Seconde re-revue de PR ».
+
+**Score de mutation** : N/A (profil sans outil)
+
+**Conventions Angular 20+** : ✅ — badge `absolute` positionné par l'hôte `relative`, pas de
+wrapper ajouté.
+
+**Cross-platform** : ✅
+
+**Tests** : ✅ — les noms « Créer Recette » et « Filtres, N actifs » restent épinglés par
+`navbar.spec.ts` et `catalog-filters.spec.ts`, verts.
+
+**Sécurité** : ✅
+
+**Alignement spec** : ✅ — les trois changements visuels sont validés par l'utilisateur et
+consignés.
+
+- Le bloquant de la re-revue (chevauchement entre 640 et 810 px) est **levé** : aucun
+  chevauchement de 320 à 1280 px, et une barre d'onglets au moins aussi large que sur `main`.
+
+**Points à corriger** :
+
+_Bloquant_ (critère fixé par la session principale : « bloquant si régression par rapport à
+`main` »)
+
+1. **`src/app/components/navbar/navbar.ts:116`** (`<app-catalog-filters />`). Gravité :
+   **bloquante au sens du critère donné, mineure par l'impact** (état transitoire, 320 px
+   seulement).
+   - **Défaut** : sur `main`, à 320 px avec la recherche dépliée, l'avatar restait visible sur
+     20 px. Ici, il sort entièrement de l'écran (dernier élément à x 352 au lieu de x 332),
+     car le bouton « Filtres » ajoute 28 px et un écart. Le menu de profil n'est plus
+     atteignable tant que la recherche est ouverte. À 375 px, l'état est identique à `main`.
+   - **Correction attendue** :
+     - soit masquer `app-catalog-filters` sous `sm` pendant que la recherche est dépliée
+       (l'état est déjà connu de la navbar) ;
+     - soit réduire la largeur du champ sous `sm`.
+
+     Puis remesurer à 320 et 375 px, recherche dépliée : le bord droit doit rester ≤ 332 px
+     à 320 px (≤ largeur sur `main`), sans nouveau chevauchement.
+
+   - **Alternative** : si l'utilisateur accepte ce cas comme dette en connaissance de cause,
+     consigner dans la spec la mesure exacte. Aujourd'hui, la spec le décrit comme
+     « atténué », ce qui est inexact à 320 px. Cette acceptation lève le blocage : c'est une
+     décision de l'utilisateur, pas du reviewer.
+
+_Non bloquant_
+
+2. Le libellé visible « Filtres » disparaît à toutes les largeurs (icône seule, validée par
+   l'utilisateur). Il n'y a ni `title` ni info-bulle pour l'utilisateur voyant. L'icône
+   `sliders` est conventionnelle, mais un `title="Filtres"` serait un appoint peu coûteux. À
+   tracer si non retenu.
 
 ### Re-revue — `git diff 115123e..b99ecea` (2026-11-11)
 
-**Verdict** : REJECTED
+**Verdict** : REJECTED (remplacé par la seconde re-revue ci-dessus)
 
 **Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
 après `pnpm ng cache clean` (exit 0), avec une sortie relue en entier.

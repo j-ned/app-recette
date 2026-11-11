@@ -15,6 +15,7 @@ import { CatalogFiltersPanel } from './catalog-filters-panel';
       #toggleButton
       type="button"
       class="flex items-center p-1 rounded text-sm font-medium text-zinc-300 hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      title="Filtres"
       [attr.aria-expanded]="open()"
       [attr.aria-controls]="open() ? panelId : null"
       (click)="open.set(!open())"

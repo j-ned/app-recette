@@ -1,13 +1,18 @@
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
-import { UserIdSchema } from '../auth/auth-service.js';
+import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
+import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
 import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
+import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
+import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
 import { createInMemoryStore, type RecipeStore } from '../store.js';
+import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { eraseAccountData } from './account-erasure.js';
 import { migratedPglite } from '../testing/pglite.js';
@@ -18,11 +23,16 @@ const bob = UserIdSchema.parse('user-bob');
 const [demo] = INITIAL_RECIPES.map((recipe) => recipe.id);
 assert(demo, 'au moins une recette de démonstration');
 
+const COMMENTED_AT = new Date(Date.UTC(2026, 10, 11, 10, 0, 0));
+const ALL = { after: null, limit: 50 };
+
 const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompare(b));
 
 interface ErasureHarness {
   readonly recipes: RecipeStore;
   readonly favorites: FavoriteStore;
+  readonly comments: CommentStore;
+  readonly votes: VoteStore;
   readonly dispose: () => Promise<void>;
 }
 
@@ -37,6 +47,8 @@ async function pgliteHarness(): Promise<ErasureHarness> {
   return {
     recipes: createDrizzleStore(db),
     favorites: createDrizzleFavoriteStore(db),
+    comments: createDrizzleCommentStore(db),
+    votes: createDrizzleVoteStore(db),
     dispose: () => client.close(),
   };
 }
@@ -46,6 +58,8 @@ function memoryHarness(): Promise<ErasureHarness> {
   return Promise.resolve({
     recipes,
     favorites: createInMemoryFavoriteStore(recipes),
+    comments: createInMemoryCommentStore(recipes),
+    votes: createInMemoryVoteStore(recipes),
     dispose: () => Promise.resolve(),
   });
 }
@@ -89,6 +103,38 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     expect(sorted((await harness.recipes.getAll()).map((recipe) => recipe.id))).toEqual(
       sorted([...INITIAL_RECIPES.map((recipe) => recipe.id), bobRecipe.id]),
     );
+  });
+
+  it('efface les commentaires et les votes du compte, et les commentaires d’autrui sous ses recettes, sans toucher au reste', async () => {
+    const { anaRecipe, bobRecipe } = await seedTwoAccounts();
+    const { comments, votes } = harness;
+    const comment = async (recipeId: string, author: UserId, name: string, body: string) => {
+      const created = await comments.create(
+        recipeId,
+        { id: author, name },
+        aCommentInput({ body }),
+        COMMENTED_AT,
+      );
+      assert(created, `commentaire refusé sur ${recipeId}`);
+      return created;
+    };
+    await comment(demo, ana, 'Ana', 'Ana sur la démo');
+    await comment(bobRecipe.id, ana, 'Ana', 'Ana sur le gratin');
+    const bobOnDemo = await comment(demo, bob, 'Bob', 'Bob sur la démo');
+    await comment(anaRecipe.id, bob, 'Bob', 'Bob sur la tarte');
+    await votes.cast(ana, demo, 1);
+    await votes.cast(ana, bobRecipe.id, -1);
+    await votes.cast(bob, demo, 1);
+    await votes.cast(bob, anaRecipe.id, 1);
+
+    await eraseAccountData(harness)(ana);
+
+    expect(await comments.page(demo, ALL)).toEqual({ items: [bobOnDemo], next: null });
+    expect(await comments.page(bobRecipe.id, ALL)).toEqual({ items: [], next: null });
+    expect(await comments.page(anaRecipe.id, ALL)).toEqual({ items: [], next: null });
+    expect(await votes.tally(demo, ana)).toEqual({ up: 1, down: 0, mine: null });
+    expect(await votes.tally(demo, bob)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(bobRecipe.id, bob)).toEqual({ up: 0, down: 0, mine: null });
   });
 
   it('se relance sans erreur après un effacement complet', async () => {

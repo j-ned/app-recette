@@ -25,6 +25,10 @@ import { ImageUploadGateway } from './features/uploads/domain/image-upload.gatew
 import { HttpImageUploadGateway } from './features/uploads/infra/http-image-upload.gateway';
 import { ImageEncoder } from './features/uploads/domain/image-encoder';
 import { CanvasImageEncoder } from './features/uploads/infra/canvas-image-encoder';
+import { VotesGateway } from './features/recipe-feedback/domain/votes.gateway';
+import { HttpVotesGateway } from './features/recipe-feedback/infra/http-votes.gateway';
+import { CommentsGateway } from './features/recipe-feedback/domain/comments.gateway';
+import { HttpCommentsGateway } from './features/recipe-feedback/infra/http-comments.gateway';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -40,6 +44,8 @@ export const appConfig: ApplicationConfig = {
     { provide: TwoFactorGateway, useClass: HttpTwoFactorGateway },
     { provide: ImageUploadGateway, useClass: HttpImageUploadGateway },
     { provide: ImageEncoder, useClass: CanvasImageEncoder },
+    { provide: VotesGateway, useClass: HttpVotesGateway },
+    { provide: CommentsGateway, useClass: HttpCommentsGateway },
     provideAppInitializer(() => {
       inject(SignInWelcome).start();
     }),

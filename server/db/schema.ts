@@ -8,6 +8,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -19,6 +20,8 @@ import type {
   RecipeStep,
 } from '../../src/app/core/models/recipe.model.js';
 import type { UploadContentType, UploadPurpose } from '../../src/app/core/models/upload.model.js';
+import type { CommentKind } from '../../src/app/core/models/recipe-comment.model.js';
+import type { VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 
 export const recipes = pgTable(
   'recipes',
@@ -195,5 +198,51 @@ export const uploads = pgTable(
     check('uploads_content_type_check', sql`${t.contentType} IN ('image/webp', 'image/jpeg')`),
     check('uploads_byte_size_check', sql`${t.byteSize} > 0`),
     check('uploads_status_check', sql`${t.status} IN ('pending', 'attached')`),
+  ],
+);
+
+export const recipeComments = pgTable(
+  'recipe_comments',
+  {
+    id: text('id').primaryKey(),
+    recipeId: text('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<CommentKind>().notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    // NULLS FIRST = ordre implicite de `ORDER BY … DESC` : la page se lit sur l'index, sans tri.
+    index('recipe_comments_page_idx').on(
+      t.recipeId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst(),
+    ),
+    index('recipe_comments_author_id_idx').on(t.authorId),
+    check('recipe_comments_kind_check', sql`${t.kind} IN ('avis', 'suggestion')`),
+    check('recipe_comments_body_check', sql`char_length(${t.body}) BETWEEN 1 AND 500`),
+  ],
+);
+
+export const recipeVotes = pgTable(
+  'recipe_votes',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    recipeId: text('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    value: smallint('value').$type<VoteValue>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.recipeId] }),
+    index('recipe_votes_recipe_id_idx').on(t.recipeId),
+    check('recipe_votes_value_check', sql`${t.value} IN (-1, 1)`),
   ],
 );

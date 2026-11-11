@@ -19,6 +19,9 @@ import { authRoutes } from './auth/auth-routes.js';
 import type { AuthService, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
+import type { CommentStore } from './feedback/comment-store.js';
+import { feedbackRoutes } from './feedback/feedback-routes.js';
+import type { VoteStore } from './feedback/vote-store.js';
 import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
@@ -40,6 +43,8 @@ export interface AppDeps {
   readonly clientIp: (c: Context) => string;
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
+  readonly votes: VoteStore;
+  readonly comments: CommentStore;
   readonly securityLog: SecurityLog;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;
@@ -51,6 +56,8 @@ const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
 const UPLOADS_PER_MINUTE = 20;
+const VOTES_PER_MINUTE = 30;
+const COMMENTS_PER_MINUTE = 5;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -129,7 +136,7 @@ export function createApp(deps: AppDeps) {
   const origins = [...allowedOrigins];
   const corsWithCredentials = cors({
     origin: origins,
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
     credentials: true,
   });
@@ -317,6 +324,16 @@ export function createApp(deps: AppDeps) {
       c.json({
         recipeIds: await favorites.merge(c.var.viewer.id, c.req.valid('json').recipeIds),
       }),
+  );
+
+  app.route(
+    '/api',
+    feedbackRoutes({
+      ...deps,
+      voteLimit: limit('vote', VOTES_PER_MINUTE),
+      commentLimit: limit('comment', COMMENTS_PER_MINUTE),
+      writeLimit,
+    }),
   );
 
   app.notFound(notFound);

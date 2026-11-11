@@ -191,7 +191,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     async getViewer(headers): Promise<Viewer> {
       const session = await auth.api.getSession({ headers });
       return session
-        ? { kind: 'user', id: UserIdSchema.parse(session.user.id) }
+        ? { kind: 'user', id: UserIdSchema.parse(session.user.id), name: session.user.name }
         : { kind: 'anonymous' };
     },
     async setPassword(headers, newPassword): Promise<SetPasswordOutcome> {

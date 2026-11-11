@@ -3,17 +3,23 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
+import { CommentPageSchema } from '../../src/app/core/models/recipe-comment.model.js';
+import { VoteTallySchema } from '../../src/app/core/models/recipe-vote.model.js';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
 import { type UploadPurpose, UploadTicketSchema } from '../../src/app/core/models/upload.model.js';
 import { createApp } from '../app.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import { createAuth } from '../auth/auth.js';
+import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
+import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
 import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
+import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
+import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
@@ -21,6 +27,7 @@ import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../ra
 import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
+import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -71,8 +78,9 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   await seedRecipes(db, INITIAL_RECIPES);
   const recipes = createDrizzleStore(db);
   const favorites = createDrizzleFavoriteStore(db);
+  const feedback = drizzleFeedback(db);
   return {
-    ...assemble({ kind: 'drizzle', db }, { recipes, favorites }),
+    ...assemble({ kind: 'drizzle', db }, { recipes, favorites, ...feedback }),
     db,
     dispose: () => client.close(),
   };
@@ -82,7 +90,7 @@ function memoryHarness(): Promise<DeletionHarness> {
   const recipes = createInMemoryStore();
   const favorites = createInMemoryFavoriteStore(recipes);
   return Promise.resolve({
-    ...assemble({ kind: 'memory' }, { recipes, favorites }),
+    ...assemble({ kind: 'memory' }, { recipes, favorites, ...memoryFeedback(recipes) }),
     db: null,
     dispose: () => Promise.resolve(),
   });
@@ -91,8 +99,20 @@ function memoryHarness(): Promise<DeletionHarness> {
 interface AccountData {
   readonly recipes: RecipeStore;
   readonly favorites: FavoriteStore;
+  readonly comments: CommentStore;
+  readonly votes: VoteStore;
   readonly photos?: PhotoLibrary;
 }
+
+const memoryFeedback = (recipes: RecipeStore) => ({
+  comments: createInMemoryCommentStore(recipes),
+  votes: createInMemoryVoteStore(recipes),
+});
+
+const drizzleFeedback = (db: AppDatabase) => ({
+  comments: createDrizzleCommentStore(db),
+  votes: createDrizzleVoteStore(db),
+});
 
 function assemble(
   database: Parameters<typeof createAuth>[0]['database'],
@@ -115,6 +135,8 @@ function assemble(
   const app = createApp({
     store: ports.recipes,
     favorites: ports.favorites,
+    votes: ports.votes,
+    comments: ports.comments,
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,
@@ -150,6 +172,35 @@ async function publish(session: TestSession, title: string): Promise<string> {
 async function addFavorite(session: TestSession, recipeId: string): Promise<void> {
   const res = await session.request(`/api/me/favorites/${recipeId}`, { method: 'PUT' });
   assert(res.ok, `favori refusé (${String(res.status)})`);
+}
+
+async function comment(session: TestSession, recipeId: string, body: string): Promise<void> {
+  const res = await session.request(
+    `/api/recipes/${recipeId}/comments`,
+    json(aCommentInput({ body })),
+  );
+  assert(res.status === 201, `commentaire refusé (${String(res.status)})`);
+}
+
+async function vote(session: TestSession, recipeId: string, value: 1 | -1): Promise<void> {
+  const res = await session.request(`/api/recipes/${recipeId}/vote`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ value }),
+  });
+  assert(res.status === 200, `vote refusé (${String(res.status)})`);
+}
+
+async function commentBodiesOn({ app }: TestApp, recipeId: string) {
+  const res = await app.request(`/api/recipes/${recipeId}/comments`);
+  expect(res.status).toBe(200);
+  return CommentPageSchema.parse(await res.json()).items.map((item) => item.body);
+}
+
+async function tallyOn(session: TestSession, recipeId: string) {
+  const res = await session.request(`/api/recipes/${recipeId}/votes`);
+  expect(res.status).toBe(200);
+  return VoteTallySchema.parse(await res.json());
 }
 
 async function favoritesOf(session: TestSession): Promise<readonly string[]> {
@@ -260,6 +311,29 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
     expect(await catalogueIds(harness)).toEqual(sorted([...demoIds, gratin]));
     expect(await favoritesOf(other)).toEqual([demo]);
     expect(await sessionEmailOf(harness, other.cookie)).toBe(bob.email);
+  });
+
+  it('efface les commentaires et les votes de l’auteur, et les commentaires sous ses recettes, sans toucher à ceux d’un autre', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const tarte = await publish(session, 'Tarte aux pommes');
+    const gratin = await publish(other, 'Gratin de Bob');
+    await comment(session, demo, 'Ana sur la démo');
+    await comment(session, gratin, 'Ana sur le gratin');
+    await comment(other, demo, 'Bob sur la démo');
+    await comment(other, tarte, 'Bob sur la tarte');
+    await vote(session, demo, 1);
+    await vote(session, gratin, -1);
+    await vote(other, demo, 1);
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    expect(await commentBodiesOn(harness, demo)).toEqual(['Bob sur la démo']);
+    expect(await commentBodiesOn(harness, gratin)).toEqual([]);
+    expect((await harness.app.request(`/api/recipes/${tarte}/comments`)).status).toBe(404);
+    expect(await tallyOn(other, demo)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await tallyOn(other, gratin)).toEqual({ up: 0, down: 0, mine: null });
   });
 
   it('supprime au seul mot de passe un compte protégé par la 2FA, qui ne se connecte plus', async () => {
@@ -528,7 +602,11 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
     const recipes = createInMemoryStore();
     const favorites = createInMemoryFavoriteStore(recipes);
     return Promise.resolve({
-      ...withPhotoLibrary({ kind: 'memory' }, { recipes, favorites }, createInMemoryUploadStore()),
+      ...withPhotoLibrary(
+        { kind: 'memory' },
+        { recipes, favorites, ...memoryFeedback(recipes) },
+        createInMemoryUploadStore(),
+      ),
       db: null,
       dispose: () => Promise.resolve(),
     });
@@ -540,7 +618,11 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
     return {
       ...withPhotoLibrary(
         { kind: 'drizzle', db },
-        { recipes: createDrizzleStore(db), favorites: createDrizzleFavoriteStore(db) },
+        {
+          recipes: createDrizzleStore(db),
+          favorites: createDrizzleFavoriteStore(db),
+          ...drizzleFeedback(db),
+        },
         createDrizzleUploadStore(db),
       ),
       db,

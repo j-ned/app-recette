@@ -586,6 +586,243 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM uploads`)).rows).toEqual([]);
   });
 
+  it('créent les tables des votes et des commentaires depuis zéro : colonnes, clés, liens en cascade et index', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnDetailsOf(client, 'recipe_votes')).toEqual([
+      { column_name: 'recipe_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'user_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'value', data_type: 'smallint', is_nullable: 'NO', column_default: null },
+    ]);
+    expect(await primaryKeyOf(client, 'recipe_votes')).toEqual(['user_id', 'recipe_id']);
+    expect(await foreignKeysOf(client, 'recipe_votes')).toEqual([
+      {
+        column_name: 'recipe_id',
+        foreign_table: 'recipes',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'user_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await columnDetailsOf(client, 'recipe_comments')).toEqual([
+      { column_name: 'author_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'body', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'created_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: 'now()',
+      },
+      { column_name: 'id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'kind', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'recipe_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'updated_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
+    ]);
+    expect(await primaryKeyOf(client, 'recipe_comments')).toEqual(['id']);
+    expect(await foreignKeysOf(client, 'recipe_comments')).toEqual([
+      {
+        column_name: 'author_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'recipe_id',
+        foreign_table: 'recipes',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    const { rows } = await client.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE tablename IN ('recipe_votes', 'recipe_comments') AND indexname NOT LIKE '%_pk%'
+         AND indexname NOT LIKE '%_pkey' ORDER BY indexname`,
+    );
+    expect(rows.map((row) => row.indexname)).toEqual([
+      'recipe_comments_author_id_idx',
+      'recipe_comments_page_idx',
+      'recipe_votes_recipe_id_idx',
+    ]);
+    expect(rows.find((row) => row.indexname === 'recipe_comments_page_idx')?.indexdef).toMatch(
+      /\(recipe_id, created_at DESC( NULLS LAST)?, id DESC( NULLS LAST)?\)$/,
+    );
+  });
+
+  it('horodatent les commentaires à la milliseconde, comme une date JavaScript', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query(
+      `SELECT column_name, datetime_precision FROM information_schema.columns
+       WHERE table_name = 'recipe_comments' AND data_type LIKE 'timestamp%'
+       ORDER BY column_name`,
+    );
+    expect(rows).toEqual([
+      { column_name: 'created_at', datetime_precision: 3 },
+      { column_name: 'updated_at', datetime_precision: 3 },
+    ]);
+  });
+
+  describe('contraintes des votes et des commentaires', () => {
+    const migratedWithAnaAndRecipe = async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      expect(await publicTables(client)).toEqual(
+        expect.arrayContaining(['recipe_comments', 'recipe_votes']),
+      );
+      await client.exec(`
+        INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+        INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+          cook_time_minutes, servings, difficulty)
+        VALUES ('soupe', 'Soupe', 'Déjà servie.', 'Tendances',
+          'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile');
+      `);
+    };
+    const insertVote = (value: string) =>
+      client.exec(
+        `INSERT INTO recipe_votes (user_id, recipe_id, value) VALUES ('user-ana', 'soupe', ${value})`,
+      );
+    const insertComment = (id: string, kind: string, body: string) =>
+      client.query(
+        `INSERT INTO recipe_comments (id, recipe_id, author_id, kind, body)
+         VALUES ($1, 'soupe', 'user-ana', $2, $3)`,
+        [id, kind, body],
+      );
+
+    it.each(['1', '-1'])('acceptent un vote valant %s', async (value) => {
+      await migratedWithAnaAndRecipe();
+
+      await insertVote(value);
+
+      expect((await client.query(`SELECT value FROM recipe_votes`)).rows).toEqual([
+        { value: Number(value) },
+      ]);
+    });
+
+    it.each(['0', '2'])('refusent un vote valant %s', async (value) => {
+      await migratedWithAnaAndRecipe();
+
+      await expect(insertVote(value)).rejects.toThrow(/recipe_votes_value_check/);
+    });
+
+    it('refusent un second vote de la même personne sur la même recette', async () => {
+      await migratedWithAnaAndRecipe();
+      await insertVote('1');
+
+      await expect(insertVote('-1')).rejects.toThrow(/recipe_votes_user_id_recipe_id_pk/);
+    });
+
+    it.each([
+      ['un avis d’un caractère', 'avis', 'x'],
+      ['une suggestion de 500 caractères accentués', 'suggestion', 'é'.repeat(500)],
+    ])('acceptent %s', async (_case, kind, body) => {
+      await migratedWithAnaAndRecipe();
+
+      await insertComment('c-1', kind, body);
+
+      expect((await client.query(`SELECT id, kind, body FROM recipe_comments`)).rows).toEqual([
+        { id: 'c-1', kind, body },
+      ]);
+    });
+
+    it.each([
+      ['un type inconnu', 'autre', 'Très bon.', /recipe_comments_kind_check/],
+      ['un texte vide', 'avis', '', /recipe_comments_body_check/],
+      ['un texte de 501 caractères', 'avis', 'x'.repeat(501), /recipe_comments_body_check/],
+    ])('refusent un commentaire avec %s', async (_case, kind, body, constraint) => {
+      await migratedWithAnaAndRecipe();
+
+      await expect(insertComment('c-1', kind, body)).rejects.toThrow(constraint);
+    });
+  });
+
+  it('effacent les votes et les commentaires avec leur recette ou avec leur auteur, sans toucher aux autres', async () => {
+    client = new PGlite();
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    expect(await publicTables(client)).toEqual(
+      expect.arrayContaining(['recipe_comments', 'recipe_votes']),
+    );
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES
+        ('user-ana', 'Ana', 'ana@famille.example'),
+        ('user-bob', 'Bob', 'bob@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES
+        ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+          'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana'),
+        ('demo', 'Recette de démonstration', 'Sans auteur.', 'Tendances',
+          'https://images.unsplash.com/d.jpg', 5, 5, 2, 'Facile', NULL),
+        ('tarte', 'Tarte de Bob', 'Déjà servie.', 'Tendances',
+          'https://images.unsplash.com/t.jpg', 5, 5, 2, 'Facile', 'user-bob');
+      INSERT INTO recipe_votes (user_id, recipe_id, value) VALUES
+        ('user-ana', 'demo', 1), ('user-bob', 'demo', -1), ('user-bob', 'tarte', 1);
+      INSERT INTO recipe_comments (id, recipe_id, author_id, kind, body) VALUES
+        ('c-ana-demo', 'demo', 'user-ana', 'avis', 'Très bon.'),
+        ('c-bob-demo', 'demo', 'user-bob', 'suggestion', 'Moins de sel.'),
+        ('c-bob-tarte', 'tarte', 'user-bob', 'avis', 'Ma préférée.');
+    `);
+
+    await client.exec(`DELETE FROM recipes WHERE id = 'tarte'`);
+    await client.exec(`DELETE FROM users WHERE id = 'user-ana'`);
+
+    expect((await client.query(`SELECT user_id, recipe_id, value FROM recipe_votes`)).rows).toEqual(
+      [{ user_id: 'user-bob', recipe_id: 'demo', value: -1 }],
+    );
+    expect((await client.query(`SELECT id FROM recipe_comments ORDER BY id`)).rows).toEqual([
+      { id: 'c-bob-demo' },
+    ]);
+  });
+
+  it('gardent comptes, recettes, favoris et envois du schéma déployé (0000 → 0006), votes et commentaires vides', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0006_uploads');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana');
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'soupe');
+      INSERT INTO uploads (id, owner_id, purpose, content_type, byte_size, expires_at)
+      VALUES ('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', 'user-ana', 'avatar', 'image/jpeg', 2048,
+        '2026-11-09T15:00:00Z');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT id, email FROM users`)).rows).toEqual([
+      { id: 'user-ana', email: 'ana@famille.example' },
+    ]);
+    expect((await client.query(`SELECT id, owner_id FROM recipes`)).rows).toEqual([
+      { id: 'soupe', owner_id: 'user-ana' },
+    ]);
+    expect((await client.query(`SELECT user_id, recipe_id FROM favorites`)).rows).toEqual([
+      { user_id: 'user-ana', recipe_id: 'soupe' },
+    ]);
+    expect((await client.query(`SELECT id, owner_id FROM uploads`)).rows).toEqual([
+      { id: '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d', owner_id: 'user-ana' },
+    ]);
+    expect(await publicTables(client)).toEqual(
+      expect.arrayContaining(['recipe_comments', 'recipe_votes']),
+    );
+    expect((await client.query(`SELECT * FROM recipe_votes`)).rows).toEqual([]);
+    expect((await client.query(`SELECT * FROM recipe_comments`)).rows).toEqual([]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

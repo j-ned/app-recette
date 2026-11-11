@@ -4,8 +4,12 @@ import { aStoredRecipe } from '../testing/recipe-builder.js';
 import { decideWrite } from './authorization.js';
 
 const anaId = UserIdSchema.parse('user-ana');
-const ana = { kind: 'user', id: anaId } as const satisfies Viewer;
-const bob = { kind: 'user', id: UserIdSchema.parse('user-bob') } as const satisfies Viewer;
+const ana = { kind: 'user', id: anaId, name: 'Ana' } as const satisfies Viewer;
+const bob = {
+  kind: 'user',
+  id: UserIdSchema.parse('user-bob'),
+  name: 'Bob',
+} as const satisfies Viewer;
 
 describe('decideWrite', () => {
   it('autorise l’auteur et lui rend la recette visée', () => {

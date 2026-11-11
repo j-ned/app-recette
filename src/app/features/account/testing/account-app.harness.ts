@@ -11,6 +11,12 @@ import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-
 import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
 import { AVAILABILITY } from '../../uploads/testing/upload-http';
+import {
+  aCommentPage,
+  aTally,
+  isCommentsRead,
+  isVotesRead,
+} from '../../recipe-feedback/testing/feedback-http';
 
 export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
 export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
@@ -59,12 +65,27 @@ export async function startAccountApp(
     TestBed.tick();
     for (const req of httpMock.match(LIST)) req.flush([]);
     for (const req of httpMock.match(AVAILABILITY)) req.flush({ enabled: false });
+    for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
+    for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
     await answerAccountFavorites(httpMock);
   };
+  // Un bloc différé émet ses lectures une fois chargé : on continue d'y répondre jusqu'à la stabilité.
   const settle = async (): Promise<void> => {
     await answerBackground();
     await answerBackground();
-    await fixture.whenStable();
+    let stable = false;
+    const stability = fixture.whenStable().then(() => {
+      stable = true;
+    });
+    await vi.waitFor(
+      async () => {
+        if (stable) return;
+        await answerBackground();
+        throw new Error('application pas encore stable');
+      },
+      { timeout: 4000 },
+    );
+    await stability;
   };
 
   const pending = (request: RequestMatch) =>

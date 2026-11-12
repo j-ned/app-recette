@@ -1625,3 +1625,43 @@ confirmation reste dans le DOM après l'Échap (fermé, `open: false`), comme co
 
 **Non vérifié au navigateur** : panne de stockage (500 puis reprise) et 404 / 403 dans l'interface (prouvés par
 `admin-account-delete.spec.ts` et `admin-page.spec.ts`) ; contraste de la barre de navigation (hors tranche).
+
+## Review code
+
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — HEAD `cd4b954`, tous exit 0 : `pnpm run icons:check`, `pnpm run format:check`, `pnpm run typecheck` (app + spec + server), `pnpm run lint`, `pnpm run test:server` (57 fichiers, 1581 passed), `pnpm run test` (82 fichiers, 1977 passed), `pnpm run build` (initial 994,81 kB, chunk lazy `admin-routes` 23,95 kB), `pnpm run check:vercel-function` (`/api/health` → 200)
+**Checks mécaniques** : `aak-checks v1 --diff main...HEAD --zoneless --immutability --archaeology <motif du profil>` — 1 hit(s) — presenter (advisory : `account-page.ts`, dérivation 2 × DOM 4) ; suffixe de page par défaut (`-page.ts`), seuils d'altitude par défaut
+**Warnings de gate** : aucun (ni lint, ni typecheck, ni build, ni tests)
+**Rendu compilé** : N/A (aucun composant à sélecteur attribut ni `shared/ui/**` touché hors sprite d'icônes régénéré)
+**Preuve de verify runtime** : ✅ — preuve angular-expert T1 à T6 cohérente avec le diff, rejouée par la revue (API PGlite en mémoire sur 3001, `ng serve` sur 4201) : connexion admin par `/connexion?returnUrl=%2Fadmin` → `/admin`, 24 comptes, page 1 sur 2 ; bannissement de Membre 20 par la modale → toast « Compte de Membre 20 banni. », ligne « Banni · Motif : … · jusqu’au 19 novembre 2026 », focus sur « Débannir » ; 375 px : page 375 px, tableau défilant dans sa région (341 / 1117) ; compte user → `GET /api/admin/accounts` 403, `POST /api/auth/admin/set-role` 404 problem+json ; console navigateur sans erreur, 0 ligne `error` dans les journaux API et `ng serve` ; serveurs arrêtés par groupe, `ss -ltnp` sans écouteur sur 3000, 3001, 4200, 4201
+**Score de mutation** : N/A (profil sans outil — « Commande de mutation » non câblée)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ✅
+
+**Sécurité — preuves de la revue** :
+
+- Fermeture `/api/auth/admin*` : test jetable (hors dépôt) sur l'application complète avec une session **admin**, 25 variantes × 7 méthodes (175 cas) : casse (`/Admin`, `/ADMIN`, `/Set-Role`), double slash, slash final, `%61dmin`, `%2F` / `%2f`, `%2Drole`, `..`, `%2e%2e`, `./`, `;x`, `%00`, query, fragment, réécriture Vercel `/api?__path=…` (via `restoreApiPath`). Résultat : 132 × 404 problem+json de la fermeture, 18 × 404 vide du routeur better-call, 25 × 204 de préflight `OPTIONS` ; **aucune** réponse du plugin, rôle de la cible resté `user` partout. Raison vérifiée dans `node_modules` : Hono décode le chemin avant d'apparier (la fermeture voit `admin`), better-call apparie le `pathname` brut, rejette `//` et le slash final, et rou3 est sensible à la casse sans décodage : toute URL que Better Auth route vers le plugin est d'abord captée par `.all('/admin/*')`.
+- `requireAdmin` relit la session (aucun `cookieCache`) ; 401 / 403 avant `validate` ; règle unique `decideAccountAction` sur les six routes ; `ManageableAccount` marquée par un `unique symbol` non exporté.
+- Bannissement : refus après la preuve (hook `session.create.before`), redirection 302 à `Location` fixe ; suppression = séquence `/delete-user` avec `eraseAccountData` ; migration `0008` purement additive ; workflow sans interpolation `${{ }}` dans un `run`.
+
+**Tests notables** :
+
+- ✨ `server/admin/admin-access.spec.ts` — 401 / 403 sur chaque route (`it.each`), 403 avant validation du corps, rétrogradation effective dès la requête suivante, 17 chemins du plugin fermés pour un admin avec contrôle du rôle de la cible en base.
+- ✨ `server/admin/admin-account-delete.spec.ts` — panne de stockage : compte entier conservé puis supprimé à la demande suivante.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/features/account/ui/account-page.ts` — signal `[presenter]` (le diff ajoute le `computed` `sections`) ; dérivation légère, découpe non exigée.
+
+**Risque résiduel** (advisory) :
+
+- réversibilité : code `continu` (Vercel) · migrations prod `irréversible` · monitoring : Vercel Observability (à mettre en place).
+- ⚠️ `server/db/migrations/0008_curious_the_hood.sql` — **à appliquer en production (et sur toute branche Neon de preview) avant le déploiement** : sans les colonnes, l'adaptateur Better Auth échoue et `UserRoleSchema.parse(session.user.role)` lève sur chaque requête authentifiée. Un revert du code laisse les colonnes (ignorées par l'ancien code).
+- ⚠️ `server/security-log.ts` (`adminAudit`) — monté avant le limiteur et la garde : un anonyme ou une requête 429 produit une ligne de journal, et `targetId` reprend le paramètre `:id` brut (borné par `AccountIdSchema`, pas par la limite de 128 de `IdParamSchema`). Contenu sous contrôle de l'appelant, sans PII de tiers ; volume de logs amplifiable. Piste : borner `targetId` comme `IdParamSchema`.
+- ⚠️ Suppression en panne (5xx) : aucun événement d'audit, alors que des photos peuvent déjà être effacées (règle 3xx/5xx acceptée par le plan). Piste : journaliser `outcome: 'failed'` dans une spec ultérieure.
+- Deux lectures de session par requête admin (`adminAudit` puis `requireAdmin`) ; négligeable au volume visé.
+- Mineur : ADR-0016 encore au statut « proposé » alors que les décisions ont été prises par l'utilisateur ; `aria-modal="true"` redondant sur le `dialog` modal natif de `BanDialog`.
+- Non couvert par les gates : comportement réel sur Neon (`0008` répétée sur branche jetable puis appliquée en prod, étape d'exploitation hors agents), flake connu `security-page.spec.ts` (spec 003, non observé dans ce run).

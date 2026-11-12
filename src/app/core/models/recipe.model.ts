@@ -52,8 +52,11 @@ export const RecipeContentSchema = RecipeFieldsSchema.extend({
   tags: TagsSchema.default([]),
 });
 
-/** Vue servie par l'API : le contenu et ce que le lecteur a le droit d'en faire. */
-export const RecipeSchema = RecipeContentSchema.extend({ canEdit: z.boolean() });
+/** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, et son masquage. */
+export const RecipeSchema = RecipeContentSchema.extend({
+  canEdit: z.boolean(),
+  hiddenAt: z.iso.datetime().nullable(),
+});
 
 export const CreateRecipeSchema = RecipeContentSchema.omit({
   id: true,

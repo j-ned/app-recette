@@ -16,6 +16,7 @@ import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { eraseAccountData } from './account-erasure.js';
 import { migratedPglite } from '../testing/pglite.js';
+import { unrestrictedScope } from '../testing/read-scopes.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -100,9 +101,9 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     expect(await harness.favorites.list(ana)).toEqual([]);
     expect(await harness.recipes.listOwnedBy(bob, 10)).toEqual([bobRecipe]);
     expect(await harness.favorites.list(bob)).toEqual([demo]);
-    expect(sorted((await harness.recipes.getAll()).map((recipe) => recipe.id))).toEqual(
-      sorted([...INITIAL_RECIPES.map((recipe) => recipe.id), bobRecipe.id]),
-    );
+    expect(
+      sorted((await harness.recipes.getAll(unrestrictedScope)).map((recipe) => recipe.id)),
+    ).toEqual(sorted([...INITIAL_RECIPES.map((recipe) => recipe.id), bobRecipe.id]));
   });
 
   it('efface les commentaires et les votes du compte, et les commentaires d’autrui sous ses recettes, sans toucher au reste', async () => {

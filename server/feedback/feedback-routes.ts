@@ -7,6 +7,7 @@ import {
 import { CastVoteSchema } from '../../src/app/core/models/recipe-vote.model.js';
 import type { AuthService, UserId, Viewer } from '../auth/auth-service.js';
 import { loadViewer, requireUser } from '../auth/session.js';
+import { readScopeOf } from '../moderation/read-scope.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
@@ -71,7 +72,7 @@ export function feedbackRoutes({
   ): Promise<Response> {
     const comment = await comments.getById(id);
     const recipeOwnerId = comment
-      ? ((await store.getById(comment.recipeId))?.ownerId ?? null)
+      ? ((await store.getById(comment.recipeId, readScopeOf(viewer)))?.ownerId ?? null)
       : null;
     const decision = decideCommentAction(comment, recipeOwnerId, viewer, action);
     if (decision.kind === 'forbidden') {
@@ -92,9 +93,9 @@ export function feedbackRoutes({
         const { cursor, limit } = c.req.valid('query');
         const after = cursor === undefined ? null : decodeCursor(cursor);
         if (cursor !== undefined && after === null) return invalidCursor(c);
-        const recipe = await store.getById(id);
-        if (!recipe) return notFound(c);
         const { viewer } = c.var;
+        const recipe = await store.getById(id, readScopeOf(viewer));
+        if (!recipe) return notFound(c);
         const page = await comments.page(id, { after, limit });
         // `canEdit` / `canDelete` dépendent du lecteur : aucune réponse ne doit être servie par un cache partagé.
         c.header('cache-control', 'no-store');
@@ -142,8 +143,8 @@ export function feedbackRoutes({
     })
     .get('/recipes/:id/votes', loadViewer(auth), validate('param', IdParamSchema), async (c) => {
       const { id } = c.req.valid('param');
-      if (!(await store.getById(id))) return notFound(c);
       const { viewer } = c.var;
+      if (!(await store.getById(id, readScopeOf(viewer)))) return notFound(c);
       // `mine` dépend du lecteur : aucune réponse ne doit être servie par un cache partagé.
       c.header('cache-control', 'no-store');
       return c.json(await votes.tally(id, viewer.kind === 'user' ? viewer.id : null));
@@ -171,7 +172,7 @@ export function feedbackRoutes({
       async (c) => {
         const { id } = c.req.valid('param');
         const { viewer } = c.var;
-        if (!(await store.getById(id))) return notFound(c);
+        if (!(await store.getById(id, readScopeOf(viewer)))) return notFound(c);
         await votes.retract(viewer.id, id);
         return c.json(await votes.tally(id, viewer.id));
       },

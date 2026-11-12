@@ -23,6 +23,8 @@ import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import type { VoteStore } from './feedback/vote-store.js';
+import { moderationRoutes } from './moderation/moderation-routes.js';
+import { readScopeOf } from './moderation/read-scope.js';
 import { decideWrite } from './recipes/authorization.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
@@ -32,7 +34,7 @@ import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
-import { adminAudit, securityAudit, type SecurityLog } from './security-log.js';
+import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
@@ -101,14 +103,14 @@ function photoNotFound(c: Context): Response {
   return notFound(c);
 }
 
-/** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
+/** L'existence passe avant le droit : 404 pour un id inconnu ou masqué au lecteur, 403 ensuite. */
 async function writeAsAuthor(
   c: Context,
   store: RecipeStore,
   { id, viewer }: { readonly id: string; readonly viewer: Viewer },
   write: (current: StoredRecipe) => Promise<Response>,
 ): Promise<Response> {
-  const decision = decideWrite(await store.getById(id), viewer);
+  const decision = decideWrite(await store.getById(id, readScopeOf(viewer)), viewer);
   switch (decision.kind) {
     case 'not-found':
       return notFound(c);
@@ -194,16 +196,20 @@ export function createApp(deps: AppDeps) {
   app.get('/api/recipes', withViewer, validate('query', ListQuerySchema), async (c) => {
     const query = c.req.valid('query');
     const { viewer } = c.var;
+    // La réponse dépend du rôle et de l'auteur : aucun cache partagé ne doit la servir.
+    c.header('cache-control', 'no-store');
     return c.json(
-      (await store.getAll())
+      (await store.getAll(readScopeOf(viewer)))
         .filter((r) => matchesQuery(r, query))
         .map((r) => toRecipeView(r, viewer)),
     );
   });
 
   app.get('/api/recipes/:id', withViewer, validate('param', IdParamSchema), async (c) => {
-    const recipe = await store.getById(c.req.valid('param').id);
-    return recipe ? c.json(toRecipeView(recipe, c.var.viewer)) : notFound(c);
+    const { viewer } = c.var;
+    c.header('cache-control', 'no-store');
+    const recipe = await store.getById(c.req.valid('param').id, readScopeOf(viewer));
+    return recipe ? c.json(toRecipeView(recipe, viewer)) : notFound(c);
   });
 
   app.post(
@@ -338,13 +344,11 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);
+  app.route('/api/admin', adminRoutes({ ...deps, adminLimit, adminAudit: adminAudit(deps) }));
   app.route(
     '/api/admin',
-    adminRoutes({
-      ...deps,
-      adminLimit: limit('admin', ADMIN_REQUESTS_PER_MINUTE),
-      adminAudit: adminAudit(deps),
-    }),
+    moderationRoutes({ ...deps, adminLimit, moderationAudit: moderationAudit(deps) }),
   );
 
   app.notFound(notFound);

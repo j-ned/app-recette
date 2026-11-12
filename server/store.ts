@@ -6,17 +6,23 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { type UserId, UserIdSchema } from './auth/auth-service.js';
+import { isVisibleTo, type ReadScope } from './moderation/read-scope.js';
 
 /** Recette telle que stockée : jamais servie telle quelle, l'auteur ne sort pas du serveur. */
 export const StoredRecipeSchema = RecipeContentSchema.extend({
   ownerId: UserIdSchema.nullable(),
+  hiddenAt: z.iso.datetime().nullable(),
 });
 
 export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 
+/** Masquer une recette déjà masquée garde sa première date ; `null` la rétablit. */
+export type RecipeHiding = { readonly at: Date } | null;
+
 export interface RecipeStore {
-  getAll(): Promise<StoredRecipe[]>;
-  getById(id: string): Promise<StoredRecipe | null>;
+  getAll(scope: ReadScope): Promise<StoredRecipe[]>;
+  getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
+  setHidden(id: string, hidden: RecipeHiding): Promise<StoredRecipe | null>;
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
@@ -30,15 +36,28 @@ function applyPatch(current: StoredRecipe, patch: UpdateRecipeInput): StoredReci
 }
 
 class InMemoryStore implements RecipeStore {
-  private recipes: StoredRecipe[] = INITIAL_RECIPES.map((r) => ({ ...r, ownerId: null }));
+  private recipes: StoredRecipe[] = INITIAL_RECIPES.map((r) => ({
+    ...r,
+    ownerId: null,
+    hiddenAt: null,
+  }));
 
-  getAll(): Promise<StoredRecipe[]> {
-    return Promise.resolve([...this.recipes]);
+  getAll(scope: ReadScope): Promise<StoredRecipe[]> {
+    return Promise.resolve(this.recipes.filter((r) => isVisibleToReader(scope, r)));
   }
 
-  getById(id: string): Promise<StoredRecipe | null> {
+  getById(id: string, scope: ReadScope): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
-    return Promise.resolve(found ? { ...found } : null);
+    return Promise.resolve(found && isVisibleToReader(scope, found) ? { ...found } : null);
+  }
+
+  setHidden(id: string, hidden: RecipeHiding): Promise<StoredRecipe | null> {
+    return Promise.resolve(
+      this.replace(id, (current) => ({
+        ...current,
+        hiddenAt: hidden === null ? null : (current.hiddenAt ?? hidden.at.toISOString()),
+      })),
+    );
   }
 
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]> {
@@ -56,6 +75,7 @@ class InMemoryStore implements RecipeStore {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       ownerId,
+      hiddenAt: null,
     });
     this.recipes = [newRecipe, ...this.recipes];
     return Promise.resolve(newRecipe);
@@ -92,6 +112,9 @@ class InMemoryStore implements RecipeStore {
 export function createInMemoryStore(): RecipeStore {
   return new InMemoryStore();
 }
+
+const isVisibleToReader = (scope: ReadScope, recipe: StoredRecipe) =>
+  isVisibleTo(scope, { hiddenAt: recipe.hiddenAt, authorId: recipe.ownerId });
 
 /** Même ordre que Postgres (`id desc`) pour départager deux recettes publiées au même instant. */
 function byIdDesc(a: StoredRecipe, b: StoredRecipe): number {

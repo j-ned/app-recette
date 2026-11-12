@@ -5,6 +5,7 @@ import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { createInMemoryStore } from './store.js';
 import { ImportFailure } from './importer.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
+import { unrestrictedScope } from './testing/read-scopes.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from './testing/session.js';
 import { buildTestApp, TEST_ORIGIN } from './testing/test-app.js';
 
@@ -202,14 +203,14 @@ describe('Écritures réservées aux sessions', () => {
     'refuse 401 $route sans session, sans rien modifier',
     async ({ path, init }) => {
       const store = createInMemoryStore();
-      const before = await store.getAll();
+      const before = await store.getAll(unrestrictedScope);
       const [target] = before;
       assert(target);
 
       const res = await buildApp({ store }).request(path(target.id), browserRequest(init));
 
       await expectProblem(res, 401);
-      expect(await store.getAll()).toEqual(before);
+      expect(await store.getAll(unrestrictedScope)).toEqual(before);
     },
   );
 
@@ -220,14 +221,14 @@ describe('Écritures réservées aux sessions', () => {
       const testApp = buildTestApp({ store });
       const session = await openSession(testApp);
       await session.signOut();
-      const before = await store.getAll();
+      const before = await store.getAll(unrestrictedScope);
       const [target] = before;
       assert(target);
 
       const res = await session.request(path(target.id), init);
 
       await expectProblem(res, 401);
-      expect(await store.getAll()).toEqual(before);
+      expect(await store.getAll(unrestrictedScope)).toEqual(before);
     },
   );
 
@@ -281,7 +282,7 @@ describe('Écritures réservées aux sessions', () => {
     { read: 'le détail', path: (id: string) => `/api/recipes/${id}` },
   ])('sert $read du catalogue sans session', async ({ path }) => {
     const store = createInMemoryStore();
-    const [first] = await store.getAll();
+    const [first] = await store.getAll(unrestrictedScope);
     assert(first);
 
     const res = await buildApp({ store }).request(path(first.id));
@@ -299,7 +300,7 @@ describe('Protection CSRF des écritures authentifiées', () => {
 
   it('refuse 403 une création en text/plain venue d’une origine étrangère, sans rien créer', async () => {
     const store = createInMemoryStore();
-    const before = await store.getAll();
+    const before = await store.getAll(unrestrictedScope);
     const { app, session } = await buildSignedInApp({ store });
 
     const res = await app.request(
@@ -308,7 +309,7 @@ describe('Protection CSRF des écritures authentifiées', () => {
     );
 
     await expectProblem(res, 403);
-    expect(await store.getAll()).toEqual(before);
+    expect(await store.getAll(unrestrictedScope)).toEqual(before);
   });
 
   it('refuse 403 une suppression sans content-type venue d’une origine étrangère, sans rien supprimer', async () => {
@@ -326,7 +327,7 @@ describe('Protection CSRF des écritures authentifiées', () => {
 
   it('laisse une création en text/plain de l’origine déclarée atteindre la validation JSON', async () => {
     const store = createInMemoryStore();
-    const before = await store.getAll();
+    const before = await store.getAll(unrestrictedScope);
     const { app, session } = await buildSignedInApp({ store });
 
     const res = await app.request(
@@ -335,7 +336,7 @@ describe('Protection CSRF des écritures authentifiées', () => {
     );
 
     await expectProblem(res, 400);
-    expect(await store.getAll()).toEqual(before);
+    expect(await store.getAll(unrestrictedScope)).toEqual(before);
   });
 
   it('laisse une suppression sans content-type de l’origine déclarée aboutir', async () => {
@@ -495,7 +496,7 @@ describe('Écritures réservées à l’auteur', () => {
     'refuse 403 $route sur une recette de démonstration à tout utilisateur connecté, sans rien modifier',
     async ({ init }) => {
       const store = createInMemoryStore();
-      const before = await store.getAll();
+      const before = await store.getAll(unrestrictedScope);
       const [demo] = before;
       assert(demo);
       const { session } = await buildSignedInApp({ store });
@@ -503,7 +504,7 @@ describe('Écritures réservées à l’auteur', () => {
       const res = await session.request(`/api/recipes/${demo.id}`, init);
 
       await expectProblem(res, 403);
-      expect(await store.getAll()).toEqual(before);
+      expect(await store.getAll(unrestrictedScope)).toEqual(before);
     },
   );
 });
@@ -825,7 +826,7 @@ describe('Le favori n’est plus une propriété de la recette', () => {
 
   it('refuse 404 toute bascule de favori sur la recette elle-même, partagée par tous', async () => {
     const store = createInMemoryStore();
-    const before = await store.getAll();
+    const before = await store.getAll(unrestrictedScope);
     const [demo] = before;
     assert(demo);
     const { session } = await buildSignedInApp({ store });
@@ -833,6 +834,6 @@ describe('Le favori n’est plus une propriété de la recette', () => {
     const res = await session.request(`/api/recipes/${demo.id}/favorite`, { method: 'PATCH' });
 
     await expectProblem(res, 404);
-    expect(await store.getAll()).toEqual(before);
+    expect(await store.getAll(unrestrictedScope)).toEqual(before);
   });
 });

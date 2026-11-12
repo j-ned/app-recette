@@ -29,5 +29,6 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     createdAt: '2026-11-07T10:00:00.000Z',
     matchPercentage: 98,
     canEdit: true,
+    hiddenAt: null,
     ...overrides,
   });

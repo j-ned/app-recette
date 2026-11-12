@@ -82,6 +82,7 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
               body: sql<string>`${input.body}`.as('body'),
               createdAt: sql<Date>`${at.toISOString()}::timestamptz`.as('created_at'),
               updatedAt: sql<Date | null>`NULL::timestamptz`.as('updated_at'),
+              hiddenAt: sql<Date | null>`NULL::timestamptz`.as('hidden_at'),
             })
             .from(recipes)
             .where(eq(recipes.id, recipeId)),

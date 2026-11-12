@@ -11,6 +11,7 @@ import { createInMemoryFavoriteStore, type FavoriteStore } from './favorites/fav
 import { createInMemoryStore, type RecipeStore } from './store.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
+import { unrestrictedScope } from './testing/read-scopes.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -172,7 +173,7 @@ describe.each(Object.entries(harnesses))('FavoriteStore — %s', (_name, makeHar
 
     expect(await favorites.list(ana)).toEqual([]);
     expect(await favorites.list(bob)).toEqual([first]);
-    expect(await harness.recipes.getAll()).toHaveLength(INITIAL_RECIPES.length);
+    expect(await harness.recipes.getAll(unrestrictedScope)).toHaveLength(INITIAL_RECIPES.length);
   });
 
   it('termine sans erreur ni effet quand on vide deux fois, ou un compte sans favori', async () => {

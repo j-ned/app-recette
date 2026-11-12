@@ -1,5 +1,6 @@
 import type { VoteTally, VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 import type { UserId } from '../auth/auth-service.js';
+import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 
 export interface VoteStore {
@@ -27,7 +28,7 @@ export function createInMemoryVoteStore(recipes: RecipeStore): VoteStore {
   return {
     async tally(recipeId, voter) {
       // Pas de clé étrangère en mémoire : une recette supprimée ne compte plus aucun vote.
-      const onRecipe = (await recipes.getById(recipeId))
+      const onRecipe = (await recipes.getById(recipeId, UNRESTRICTED_SCOPE))
         ? votes.filter((vote) => vote.recipeId === recipeId)
         : [];
       return {
@@ -38,7 +39,7 @@ export function createInMemoryVoteStore(recipes: RecipeStore): VoteStore {
     },
 
     async cast(userId, recipeId, value) {
-      if (!(await recipes.getById(recipeId))) return false;
+      if (!(await recipes.getById(recipeId, UNRESTRICTED_SCOPE))) return false;
       votes = [...votes.filter(isNot(userId, recipeId)), { userId, recipeId, value }];
       return true;
     },

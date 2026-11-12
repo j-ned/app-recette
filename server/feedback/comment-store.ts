@@ -6,6 +6,7 @@ import {
   type UpdateCommentInput,
 } from '../../src/app/core/models/recipe-comment.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 import type { CommentCursor } from './comment-cursor.js';
 
@@ -81,13 +82,13 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
   // Pas de clé étrangère en mémoire : le commentaire d'une recette supprimée n'existe plus.
   const getById = async (id: string): Promise<StoredComment | null> => {
     const found = comments.find((comment) => comment.id === id);
-    return found && (await recipes.getById(found.recipeId)) ? found : null;
+    return found && (await recipes.getById(found.recipeId, UNRESTRICTED_SCOPE)) ? found : null;
   };
 
   return {
     async page(recipeId, { after, limit }) {
       // Pas de clé étrangère en mémoire : une recette supprimée n'a plus aucun commentaire.
-      if (!(await recipes.getById(recipeId))) return { items: [], next: null };
+      if (!(await recipes.getById(recipeId, UNRESTRICTED_SCOPE))) return { items: [], next: null };
       const rows = comments
         .filter((comment) => comment.recipeId === recipeId)
         .filter((comment) => after === null || isBefore(comment, after))
@@ -97,7 +98,7 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
     },
 
     async create(recipeId, author, input, at) {
-      if (!(await recipes.getById(recipeId))) return null;
+      if (!(await recipes.getById(recipeId, UNRESTRICTED_SCOPE))) return null;
       const created: StoredComment = {
         id: randomUUID(),
         recipeId,

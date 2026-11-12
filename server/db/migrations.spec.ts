@@ -620,6 +620,12 @@ describe('migrations', () => {
         is_nullable: 'NO',
         column_default: 'now()',
       },
+      {
+        column_name: 'hidden_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+      },
       { column_name: 'id', data_type: 'text', is_nullable: 'NO', column_default: null },
       { column_name: 'kind', data_type: 'text', is_nullable: 'NO', column_default: null },
       { column_name: 'recipe_id', data_type: 'text', is_nullable: 'NO', column_default: null },
@@ -652,6 +658,7 @@ describe('migrations', () => {
     );
     expect(rows.map((row) => row.indexname)).toEqual([
       'recipe_comments_author_id_idx',
+      'recipe_comments_hidden_at_idx',
       'recipe_comments_page_idx',
       'recipe_votes_recipe_id_idx',
     ]);
@@ -672,6 +679,7 @@ describe('migrations', () => {
     );
     expect(rows).toEqual([
       { column_name: 'created_at', datetime_precision: 3 },
+      { column_name: 'hidden_at', datetime_precision: 3 },
       { column_name: 'updated_at', datetime_precision: 3 },
     ]);
   });
@@ -918,6 +926,75 @@ describe('migrations', () => {
     expect((await client.query(`SELECT id, role FROM users ORDER BY id`)).rows).toEqual([
       { id: 'user-ana', role: 'admin' },
       { id: 'user-bob', role: 'user' },
+    ]);
+  });
+
+  it('ajoutent la date de masquage, nullable, aux recettes et aux commentaires', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query(
+      `SELECT table_name, data_type, is_nullable, column_default, datetime_precision
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND column_name = 'hidden_at' ORDER BY table_name`,
+    );
+    expect(rows).toEqual([
+      {
+        table_name: 'recipe_comments',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+        datetime_precision: 3,
+      },
+      {
+        table_name: 'recipes',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'YES',
+        column_default: null,
+        datetime_precision: 3,
+      },
+    ]);
+  });
+
+  it('laissent visibles les recettes et commentaires du schéma déployé (0000 → 0008)', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0008_curious_the_hood');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana');
+      INSERT INTO recipe_comments (id, recipe_id, author_id, kind, body)
+      VALUES ('c-ana', 'soupe', 'user-ana', 'avis', 'Parfaite.');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT * FROM recipes`)).rows).toEqual([
+      expect.objectContaining({ id: 'soupe', owner_id: 'user-ana', hidden_at: null }),
+    ]);
+    expect((await client.query(`SELECT * FROM recipe_comments`)).rows).toEqual([
+      expect.objectContaining({ id: 'c-ana', body: 'Parfaite.', hidden_at: null }),
+    ]);
+  });
+
+  it('indexent les seuls contenus masqués, du plus récent au plus ancien', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE schemaname = 'public' AND indexname LIKE '%hidden_at%' ORDER BY indexname`,
+    );
+    const partialOnHiddenAt: unknown = expect.stringMatching(
+      /\(hidden_at DESC( NULLS LAST)?, id DESC( NULLS LAST)?\) WHERE \(hidden_at IS NOT NULL\)$/,
+    );
+    expect(rows).toEqual([
+      { indexname: 'recipe_comments_hidden_at_idx', indexdef: partialOnHiddenAt },
+      { indexname: 'recipes_hidden_at_idx', indexdef: partialOnHiddenAt },
     ]);
   });
 

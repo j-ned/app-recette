@@ -7,13 +7,29 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
   assert(content);
 
   it('lit canEdit et écarte tout identifiant d’auteur', () => {
-    const response = { ...content, canEdit: true, ownerId: 'user-ana' };
+    const response = { ...content, canEdit: true, hiddenAt: null, ownerId: 'user-ana' };
 
-    expect(RecipeSchema.parse(response)).toEqual({ ...content, canEdit: true });
+    expect(RecipeSchema.parse(response)).toEqual({ ...content, canEdit: true, hiddenAt: null });
   });
 
   it('refuse une recette qui ne dit pas si le lecteur peut l’éditer', () => {
-    expect(RecipeSchema.safeParse(content).success).toBe(false);
+    expect(RecipeSchema.safeParse({ ...content, hiddenAt: null }).success).toBe(false);
+  });
+
+  it('lit la date de masquage d’une recette masquée par la modération', () => {
+    const response = { ...content, canEdit: true, hiddenAt: '2026-11-12T09:30:00.000Z' };
+
+    expect(RecipeSchema.parse(response)).toEqual(response);
+  });
+
+  it('refuse une recette qui ne dit pas si elle est masquée', () => {
+    expect(RecipeSchema.safeParse({ ...content, canEdit: true }).success).toBe(false);
+  });
+
+  it('refuse une date de masquage qui n’est pas un horodatage ISO', () => {
+    expect(RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: 'hier' }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -22,9 +38,9 @@ describe('Le favori n’appartient pas à la recette', () => {
   assert(content);
 
   it('écarte un favori servi avec la recette', () => {
-    expect(RecipeSchema.parse({ ...content, canEdit: false, isFavorite: true })).not.toHaveProperty(
-      'isFavorite',
-    );
+    expect(
+      RecipeSchema.parse({ ...content, canEdit: false, hiddenAt: null, isFavorite: true }),
+    ).not.toHaveProperty('isFavorite');
   });
 
   it('écarte un favori envoyé à la création', () => {

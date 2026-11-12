@@ -36,7 +36,7 @@ import {
 } from './testing/catalog-criteria';
 import { goBack } from './testing/history';
 
-const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => ({ ...recipe, canEdit: false }));
+const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => aRecipe({ ...recipe, canEdit: false }));
 const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
 
 const idsOf = (recipes: readonly { readonly id: string }[]) => recipes.map((recipe) => recipe.id);

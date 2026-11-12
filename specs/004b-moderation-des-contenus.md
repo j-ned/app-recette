@@ -640,7 +640,69 @@ date de masquage`.
 - `journalise masquage et rétablissement avec acteur et identifiant, sans titre` ; refus 403
   journalisé `refused`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — fichiers (tests neufs) : `server/db/migrations.spec.ts` (+3),
+`server/moderation/read-scope.spec.ts` (12 : 3 `readScopeOf` + 9 `isVisibleTo`), `server/store.spec.ts`
+(+9 par implémentation, 18 exécutions), `server/moderation/recipe-hiding.spec.ts` (32),
+`src/app/core/models/recipe.model.spec.ts` (+3). Harnais : `server/testing/moderation.ts`
+(`moderationScene` : PGlite migré et semé des démonstrations, quatre stores Drizzle et auth sur la même
+base ; `recipeHiddenPath`, `hideRecipe` ; matrice `seedRecipeVisibilityMatrix`, `MATRIX_HIDDEN_AT`,
+`UNTOUCHED_DEMO_IDS`), `server/testing/read-scopes.ts` (`publicScope`, `memberScope`,
+`unrestrictedScope` : littéraux typés par `import type`, pour que les suites existantes se chargent
+avant que `read-scope.ts` existe). Builders : `aStoredRecipe` et `aRecipe` gagnent `hiddenAt: null`.
+
+Écarts au plan :
+
+- `read-scope.spec.ts` : `isVisibleTo` en `it.each` par lecteur (non masqué visible des quatre
+  portées, avec ou sans auteur ; masqué caché au visiteur et à Bob ; montré à l'autrice et sans
+  restriction ; démonstration masquée cachée à tout membre et au visiteur).
+- Matrice `RecipeStore` : quatre tests, un par lecteur (Bob ajouté), ensembles d'ids écrits en clair
+  et présence par identifiant des quatre contenus de la matrice.
+- Routes : ajout de `garde la date du premier masquage quand on masque de nouveau` (horloge
+  avancée), `rétablit sans effet une recette visible`, `ouvre à Ana / à l’admin les commentaires et
+les votes de la recette masquée` (contre-épreuve de la portée des routes de retours), `montre à Ana
+sa recette masquée dans « Mes recettes »`. `répond 404 pour une recette inconnue` passait par
+  accident (route absente → 404 générique) : il exige aussi l'événement `refused` avec `contentId`,
+  ce qui prouve que la route existe. Le 403 est porté par Ana, autrice de la recette : elle ne peut
+  ni masquer ni rétablir.
+- Front : `RecipeSchema` change en tranche 1 ; trois tests de schéma (date lue, absence refusée,
+  date non ISO refusée).
+
+Sweep (ancien contrat, états seedés) :
+
+- Changements de contrat (valeur attendue modifiée, rouges d'assertion) : `store.spec.ts`
+  `récupère une recette par id, à l’identique` (`+ hiddenAt: null`) et `crée une recette avec id,
+date et valeurs par défaut` (`hiddenAt: null`) ; `migrations.spec.ts` colonnes de
+  `recipe_comments` (`+ hidden_at`), index des retours (`+ recipe_comments_hidden_at_idx`),
+  précision des horodatages des commentaires (`+ hidden_at` à 3) ; `recipe.model.spec.ts`
+  `lit canEdit et écarte tout identifiant d’auteur` (`+ hiddenAt: null` en entrée et en sortie).
+- Adaptation mécanique : `server/store.spec.ts` (16 sites), `server/app.spec.ts` (13),
+  `server/images/recipe-photo-lifecycle.spec.ts` (6 sites + doublure), `server/favorite-store.spec.ts`
+  (1), `server/account/account-erasure.spec.ts` (1) — `getAll` / `getById` reçoivent
+  `unrestrictedScope` ; doublures `RecipeStore` de `recipe-photo-lifecycle.spec.ts` et
+  `uploads.spec.ts` relaient la portée et `setHidden` ; `security-log.spec.ts` : épinglage ré-ancré
+  sur `Exclude<SecurityEvent, AdminAuditEvent | ModerationAuditEvent>` (liste inchangée) ;
+  `recipe.model.spec.ts` : `hiddenAt: null` en entrée de deux tests de refus / d'écartement ;
+  `app.spec.ts`, `catalog.facade.spec.ts`, `recipe.service.spec.ts` (front) : catalogue de
+  démonstration construit par `aRecipe(...)`. Aucune valeur attendue modifiée.
+- Complétude front vérifiée par sonde : `RecipeSchema` modifié localement (`hiddenAt` requis),
+  `pnpm run test` → 1980 passed / 1980, puis fichier rétabli (`git diff` vide).
+
+Scaffold dû au GREEN (typecheck `tsconfig.server.json`, 87 erreurs, toutes de cette nature ; front
+`tsconfig.spec.json` et `tsconfig.app.json` verts) : module `server/moderation/read-scope.ts`
+(`ReadScope`, `readScopeOf`, `isVisibleTo`), signatures `RecipeStore.getAll(scope)`,
+`getById(id, scope)`, `setHidden(id, hidden)`, `StoredRecipe.hiddenAt`, export `ModerationAuditEvent`
+de `server/security-log.ts` (plus les `TS7006` des doublures en cascade). Lint : seules erreurs
+`no-unsafe-*` / `no-redundant-type-constituents` en cascade de ces symboles absents ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-12 22:23, 59 failed / 1634 total, plus 1 fichier en échec d'import attendu —
+`server/moderation/read-scope.spec.ts`, module `read-scope.ts` absent, 12 tests non collectés —, et
+`pnpm run test` le 2026-11-12 22:20 après `pnpm ng cache clean`, 4 failed / 1980 total). Nature :
+migrations → assertions (`hidden_at` et index absents) ; store → `TypeError: store.setHidden is not
+a function` pour les 18 exécutions qui masquent, assertions (`hiddenAt` absent) pour les 4 autres ;
+routes → assertions (`masquage … refusé (404)`, `cache-control` nul, `expected 404 to be 401`,
+événement d'audit absent) ; front → assertions (`hiddenAt` écarté ou non exigé). Les 1575 autres
+tests serveur et 1976 front restent verts.
 
 ### Tranche 2 — le masquage tient au niveau de chaque store de retours
 
@@ -828,4 +890,50 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 
 ## Journal des tranches
 
-À venir.
+- **Tranche 1 — une recette masquée disparaît du public** : GREEN 1646 passed / 1646 total (serveur), 1980 passed / 1980 total (front) · refactor : l'audit admin et l'audit de modération partagent un middleware unique (`auditedRoute` dans `security-log.ts`), les deux routes de masquage un seul corps (`setRecipeHidden`). Écarts au plan : pas de surcharge `readScopeOf(admin: AdminViewer)` (aucun appelant en tranche 1, les routes lisent par `setHidden`) ; `ModerationAction` limité aux deux actions de la tranche ; `drizzle-comment-store.ts` gagne `hidden_at = NULL` dans son `INSERT … SELECT` (Drizzle exige toutes les colonnes depuis `0009`, sans quoi tout commentaire répond 500) ; owner d'un commentaire relu à la portée du lecteur dans `actOnComment` (comportement inchangé tant que les commentaires ne sont pas filtrés, tranche 3).
+
+## Verify
+
+### Tranche 1 (angular-expert, 2026-11-12)
+
+API seule sur `http://localhost:3001`, script jetable du scratchpad : `moderationScene` (PGlite migré **en
+mémoire**, stores Drizzle et auth sur la même base, démonstrations semées), servi par `@hono/node-server`,
+journal relayé vers `consoleSecurityLog`, sessions admin / Ana / Bob ouvertes par le harnais (aucune base
+distante, `DATABASE_URL` retirée de l'environnement). Surfaces atteignables aujourd'hui touchées : catalogue,
+fiche, commentaires, votes, routes d'auteur — c'est elles que vise la preuve.
+
+**Steps** (`curl`, origine autorisée pour les écritures) :
+
+1. Ana publie « Clafoutis aux cerises » → 201.
+2. `PUT /api/admin/recipes/:id/hidden` (admin) → 200, `hiddenAt` posé, `canEdit: false`.
+3. Visiteur : absente de `GET /api/recipes` ; fiche, `/comments`, `/votes` → 404.
+4. Bob : absente du catalogue ; fiche → 404.
+5. Ana : présente dans le catalogue ; fiche → 200 avec `hiddenAt` et `canEdit: true`.
+6. Admin : présente dans le catalogue ; fiche → 200.
+7. `GET /api/recipes` → `cache-control: no-store`.
+8. `PUT …/hidden` par Ana → 403, anonyme → 401, recette inconnue (admin) → 404.
+9. `DELETE /api/admin/recipes/:id/hidden` (admin) → 200, `hiddenAt: null`.
+10. Visiteur : de nouveau présente au catalogue, fiche → 200.
+
+**Verdict : PASS.**
+
+**Capture** (journal serveur, extrait) :
+
+```
+{"action":"admin-recipe-hide","outcome":"succeeded","actorId":"MR1S…","contentId":"61332c63-…","at":"2026-11-12T21:42:41.714Z"}
+--> PUT /api/admin/recipes/61332c63-…/hidden 200 10ms
+--> GET /api/recipes/61332c63-… 404 2ms
+--> GET /api/recipes/61332c63-…/comments 404 2ms
+--> GET /api/recipes/61332c63-…/votes 404 2ms
+{"action":"admin-recipe-hide","outcome":"refused","actorId":"uXVW…","contentId":"61332c63-…","at":"…"}
+--> PUT /api/admin/recipes/61332c63-…/hidden 403 6ms
+{"action":"admin-recipe-hide","outcome":"refused","contentId":"61332c63-…","at":"…"}
+--> PUT /api/admin/recipes/61332c63-…/hidden 401 1ms
+{"action":"admin-recipe-hide","outcome":"refused","actorId":"MR1S…","contentId":"inconnue","at":"…"}
+--> PUT /api/admin/recipes/inconnue/hidden 404 9ms
+{"action":"admin-recipe-restore","outcome":"succeeded","actorId":"MR1S…","contentId":"61332c63-…","at":"…"}
+```
+
+**Console** : propre — 0 ligne `error` / `exception` / `Erreur` dans le journal de l'API. Serveur arrêté par
+son groupe de processus ; `ss -ltnp` : aucun écouteur sur 3001 ni 4201 (3000 et 4200 non touchés). Pas de
+rendu visuel : le front ne fait que lire `hiddenAt` dans `RecipeSchema` (tests front verts).

@@ -1,4 +1,5 @@
 import type { UserId } from '../auth/auth-service.js';
+import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 
 export interface FavoriteStore {
@@ -18,7 +19,7 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
 
   // Pas de clé étrangère en mémoire : une recette supprimée doit disparaître des favoris de tous.
   const existingIdsOf = async (userId: UserId): Promise<readonly string[]> => {
-    const known = new Set((await recipes.getAll()).map((recipe) => recipe.id));
+    const known = new Set((await recipes.getAll(UNRESTRICTED_SCOPE)).map((recipe) => recipe.id));
     return [...idsOf(userId)].filter((id) => known.has(id));
   };
 
@@ -30,7 +31,7 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
     list: existingIdsOf,
 
     async add(userId, recipeId) {
-      if (!(await recipes.getById(recipeId))) return false;
+      if (!(await recipes.getById(recipeId, UNRESTRICTED_SCOPE))) return false;
       addAll(userId, [recipeId]);
       return true;
     },
@@ -44,7 +45,7 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
     },
 
     async merge(userId, recipeIds) {
-      const known = new Set((await recipes.getAll()).map((recipe) => recipe.id));
+      const known = new Set((await recipes.getAll(UNRESTRICTED_SCOPE)).map((recipe) => recipe.id));
       addAll(
         userId,
         recipeIds.filter((id) => known.has(id)),

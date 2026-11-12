@@ -30,6 +30,15 @@ Cette spec donne à l'admin les moyens de modérer recettes et commentaires.
     rétablir ;
   - l'admin ne modifie que les **recettes de démonstration** ; les recettes des utilisateurs
     restent à leur auteur (l'admin peut les masquer ou les supprimer, pas les réécrire).
+- 2026-11-12, après le plan technique :
+  - aucun écran « Modifier une recette » n’existe : la 004 bis ne livre que la **route serveur**
+    de modification des recettes de démonstration ; l’écran viendra avec une spec dédiée
+    « Modifier une recette » (auteur et admin) ;
+  - l’auteur voit aussi sa recette masquée **dans le catalogue**, avec le badge : une seule règle
+    de visibilité pour toutes les lectures ;
+  - un commentaire masqué reste **invisible pour le propriétaire de la recette** (seuls son
+    auteur et l’admin le voient) ;
+  - la liste « Contenus masqués » plafonnée à **50 pages (1 000 contenus)** convient.
 
 ### Critères d'acceptation
 

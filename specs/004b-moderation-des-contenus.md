@@ -81,3 +81,742 @@ Cette spec donne à l'admin les moyens de modérer recettes et commentaires.
 - Notification de l'auteur (email ou toast) lors d'un masquage ou d'une suppression.
 - Motif de masquage visible de l'auteur.
 - Modification par l'admin des recettes appartenant à un utilisateur, ou des commentaires.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0017 (`docs/adr/0017-moderation-visibilite-filtree-par-lecteur-dans-les-stores.md`).
+S'appuie sur ADR-0004 (autorisation par auteur), ADR-0009 (cascade de suppression), ADR-0014
+(`ConfirmationFacade`), ADR-0015 (existence vérifiée par l'insertion, curseur), ADR-0016
+(`requireAdmin`, `adminAudit`, `Viewer.role` relu en base, `adminLimit`).
+
+### 1. Architecture
+
+```
+Lecteur ── loadViewer / requireUser ── readScopeOf(viewer) : public | member(userId) | unrestricted
+                                              │  (seule fabrique, + UNRESTRICTED_SCOPE pour l'admin
+                                              │   et l'émulation de clés étrangères en mémoire)
+GET /api/recipes(?q,category) · GET /api/recipes/:id · GET /api/me/favorites · PUT …/favorites/:id
+GET|POST /api/recipes/:id/comments · GET /api/recipes/:id/votes · PUT|DELETE …/vote
+                                              ▼  portée obligatoire sur chaque lecture
+RecipeStore.getAll/getById · CommentStore.page/getById/create · VoteStore.tally/cast
+FavoriteStore.list/add/merge
+     mémoire : isVisibleTo(scope, …)          Drizzle : recipeVisibleTo(scope) / commentVisibleTo(scope)
+                                              ▼
+recipes.hidden_at · recipe_comments.hidden_at (0009, additive, index partiels)
+
+/api/admin (moderationRoutes) : moderationAudit → adminLimit → requireAdmin → validate → 404 → 403
+  PUT|DELETE recipes/:id/hidden · PUT|DELETE comments/:id/hidden · DELETE recipes/:id
+  DELETE comments/:id · PUT recipes/:id (démonstration seule) · GET hidden?page=
+     removeRecipe (partagé avec la route d'auteur) · decideModeratorEdit · mergeHiddenPage
+     AccountAdministration.namesOf (noms des propriétaires, une requête)
+
+Front
+  app.html ── RecipeDetailModal (eager)
+     ├─ HiddenNotice (shared/ui, eager, minuscule)        ← bandeau auteur + admin
+     ├─ @if (isAdmin) @defer → RecipeModeration ── ModerationFacade ── ModerationGateway (chunk)
+     ├─ @defer RecipeFeedback (chunk existant)
+     │     └─ CommentItem ── HiddenNotice ; @if (moderator) @defer → CommentModeration
+     └─ SimilarRecipes (extrait de la fiche)
+  /admin (chunk lazy) ── AdminPage ── HiddenContentSection ── HiddenContentFacade ── ModerationGateway
+  RecipeService (eager) : replaceRecipe / forgetRecipe (mise à jour locale du catalogue et de la fiche)
+```
+
+- **Serveur** : la visibilité est une propriété des **ports de lecture** (ADR-0017) : la portée est
+  un paramètre obligatoire, un seul prédicat par table, traduit en mémoire et en SQL. Les handlers
+  ne filtrent rien eux-mêmes ; ils dérivent la portée du `Viewer` et la transmettent. Les routes
+  d'auteur et de propriétaire ne changent que par la portée passée à leur relecture (un contenu
+  masqué est « introuvable » pour qui ne le voit pas : 404 avant 403, ordre ADR-0004 inchangé).
+- **Modération** : sous-routeur `moderationRoutes(deps)` monté par `app.route('/api/admin', …)` à
+  côté d'`adminRoutes` (même préfixe, même budget `admin`, même garde), fichier distinct
+  (`admin-routes.ts` traite des comptes). Logique pure séparée : `decideModeratorEdit`,
+  `mergeHiddenPage`, `excerptOf`, `toHiddenContentView`.
+- **Suppression réutilisée** : le corps de `DELETE /api/recipes/:id` (`store.delete` puis
+  `photos.discard(owner, 'recipe', imageUrl)`) sort dans `removeRecipe` ; la route d'auteur et
+  la route d'admin l'appellent. La photo est rattachée au **propriétaire** de la recette
+  (`recipe.ownerId`), jamais à l'acteur : une recette de démonstration (`ownerId` nul) n'a pas de
+  photo hébergée à effacer. Cascade Postgres inchangée (favoris, votes, commentaires).
+- **Front** : tout ce qui **agit** (gateway HTTP, facade, boutons, liste `/admin`) vit dans
+  `features/moderation/` et n'est atteint que par un `@defer` gardé par `isAdmin()` ou par le chunk
+  `/admin` ; seul ce qui **affiche** l'état masqué (champ `hiddenAt` des schémas, `HiddenNotice`,
+  deux méthodes de `RecipeService`) entre dans le bundle initial.
+- **Frontière presenter / view-model** : `toHiddenContentRow` (pur, `features/moderation/domain`)
+  pour la liste admin, `toCommentRow` gagne `hidden` ; la facade porte les `computed` d'écran
+  (précédent specs 004 et 012), pas de classe presenter. Les composants ne gardent que la glue
+  DOM (focus, `@defer`).
+- **Dette `recipe-detail-modal.ts` (393 lignes)** : la fiche gagne le bandeau et un bloc différé
+  (~10 lignes) ; « Titres similaires » (template ~45 lignes + `computed`) en sort dans
+  `features/recipes/ui/similar-recipes.ts`. Solde attendu ≈ −40 lignes ; le reste de la dette
+  (ingrédients, étapes, portions) reste hors périmètre.
+- **Landmarks** : rien de neuf. `HiddenContentSection` est une `<section aria-labelledby>` avec
+  `h2` dans la page `/admin` existante ; aucun `header`/`main`/`footer`.
+
+### 2. Fichiers à créer / modifier
+
+Serveur :
+
+| Fichier                                                                               | Action           | Rôle                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/db/schema.ts`                                                                 | modifier         | `recipes.hiddenAt`, `recipeComments.hiddenAt` (`timestamp(3) with time zone`, nullable) + deux index partiels (cf. § 3).                                                                                          |
+| `server/db/migrations/0009_*.sql` + `meta/0009_snapshot.json` + `meta/_journal.json`  | générer          | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre le contrat § 3.                                                                                                                                     |
+| `server/db/migrations.spec.ts`                                                        | modifier (qa)    | Colonnes, nullabilité, index partiels, application sur 0000 → 0008 sans perte.                                                                                                                                    |
+| `server/moderation/read-scope.ts`                                                     | créer            | `ReadScope`, `readScopeOf(viewer)`, `UNRESTRICTED_SCOPE`, `isVisibleTo(scope, { hiddenAt, authorId })` (pur).                                                                                                     |
+| `server/db/visibility.ts`                                                             | créer            | `recipeVisibleTo(scope)`, `commentVisibleTo(scope)` : fragments `SQL \| undefined` Drizzle, miroirs du prédicat pur.                                                                                              |
+| `server/store.ts`                                                                     | modifier         | `StoredRecipe.hiddenAt` ; `getAll(scope)`, `getById(id, scope)`, `setHidden`, `listHidden`, `countHidden` ; implémentation mémoire.                                                                               |
+| `server/db/drizzle-store.ts`                                                          | modifier         | Idem en Drizzle ; `toStoredRecipe` / `toRow` portent `hiddenAt`.                                                                                                                                                  |
+| `server/feedback/comment-store.ts`, `server/db/drizzle-comment-store.ts`              | modifier         | `StoredComment.hiddenAt` ; `page(…, scope)`, `getById(id, scope)`, `create(…, scope)`, `setHidden`, `listHidden`, `countHidden`.                                                                                  |
+| `server/feedback/vote-store.ts`, `server/db/drizzle-vote-store.ts`                    | modifier         | `tally(recipeId, voter, scope): VoteTally \| null`, `cast(…, scope)`.                                                                                                                                             |
+| `server/favorites/favorite-store.ts`, `server/db/drizzle-favorite-store.ts`           | modifier         | `list(userId, scope)`, `add(…, scope)`, `merge(…, scope)`.                                                                                                                                                        |
+| `server/recipes/recipe-view.ts`                                                       | modifier         | Vue : `hiddenAt` (ISO ou `null`).                                                                                                                                                                                 |
+| `server/feedback/comment-view.ts`                                                     | modifier         | Vue : `hiddenAt`.                                                                                                                                                                                                 |
+| `server/recipes/recipe-removal.ts`                                                    | créer            | `removeRecipe({ store, photos }, recipe)` : suppression + photo du propriétaire ; rend `boolean`.                                                                                                                 |
+| `server/app.ts`                                                                       | modifier         | Portée sur catalogue, fiche, `writeAsAuthor`, favoris ; `cache-control: no-store` sur `GET /api/recipes(/:id)` ; route d'auteur `DELETE` via `removeRecipe` ; montage `moderationRoutes`.                         |
+| `server/feedback/feedback-routes.ts`                                                  | modifier         | Portée sur toutes les lectures et sur `create` / `cast` ; `tally` `null` → 404 (plus de relecture séparée de la recette pour les votes).                                                                          |
+| `server/moderation/moderation-decision.ts`                                            | créer            | `decideModeratorEdit(recipe \| null)` → `not-found` \| `owned` \| `allowed`.                                                                                                                                      |
+| `server/moderation/hidden-content.ts`                                                 | créer            | `excerptOf(body)`, `mergeHiddenPage(...)`, `toHiddenContentView(...)` (purs).                                                                                                                                     |
+| `server/moderation/moderation-routes.ts`                                              | créer            | Les 8 routes de modération (cf. § 4).                                                                                                                                                                             |
+| `server/admin/account-administration.ts`, `server/auth/better-auth-administration.ts` | modifier         | `namesOf(ids: readonly AccountId[]): Promise<ReadonlyMap<AccountId, string>>` (un `findMany` `in`, précédent `activeSessionCounts`).                                                                              |
+| `server/images/photo-library.ts`                                                      | modifier         | `isHosted(url): boolean` (enveloppe `hostedPhotoAt(url, publicBaseUrl) !== null`).                                                                                                                                |
+| `server/security-log.ts`                                                              | modifier         | `ModerationAuditEvent` dans `SecurityEvent` ; `moderationAudit(action)` à côté d'`adminAudit`.                                                                                                                    |
+| `server/testing/moderation.ts`                                                        | créer (qa)       | `moderationScene` (PGlite, stores Drizzle **et** auth sur la même base), `hide(...)`, jeu « matrice de visibilité ».                                                                                              |
+| Specs (qa)                                                                            | créer / modifier | `server/moderation/*.spec.ts`, contrats `store` / `comment-store` / `vote-store` / `favorite-store`, sweep des appels sans portée dans les specs existantes, `security-log.spec.ts`, builders (`hiddenAt: null`). |
+
+Partagé :
+
+| Fichier                                                  | Action   | Rôle                                                                          |
+| -------------------------------------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `src/app/core/models/recipe.model.ts`                    | modifier | `RecipeSchema` gagne `hiddenAt: z.iso.datetime().nullable()`.                 |
+| `src/app/core/models/recipe-comment.model.ts`            | modifier | `RecipeCommentSchema` gagne `hiddenAt`.                                       |
+| `src/app/core/models/moderation.model.ts` (+ `.spec.ts`) | créer    | `HiddenContentSchema`, `HiddenContentPageSchema`, `HiddenContentQuerySchema`. |
+
+Front :
+
+| Fichier                                                                                        | Action     | Rôle                                                                                                                             |
+| ---------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/shared/ui/hidden-notice.ts`                                                           | créer      | `HiddenNotice` : bandeau (`variant: 'banner'`) ou badge (`'badge'`) « Masqué par la modération », présentationnel.               |
+| `src/app/components/recipe-detail-modal/recipe-detail-modal.ts`                                | modifier   | Bandeau si `hiddenAt` ; `@if (isAdmin()) { @defer (on immediate) { <app-recipe-moderation> } }` ; « Titres similaires » extrait. |
+| `src/app/features/recipes/ui/similar-recipes.ts`                                               | créer      | Extraction à comportement constant (entrée `recipe`, lecture de `RecipeService.recipes()`).                                      |
+| `src/app/components/row-slider/row-slider.ts`                                                  | modifier   | Badge sur la carte d'une recette masquée.                                                                                        |
+| `src/app/features/recipes/catalog.facade.ts`                                                   | modifier   | `heroRecipe` ignore les recettes masquées (vitrine).                                                                             |
+| `src/app/features/account/ui/my-recipes-page.ts`                                               | modifier   | Badge sur la recette masquée.                                                                                                    |
+| `src/app/core/services/recipe.service.ts`                                                      | modifier   | `replaceRecipe(recipe)`, `forgetRecipe(id)` ; `deleteRecipe` réutilise `forgetRecipe`.                                           |
+| `src/app/features/recipe-feedback/domain/comment-row.ts`                                       | modifier   | `hidden: boolean`.                                                                                                               |
+| `src/app/features/recipe-feedback/domain/comment-change.ts`                                    | créer      | `CommentChange = { kind: 'replaced'; comment: RecipeComment } \| { kind: 'removed'; id: string }` (type seul).                   |
+| `src/app/features/recipe-feedback/domain/comment-deletion.ts`                                  | modifier   | `commentDeletionRequest(comment: Pick<RecipeComment, 'canEdit' \| 'authorName'>)` (réutilisé par la modération).                 |
+| `src/app/features/recipe-feedback/recipe-comments.facade.ts`                                   | modifier   | `apply(change: CommentChange)` : remplace ou retire la ligne chargée.                                                            |
+| `src/app/features/recipe-feedback/ui/recipe-feedback.ts`, `comment-list.ts`, `comment-item.ts` | modifier   | `moderator` (= `session.isAdmin()`) et `moderated` descendus ; bandeau ; bloc différé `CommentModeration`.                       |
+| `src/app/features/moderation/domain/moderation.gateway.ts`                                     | créer      | Port abstrait `ModerationGateway`.                                                                                               |
+| `src/app/features/moderation/domain/moderation-notices.ts` (+ spec)                            | créer      | Toasts de succès, `moderationFailureNotice(cause)`.                                                                              |
+| `src/app/features/moderation/domain/hidden-content-row.ts` (+ spec)                            | créer      | `toHiddenContentRow(item)` : view-model d'une ligne de la liste.                                                                 |
+| `src/app/features/moderation/infra/http-moderation.gateway.ts` (+ spec)                        | créer      | `HttpModerationGateway` (Zod sur chaque réponse).                                                                                |
+| `src/app/features/moderation/moderation.facade.ts`                                             | créer      | `ModerationFacade` (instance par composant) : actions sur recette et commentaire.                                                |
+| `src/app/features/moderation/hidden-content.facade.ts`                                         | créer      | `HiddenContentFacade` : page, pagination, rétablir, ouvrir la fiche.                                                             |
+| `src/app/features/moderation/ui/recipe-moderation.ts` (+ spec)                                 | créer      | Boutons de la fiche (admin).                                                                                                     |
+| `src/app/features/moderation/ui/comment-moderation.ts` (+ spec)                                | créer      | Boutons d'un commentaire (admin).                                                                                                |
+| `src/app/features/moderation/ui/hidden-content-section.ts`, `hidden-content-table.ts` (+ spec) | créer      | Section « Contenus masqués » de `/admin`.                                                                                        |
+| `src/app/features/admin/ui/accounts-pagination.ts` → `admin-pagination.ts`                     | renommer   | Entrée `label` (`'Pages des comptes'`, `'Pages des contenus masqués'`) ; réutilisée par les deux sections.                       |
+| `src/app/features/admin/ui/admin-page.ts`                                                      | modifier   | Rend `<app-hidden-content-section />` sous la section Comptes.                                                                   |
+| `src/app/features/moderation/testing/moderation-http.ts`                                       | créer (qa) | `aHiddenRecipe()`, `aHiddenComment()`, `aHiddenContentPage()`, matchers de requêtes.                                             |
+| Builders front (qa)                                                                            | modifier   | `recipe.builder.ts`, `feedback-http.ts` : `hiddenAt: null` par défaut.                                                           |
+
+### 3. Modèles de données
+
+**Base (`server/db/schema.ts`)** :
+
+```ts
+// recipes
+hiddenAt: timestamp('hidden_at', { withTimezone: true, precision: 3 }),
+// … index
+index('recipes_hidden_at_idx')
+  .on(t.hiddenAt.desc(), t.id.desc())
+  .where(sql`${t.hiddenAt} IS NOT NULL`),
+// recipe_comments : même colonne, index 'recipe_comments_hidden_at_idx' identique
+```
+
+- **Contrat SQL attendu de `0009`** (vérifier le fichier généré, sinon corriger le schéma et
+  régénérer) : `ALTER TABLE "recipes" ADD COLUMN "hidden_at" timestamp (3) with time zone`, idem
+  pour `"recipe_comments"`, deux `CREATE INDEX … WHERE … IS NOT NULL`. **Aucun** `DROP`, aucun
+  `ALTER COLUMN`, aucun défaut, aucune autre table. Expand pur : les lignes existantes sont
+  visibles (`NULL`) ; l'ancien code n'énumère pas la colonne (Drizzle) et Zod l'ignorerait.
+- `CREATE INDEX` sans `CONCURRENTLY` : index partiels sur zéro ligne, tables de quelques centaines
+  de lignes, verrou de l'ordre de la milliseconde (drizzle-kit ne génère pas `CONCURRENTLY`).
+- Précision `3` : horodatage fourni par la `Clock` injectée en millisecondes, relu identique
+  (précédent `recipe_comments.created_at`, ADR-0015).
+
+**Portée** (`server/moderation/read-scope.ts`) — contrainte structurelle encodée dans le type :
+
+```ts
+export type ReadScope =
+  | { readonly kind: 'public' }
+  | { readonly kind: 'member'; readonly userId: UserId }
+  | { readonly kind: 'unrestricted' };
+```
+
+- `readScopeOf(viewer: Viewer): ReadScope` — `anonymous` → `public` ; `user` `admin` →
+  `unrestricted` ; `user` → `member`. Surcharge `readScopeOf(admin: AdminViewer)` typée
+  `{ kind: 'unrestricted' }`.
+- `UNRESTRICTED_SCOPE` : constante, réservée à `moderationRoutes` et aux vérifications d'existence
+  internes des stores mémoire (émulation des clés étrangères).
+- `isVisibleTo(scope, { hiddenAt: string | null; authorId: UserId | null }): boolean` —
+  `unrestricted` → vrai ; sinon `hiddenAt === null` ou (`member` et `authorId === scope.userId`).
+  Pour une recette, `authorId` = `ownerId` ; pour un commentaire, l'appelant combine avec la
+  visibilité de sa recette.
+- SQL (`server/db/visibility.ts`) : `recipeVisibleTo(scope)` → `undefined` (unrestricted) |
+  `isNull(recipes.hiddenAt)` | `or(isNull(recipes.hiddenAt), eq(recipes.ownerId, userId))` ;
+  `commentVisibleTo(scope)` → même forme sur `recipeComments.hiddenAt` / `authorId`, toujours
+  **conjoint** à `recipeVisibleTo(scope)` par une jointure `recipes`.
+
+**Ports serveur** (signatures complètes ; `scope` sans défaut, ADR-0017 décision 3) :
+
+- `StoredRecipeSchema` gagne `hiddenAt: z.iso.datetime().nullable()` ; `create` écrit `null` ;
+  `UpdateRecipeSchema` ne le contient pas (l'admin et l'auteur ne le réécrivent pas par `update`).
+- `RecipeStore` : `getAll(scope)`, `getById(id, scope)`, `listOwnedBy(ownerId, limit)` (inchangé,
+  lecture d'auteur), `create`, `update`, `delete`, `deleteAllOwnedBy` (inchangés),
+  `setHidden(id, hidden: { at: Date } | null): Promise<StoredRecipe | null>` — masquer une recette
+  déjà masquée **garde** sa date (`COALESCE(hidden_at, $at)`), rétablir écrit `NULL` ; `null` si
+  inconnue. `listHidden(limit): Promise<readonly StoredRecipe[]>` (masquées, `hidden_at DESC, id
+DESC`), `countHidden(): Promise<number>`.
+- `StoredCommentSchema` gagne `hiddenAt` ; `CommentStore` : `page(recipeId, request, scope)` (rend
+  une page vide si la recette n'est pas visible), `getById(id, scope)`, `create(recipeId, author,
+input, at, scope)` (`null` si recette invisible : `INSERT … SELECT … WHERE id = $1 AND
+recipeVisibleTo(scope)`), `update`, `remove`, `clearAuthoredBy` (inchangés), `setHidden(id,
+hidden)`, `listHidden(limit)`, `countHidden()`.
+- `VoteStore` : `tally(recipeId, voter, scope): Promise<VoteTally | null>` (`null` si la recette
+  n'est pas visible ; Drizzle : `FROM recipes LEFT JOIN recipe_votes … WHERE recipes.id = $1 AND
+visible GROUP BY recipes.id`, une requête), `cast(userId, recipeId, value, scope)`, `retract`,
+  `clear` (inchangés).
+- `FavoriteStore` : `list(userId, scope)` (jointure `recipes` visible), `add(userId, recipeId,
+scope)`, `merge(userId, ids, scope)` (prédicat dans `insertExisting`), `remove`, `clear`
+  (inchangés). Un favori sur une recette masquée **reste en base** et réapparaît au rétablissement.
+- `ModeratorEditDecision = { kind: 'not-found' } | { kind: 'owned' } | { kind: 'allowed'; recipe: StoredRecipe }`
+  — `decideModeratorEdit(recipe)` : `ownerId !== null` → `owned`.
+- `AccountAdministration.namesOf(ids: readonly AccountId[]): Promise<ReadonlyMap<AccountId, string>>`
+  — vide sans requête si `ids` est vide ; `limit: ids.length`.
+- `PhotoLibrary.isHosted(url: string): boolean`.
+
+**Audit** (`server/security-log.ts`) :
+
+```ts
+type ModerationAction =
+  | 'admin-recipe-hide'
+  | 'admin-recipe-restore'
+  | 'admin-recipe-delete'
+  | 'admin-recipe-edit'
+  | 'admin-comment-hide'
+  | 'admin-comment-restore'
+  | 'admin-comment-delete'
+  | 'admin-hidden-list';
+/** Identifiants opaques seulement : ni titre, ni texte, ni nom d'auteur. */
+export interface ModerationAuditEvent {
+  readonly action: ModerationAction;
+  readonly outcome: 'succeeded' | 'refused';
+  readonly actorId?: UserId;
+  readonly contentId?: string; // paramètre `:id` s'il passe `IdParamSchema`
+  readonly at: string;
+}
+```
+
+`SecurityEvent = AccountSecurityEvent | AdminAuditEvent | ModerationAuditEvent`. `moderationAudit`
+partage `outcomeOf` / `recordOrReport` avec `adminAudit` (mêmes règles : 2xx `succeeded`, 4xx
+`refused`, 3xx/5xx rien ; lu avant `next()`).
+
+**Schémas partagés** (types par `z.infer`, `.readonly()` sur les sorties) :
+
+- `RecipeSchema` : `+ hiddenAt: z.iso.datetime().nullable()` (requis : l'API le renvoie toujours).
+- `RecipeCommentSchema` : `+ hiddenAt: z.iso.datetime().nullable()`.
+- `moderation.model.ts` :
+  - `HiddenContentSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('recipe'), id: z.string().min(1), title: z.string(), authorName: z.string().nullable(), hiddenAt: z.iso.datetime() }), z.object({ kind: z.literal('comment'), id: z.string().min(1), recipeId: z.string().min(1), excerpt: z.string(), authorName: z.string(), hiddenAt: z.iso.datetime() })])`
+    — `authorName: null` = recette de démonstration.
+  - `HiddenContentPageSchema = z.object({ items: z.array(HiddenContentSchema).readonly(), total, page, pageSize })` (mêmes bornes que `AdminAccountPageSchema`).
+  - `HIDDEN_CONTENT_MAX_PAGE = 50` ; `HiddenContentQuerySchema = z.object({ page: z.coerce.number().int().min(1).max(HIDDEN_CONTENT_MAX_PAGE).default(1) })` ; taille de page : `ADMIN_PAGE_SIZE` (20, réutilisé de `admin-account.model.ts`).
+- `excerptOf(body)` : 120 points de code au plus (`Array.from`), `…` ajouté si coupé, espaces
+  blancs consécutifs réduits à un. Le texte complet n'est servi qu'à l'admin, jamais journalisé.
+
+**Immutabilité** : tous les nouveaux types `readonly` / `ReadonlyArray` ; facades exposées en
+`Signal<T>` (`computed` / `.asReadonly()`), jamais `WritableSignal`.
+
+### 4. API, réactivité et comportements
+
+**Lectures publiques** (aucune nouvelle route ; la portée vient de `readScopeOf(c.var.viewer)`) :
+
+| Route                                                          | Effet sur un contenu masqué, pour qui ne le voit pas                               |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `GET /api/recipes?q=&category=`                                | absent du tableau (`getAll(scope)` avant `matchesQuery`) ; `no-store`.             |
+| `GET /api/recipes/:id`                                         | 404 ; `no-store`.                                                                  |
+| `GET /api/recipes/:id/comments`                                | recette masquée → 404 ; commentaire masqué → absent de la page (curseur inchangé). |
+| `GET /api/recipes/:id/votes`                                   | 404 (`tally` → `null`).                                                            |
+| `PUT` / `DELETE /api/recipes/:id/vote`                         | 404 (`cast` → `false` ; `DELETE` : `tally` → `null`, rien retiré).                 |
+| `POST /api/recipes/:id/comments`                               | 404 (`create` → `null`).                                                           |
+| `PATCH` / `DELETE /api/comments/:id`                           | 404 (`getById(id, scope)` → `null`), y compris pour le propriétaire de la recette. |
+| `PUT` / `DELETE /api/recipes/:id`                              | 404 pour un autre que l'auteur (`writeAsAuthor` relit en portée).                  |
+| `GET /api/me/favorites`, `POST …/merge`, `PUT …/favorites/:id` | id absent / 404 ; la ligne de favori est conservée.                                |
+| `GET /api/me/recipes` (« Mes recettes »)                       | inchangé : l'auteur reçoit ses recettes masquées, `hiddenAt` renseigné.            |
+
+L'auteur (`member`) et l'admin (`unrestricted`) reçoivent le contenu avec `hiddenAt` ; l'auteur
+conserve ses droits (modifier, supprimer) ; aucune route ne lui permet de rétablir.
+
+**Routes de modération** (`/api/admin`, toutes : `moderationAudit(action)` → `adminLimit` →
+`requireAdmin` → `validate(...)` ; lecture en `UNRESTRICTED_SCOPE` ; 404 problem+json pour un id
+inconnu) :
+
+| Route                                     | Audit                   | Réponses                                                                                                                                                                                        |
+| ----------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUT /recipes/:id/hidden`                 | `admin-recipe-hide`     | 200 `Recipe` (vue de l'admin, `hiddenAt` posé, date d'origine gardée si déjà masquée) ; 401 ; 403 ; 404 ; 429.                                                                                  |
+| `DELETE /recipes/:id/hidden`              | `admin-recipe-restore`  | 200 `Recipe` (`hiddenAt: null`, idempotent) ; 401 ; 403 ; 404 ; 429.                                                                                                                            |
+| `PUT /comments/:id/hidden`                | `admin-comment-hide`    | 200 `RecipeComment` (vue de l'admin) ; 401 ; 403 ; 404 ; 429.                                                                                                                                   |
+| `DELETE /comments/:id/hidden`             | `admin-comment-restore` | 200 `RecipeComment` ; 401 ; 403 ; 404 ; 429.                                                                                                                                                    |
+| `DELETE /recipes/:id`                     | `admin-recipe-delete`   | 204 ; 401 ; 403 ; 404 ; 429.                                                                                                                                                                    |
+| `DELETE /comments/:id`                    | `admin-comment-delete`  | 204 ; 401 ; 403 ; 404 ; 429.                                                                                                                                                                    |
+| `PUT /recipes/:id` (`UpdateRecipeSchema`) | `admin-recipe-edit`     | 200 `Recipe` ; 400 ; 401 ; 403 (rôle, ou `{ code: 'OWNED_RECIPE', title: 'Recette d’un membre : seul son auteur la modifie' }`) ; 404 ; 413 ; 422 `{ code: 'HOSTED_PHOTO_UNSUPPORTED' }` ; 429. |
+| `GET /hidden?page=`                       | `admin-hidden-list`     | 200 `HiddenContentPage`, `no-store` ; 400 ; 401 ; 403 ; 429.                                                                                                                                    |
+
+- **Ordre** : 401 / 403 (rôle) avant toute validation (précédent ADR-0016) ; puis existence (404)
+  avant droit (403 `OWNED_RECIPE`) ; puis écriture.
+- **Horodatage** : `setHidden(id, { at: new Date(clock.now()) })` (`Clock` de `AppDeps`).
+- **Supprimer une recette** : `removeRecipe({ store, photos }, recipe)` — `store.delete(id)` puis,
+  si `recipe.ownerId !== null`, `photos?.discard(recipe.ownerId, 'recipe', recipe.imageUrl)`. La
+  route d'auteur garde son comportement (son `viewer.id` est l'`ownerId`).
+- **Supprimer un commentaire** : `comments.remove(id)` après `getById(id, UNRESTRICTED_SCOPE)`.
+- **Modifier une recette de démonstration** : `decideModeratorEdit` ; si `patch.imageUrl` est
+  défini, différent de l'actuel et `photos?.isHosted(patch.imageUrl)` → 422 (une photo hébergée
+  appartiendrait au compte admin et partirait avec lui, ADR-0011) ; sinon `store.update(id, patch)`.
+  `ownerId` reste `null` (le schéma de mise à jour ne le contient pas).
+- **Liste des masqués** : `n = page × ADMIN_PAGE_SIZE` ; `listHidden(n)` sur les deux stores en
+  parallèle, `countHidden()` sur les deux ; `mergeHiddenPage(recipes, comments, { offset: n −
+20, limit: 20 })` trie par `hiddenAt` décroissant, puis type (`recipe` avant `comment`), puis
+  `id` décroissant, et découpe ; `total` = somme. Noms des propriétaires : `administration.namesOf`
+  sur les `ownerId` non nuls de la page (une requête). Au plus 1 000 lignes lues par store et par
+  requête (page ≤ 50) — borne explicite, cf. § 9.
+- **Pas de lecture de contenu dans le journal** : `contentId` seul ; ni titre, ni extrait.
+
+**Front — réactivité et comportements** (signals d'abord ; `rxResource` / `firstValueFrom` comme
+les facades existantes, la gateway rend des `Observable`) :
+
+- `RecipeService` : `replaceRecipe(recipe)` remplace la recette dans `catalogue` (si chargé) et dans
+  `selectedRecipe` si c'est elle ; `forgetRecipe(id)` la retire du catalogue et ferme la fiche si
+  c'est elle (code extrait du succès de `deleteRecipe`, qui l'appelle).
+- `ModerationFacade` (`@Injectable()`, fournie par `RecipeModeration` et par `CommentModeration`,
+  avec `{ provide: ModerationGateway, useClass: HttpModerationGateway }`) :
+  - `busy: Signal<boolean>` ; une action en vol ignore les suivantes ;
+  - `toggleRecipe(recipe)` → `hideRecipe` / `restoreRecipe` selon `recipe.hiddenAt` ; succès →
+    `recipeService.replaceRecipe(updated)` + toast ; pas de confirmation (réversible) ;
+  - `deleteRecipe(recipe)` → `confirmations.ask(recipeDeletionRequest(recipe.title))` (réutilisé)
+    puis requête ; succès → `forgetRecipe(id)` + toast « Recette supprimée. » ;
+  - `toggleComment(row)` → `Promise<CommentChange | null>` (`replaced`) ; `deleteComment(row)` →
+    `commentDeletionRequest(row)` (réutilisé) puis `{ kind: 'removed', id }` ;
+  - échec 404 → toast `warning` « Ce contenu n’existe plus. » et, pour une recette,
+    `forgetRecipe(id)`, pour un commentaire `{ kind: 'removed', id }` ; sinon
+    `moderationFailureNotice(cause)` (→ `failureNotice` : 401, 403, 429 avec délai, réseau) ;
+  - rend `'done' | 'cancelled' | 'failed'` (ou le `CommentChange`) : le composant en déduit le focus.
+- `RecipeCommentsFacade.apply(change)` : `replaced` → remplace dans `loaded` ; `removed` → retire.
+- `HiddenContentFacade` (`@Injectable()`, fournie par `HiddenContentSection`) : `page =
+signal(1)` ; `hidden = rxResource({ params: () => page(), stream: … })` ; `rows`, `pageCount`,
+  `summary` (« 3 contenus masqués » / « Aucun contenu masqué. »), `readFailed`, `busyId` ;
+  `restore(row)` (sans confirmation) → toast + `hidden.reload()` ; `open(row)` →
+  `RecipeGateway.getById(recipeId)` (port racine existant) puis `recipeService.openRecipeDetail` ;
+  404 → toast `warning` + `reload()`. Un `effect` recharge la page quand la fiche se ferme
+  (`selectedRecipe()` passe à `null` après avoir été ouverte depuis la liste) : une action faite
+  dans la fiche se reflète dans la liste.
+- `toHiddenContentRow(item)` → `{ id, kind, kindLabel ('Recette' | 'Commentaire'), label (titre ou
+extrait), authorLabel (nom ou 'Recette de démonstration'), hiddenOn (formatLongDate,
+réutilisé de `features/account/domain/format-date.ts`), recipeId }`.
+- `isAdmin()` côté front = affichage seul ; le serveur redécide à chaque requête.
+
+### 5. État partagé & coordination
+
+- **`ModerationFacade`**, **`HiddenContentFacade`** : **facades**, instance-scopées au composant
+  qui les fournit ; elles coordonnent gateway, confirmation, notifications, `RecipeService` ;
+  aucun état partagé entre composants non liés. Jamais suffixées `Store`.
+- **`ModerationGateway`** (port, `features/moderation/domain`) : `hideRecipe(id)`,
+  `restoreRecipe(id)` → `Observable<Recipe>` ; `deleteRecipe(id)` → `Observable<void>` ;
+  `hideComment(id)`, `restoreComment(id)` → `Observable<RecipeComment>` ; `deleteComment(id)` →
+  `Observable<void>` ; `hiddenPage(page)` → `Observable<HiddenContentPage>`. `HttpModerationGateway`
+  : `RecipeSchema` / `RecipeCommentSchema` / `HiddenContentPageSchema.parse`, ids par
+  `encodeURIComponent`. **Fourni au niveau composant** (jamais dans `app.config.ts`, eager).
+- **`RecipeService`** reste le propriétaire du catalogue et de la fiche ; il gagne deux commandes
+  de mise à jour locale, pas de logique de modération.
+- **Serveur** : `moderationRoutes` décide ; les stores filtrent ; `AccountAdministration` reste le
+  gateway vers Better Auth (`namesOf` en plus).
+
+### 6. Accessibilité, sécurité, rendu
+
+- **Bandeau** (`HiddenNotice variant="banner"`) dans la fiche, sous le titre : `<p role="note">`
+  avec icône décorative (`aria-hidden`) et texte « Masqué par la modération » ; pour l'auteur, la
+  phrase « Seuls vous et l’administration le voyez. » ; pour l'admin, aucune phrase de plus (le
+  bouton « Rétablir » suit). Badge (`variant="badge"`) : texte « Masqué » + `sr-only` « par la
+  modération », sur la carte (`row-slider`), la ligne « Mes recettes » et l'en-tête d'un
+  commentaire. Information jamais portée par la seule couleur.
+- **Boutons de la fiche (admin)** : « Masquer » / « Rétablir » (un seul bouton dont le libellé
+  bascule ; le focus reste), « Supprimer » (seulement si `!recipe.canEdit` : l'auteur-admin garde
+  le bouton d'auteur existant, pas de doublon). Texte visible, `aria-describedby` vers le titre
+  de la fiche. Groupe `role="group" aria-label="Modération"`.
+- **Boutons d'un commentaire (admin)** : « Masquer » / « Rétablir », « Supprimer » (si
+  `!row.canDelete`), `aria-describedby="{headingId}"` (précédent `CommentItem`).
+- **Focus** : masquer / rétablir → reste sur le bouton ; supprimer une recette → même issue que la
+  suppression par l'auteur (fiche fermée) ; supprimer un commentaire → titre « Avis des lecteurs »
+  (précédent `focusTitle`) ; rétablir dans la liste → `h2` « Contenus masqués » ; changement de
+  page → `h2`. Annulation d'une confirmation → retour à l'ouvreur (ADR-0014).
+- **Liste `/admin`** : `h2` « Contenus masqués » (`tabindex="-1"`), statut `<p role="status">`,
+  `<table>` + `<caption>` « Contenus masqués, page 1 sur 2 », colonnes Type, Contenu, Auteur,
+  Masqué le, Actions ; première cellule `th scope="row"` ; actions « Voir » et « Rétablir »
+  distinguées par `aria-describedby`. Région défilante focusable comme `AccountsTable` (exception
+  « tableaux de données » de 1.4.10), `aria-busy` pendant le chargement. Erreur de lecture inline
+  - « Réessayer » (pas de toast). `AdminPagination` `label="Pages des contenus masqués"`.
+- **Toasts** (`success`) : « Recette masquée. », « Recette rétablie. », « Recette supprimée. »
+  (réutilisé), « Commentaire masqué. », « Commentaire rétabli. », « Commentaire supprimé. ».
+- **Contrastes** — paires **reprises du tableau calculé de la spec 004 § 6** (OKLCH de
+  `node_modules/tailwindcss/theme.css` → sRGB → luminance WCAG, `(L1 + 0,05) / (L2 + 0,05)`) ;
+  aucune nouvelle paire n'est introduite :
+
+  | Usage                                         | Couleurs                            | Ratio        | Seuil |
+  | --------------------------------------------- | ----------------------------------- | ------------ | ----- |
+  | Bandeau et badge « Masqué » (fond **opaque**) | `amber-300` / `amber-950`           | 10,37        | 4,5   |
+  | Boutons de modération                         | `zinc-200` / `zinc-800`             | 11,74        | 4,5   |
+  | Bouton de confirmation « Supprimer »          | `white` / `red-600`                 | 4,77         | 4,5   |
+  | Cellules / dates de la liste                  | `zinc-300` · `zinc-400` / `#141414` | 12,46 · 7,02 | 4,5   |
+
+  Badge posé sur l'image d'une carte : fond `amber-950` opaque (le ratio ne dépend pas de la
+  photo). Toute autre paire introduite au GREEN se calcule par la même formule et s'ajoute ici.
+
+- `focus-visible:outline-2 outline-white` ; nouveaux `:hover` sous `@media (hover: hover)`.
+- **Sécurité** : rôle relu en base à chaque requête (ADR-0016) ; portée dérivée du `Viewer`
+  serveur, jamais d'un paramètre client ; 403 rôle avant validation ; CSRF `Origin`, `bodyLimit`
+  64 Ko, problem+json sans détail interne ; journal sans contenu ; textes interpolés, jamais
+  `[innerHTML]` (titres et commentaires sont saisis par des tiers) ; `no-store` sur les lectures
+  qui dépendent du lecteur.
+- **Poids** : `HiddenNotice` (une dizaine de lignes de template), deux champs de schéma, deux
+  méthodes de `RecipeService` et le `@if` du bloc différé entrent dans le bundle initial ; le reste
+  est en chunks. Mesure avant / après à chaque tranche front (`pnpm build`), écart toléré ≤ 1 kB.
+
+### 7. Bibliothèques
+
+Aucun ajout. Drizzle / drizzle-kit (index partiel `.where()`, déjà utilisé par `uploads`), Zod 4,
+Hono, `rxResource`, `@defer`, `ConfirmationFacade`, `NotificationStore`, `formatLongDate`.
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+- **Matrice de visibilité** (preuve principale de CA8, ADR-0017) : un jeu unique (`server/testing/
+moderation.ts`) — recettes : démo visible, démo masquée, recette d'Ana visible, recette d'Ana
+  masquée ; commentaires : de Bob visible / masqué sous la recette visible d'Ana, de Bob sous la
+  recette masquée d'Ana ; votes et favoris de Bob sur la recette masquée ; lecteurs : visiteur,
+  Ana (auteur), Bob (autre membre), admin. Ensembles attendus **écrits en clair** par lecteur (pas
+  recalculés par le prédicat sous test). Rejouée dans chaque suite de contrat (mémoire + Postgres)
+  pour chaque lecture à portée.
+- **Test de type** (`server/moderation/read-scope.spec.ts`, `expectTypeOf`) : chaque méthode de
+  lecture publique des quatre ports a un paramètre `ReadScope` à la position attendue.
+- **Balayage des routes** : `it.each` de **toutes** les lectures et écritures publiques du tableau
+  § 4 sur la recette masquée d'Ana et sur le commentaire masqué de Bob, pour visiteur et pour un
+  autre membre (404 / absent), et contre-épreuve auteur et admin (présent, `hiddenAt`).
+- **Pur** (carve-out) : `readScopeOf`, `isVisibleTo`, `decideModeratorEdit`, `excerptOf`,
+  `mergeHiddenPage` (ordre, égalité de dates entre types, découpe, page au-delà), `toHiddenContentRow`,
+  `moderationFailureNotice`, schémas Zod partagés.
+- **Migrations** : colonnes, nullabilité, index partiels, lignes existantes visibles, 0000 → 0009.
+- **Routes admin** : chaque code du tableau § 4 ; 401 / 403 sur **chaque** route (`it.each`,
+  ajout à la table `ADMIN_ROUTES` existante ou table sœur) ; événements d'audit exacts sans titre
+  ni texte ; masquer conserve votes, favoris, commentaires (relus après rétablissement).
+- **UI** (Testing Library, `HttpTestingController`, `ConfirmDialog` et `ToastStack` rendus à côté,
+  session admin / auteur / visiteur via le builder de session) : bandeau, badges, boutons selon le
+  rôle, actions avec confirmation acceptée / annulée, toasts, focus, liste `/admin`, axe.
+- **Navigateur** (fin T8) : parcours clavier, 1280 et 375 px, chunk de modération absent du
+  chargement initial pour un visiteur, budget initial ± 1 kB.
+
+### Tranches
+
+- **Tranche 1 — une recette masquée disparaît du public** : `0009` (les deux colonnes et index,
+  une seule migration), `ReadScope` / `readScopeOf` / `isVisibleTo` / `recipeVisibleTo`,
+  `RecipeStore` à portée + `setHidden`, `hiddenAt` dans `StoredRecipe` / `RecipeSchema` / vue,
+  `GET /api/recipes(/:id)` à portée et `no-store`, `writeAsAuthor` et routes de retours à portée
+  (via `store.getById`), `moderationAudit`, `PUT|DELETE /api/admin/recipes/:id/hidden`. Les
+  stores mémoire de retours passent `UNRESTRICTED_SCOPE` à `recipes.getById` (existence). **Fin** :
+  CA4 recettes côté serveur (catalogue, recherche, filtres, fiche, 404 des retours, auteur et admin
+  la voient, rétablir) ; matrice `RecipeStore` ; `pnpm check:quick` vert.
+- **Tranche 2 — le masquage tient au niveau de chaque store de retours** : `VoteStore`,
+  `CommentStore` (portée de la recette), `FavoriteStore` à portée ; `tally` `null` ; prédicat dans
+  les `INSERT … SELECT`. **Fin** : matrice dans les trois suites de contrat ; votes et favoris
+  conservés et réapparus au rétablissement ; test de type des quatre ports.
+- **Tranche 3 — masquer et rétablir un commentaire côté serveur** : `commentVisibleTo`,
+  `CommentStore.setHidden`, `hiddenAt` dans `StoredComment` / `RecipeCommentSchema` / vue,
+  `PUT|DELETE /api/admin/comments/:id/hidden`, audit. **Fin** : CA4 commentaires côté serveur
+  (absent pour le public et le propriétaire de la recette, présent pour l'auteur et l'admin,
+  curseur stable).
+- **Tranche 4 — supprimer et modifier côté serveur** : `removeRecipe` (route d'auteur refaite
+  dessus, comportement constant), `DELETE /api/admin/recipes/:id`, `DELETE /api/admin/comments/:id`,
+  `decideModeratorEdit`, `PhotoLibrary.isHosted`, `PUT /api/admin/recipes/:id`. **Fin** : CA1, CA2,
+  CA3 côté serveur (cascade et photo R2 du propriétaire, démonstration modifiable et restée sans
+  propriétaire, 403 `OWNED_RECIPE`, 422 photo hébergée), droits d'auteur inchangés.
+- **Tranche 5 — liste des contenus masqués côté serveur** : `listHidden` / `countHidden` (deux
+  stores), `excerptOf`, `mergeHiddenPage`, `namesOf`, `moderation.model.ts`, `GET
+/api/admin/hidden`. **Fin** : CA5 côté serveur, CA6 et CA7 complets côté serveur (table d'audit
+  et 401 / 403 sur les 8 routes).
+- **Tranche 6 — l'auteur et l'admin voient l'état masqué** : `HiddenNotice`, bandeau de la fiche,
+  badges (carte, « Mes recettes », commentaire), `heroRecipe`, `toCommentRow.hidden`, extraction
+  `SimilarRecipes`. **Fin** : CA4 « bandeau » côté UI pour l'auteur, aucun bouton « Rétablir » pour
+  lui ; fiche plus courte qu'avant ; budget initial mesuré.
+- **Tranche 7 — modérer depuis la fiche** : `ModerationGateway` (actions), `HttpModerationGateway`,
+  `ModerationFacade`, `RecipeModeration`, `CommentModeration`, `RecipeService.replaceRecipe /
+forgetRecipe`, `RecipeCommentsFacade.apply`, confirmations, toasts, focus. **Fin** : CA1, CA2,
+  CA4 côté UI (masquer, rétablir, supprimer recette et commentaire depuis la fiche) ; chunk
+  `moderation` absent du bundle initial.
+- **Tranche 8 — contenus masqués dans `/admin` et finitions** : `hiddenPage`, `HiddenContentFacade`,
+  `toHiddenContentRow`, `HiddenContentSection` / `HiddenContentTable`, `AdminPagination`, « Voir »
+  et « Rétablir », rechargement à la fermeture de la fiche ; axe et clavier de bout en bout, rendu
+  1280 / 375 px, budget initial. **Fin** : CA5, CA9 ; `pnpm check` complet vert ; puis, **avec
+  l'accord de l'utilisateur et avant fusion**, `0009` répétée sur branche Neon jetable et appliquée
+  en production (CA8) — étape d'exploitation, hors agents.
+
+### 9. Risques & retour arrière
+
+- **Revert = démasquage** : l'ancien code ignore `hidden_at` ; tout revert du code après un
+  masquage rend le contenu public. Procédure : rétablir ou supprimer les contenus masqués avant
+  revert, sinon corriger en avant. Migration additive, appliquée en prod **avant** fusion
+  (incident PR #11), branches Neon à purger avant la répétition (limite 10).
+- **Décisions prises en l'absence d'arbitrage** (cf. questions) : pas d'écran « Modifier » côté
+  front pour CA3 (il n'existe pour personne, spec 003 l'a reporté) — route serveur seule ; recette
+  masquée **présente** dans le catalogue de son auteur (badge), règle unique pour toutes les
+  lectures ; le propriétaire d'une recette ne voit plus les commentaires masqués d'autrui (404).
+- **Liste paginée par fusion** : lecture de `page × 20` lignes par store, page bornée à 50
+  (1 000 contenus masqués atteignables) ; au-delà, passer à un curseur (précédent ADR-0015). Une
+  action pendant la navigation peut décaler une ligne entre deux pages (offset, comme la liste des
+  comptes).
+
+## Plan de test
+
+Conventions : noms de tests en français, comportement observable ; serveur par `app.request()`
+(`moderationScene` : PGlite migré, stores Drizzle **et** auth sur la même base, sessions réelles,
+admin promu par `promoteToAdmin`, `RecordingSecurityLog`, `Clock` figée) ; suites de contrat sur
+`mémoire` + `Postgres (Drizzle + migrations)` ; front par Testing Library + `HttpTestingController`,
+requêtes par rôle et nom, `ConfirmDialog` et `ToastStack` rendus à côté. Lecteurs nommés : visiteur,
+Ana (autrice de la recette masquée), Bob (autre membre, auteur du commentaire masqué), Admin.
+Chaque tranche liste les **cas minimaux** ; qa les précise au RED et justifie tout écart.
+
+### Tranche 1 — une recette masquée disparaît du public
+
+**Migrations** — `server/db/migrations.spec.ts` :
+
+- `ajoute la date de masquage, nullable, aux recettes et aux commentaires`.
+- `laisse visibles les recettes et commentaires existants` — lignes insérées sur 0008, `0009`
+  appliquée, `hidden_at` nul.
+- `indexe les seuls contenus masqués` — deux index partiels `WHERE hidden_at IS NOT NULL`.
+
+**Pur** — `server/moderation/read-scope.spec.ts` : `rend la portée publique au visiteur` ; `rend
+la portée membre avec son identifiant à un compte user` ; `rend la portée sans restriction à un
+admin` ; `isVisibleTo` : non masqué visible de tous ; masqué invisible du public et d'un autre
+membre ; masqué visible de son auteur et sans restriction ; masqué sans auteur (démonstration)
+invisible de tout membre.
+
+**Contrat** — `server/store.spec.ts` (mémoire + Postgres), matrice recettes :
+
+- `ne rend au visiteur que les recettes non masquées, dans le catalogue et par identifiant`.
+- `rend à l’autrice sa recette masquée, pas celle d’un autre ni la démonstration masquée`.
+- `rend toutes les recettes, masquées comprises, sans restriction`.
+- `masque une recette avec la date fournie, et garde la première date si on la masque à nouveau`.
+- `rétablit une recette masquée, et rétablit sans effet une recette visible`.
+- `répond null en masquant ou rétablissant une recette inconnue`.
+- `ne touche pas la date de masquage par une mise à jour du contenu`.
+- `rend les recettes masquées dans « Mes recettes » de leur autrice` (`listOwnedBy`).
+
+**Routes** — `server/moderation/recipe-hiding.spec.ts` (`moderationScene`) :
+
+- `masque une recette et la rend à l’admin avec sa date de masquage` (200, `hiddenAt` = `Clock`).
+- `rétablit une recette masquée, de nouveau visible du public`.
+- `retire la recette masquée du catalogue, de la recherche et du filtre de catégorie du visiteur
+et de Bob` (`it.each` × `?q=`, `?category=`, sans filtre).
+- `répond 404 au visiteur et à Bob sur la fiche, les commentaires et les votes de la recette
+masquée` (`it.each`).
+- `montre la recette masquée à son autrice et à l’admin, dans le catalogue et la fiche, avec sa
+date de masquage`.
+- `laisse l’autrice modifier et supprimer sa recette masquée, et répond 404 à Bob` (route d'auteur).
+- `ne laisse aucune réponse du catalogue ni de la fiche en cache` (`no-store`).
+- `refuse 401 sans session et 403 à un compte user, avant toute écriture` (`it.each` × 2 routes).
+- `répond 404 pour une recette inconnue`.
+- `journalise masquage et rétablissement avec acteur et identifiant, sans titre` ; refus 403
+  journalisé `refused`.
+
+**RED (qa)** — à venir.
+
+### Tranche 2 — le masquage tient au niveau de chaque store de retours
+
+**Contrat** — `server/vote-store.spec.ts`, `server/comment-store.spec.ts`,
+`server/favorite-store.spec.ts` (mémoire + Postgres), matrice :
+
+- votes : `ne compte rien et rend null pour une recette masquée invisible du lecteur` ; `compte les
+votes de la recette masquée pour son autrice et sans restriction` ; `refuse un vote sur une
+recette masquée invisible, sans rien enregistrer` ; `conserve les votes d’une recette masquée et
+les recompte après rétablissement`.
+- commentaires : `rend une page vide pour une recette masquée invisible du lecteur` ; `refuse un
+commentaire sur une recette masquée invisible, sans rien enregistrer` ; `accepte le commentaire
+de l’autrice sur sa recette masquée` ; `ne retrouve pas par identifiant un commentaire d’une
+recette masquée invisible`.
+- favoris : `n’inclut pas la recette masquée dans les favoris d’un lecteur qui ne la voit pas` ;
+  `refuse d’ajouter ou de fusionner une recette masquée invisible` ; `garde le favori et le rend de
+nouveau après rétablissement`.
+
+**Type** — `server/moderation/read-scope.spec.ts` : `exige une portée sur chaque lecture
+publique des quatre stores` (`expectTypeOf<…>().parameter(n).toEqualTypeOf<ReadScope>()` pour
+`getAll`, `getById`, `page`, `create`, `tally`, `cast`, `list`, `add`, `merge`).
+
+**Routes** — `server/moderation/recipe-hiding.spec.ts` : `répond 404 à Bob qui vote, retire son
+vote, commente ou met en favori la recette masquée` (`it.each`) ; `retire la recette masquée de
+la liste et de la fusion des favoris de Bob, puis la rend après rétablissement`.
+
+**RED (qa)** — à venir.
+
+### Tranche 3 — masquer et rétablir un commentaire côté serveur
+
+**Contrat** — `server/comment-store.spec.ts`, matrice commentaires :
+
+- `omet le commentaire masqué de la page du visiteur et du propriétaire de la recette`.
+- `rend le commentaire masqué à son auteur et sans restriction, à sa place dans l’ordre`.
+- `pagine sans saut ni doublon autour d’un commentaire masqué` (curseur posé avant / après).
+- `masque et rétablit un commentaire, et garde la première date de masquage`.
+- `ne retrouve pas par identifiant un commentaire masqué pour un autre que son auteur`.
+
+**Routes** — `server/moderation/comment-hiding.spec.ts` :
+
+- `masque un commentaire sous une recette de démonstration et le rend à l’admin avec sa date`.
+- `retire le commentaire masqué de la page du visiteur, d’Ana (propriétaire) et d’un autre membre`.
+- `montre son commentaire masqué à Bob, avec sa date de masquage, modifiable et supprimable par lui`.
+- `répond 404 à Ana qui supprime le commentaire masqué de Bob sous sa recette`.
+- `rétablit un commentaire, de nouveau visible de tous`.
+- `refuse 401 / 403, répond 404 pour un commentaire inconnu` (`it.each` × 2 routes).
+- `journalise masquage et rétablissement d’un commentaire sans son texte`.
+
+**RED (qa)** — à venir.
+
+### Tranche 4 — supprimer et modifier côté serveur
+
+**Pur** — `server/moderation/moderation-decision.spec.ts` : `refuse de modifier une recette
+inconnue (not-found)` ; `refuse une recette de membre (owned)` ; `autorise une recette de
+démonstration`.
+
+**Routes** — `server/moderation/content-removal.spec.ts` (`InMemoryImageStorage`, photos
+configurées) :
+
+- `supprime la recette d’un membre avec sa photo hébergée, ses favoris, ses votes et ses
+commentaires` — photo de **son propriétaire** effacée, autres données intactes.
+- `supprime une recette de démonstration sans toucher au stockage`.
+- `supprime une recette masquée`.
+- `supprime n’importe quel commentaire, y compris sous une recette de démonstration`.
+- `laisse inchangée la suppression par l’autrice, photo comprise` (route d'auteur sur
+  `removeRecipe`).
+- `refuse à l’admin la route d’auteur sur la recette d’un membre (403), comme avant`.
+- `refuse 401 / 403, répond 404 pour un contenu inconnu` (`it.each` × 2 routes).
+- `journalise chaque suppression avec acteur et identifiant`.
+
+**Routes** — `server/moderation/demo-recipe-edit.spec.ts` :
+
+- `modifie une recette de démonstration, qui reste sans propriétaire` (relue : `canEdit: false`
+  pour Ana, aucune route d'auteur ne l'accepte).
+- `refuse 403 OWNED_RECIPE la recette d’un membre, sans la modifier`.
+- `refuse 422 HOSTED_PHOTO_UNSUPPORTED une photo hébergée, accepte une adresse externe`.
+- `refuse 400 un corps invalide, 403 avant validation pour un compte user, 404 pour une recette
+inconnue`.
+- `journalise la modification`.
+
+**RED (qa)** — à venir.
+
+### Tranche 5 — liste des contenus masqués côté serveur
+
+**Pur** — `server/moderation/hidden-content.spec.ts` : `excerptOf` (court rendu tel quel, coupe à
+120 points de code avec « … », émoji non coupé, espaces réduits) ; `mergeHiddenPage` (`classe
+recettes et commentaires du plus récent au plus ancien masquage`, `place la recette avant le
+commentaire masqués au même instant`, `découpe la deuxième page`, `rend une page vide au-delà`).
+`src/app/core/models/moderation.model.spec.ts` : parse d'une page valide, refus d'un type inconnu.
+
+**Contrat** — `server/store.spec.ts`, `server/comment-store.spec.ts` : `liste les contenus masqués du
+plus récent au plus ancien, bornés par la limite` ; `compte les contenus masqués` ; `n’y fait plus
+figurer un contenu rétabli`.
+
+**Routes** — `server/moderation/hidden-content-list.spec.ts` (`Clock` figée) :
+
+- `liste recettes et commentaires masqués, 20 par page, avec le total` — 23 contenus.
+- `rend type, titre ou extrait, nom de l’auteur et date de masquage` ; recette de démonstration →
+  `authorName: null`.
+- `refuse 400 une page nulle, décimale ou au-delà de 50`.
+- `ne laisse aucune réponse en cache`.
+- `journalise la consultation` ; `refuse 401 / 403`.
+- **Balayage final** — `server/moderation/admin-moderation-access.spec.ts` : `refuse 401 chaque
+route de modération sans session` / `403 à un compte user` (`it.each` × 8) ; `répond 429 au-delà de
+60 requêtes admin par minute`.
+
+**RED (qa)** — à venir.
+
+### Tranche 6 — l'auteur et l'admin voient l'état masqué
+
+**Pur** — `comment-row.spec.ts` : `marque masqué un commentaire qui a une date de masquage`.
+`catalog.facade.spec.ts` : `ne met jamais une recette masquée en vitrine`.
+
+**UI** :
+
+- `recipe-detail-modal.spec.ts` : `affiche le bandeau « Masqué par la modération » à l’autrice,
+avec la mention qu’elle seule et l’administration la voient` ; `n’affiche aucun bandeau pour une
+recette visible` ; `ne propose pas « Rétablir » à l’autrice` ; `affiche les titres similaires
+comme avant` (extraction, comportement constant) ; `n’a aucune violation axe avec le bandeau`.
+- `catalog-page.spec.ts` (ou `row-slider`) : `marque d’un badge la carte d’une recette masquée`.
+- `my-recipes-page.spec.ts` : `marque d’un badge la recette masquée, toujours supprimable`.
+- `recipe-feedback.spec.ts` : `marque d’un badge son commentaire masqué pour son auteur`.
+
+**Hors suite** : `pnpm build`, budget initial avant / après (consigné au journal).
+
+**RED (qa)** — à venir.
+
+### Tranche 7 — modérer depuis la fiche
+
+**Pur** — `moderation-notices.spec.ts` : 404 → « Ce contenu n’existe plus. » (`warning`) ; autre
+échec → `failureNotice`. `comment-deletion.spec.ts` : la demande se construit depuis une ligne.
+
+**Gateway** — `http-moderation.gateway.spec.ts` : verbe, URL encodée et parse de chaque méthode ;
+réponse invalide rejetée.
+
+**UI** — `features/moderation/ui/recipe-moderation.spec.ts` (fiche rendue, session admin) :
+
+- `propose Masquer, Supprimer à l’admin, rien au visiteur ni à un membre` (et aucun chunk chargé
+  sans le rôle).
+- `masque la recette : bandeau affiché, bouton devenu Rétablir, focus conservé, toast`.
+- `rétablit la recette masquée`.
+- `supprime après confirmation : fiche fermée, recette retirée du catalogue, toast`.
+- `n’envoie rien quand la confirmation est annulée`.
+- `ne double pas le bouton Supprimer quand l’admin est l’auteur`.
+- `signale un contenu disparu (404) et le retire du catalogue`.
+
+**UI** — `features/moderation/ui/comment-moderation.spec.ts` (`RecipeFeedback` rendu, session
+admin) :
+
+- `propose Masquer et Supprimer sur chaque commentaire à l’admin seulement`.
+- `masque un commentaire : badge affiché, bouton Rétablir, focus conservé, toast`.
+- `supprime un commentaire d’autrui après confirmation : ligne retirée, focus sur Avis des
+lecteurs, toast`.
+- `supprime un commentaire sous une recette de démonstration`.
+- `n’a aucune violation axe avec les boutons de modération`.
+
+**Hors suite** : chunk de modération absent du chargement initial d'un visiteur (onglet réseau),
+budget initial.
+
+**RED (qa)** — à venir.
+
+### Tranche 8 — contenus masqués dans `/admin` et finitions
+
+**Pur** — `hidden-content-row.spec.ts` : libellés de type, titre ou extrait, auteur ou « Recette de
+démonstration », date en Europe/Paris.
+
+**UI** — `features/moderation/ui/hidden-content-section.spec.ts` (`AdminPage` rendue) :
+
+- `liste les contenus masqués avec type, contenu, auteur et date, et annonce leur nombre`.
+- `annonce qu’aucun contenu n’est masqué`.
+- `pagine et met le focus sur Contenus masqués` ; libellé de navigation propre.
+- `rétablit un contenu : ligne retirée, toast, focus sur Contenus masqués`.
+- `ouvre la fiche d’une recette ou de la recette d’un commentaire`, `recharge la liste à la
+fermeture de la fiche`.
+- `affiche l’erreur de lecture et Réessayer`.
+- `n’a aucune violation axe sur la page complète`.
+- `admin-page.spec.ts` existant : pagination des comptes inchangée après renommage.
+
+**Hors suite** (consigné au journal) : parcours clavier navigateur, rendu 1280 et 375 px (tableau
+défilant dans sa région, aucune barre horizontale de page), mesure du bundle initial avant /
+après (`pnpm build`), puis répétition de `0009` sur branche Neon jetable et application en
+production avec l'accord de l'utilisateur, **avant** fusion.
+
+**RED (qa)** — à venir.
+
+## Journal des tranches
+
+À venir.

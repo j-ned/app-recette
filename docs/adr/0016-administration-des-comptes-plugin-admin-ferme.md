@@ -1,6 +1,6 @@
 # ADR-0016 — Administration des comptes : plugin `admin` de Better Auth pour le modèle et le blocage, endpoints du plugin fermés, routes Hono maison
 
-- Statut : proposé (spec 004)
+- Statut : accepté (spec 004, revue APPROVED le 2026-11-12)
 - Date : 2026-11-11
 
 ## Context

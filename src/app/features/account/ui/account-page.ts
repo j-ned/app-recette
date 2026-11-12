@@ -13,6 +13,48 @@ import { SessionStore } from '../../auth/session.store';
 import { formatMonthYear } from '../domain/format-date';
 import { Avatar } from '../../../shared/ui/avatar';
 import { Icon } from '../../../shared/ui/icon/icon';
+import type { IconName } from '../../../shared/ui/icon/icon-sprite.generated';
+
+type AccountSection = Readonly<{
+  path: string;
+  label: string;
+  icon: IconName;
+  activeIcon: IconName;
+}>;
+
+const MEMBER_SECTIONS: readonly AccountSection[] = [
+  {
+    path: '/compte/informations',
+    label: 'Informations',
+    icon: 'user',
+    activeIcon: 'user-fill',
+  },
+  {
+    path: '/compte/securite',
+    label: 'Sécurité',
+    icon: 'shield-check',
+    activeIcon: 'shield-check-fill',
+  },
+  {
+    path: '/compte/recettes',
+    label: 'Mes recettes',
+    icon: 'book-open',
+    activeIcon: 'book-open-fill',
+  },
+  {
+    path: '/compte/favoris',
+    label: 'Mes favoris',
+    icon: 'heart',
+    activeIcon: 'heart-fill',
+  },
+];
+
+const ADMIN_SECTION: AccountSection = {
+  path: '/admin',
+  label: 'Administration',
+  icon: 'user-gear',
+  activeIcon: 'user-gear-fill',
+};
 
 @Component({
   selector: 'app-account-page',
@@ -53,7 +95,7 @@ import { Icon } from '../../../shared/ui/icon/icon';
             #tabs
             class="flex gap-1 overflow-x-auto border-b border-white/10 px-4 sm:px-8 lg:flex-col lg:overflow-visible lg:border-b-0 lg:px-0"
           >
-            @for (section of sections; track section.path) {
+            @for (section of sections(); track section.path) {
               <li class="shrink-0">
                 <a
                   [routerLink]="section.path"
@@ -82,37 +124,14 @@ import { Icon } from '../../../shared/ui/icon/icon';
   `,
 })
 export default class AccountPage {
-  protected readonly sections = [
-    {
-      path: '/compte/informations',
-      label: 'Informations',
-      icon: 'user',
-      activeIcon: 'user-fill',
-    },
-    {
-      path: '/compte/securite',
-      label: 'Sécurité',
-      icon: 'shield-check',
-      activeIcon: 'shield-check-fill',
-    },
-    {
-      path: '/compte/recettes',
-      label: 'Mes recettes',
-      icon: 'book-open',
-      activeIcon: 'book-open-fill',
-    },
-    {
-      path: '/compte/favoris',
-      label: 'Mes favoris',
-      icon: 'heart',
-      activeIcon: 'heart-fill',
-    },
-  ] as const;
-
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
   private readonly tabs = viewChild.required<ElementRef<HTMLElement>>('tabs');
+
+  protected readonly sections = computed(() =>
+    this.session.isAdmin() ? [...MEMBER_SECTIONS, ADMIN_SECTION] : MEMBER_SECTIONS,
+  );
 
   protected readonly member = computed(() => {
     const user = this.session.user();

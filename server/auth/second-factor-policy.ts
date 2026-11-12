@@ -1,6 +1,7 @@
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError } from 'better-auth/api';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
+import type { AuthHookContext } from './auth-hook.js';
 import { noteRefusedUser } from './refusal-scope.js';
 
 // Allow-list et non « toute session neuve » : `update-user` ou `change-password` reposent aussi
@@ -33,7 +34,7 @@ export async function isSecondFactorRefusal(res: Response): Promise<boolean> {
 }
 
 /** Un compte protégé par la 2FA n'ouvre de session que par mot de passe, où le plugin exige le code. */
-export const secondFactorPolicy = createAuthMiddleware(async (ctx) => {
+export async function refusePasswordlessSecondFactor(ctx: AuthHookContext): Promise<void> {
   const opened = ctx.context.newSession;
   if (!PASSWORDLESS_SIGN_IN_PATHS.has(ctx.path) || opened?.user['twoFactorEnabled'] !== true) {
     return;
@@ -49,4 +50,4 @@ export const secondFactorPolicy = createAuthMiddleware(async (ctx) => {
     });
   }
   throw ctx.redirect(PASSWORD_SIGN_IN_PAGE);
-});
+}

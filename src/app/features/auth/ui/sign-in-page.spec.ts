@@ -241,6 +241,24 @@ describe('SignInPage — /connexion', () => {
       expect(router.url).toBe('/connexion?returnUrl=%2Frecettes%2Fnouvelle');
     });
 
+    it('annonce un compte suspendu sans ouvrir de session ni quitter la page', async () => {
+      const { submit, httpMock, session, router, view, settle } = await openSignIn('/connexion');
+
+      await submit();
+      refuse(403, { code: 'BANNED_USER', message: 'Ce compte est suspendu.' })(
+        httpMock.expectOne(SIGN_IN),
+      );
+      await settle();
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe(
+        'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.',
+      );
+      httpMock.expectNone(GET_SESSION);
+      expect(session.state()).toEqual({ status: 'anonymous' });
+      expect(router.url).toBe('/connexion');
+    });
+
     it('annonce le délai d’attente quand les tentatives sont limitées', async () => {
       const { submit, httpMock, view, settle } = await openSignIn('/connexion');
 
@@ -938,6 +956,15 @@ describe('SignInPage — /connexion', () => {
         'Ce compte est protégé par la double authentification : connectez-vous avec votre email et votre mot de passe.',
       );
     });
+    it('affiche le message de compte suspendu au retour error=BANNED_USER', async () => {
+      const { view } = await openSignIn('/connexion?error=BANNED_USER');
+
+      const alert = await view.findByRole('alert');
+      expect(alert.textContent.trim()).toBe(
+        'Ce compte est suspendu. Vous ne pouvez plus vous connecter pour le moment.',
+      );
+    });
+
     it('dit qu’un lien de connexion rejoué ou expiré n’est plus valide', async () => {
       const { view } = await openSignIn('/connexion?error=INVALID_TOKEN');
 

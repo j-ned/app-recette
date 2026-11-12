@@ -7,9 +7,9 @@ const anaId = UserIdSchema.parse('user-ana');
 const cleoId = UserIdSchema.parse('user-cleo');
 
 const viewers = {
-  'Ana, autrice du commentaire': { kind: 'user', id: anaId, name: 'Ana' },
-  'Bob, sans lien': { kind: 'user', id: UserIdSchema.parse('user-bob'), name: 'Bob' },
-  'Cléo, propriétaire de la recette': { kind: 'user', id: cleoId, name: 'Cléo' },
+  'Ana, autrice du commentaire': { kind: 'user', id: anaId, name: 'Ana', role: 'user' },
+  'Bob, sans lien': { kind: 'user', id: UserIdSchema.parse('user-bob'), name: 'Bob', role: 'user' },
+  'Cléo, propriétaire de la recette': { kind: 'user', id: cleoId, name: 'Cléo', role: 'user' },
 } as const satisfies Record<string, Viewer>;
 
 const owners = {

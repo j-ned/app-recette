@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
     "db:seed": "tsx server/db/seed.ts",
+    "db:set-role": "tsx server/db/set-role.ts",
     "build:vercel-function": "node scripts/build-vercel-function.mjs",
     "check:vercel-function": "node scripts/check-vercel-function.mjs",
     "icons:build": "node scripts/build-icon-sprite.mjs",

@@ -15,6 +15,7 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
 import { accountRoutes } from './account/account-routes.js';
+import { adminRoutes } from './admin/admin-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
 import type { AuthService, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
@@ -31,7 +32,7 @@ import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
-import { securityAudit, type SecurityLog } from './security-log.js';
+import { adminAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
@@ -58,6 +59,7 @@ const AUTH_ATTEMPTS_PER_MINUTE = 10;
 const UPLOADS_PER_MINUTE = 20;
 const VOTES_PER_MINUTE = 30;
 const COMMENTS_PER_MINUTE = 5;
+const ADMIN_REQUESTS_PER_MINUTE = 60;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -333,6 +335,15 @@ export function createApp(deps: AppDeps) {
       voteLimit: limit('vote', VOTES_PER_MINUTE),
       commentLimit: limit('comment', COMMENTS_PER_MINUTE),
       writeLimit,
+    }),
+  );
+
+  app.route(
+    '/api/admin',
+    adminRoutes({
+      ...deps,
+      adminLimit: limit('admin', ADMIN_REQUESTS_PER_MINUTE),
+      adminAudit: adminAudit(deps),
     }),
   );
 

@@ -347,7 +347,12 @@ describe.each(Object.entries(harnesses))('Inscription et session — %s', (_name
 
     const viewer = await authApp.auth.getViewer(new Headers({ cookie: jar.header() }));
 
-    expect(viewer).toEqual({ kind: 'user', id: session.user.id, name: session.user.name });
+    expect(viewer).toEqual({
+      kind: 'user',
+      id: session.user.id,
+      name: session.user.name,
+      role: 'user',
+    });
   });
 
   it('identifie un lecteur anonyme sans cookie ou avec un cookie inconnu', async () => {

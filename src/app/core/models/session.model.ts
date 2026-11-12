@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UserRoleSchema } from './user-role.model.js';
 
 const SessionUserSchema = z.object({
   id: z.string().min(1),
@@ -8,6 +9,7 @@ const SessionUserSchema = z.object({
   image: z.string().nullable().default(null),
   createdAt: z.iso.datetime(),
   twoFactorEnabled: z.boolean(),
+  role: UserRoleSchema,
 });
 
 /** `null` sans session ; le jeton de session n'est pas déclaré, donc jamais transmis. */

@@ -1,4 +1,4 @@
-import { Hono, type MiddlewareHandler } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import { UpdateUserSchema } from '../../src/app/core/models/account.model.js';
 import { UserNameSchema } from '../../src/app/core/models/user-name.model.js';
@@ -68,6 +68,9 @@ const requiresPasswordWhenSet =
     return undefined;
   };
 
+/** Monté en joker : un endpoint ajouté au plugin admin par une montée de version reste fermé. */
+const closedEndpoint = (c: Context) => problem(c, { title: 'Ressource introuvable', status: 404 });
+
 export function authRoutes(
   auth: AuthService,
   { limit, authLimit, writeLimit }: AuthLimits,
@@ -128,5 +131,7 @@ export function authRoutes(
     )
     .post('/two-factor/verify-otp', secondFactorLimit)
     .post('/two-factor/send-otp', secondFactorLimit)
+    .all('/admin', closedEndpoint)
+    .all('/admin/*', closedEndpoint)
     .on(['GET', 'POST'], '*', (c) => auth.handler(c.req.raw));
 }

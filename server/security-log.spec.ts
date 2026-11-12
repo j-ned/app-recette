@@ -6,7 +6,12 @@ import { createAuth } from './auth/auth.js';
 import { isSecondFactorRefusal } from './auth/second-factor-policy.js';
 import * as schema from './db/schema.js';
 import { createInMemoryRateLimiter, systemClock } from './rate-limit.js';
-import { securityAudit, type SecurityEvent, type SecurityLog } from './security-log.js';
+import {
+  securityAudit,
+  type AdminAuditEvent,
+  type SecurityEvent,
+  type SecurityLog,
+} from './security-log.js';
 import { CookieJar } from './testing/cookies.js';
 import {
   GOOGLE,
@@ -45,7 +50,9 @@ const SECURITY_ACTIONS = [
   'passwordless-sign-in',
 ] as const;
 
-expectTypeOf<SecurityEvent['action']>().toEqualTypeOf<(typeof SECURITY_ACTIONS)[number]>();
+expectTypeOf<Exclude<SecurityEvent, AdminAuditEvent>['action']>().toEqualTypeOf<
+  (typeof SECURITY_ACTIONS)[number]
+>();
 expectTypeOf<SecurityEvent['outcome']>().toEqualTypeOf<'succeeded' | 'refused'>();
 
 const SecurityEventSchema = z.strictObject({

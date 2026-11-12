@@ -1,7 +1,9 @@
 import type { MiddlewareHandler } from 'hono';
+import { AccountIdSchema, type AccountId } from './admin/account-administration.js';
 import { UserIdSchema, type AuthService, type UserId } from './auth/auth-service.js';
 import { collectRefusedUser } from './auth/refusal-scope.js';
 import { isSecondFactorRefusal } from './auth/second-factor-policy.js';
+import type { Clock } from './rate-limit.js';
 
 type SecurityAction =
   | 'password-change'
@@ -22,11 +24,31 @@ type SecurityAction =
 type SecurityOutcome = 'succeeded' | 'refused';
 
 /** Aucun champ libre : une donnée personnelle n'a nulle part où entrer. */
-export interface SecurityEvent {
+interface AccountSecurityEvent {
   readonly action: SecurityAction;
   readonly outcome: SecurityOutcome;
   readonly userId?: UserId;
 }
+
+type AdminAction =
+  | 'admin-accounts-list'
+  | 'admin-account-ban'
+  | 'admin-account-unban'
+  | 'admin-sessions-revoke'
+  | 'admin-two-factor-remove'
+  | 'admin-account-delete'
+  | 'admin-role-change';
+
+/** Ni email, ni motif, ni terme de recherche : des identifiants opaques seulement. */
+export interface AdminAuditEvent {
+  readonly action: AdminAction;
+  readonly outcome: SecurityOutcome;
+  readonly actorId?: UserId;
+  readonly targetId?: AccountId;
+  readonly at: string;
+}
+
+export type SecurityEvent = AccountSecurityEvent | AdminAuditEvent;
 
 export interface SecurityLog {
   record(event: SecurityEvent): void;
@@ -85,3 +107,30 @@ export function securityAudit(auth: Pick<AuthService, 'getViewer'>, log: Securit
 }
 
 export type SecurityAudit = ReturnType<typeof securityAudit>;
+
+interface AdminAuditDeps {
+  readonly auth: Pick<AuthService, 'getViewer'>;
+  readonly securityLog: SecurityLog;
+  readonly clock: Clock;
+}
+
+/** Monté avant limiteur et garde : un refus de rôle laisse la même trace qu'un succès. */
+export function adminAudit({ auth, securityLog, clock }: AdminAuditDeps) {
+  return (action: AdminAction): MiddlewareHandler =>
+    async (c, next) => {
+      const viewer = await auth.getViewer(c.req.raw.headers);
+      await next();
+      const outcome = outcomeOf(c.res.status);
+      if (outcome === undefined) return;
+      const target = AccountIdSchema.safeParse(c.req.param('id'));
+      recordOrReport(securityLog, {
+        action,
+        outcome,
+        ...(viewer.kind === 'user' ? { actorId: viewer.id } : {}),
+        ...(target.success ? { targetId: target.data } : {}),
+        at: new Date(clock.now()).toISOString(),
+      });
+    };
+}
+
+export type AdminAudit = ReturnType<typeof adminAudit>;

@@ -9,9 +9,10 @@ import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from './favorites/favorite-store.js';
 import { createInMemoryStore, type RecipeStore } from './store.js';
+import { MATRIX_HIDDEN_AT, seedRecipeVisibilityMatrix } from './testing/moderation.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
-import { unrestrictedScope } from './testing/read-scopes.js';
+import { memberScope, unrestrictedScope } from './testing/read-scopes.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -75,127 +76,194 @@ describe.each(Object.entries(harnesses))('FavoriteStore — %s', (_name, makeHar
   });
 
   it('ne liste aucun favori pour un compte neuf', async () => {
-    expect(await favorites.list(ana)).toEqual([]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
   });
 
   it('ajoute un favori au seul compte qui l’ajoute', async () => {
-    expect(await favorites.add(ana, first)).toBe(true);
+    expect(await favorites.add(ana, first, unrestrictedScope)).toBe(true);
 
-    expect(await favorites.list(ana)).toEqual([first]);
-    expect(await favorites.list(bob)).toEqual([]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([first]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([]);
   });
 
   it('garde une seule entrée quand le même favori est ajouté deux fois', async () => {
-    await favorites.add(ana, first);
+    await favorites.add(ana, first, unrestrictedScope);
 
-    expect(await favorites.add(ana, first)).toBe(true);
-    expect(await favorites.list(ana)).toEqual([first]);
+    expect(await favorites.add(ana, first, unrestrictedScope)).toBe(true);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([first]);
   });
 
   it('refuse un favori sur une recette inconnue, sans rien ajouter', async () => {
-    expect(await favorites.add(ana, 'recette-inconnue')).toBe(false);
-    expect(await favorites.list(ana)).toEqual([]);
+    expect(await favorites.add(ana, 'recette-inconnue', unrestrictedScope)).toBe(false);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
   });
 
   it('retire un favori sans toucher aux autres', async () => {
-    await favorites.add(ana, first);
-    await favorites.add(ana, second);
+    await favorites.add(ana, first, unrestrictedScope);
+    await favorites.add(ana, second, unrestrictedScope);
 
     await favorites.remove(ana, first);
 
-    expect(await favorites.list(ana)).toEqual([second]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([second]);
   });
 
   it('accepte le retrait d’un favori absent, sans effet', async () => {
-    await favorites.add(ana, first);
+    await favorites.add(ana, first, unrestrictedScope);
 
     await favorites.remove(ana, second);
     await favorites.remove(ana, 'recette-inconnue');
 
-    expect(await favorites.list(ana)).toEqual([first]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([first]);
   });
 
   it('ne retire que le favori du compte qui le retire', async () => {
-    await favorites.add(ana, first);
-    await favorites.add(bob, first);
+    await favorites.add(ana, first, unrestrictedScope);
+    await favorites.add(bob, first, unrestrictedScope);
 
     await favorites.remove(ana, first);
 
-    expect(await favorites.list(ana)).toEqual([]);
-    expect(await favorites.list(bob)).toEqual([first]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([first]);
   });
 
   it('fusionne une liste et renvoie l’union avec les favoris existants', async () => {
-    await favorites.add(ana, first);
+    await favorites.add(ana, first, unrestrictedScope);
 
-    const merged = await favorites.merge(ana, [second, third]);
+    const merged = await favorites.merge(ana, [second, third], unrestrictedScope);
 
     expect(sorted(merged)).toEqual(sorted([first, second, third]));
-    expect(sorted(await favorites.list(ana))).toEqual(sorted([first, second, third]));
+    expect(sorted(await favorites.list(ana, unrestrictedScope))).toEqual(
+      sorted([first, second, third]),
+    );
   });
 
   it('dédoublonne une fusion qui répète des ids ou reprend un favori existant', async () => {
-    await favorites.add(ana, first);
+    await favorites.add(ana, first, unrestrictedScope);
 
-    const merged = await favorites.merge(ana, [first, second, second]);
+    const merged = await favorites.merge(ana, [first, second, second], unrestrictedScope);
 
     expect(sorted(merged)).toEqual(sorted([first, second]));
-    expect(sorted(await favorites.list(ana))).toEqual(sorted([first, second]));
+    expect(sorted(await favorites.list(ana, unrestrictedScope))).toEqual(sorted([first, second]));
   });
 
   it('ignore les ids inconnus d’une fusion', async () => {
-    const merged = await favorites.merge(ana, ['recette-inconnue', second]);
+    const merged = await favorites.merge(ana, ['recette-inconnue', second], unrestrictedScope);
 
     expect(merged).toEqual([second]);
-    expect(await favorites.list(ana)).toEqual([second]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([second]);
   });
 
   it('rend les favoris existants pour une fusion vide', async () => {
-    await favorites.add(ana, first);
+    await favorites.add(ana, first, unrestrictedScope);
 
-    expect(await favorites.merge(ana, [])).toEqual([first]);
+    expect(await favorites.merge(ana, [], unrestrictedScope)).toEqual([first]);
   });
 
   it('ne fusionne que dans le compte visé', async () => {
-    await favorites.add(bob, third);
+    await favorites.add(bob, third, unrestrictedScope);
 
-    await favorites.merge(ana, [first]);
+    await favorites.merge(ana, [first], unrestrictedScope);
 
-    expect(await favorites.list(bob)).toEqual([third]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([third]);
   });
 
   it('vide les favoris du seul compte visé, sans toucher aux recettes', async () => {
-    await favorites.add(ana, first);
-    await favorites.add(ana, second);
-    await favorites.add(bob, first);
+    await favorites.add(ana, first, unrestrictedScope);
+    await favorites.add(ana, second, unrestrictedScope);
+    await favorites.add(bob, first, unrestrictedScope);
 
     await favorites.clear(ana);
 
-    expect(await favorites.list(ana)).toEqual([]);
-    expect(await favorites.list(bob)).toEqual([first]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([first]);
     expect(await harness.recipes.getAll(unrestrictedScope)).toHaveLength(INITIAL_RECIPES.length);
   });
 
   it('termine sans erreur ni effet quand on vide deux fois, ou un compte sans favori', async () => {
-    await favorites.add(bob, second);
-    await favorites.add(ana, first);
+    await favorites.add(bob, second, unrestrictedScope);
+    await favorites.add(ana, first, unrestrictedScope);
     await favorites.clear(ana);
 
     await favorites.clear(ana);
     await favorites.clear(UserIdSchema.parse('user-sans-favori'));
 
-    expect(await favorites.list(ana)).toEqual([]);
-    expect(await favorites.list(bob)).toEqual([second]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([second]);
   });
 
   it('retire des favoris d’un autre compte les recettes supprimées avec leur auteur', async () => {
     const created = await harness.recipes.create(aCreateRecipeInput(), ana);
-    await favorites.add(bob, created.id);
-    await favorites.add(bob, first);
+    await favorites.add(bob, created.id, unrestrictedScope);
+    await favorites.add(bob, first, unrestrictedScope);
 
     await harness.recipes.deleteAllOwnedBy(ana);
 
-    expect(await favorites.list(bob)).toEqual([first]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([first]);
+  });
+
+  describe('visibilité', () => {
+    const seedFavoriteMatrix = async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+      for (const id of [m.anaHidden, m.demoHidden, m.anaVisible]) {
+        await favorites.add(bob, id, unrestrictedScope);
+      }
+      for (const id of [m.anaHidden, m.demoHidden, m.demoVisible]) {
+        await favorites.add(ana, id, unrestrictedScope);
+      }
+      return m;
+    };
+
+    it('n’inclut pas la recette masquée dans les favoris d’un lecteur qui ne la voit pas', async () => {
+      const m = await seedFavoriteMatrix();
+
+      expect(await favorites.list(bob, memberScope(bob))).toEqual([m.anaVisible]);
+      expect(sorted(await favorites.list(ana, memberScope(ana)))).toEqual(
+        sorted([m.anaHidden, m.demoVisible]),
+      );
+    });
+
+    it('rend toutes les recettes en favori sans restriction, masquées comprises', async () => {
+      const m = await seedFavoriteMatrix();
+
+      expect(sorted(await favorites.list(bob, unrestrictedScope))).toEqual(
+        sorted([m.anaHidden, m.demoHidden, m.anaVisible]),
+      );
+    });
+
+    it('refuse d’ajouter ou de fusionner une recette masquée invisible', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+
+      const added = await favorites.add(bob, m.anaHidden, memberScope(bob));
+      const merged = await favorites.merge(
+        bob,
+        [m.anaHidden, m.demoHidden, m.anaVisible],
+        memberScope(bob),
+      );
+
+      expect(added).toBe(false);
+      expect(merged).toEqual([m.anaVisible]);
+      expect(await favorites.list(bob, unrestrictedScope)).toEqual([m.anaVisible]);
+    });
+
+    it('laisse l’autrice mettre en favori sa recette masquée, pas la démonstration masquée', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+
+      expect(await favorites.add(ana, m.anaHidden, memberScope(ana))).toBe(true);
+      expect(await favorites.add(ana, m.demoHidden, memberScope(ana))).toBe(false);
+
+      expect(await favorites.list(ana, unrestrictedScope)).toEqual([m.anaHidden]);
+    });
+
+    it('garde le favori et le rend de nouveau après rétablissement', async () => {
+      const created = await harness.recipes.create(aCreateRecipeInput(), ana);
+      expect(await favorites.add(bob, created.id, memberScope(bob))).toBe(true);
+
+      await harness.recipes.setHidden(created.id, { at: MATRIX_HIDDEN_AT });
+      expect(await favorites.list(bob, memberScope(bob))).toEqual([]);
+      await harness.recipes.setHidden(created.id, null);
+
+      expect(await favorites.list(bob, memberScope(bob))).toEqual([created.id]);
+    });
   });
 });
 
@@ -213,24 +281,24 @@ describe('FavoriteStore — Postgres : cycle de vie lié aux recettes et aux com
   it('fait disparaître le favori d’une recette supprimée', async () => {
     const { favorites, recipes } = harness;
     const created = await recipes.create(aCreateRecipeInput(), ana);
-    await favorites.add(ana, created.id);
-    await favorites.add(bob, created.id);
-    await favorites.add(ana, first);
+    await favorites.add(ana, created.id, unrestrictedScope);
+    await favorites.add(bob, created.id, unrestrictedScope);
+    await favorites.add(ana, first, unrestrictedScope);
 
     await recipes.delete(created.id);
 
-    expect(await favorites.list(ana)).toEqual([first]);
-    expect(await favorites.list(bob)).toEqual([]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([first]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([]);
   });
 
   it('fait disparaître les favoris d’un compte supprimé', async () => {
     const { db, favorites } = harness;
-    await favorites.add(ana, first);
-    await favorites.add(bob, first);
+    await favorites.add(ana, first, unrestrictedScope);
+    await favorites.add(bob, first, unrestrictedScope);
 
     await db.delete(schema.users).where(eq(schema.users.id, ana));
 
-    expect(await favorites.list(ana)).toEqual([]);
-    expect(await favorites.list(bob)).toEqual([first]);
+    expect(await favorites.list(ana, unrestrictedScope)).toEqual([]);
+    expect(await favorites.list(bob, unrestrictedScope)).toEqual([first]);
   });
 });

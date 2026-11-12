@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { UserIdSchema, type Viewer } from '../auth/auth-service.js';
+import type { FavoriteStore } from '../favorites/favorite-store.js';
+import type { CommentStore } from '../feedback/comment-store.js';
+import type { VoteStore } from '../feedback/vote-store.js';
+import type { RecipeStore } from '../store.js';
 import { anAdminActor } from '../testing/admin.js';
 import { memberScope, publicScope, unrestrictedScope } from '../testing/read-scopes.js';
 import { isVisibleTo, readScopeOf, type ReadScope } from './read-scope.js';
@@ -60,3 +64,14 @@ describe('isVisibleTo', () => {
     expect(isVisibleTo(unrestrictedScope, demo)).toBe(true);
   });
 });
+
+expectTypeOf<RecipeStore['getAll']>().parameter(0).toEqualTypeOf<ReadScope>();
+expectTypeOf<RecipeStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();
+expectTypeOf<CommentStore['page']>().parameter(2).toEqualTypeOf<ReadScope>();
+expectTypeOf<CommentStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();
+expectTypeOf<CommentStore['create']>().parameter(4).toEqualTypeOf<ReadScope>();
+expectTypeOf<VoteStore['tally']>().parameter(2).toEqualTypeOf<ReadScope>();
+expectTypeOf<VoteStore['cast']>().parameter(3).toEqualTypeOf<ReadScope>();
+expectTypeOf<FavoriteStore['list']>().parameter(1).toEqualTypeOf<ReadScope>();
+expectTypeOf<FavoriteStore['add']>().parameter(2).toEqualTypeOf<ReadScope>();
+expectTypeOf<FavoriteStore['merge']>().parameter(2).toEqualTypeOf<ReadScope>();

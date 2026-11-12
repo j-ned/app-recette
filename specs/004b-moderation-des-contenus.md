@@ -531,6 +531,7 @@ moderation.ts`) — recettes : démo visible, démo masquée, recette d'Ana visi
 ### Tranches
 
 - **Tranche 1 — une recette masquée disparaît du public** : `0009` (les deux colonnes et index,
+- **Tranche 2 — le masquage tient au niveau de chaque store de retours** : GREEN 1686 passed / 1688 total (serveur), 1980 passed / 1980 total (front) — les 2 rouges (mémoire + Postgres) sont un site non adapté du sweep RED, `server/comment-store.spec.ts:262` (`comments.page(first, { after: …, limit: 10 })` sans portée, `TypeError` sur `scope.kind`, et le seul `TS2554` restant de `tsconfig.server.json`), à repointer par qa ; les 36 tests RED de la tranche sont verts · refactor : `selectVisible` (jointure `recipes` + `recipeVisibleTo`) partagé par `getById` / `page` du store Drizzle de commentaires et par `list` / `add` du store Drizzle de favoris ; `tallyOrNotFound` partagé par `PUT` / `DELETE …/vote`. Écarts au plan : aucun ; `GET …/votes` ne relit plus la recette (`tally` `null` → 404), `DELETE …/vote` vérifie la visibilité par `tally` avant `retract` (rien retiré sur une recette invisible) ; le contrat HTTP front est inchangé (404 ou compteurs, `VoteTallySchema`).
   une seule migration), `ReadScope` / `readScopeOf` / `isVisibleTo` / `recipeVisibleTo`,
   `RecipeStore` à portée + `setHidden`, `hiddenAt` dans `StoredRecipe` / `RecipeSchema` / vue,
   `GET /api/recipes(/:id)` à portée et `no-store`, `writeAsAuthor` et routes de retours à portée
@@ -729,7 +730,73 @@ publique des quatre stores` (`expectTypeOf<…>().parameter(n).toEqualTypeOf<Rea
 vote, commente ou met en favori la recette masquée` (`it.each`) ; `retire la recette masquée de
 la liste et de la fusion des favoris de Bob, puis la rend après rétablissement`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — tests neufs : `server/vote-store.spec.ts` (+6 par implémentation, 12 exécutions),
+`server/comment-store.spec.ts` (+7, 14 exécutions), `server/favorite-store.spec.ts` (+5, 10
+exécutions), `server/moderation/recipe-hiding.spec.ts` (+6), `server/moderation/read-scope.spec.ts`
+(10 épinglages de type, dont 8 neufs). Matrice : `seedRecipeVisibilityMatrix` (tranche 1) réutilisée
+telle quelle ; votes, commentaires et favoris posés sur les recettes masquées en `unrestrictedScope`
+(état seedé), puis relus par lecteur (visiteur, Ana, Bob, sans restriction), ensembles écrits en clair.
+
+- Votes : `ne compte rien et rend null pour une recette masquée invisible du lecteur` (`it.each`
+  visiteur / Bob ; la recette visible d'Ana reste comptée) ; `compte les votes de la recette masquée
+pour son autrice et sans restriction` (la démonstration masquée rend `null` à Ana) ; `refuse un
+vote sur une recette masquée invisible, sans rien enregistrer` ; `accepte le vote de l’autrice sur
+sa recette masquée` ; `conserve les votes d’une recette masquée et les recompte après rétablissement`.
+- Commentaires : `rend une page vide pour une recette masquée invisible du lecteur` (`it.each`) ;
+  `rend la page d’une recette masquée à son autrice et sans restriction` ; `refuse un commentaire
+sur une recette masquée invisible, sans rien enregistrer` ; `accepte le commentaire de l’autrice
+sur sa recette masquée` ; `ne retrouve pas par identifiant un commentaire d’une recette masquée
+invisible` (pas même pour Bob, son auteur) ; `rend de nouveau les commentaires d’une recette rétablie`.
+- Favoris : `n’inclut pas la recette masquée dans les favoris d’un lecteur qui ne la voit pas` ;
+  `rend toutes les recettes en favori sans restriction, masquées comprises` ; `refuse d’ajouter ou de
+fusionner une recette masquée invisible` ; `laisse l’autrice mettre en favori sa recette masquée,
+pas la démonstration masquée` ; `garde le favori et le rend de nouveau après rétablissement`.
+- Routes : `répond 404 à Bob qui vote / retire son vote / commente sur la recette masquée, sans rien
+changer` (`it.each` ; Bob a voté avant le masquage, son vote est relu intact après rétablissement,
+  aucun commentaire) ; `répond 404 à Bob qui met en favori la recette masquée, sans rien enregistrer` ;
+  `retire la recette masquée de la liste et de la fusion des favoris de Bob, puis la rend après
+rétablissement` ; `laisse Ana voter, commenter et mettre en favori sa recette masquée`.
+
+Écarts au plan :
+
+- Type : les épinglages `expectTypeOf` sont posés au niveau du module (précédent
+  `security-log.spec.ts`), pas dans un `it` : un `it` sans `expect` est refusé par
+  `vitest/expect-expect`, et `expectTypeOf` n'échoue qu'au typecheck. `CommentStore.getById` est
+  épinglé en plus (ADR-0017, décision 3).
+- Contre-épreuves ajoutées (auteur et sans restriction, rétablissement) : vertes dès aujourd'hui,
+  par construction (aucun store de retours ne filtre encore), elles interdisent un sur-filtrage au
+  GREEN : `accepte le vote / le commentaire de l’autrice…`, `rend de nouveau les commentaires d’une
+recette rétablie`, `rend toutes les recettes en favori sans restriction…`, `laisse Ana voter,
+commenter…`, et la ligne « retire son vote » de l'`it.each` des routes (déjà 404 depuis la tranche 1 :
+  `DELETE …/vote` relit la recette à portée).
+
+Sweep (ancien contrat, états seedés) :
+
+- Changements de contrat (valeur attendue modifiée, rouges d'assertion) : `vote-store.spec.ts`
+  `refuse un vote sur une recette inconnue, sans rien enregistrer` et `oublie les votes d’une recette
+supprimée…` — `tally` d'une recette inconnue ou supprimée rend désormais `null` (était `{ up: 0,
+down: 0, mine: null }`), conséquence directe de « `null` si la recette n'est pas visible » et de la
+  requête `FROM recipes LEFT JOIN recipe_votes` du plan.
+- Adaptation mécanique : `server/vote-store.spec.ts` (44 sites), `server/comment-store.spec.ts`
+  (33), `server/favorite-store.spec.ts` (52), `server/account/account-erasure.spec.ts` (20),
+  `server/feedback/comments-routes.spec.ts` (1) — `tally` / `cast` / `page` / `getById` / `create` /
+  `list` / `add` / `merge` reçoivent `unrestrictedScope` en dernier argument. Aucune valeur attendue
+  modifiée. Aucune doublure de `VoteStore` / `CommentStore` / `FavoriteStore` n'existe dans les specs
+  (grep) ; front non touché (aucun contrat partagé ne change en tranche 2).
+
+Scaffold dû au GREEN (typecheck `tsconfig.server.json`, 207 erreurs, toutes de cette nature ;
+`tsconfig.spec.json` et `tsconfig.app.json` verts) : `TS2554` (arité) sur les 199 appels adaptés ou
+neufs, `TS2344` sur les 8 épinglages neufs — signatures `VoteStore.tally(recipeId, voter, scope):
+Promise<VoteTally | null>`, `cast(…, scope)`, `CommentStore.page(…, scope)`, `getById(id, scope)`,
+`create(…, scope)`, `FavoriteStore.list(userId, scope)`, `add(…, scope)`, `merge(…, scope)`. Lint
+vert sur les fichiers touchés ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-12 22:59, 36 failed / 1688 total ; 36 `AssertionError`, aucune autre erreur). Nature : assertions uniquement — stores → `expected true
+to be false` (écritures acceptées), `expected { up: …, down: …, mine: … } to be null` (`tally`),
+`expected { items: [ … ] } to deeply equal { items: [] }` (pages), ids de favoris en trop ; routes →
+`expected { status: 200 | 201 }`, `expected 204 to be 404`, `recipeIds` de Bob contenant la recette
+masquée. Les 1652 autres tests serveur restent verts (tranche 1 comprise).
 
 ### Tranche 3 — masquer et rétablir un commentaire côté serveur
 
@@ -937,3 +1004,51 @@ fiche, commentaires, votes, routes d'auteur — c'est elles que vise la preuve.
 **Console** : propre — 0 ligne `error` / `exception` / `Erreur` dans le journal de l'API. Serveur arrêté par
 son groupe de processus ; `ss -ltnp` : aucun écouteur sur 3001 ni 4201 (3000 et 4200 non touchés). Pas de
 rendu visuel : le front ne fait que lire `hiddenAt` dans `RecipeSchema` (tests front verts).
+
+### Tranche 2 (angular-expert, 2026-11-12)
+
+Même montage qu'en tranche 1 : API seule sur `http://localhost:3001`, script jetable du scratchpad
+(`moderationScene` : PGlite migré **en mémoire**, stores Drizzle et auth sur la même base), servi par
+`@hono/node-server`, `DATABASE_URL` retirée de l'environnement, aucune base distante. Surfaces atteignables
+touchées : votes, commentaires, favoris (lecture, ajout, fusion) — c'est elles que vise la preuve.
+
+**Steps** (`curl`, origine autorisée pour les écritures) :
+
+1. Ana publie « Clafoutis aux cerises » → 201 ; Bob vote (+1) → 200 `{up:1,down:0,mine:1}`, met en favori → 204.
+2. Admin : `PUT /api/admin/recipes/:id/hidden` → 200.
+3. Bob : `PUT …/vote` → 404, `DELETE …/vote` → 404, `POST …/comments` → 404, `PUT /api/me/favorites/:id` → 404 ;
+   `GET /api/me/favorites` → `{recipeIds:[]}`, `POST …/merge [id]` → `{recipeIds:[]}`.
+4. Visiteur et Bob : `GET …/votes` → 404.
+5. Ana (autrice) : vote → 200 `{up:2,down:0,mine:1}`, commentaire → 201, favori → 204, `GET /api/me/favorites` → `[id]`,
+   `GET …/votes` → 200.
+6. Admin : `GET …/votes` → 200 `{up:2,down:0,mine:null}`, `GET …/comments` → 200.
+7. Admin : `DELETE /api/admin/recipes/:id/hidden` → 200.
+8. Bob : `GET …/votes` → 200 `{up:2,down:0,mine:1}` (son vote d'avant le masquage, intact) ; `GET /api/me/favorites`
+   → `[id]` (favori conservé) ; visiteur : `GET …/comments` → 200 ; Bob vote (−1) → 200, favori → 204.
+
+**Verdict : PASS.**
+
+**Capture** (journal serveur, extrait, identifiant remplacé par `<id>`) :
+
+```
+--> PUT /api/recipes/<id>/vote 200
+--> PUT /api/me/favorites/<id> 204
+{"action":"admin-recipe-hide","outcome":"succeeded","actorId":"bj0W…","contentId":"<id>","at":"2026-11-12T22:11:23.000Z"}
+--> PUT /api/recipes/<id>/vote 404
+--> DELETE /api/recipes/<id>/vote 404
+--> POST /api/recipes/<id>/comments 404
+--> PUT /api/me/favorites/<id> 404
+--> GET /api/me/favorites 200
+--> POST /api/me/favorites/merge 200
+--> GET /api/recipes/<id>/votes 404
+--> GET /api/recipes/<id>/votes 404
+--> PUT /api/recipes/<id>/vote 200
+--> POST /api/recipes/<id>/comments 201
+--> PUT /api/me/favorites/<id> 204
+```
+
+**Console** : propre — 0 ligne `error` / `exception` / `Erreur` dans le journal de l'API (les 400/404 sur
+`undefined` en tête de journal viennent d'un premier passage du script avec un corps de recette invalide, avant
+création de la recette). Un `POST …/comments` de Bob après rétablissement a répondu 429 : budget de commentaires
+par compte entamé par ses deux tentatives précédentes, comportement attendu du limiteur. Serveur arrêté par son
+groupe de processus ; `ss -ltnp` : aucun écouteur sur 3001 ni 4201 (3000 et 4200 non touchés).

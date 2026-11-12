@@ -1,13 +1,16 @@
 import type { VoteTally, VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 import type { UserId } from '../auth/auth-service.js';
-import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
+import type { ReadScope } from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 
 export interface VoteStore {
-  /** `mine` : le vote de `voter`, `null` pour un visiteur ou un compte qui n'a pas voté. */
-  tally(recipeId: string, voter: UserId | null): Promise<VoteTally>;
-  /** `false` si la recette n'existe pas : rien n'est enregistré. */
-  cast(userId: UserId, recipeId: string, value: VoteValue): Promise<boolean>;
+  /**
+   * `mine` : le vote de `voter`, `null` pour un visiteur ou un compte qui n'a pas voté.
+   * `null` si la recette n'existe pas ou n'est pas visible dans `scope`.
+   */
+  tally(recipeId: string, voter: UserId | null, scope: ReadScope): Promise<VoteTally | null>;
+  /** `false` si la recette n'existe pas ou n'est pas visible dans `scope` : rien n'est enregistré. */
+  cast(userId: UserId, recipeId: string, value: VoteValue, scope: ReadScope): Promise<boolean>;
   retract(userId: UserId, recipeId: string): Promise<void>;
   clear(userId: UserId): Promise<void>;
 }
@@ -26,11 +29,9 @@ export function createInMemoryVoteStore(recipes: RecipeStore): VoteStore {
     vote.userId !== userId || vote.recipeId !== recipeId;
 
   return {
-    async tally(recipeId, voter) {
-      // Pas de clé étrangère en mémoire : une recette supprimée ne compte plus aucun vote.
-      const onRecipe = (await recipes.getById(recipeId, UNRESTRICTED_SCOPE))
-        ? votes.filter((vote) => vote.recipeId === recipeId)
-        : [];
+    async tally(recipeId, voter, scope) {
+      if (!(await recipes.getById(recipeId, scope))) return null;
+      const onRecipe = votes.filter((vote) => vote.recipeId === recipeId);
       return {
         up: onRecipe.filter((vote) => vote.value === 1).length,
         down: onRecipe.filter((vote) => vote.value === -1).length,
@@ -38,8 +39,8 @@ export function createInMemoryVoteStore(recipes: RecipeStore): VoteStore {
       };
     },
 
-    async cast(userId, recipeId, value) {
-      if (!(await recipes.getById(recipeId, UNRESTRICTED_SCOPE))) return false;
+    async cast(userId, recipeId, value, scope) {
+      if (!(await recipes.getById(recipeId, scope))) return false;
       votes = [...votes.filter(isNot(userId, recipeId)), { userId, recipeId, value }];
       return true;
     },

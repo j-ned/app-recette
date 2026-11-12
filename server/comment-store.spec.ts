@@ -16,8 +16,10 @@ import {
 } from './feedback/comment-store.js';
 import { createInMemoryStore, type RecipeStore } from './store.js';
 import { aCommentInput } from './testing/comment-builder.js';
+import { seedRecipeVisibilityMatrix } from './testing/moderation.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
+import { memberScope, publicScope, unrestrictedScope } from './testing/read-scopes.js';
 
 const ana: CommentAuthor = { id: UserIdSchema.parse('user-ana'), name: 'Ana' };
 const bob: CommentAuthor = { id: UserIdSchema.parse('user-bob'), name: 'Bob' };
@@ -107,6 +109,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       author,
       aCommentInput({ body }),
       atMinute(minute),
+      unrestrictedScope,
     );
     assert(created, `commentaire refusé sur ${recipeId}`);
     return created;
@@ -116,7 +119,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     const pages: (readonly string[])[] = [];
     let after: CommentCursor | null = null;
     do {
-      const page = await comments.page(recipeId, { after, limit });
+      const page = await comments.page(recipeId, { after, limit }, unrestrictedScope);
       pages.push(page.items.map((comment) => comment.id));
       after = page.next;
     } while (after !== null && pages.length < 10);
@@ -133,7 +136,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
   });
 
   it('ne rend aucun commentaire, ni suite, pour une recette sans commentaire', async () => {
-    expect(await comments.page(first, ALL)).toEqual({ items: [], next: null });
+    expect(await comments.page(first, ALL, unrestrictedScope)).toEqual({ items: [], next: null });
   });
 
   it('rend le commentaire créé avec son auteur, son type, son texte et sa date', async () => {
@@ -142,6 +145,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       ana,
       aCommentInput({ kind: 'suggestion', body: 'Un peu moins de sel ?' }),
       atMinute(0),
+      unrestrictedScope,
     );
 
     expect(created).toEqual({
@@ -154,13 +158,27 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       createdAt: '2026-11-11T10:00:00.000Z',
       updatedAt: null,
     });
-    expect(await comments.page(first, ALL)).toEqual({ items: [created], next: null });
+    expect(await comments.page(first, ALL, unrestrictedScope)).toEqual({
+      items: [created],
+      next: null,
+    });
   });
 
   it('refuse un commentaire sur une recette inconnue, sans rien enregistrer', async () => {
-    expect(await comments.create('recette-inconnue', ana, aCommentInput(), atMinute(0))).toBeNull();
+    expect(
+      await comments.create(
+        'recette-inconnue',
+        ana,
+        aCommentInput(),
+        atMinute(0),
+        unrestrictedScope,
+      ),
+    ).toBeNull();
 
-    expect(await comments.page('recette-inconnue', ALL)).toEqual({ items: [], next: null });
+    expect(await comments.page('recette-inconnue', ALL, unrestrictedScope)).toEqual({
+      items: [],
+      next: null,
+    });
   });
 
   it('classe les commentaires du plus récent au plus ancien', async () => {
@@ -168,7 +186,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     const late = await post(first, bob, 30);
     const middle = await post(first, cleo, 12);
 
-    const { items } = await comments.page(first, ALL);
+    const { items } = await comments.page(first, ALL, unrestrictedScope);
 
     expect(items.map((comment) => comment.id)).toEqual([late.id, middle.id, early.id]);
     expect(new Set([early.id, middle.id, late.id]).size).toBe(3);
@@ -182,7 +200,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     ];
     const older = await post(first, ana, 4);
 
-    const { items } = await comments.page(first, ALL);
+    const { items } = await comments.page(first, ALL, unrestrictedScope);
 
     expect(items.map((comment) => comment.id)).toEqual([
       ...[...sameInstant].sort(byIdDesc).map((comment) => comment.id),
@@ -194,9 +212,9 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     const onFirst = await post(first, ana, 1);
     await post(second, bob, 2);
 
-    expect((await comments.page(first, ALL)).items.map((comment) => comment.id)).toEqual([
-      onFirst.id,
-    ]);
+    expect(
+      (await comments.page(first, ALL, unrestrictedScope)).items.map((comment) => comment.id),
+    ).toEqual([onFirst.id]);
   });
 
   it('coupe la page à la limite et désigne par le curseur le dernier commentaire rendu', async () => {
@@ -204,7 +222,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     const newest = await post(first, bob, 3);
     const lastShown = await post(first, cleo, 2);
 
-    const page = await comments.page(first, { after: null, limit: 2 });
+    const page = await comments.page(first, { after: null, limit: 2 }, unrestrictedScope);
 
     expect(page.items.map((comment) => comment.id)).toEqual([newest.id, lastShown.id]);
     expect(page.next).toEqual(positionOf(lastShown));
@@ -214,7 +232,9 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     await post(first, ana, 1);
     await post(first, bob, 2);
 
-    expect((await comments.page(first, { after: null, limit: 2 })).next).toBeNull();
+    expect(
+      (await comments.page(first, { after: null, limit: 2 }, unrestrictedScope)).next,
+    ).toBeNull();
   });
 
   it('reprend après le curseur, sans doublon ni trou, même à horodatage égal', async () => {
@@ -225,7 +245,9 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     await post(first, bob, 3);
     await post(first, cleo, 3);
     await post(second, ana, 2);
-    const everything = (await comments.page(first, ALL)).items.map((comment) => comment.id);
+    const everything = (await comments.page(first, ALL, unrestrictedScope)).items.map(
+      (comment) => comment.id,
+    );
 
     const pages = await walk(first, 2);
 
@@ -237,7 +259,9 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
   it('rend une page vide, sans curseur, après le plus ancien commentaire', async () => {
     const only = await post(first, ana, 1);
 
-    expect(await comments.page(first, { after: positionOf(only), limit: 10 })).toEqual({
+    expect(
+      await comments.page(first, { after: positionOf(only), limit: 10 }, unrestrictedScope),
+    ).toEqual({
       items: [],
       next: null,
     });
@@ -250,15 +274,18 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
 
     await harness.recipes.delete(created.id);
 
-    expect(await comments.page(created.id, ALL)).toEqual({ items: [], next: null });
-    expect((await comments.page(first, ALL)).items).toEqual([kept]);
+    expect(await comments.page(created.id, ALL, unrestrictedScope)).toEqual({
+      items: [],
+      next: null,
+    });
+    expect((await comments.page(first, ALL, unrestrictedScope)).items).toEqual([kept]);
   });
 
   it('relit un commentaire par son identifiant, avec le nom de son auteur', async () => {
     const created = await post(first, ana, 1);
     await post(first, bob, 2);
 
-    expect(await comments.getById(created.id)).toEqual(created);
+    expect(await comments.getById(created.id, unrestrictedScope)).toEqual(created);
   });
 
   it('ne trouve ni un commentaire inconnu, ni un commentaire d’une recette supprimée', async () => {
@@ -266,8 +293,8 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     const orphan = await post(recipe.id, ana, 1);
     await harness.recipes.delete(recipe.id);
 
-    expect(await comments.getById('commentaire-inconnu')).toBeNull();
-    expect(await comments.getById(orphan.id)).toBeNull();
+    expect(await comments.getById('commentaire-inconnu', unrestrictedScope)).toBeNull();
+    expect(await comments.getById(orphan.id, unrestrictedScope)).toBeNull();
   });
 
   it('modifie le texte, garde le type et la date de publication, et date la modification', async () => {
@@ -276,6 +303,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       ana,
       aCommentInput({ kind: 'suggestion', body: 'Un peu moins de sel ?' }),
       atMinute(0),
+      unrestrictedScope,
     );
     assert(created, 'commentaire attendu');
 
@@ -291,7 +319,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       updatedAt: '2026-11-11T10:45:00.000Z',
     };
     expect(updated).toEqual(expected);
-    expect((await comments.page(first, ALL)).items).toEqual([expected]);
+    expect((await comments.page(first, ALL, unrestrictedScope)).items).toEqual([expected]);
   });
 
   it('change le type sans toucher au texte', async () => {
@@ -312,7 +340,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
 
     await comments.update(target.id, { body: 'Texte corrigé' }, atMinute(3));
 
-    expect(await comments.getById(other.id)).toEqual(other);
+    expect(await comments.getById(other.id, unrestrictedScope)).toEqual(other);
   });
 
   it('refuse de modifier un commentaire inconnu', async () => {
@@ -330,15 +358,15 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
 
     expect(removed).toBe(true);
     expect(again).toBe(false);
-    expect((await comments.page(first, ALL)).items).toEqual([kept]);
-    expect(await comments.getById(target.id)).toBeNull();
+    expect((await comments.page(first, ALL, unrestrictedScope)).items).toEqual([kept]);
+    expect(await comments.getById(target.id, unrestrictedScope)).toBeNull();
   });
 
   it('refuse de supprimer un commentaire inconnu', async () => {
     const kept = await post(first, ana, 1);
 
     expect(await comments.remove('commentaire-inconnu')).toBe(false);
-    expect((await comments.page(first, ALL)).items).toEqual([kept]);
+    expect((await comments.page(first, ALL, unrestrictedScope)).items).toEqual([kept]);
   });
 
   it('efface les commentaires du seul auteur visé sur toutes les recettes, et termine sans effet une seconde fois', async () => {
@@ -350,8 +378,108 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     await comments.clearAuthoredBy(ana.id);
     await comments.clearAuthoredBy(cleo.id);
 
-    expect(await comments.page(first, ALL)).toEqual({ items: [kept], next: null });
-    expect(await comments.page(second, ALL)).toEqual({ items: [], next: null });
+    expect(await comments.page(first, ALL, unrestrictedScope)).toEqual({
+      items: [kept],
+      next: null,
+    });
+    expect(await comments.page(second, ALL, unrestrictedScope)).toEqual({ items: [], next: null });
+  });
+
+  describe('visibilité de la recette', () => {
+    const seedCommentedMatrix = async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana.id);
+      const onAnaHidden = await post(m.anaHidden, bob, 1);
+      const onDemoHidden = await post(m.demoHidden, bob, 2);
+      return { m, onAnaHidden, onDemoHidden };
+    };
+
+    it.each([
+      ['le visiteur', publicScope],
+      ['Bob', memberScope(bob.id)],
+    ] as const)(
+      'rend une page vide pour une recette masquée invisible du lecteur (%s)',
+      async (_reader, scope) => {
+        const { m } = await seedCommentedMatrix();
+
+        expect(await comments.page(m.anaHidden, ALL, scope)).toEqual({ items: [], next: null });
+        expect(await comments.page(m.demoHidden, ALL, scope)).toEqual({ items: [], next: null });
+      },
+    );
+
+    it('rend la page d’une recette masquée à son autrice et sans restriction', async () => {
+      const { m, onAnaHidden, onDemoHidden } = await seedCommentedMatrix();
+
+      expect(await comments.page(m.anaHidden, ALL, memberScope(ana.id))).toEqual({
+        items: [onAnaHidden],
+        next: null,
+      });
+      expect(await comments.page(m.demoHidden, ALL, memberScope(ana.id))).toEqual({
+        items: [],
+        next: null,
+      });
+      expect(await comments.page(m.demoHidden, ALL, unrestrictedScope)).toEqual({
+        items: [onDemoHidden],
+        next: null,
+      });
+    });
+
+    it('refuse un commentaire sur une recette masquée invisible, sans rien enregistrer', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana.id);
+
+      expect(
+        await comments.create(m.anaHidden, bob, aCommentInput(), atMinute(1), memberScope(bob.id)),
+      ).toBeNull();
+      expect(
+        await comments.create(m.demoHidden, ana, aCommentInput(), atMinute(2), memberScope(ana.id)),
+      ).toBeNull();
+
+      expect(await comments.page(m.anaHidden, ALL, unrestrictedScope)).toEqual({
+        items: [],
+        next: null,
+      });
+      expect(await comments.page(m.demoHidden, ALL, unrestrictedScope)).toEqual({
+        items: [],
+        next: null,
+      });
+    });
+
+    it('accepte le commentaire de l’autrice sur sa recette masquée', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana.id);
+
+      const created = await comments.create(
+        m.anaHidden,
+        ana,
+        aCommentInput({ body: 'Je la retravaille.' }),
+        atMinute(3),
+        memberScope(ana.id),
+      );
+
+      expect(created).toMatchObject({ recipeId: m.anaHidden, authorId: ana.id });
+      expect(await comments.page(m.anaHidden, ALL, memberScope(ana.id))).toEqual({
+        items: [created],
+        next: null,
+      });
+    });
+
+    it('ne retrouve pas par identifiant un commentaire d’une recette masquée invisible', async () => {
+      const { onAnaHidden } = await seedCommentedMatrix();
+
+      expect(await comments.getById(onAnaHidden.id, publicScope)).toBeNull();
+      expect(await comments.getById(onAnaHidden.id, memberScope(bob.id))).toBeNull();
+      expect(await comments.getById(onAnaHidden.id, memberScope(ana.id))).toEqual(onAnaHidden);
+      expect(await comments.getById(onAnaHidden.id, unrestrictedScope)).toEqual(onAnaHidden);
+    });
+
+    it('rend de nouveau les commentaires d’une recette rétablie', async () => {
+      const { m, onAnaHidden } = await seedCommentedMatrix();
+
+      await harness.recipes.setHidden(m.anaHidden, null);
+
+      expect(await comments.page(m.anaHidden, ALL, publicScope)).toEqual({
+        items: [onAnaHidden],
+        next: null,
+      });
+    });
   });
 });
 
@@ -392,7 +520,7 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
       .set({ name: 'Ana Martin' })
       .where(eq(schema.users.id, ana.id));
 
-    const { items } = await harness.comments.page(first, ALL);
+    const { items } = await harness.comments.page(first, ALL, unrestrictedScope);
     expect(items.map((comment) => comment.authorName)).toEqual(['Ana Martin']);
   });
 
@@ -404,7 +532,9 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
       .set({ name: 'Ana Martin' })
       .where(eq(schema.users.id, ana.id));
 
-    expect((await harness.comments.getById('c-1'))?.authorName).toBe('Ana Martin');
+    expect((await harness.comments.getById('c-1', unrestrictedScope))?.authorName).toBe(
+      'Ana Martin',
+    );
   });
 
   it('lit une page et les noms de tous ses auteurs en une seule requête', async () => {
@@ -418,7 +548,11 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
     harness.queries.length = 0;
     const { queries } = harness;
 
-    const { items } = await harness.comments.page(first, { after: null, limit: 5 });
+    const { items } = await harness.comments.page(
+      first,
+      { after: null, limit: 5 },
+      unrestrictedScope,
+    );
 
     expect(items.map((comment) => comment.authorName)).toEqual([
       'Cléo',
@@ -437,9 +571,17 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
       { id: 'c-c', authorId: cleo.id },
     ]);
 
-    const firstPage = await harness.comments.page(first, { after: null, limit: 2 });
+    const firstPage = await harness.comments.page(
+      first,
+      { after: null, limit: 2 },
+      unrestrictedScope,
+    );
     assert(firstPage.next, 'une seconde page est attendue');
-    const secondPage = await harness.comments.page(first, { after: firstPage.next, limit: 2 });
+    const secondPage = await harness.comments.page(
+      first,
+      { after: firstPage.next, limit: 2 },
+      unrestrictedScope,
+    );
 
     expect([...firstPage.items, ...secondPage.items].map((comment) => comment.id)).toEqual([
       'c-c',
@@ -457,7 +599,7 @@ describe('CommentStore — Postgres : lecture jointe aux comptes', () => {
 
     await harness.db.delete(schema.users).where(eq(schema.users.id, ana.id));
 
-    const { items } = await harness.comments.page(first, ALL);
+    const { items } = await harness.comments.page(first, ALL, unrestrictedScope);
     expect(items.map((comment) => comment.id)).toEqual(['c-bob']);
   });
 });

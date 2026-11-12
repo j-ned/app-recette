@@ -85,10 +85,10 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     const { recipes, favorites } = harness;
     const anaRecipe = await recipes.create(aCreateRecipeInput({ title: 'Tarte aux pommes' }), ana);
     const bobRecipe = await recipes.create(aCreateRecipeInput({ title: 'Gratin de Bob' }), bob);
-    await favorites.add(ana, demo);
-    await favorites.add(ana, bobRecipe.id);
-    await favorites.add(bob, anaRecipe.id);
-    await favorites.add(bob, demo);
+    await favorites.add(ana, demo, unrestrictedScope);
+    await favorites.add(ana, bobRecipe.id, unrestrictedScope);
+    await favorites.add(bob, anaRecipe.id, unrestrictedScope);
+    await favorites.add(bob, demo, unrestrictedScope);
     return { anaRecipe, bobRecipe };
   };
 
@@ -98,9 +98,9 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     await eraseAccountData(harness)(ana);
 
     expect(await harness.recipes.listOwnedBy(ana, 10)).toEqual([]);
-    expect(await harness.favorites.list(ana)).toEqual([]);
+    expect(await harness.favorites.list(ana, unrestrictedScope)).toEqual([]);
     expect(await harness.recipes.listOwnedBy(bob, 10)).toEqual([bobRecipe]);
-    expect(await harness.favorites.list(bob)).toEqual([demo]);
+    expect(await harness.favorites.list(bob, unrestrictedScope)).toEqual([demo]);
     expect(
       sorted((await harness.recipes.getAll(unrestrictedScope)).map((recipe) => recipe.id)),
     ).toEqual(sorted([...INITIAL_RECIPES.map((recipe) => recipe.id), bobRecipe.id]));
@@ -115,6 +115,7 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
         { id: author, name },
         aCommentInput({ body }),
         COMMENTED_AT,
+        unrestrictedScope,
       );
       assert(created, `commentaire refusé sur ${recipeId}`);
       return created;
@@ -123,19 +124,32 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     await comment(bobRecipe.id, ana, 'Ana', 'Ana sur le gratin');
     const bobOnDemo = await comment(demo, bob, 'Bob', 'Bob sur la démo');
     await comment(anaRecipe.id, bob, 'Bob', 'Bob sur la tarte');
-    await votes.cast(ana, demo, 1);
-    await votes.cast(ana, bobRecipe.id, -1);
-    await votes.cast(bob, demo, 1);
-    await votes.cast(bob, anaRecipe.id, 1);
+    await votes.cast(ana, demo, 1, unrestrictedScope);
+    await votes.cast(ana, bobRecipe.id, -1, unrestrictedScope);
+    await votes.cast(bob, demo, 1, unrestrictedScope);
+    await votes.cast(bob, anaRecipe.id, 1, unrestrictedScope);
 
     await eraseAccountData(harness)(ana);
 
-    expect(await comments.page(demo, ALL)).toEqual({ items: [bobOnDemo], next: null });
-    expect(await comments.page(bobRecipe.id, ALL)).toEqual({ items: [], next: null });
-    expect(await comments.page(anaRecipe.id, ALL)).toEqual({ items: [], next: null });
-    expect(await votes.tally(demo, ana)).toEqual({ up: 1, down: 0, mine: null });
-    expect(await votes.tally(demo, bob)).toEqual({ up: 1, down: 0, mine: 1 });
-    expect(await votes.tally(bobRecipe.id, bob)).toEqual({ up: 0, down: 0, mine: null });
+    expect(await comments.page(demo, ALL, unrestrictedScope)).toEqual({
+      items: [bobOnDemo],
+      next: null,
+    });
+    expect(await comments.page(bobRecipe.id, ALL, unrestrictedScope)).toEqual({
+      items: [],
+      next: null,
+    });
+    expect(await comments.page(anaRecipe.id, ALL, unrestrictedScope)).toEqual({
+      items: [],
+      next: null,
+    });
+    expect(await votes.tally(demo, ana, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: null });
+    expect(await votes.tally(demo, bob, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(bobRecipe.id, bob, unrestrictedScope)).toEqual({
+      up: 0,
+      down: 0,
+      mine: null,
+    });
   });
 
   it('se relance sans erreur après un effacement complet', async () => {
@@ -146,8 +160,8 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     await erase(ana);
 
     expect(await harness.recipes.listOwnedBy(ana, 10)).toEqual([]);
-    expect(await harness.favorites.list(ana)).toEqual([]);
-    expect(await harness.favorites.list(bob)).toEqual([demo]);
+    expect(await harness.favorites.list(ana, unrestrictedScope)).toEqual([]);
+    expect(await harness.favorites.list(bob, unrestrictedScope)).toEqual([demo]);
   });
 
   it('termine un effacement interrompu après la suppression des recettes', async () => {
@@ -156,7 +170,7 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
 
     await eraseAccountData(harness)(ana);
 
-    expect(await harness.favorites.list(ana)).toEqual([]);
+    expect(await harness.favorites.list(ana, unrestrictedScope)).toEqual([]);
     expect(await harness.recipes.listOwnedBy(ana, 10)).toEqual([]);
   });
 });

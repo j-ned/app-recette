@@ -5,6 +5,7 @@ import type { AppDeps } from '../app.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import { createInMemoryStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
+import { unrestrictedScope } from '../testing/read-scopes.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp, TEST_ORIGIN } from '../testing/test-app.js';
@@ -105,6 +106,7 @@ async function buildCommentsApp(overrides: Partial<AppDeps> = {}) {
       authorOf(session, name),
       aCommentInput({ body }),
       atMinute(minute),
+      unrestrictedScope,
     );
     assert(created, `commentaire refusé sur ${recipeId}`);
     return created;

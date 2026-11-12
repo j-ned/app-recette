@@ -4,13 +4,15 @@ import type { UserId } from '../auth/auth-service.js';
 import type { VoteStore } from '../feedback/vote-store.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { recipes, recipeVotes } from './schema.js';
+import { recipeVisibleTo } from './visibility.js';
 
 export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
   const voteOf = (userId: UserId, recipeId: string) =>
     and(eq(recipeVotes.userId, userId), eq(recipeVotes.recipeId, recipeId));
 
   return {
-    async tally(recipeId, voter) {
+    // Partir de `recipes` rend une ligne par recette visible, même sans vote, et aucune sinon.
+    async tally(recipeId, voter, scope) {
       // count(*) est un bigint que le pilote rend en chaîne.
       const [row] = await db
         .select({
@@ -20,13 +22,15 @@ export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
             number | null
           >`max(${recipeVotes.value}) FILTER (WHERE ${recipeVotes.userId} = ${voter})`,
         })
-        .from(recipeVotes)
-        .where(eq(recipeVotes.recipeId, recipeId));
-      return VoteTallySchema.parse(row);
+        .from(recipes)
+        .leftJoin(recipeVotes, eq(recipeVotes.recipeId, recipes.id))
+        .where(and(eq(recipes.id, recipeId), recipeVisibleTo(scope)))
+        .groupBy(recipes.id);
+      return row ? VoteTallySchema.parse(row) : null;
     },
 
     // L'existence de la recette est vérifiée par l'insertion elle-même : aucune course lecture/écriture.
-    async cast(userId, recipeId, value) {
+    async cast(userId, recipeId, value, scope) {
       const inserted = await db
         .insert(recipeVotes)
         .select(
@@ -37,7 +41,7 @@ export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
               value: sql<number>`${value}::smallint`.as('value'),
             })
             .from(recipes)
-            .where(eq(recipes.id, recipeId)),
+            .where(and(eq(recipes.id, recipeId), recipeVisibleTo(scope))),
         )
         .onConflictDoUpdate({
           target: [recipeVotes.userId, recipeVotes.recipeId],

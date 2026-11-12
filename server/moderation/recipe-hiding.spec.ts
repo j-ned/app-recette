@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import type { AdminScene } from '../testing/admin.js';
 import { anAdminUser, openAdminSession } from '../testing/admin.js';
+import { aCommentInput } from '../testing/comment-builder.js';
 import { hideRecipe, moderationScene, recipeHiddenPath } from '../testing/moderation.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
@@ -201,6 +202,86 @@ describe('Masquer et rétablir une recette (admin)', () => {
     const res = await readAs(reader, `/api/recipes/${hidden}${suffix}`);
 
     expect(res.status).toBe(200);
+  });
+
+  it.each([
+    ['vote', 'PUT', '/vote', { value: -1 }],
+    ['retire son vote', 'DELETE', '/vote', undefined],
+    ['commente', 'POST', '/comments', aCommentInput()],
+  ] as const)(
+    'répond 404 à Bob qui %s sur la recette masquée, sans rien changer',
+    async (_action, method, suffix, body) => {
+      expect(
+        (await bob.request(`/api/recipes/${hidden}/vote`, jsonRequest('PUT', { value: 1 }))).status,
+      ).toBe(200);
+      await hideRecipe(admin, hidden);
+
+      const res = await bob.request(
+        `/api/recipes/${hidden}${suffix}`,
+        body === undefined ? { method } : jsonRequest(method, body),
+      );
+
+      expect(await problemOf(res)).toMatchObject(aProblem(404));
+      expect((await restore(admin, hidden)).status).toBe(200);
+      expect(await (await bob.request(`/api/recipes/${hidden}/votes`)).json()).toEqual({
+        up: 1,
+        down: 0,
+        mine: 1,
+      });
+      expect(await (await bob.request(`/api/recipes/${hidden}/comments`)).json()).toEqual({
+        items: [],
+        nextCursor: null,
+      });
+    },
+  );
+
+  it('répond 404 à Bob qui met en favori la recette masquée, sans rien enregistrer', async () => {
+    await hideRecipe(admin, hidden);
+
+    const res = await bob.request(`/api/me/favorites/${hidden}`, { method: 'PUT' });
+
+    expect(res.status).toBe(404);
+    expect(await problemOf(res)).toMatchObject(aProblem(404));
+    expect((await restore(admin, hidden)).status).toBe(200);
+    expect(await (await bob.request('/api/me/favorites')).json()).toEqual({ recipeIds: [] });
+  });
+
+  it('retire la recette masquée de la liste et de la fusion des favoris de Bob, puis la rend après rétablissement', async () => {
+    for (const id of [hidden, twin]) {
+      expect((await bob.request(`/api/me/favorites/${id}`, { method: 'PUT' })).status).toBe(204);
+    }
+    await hideRecipe(admin, hidden);
+
+    const listed = await bob.request('/api/me/favorites');
+    const merged = await bob.request(
+      '/api/me/favorites/merge',
+      jsonRequest('POST', { recipeIds: [hidden] }),
+    );
+
+    expect(await listed.json()).toEqual({ recipeIds: [twin] });
+    expect(await merged.json()).toEqual({ recipeIds: [twin] });
+    expect((await restore(admin, hidden)).status).toBe(200);
+    const { recipeIds } = z
+      .object({ recipeIds: z.array(z.string()) })
+      .parse(await (await bob.request('/api/me/favorites')).json());
+    expect(sorted(recipeIds)).toEqual(sorted([hidden, twin]));
+  });
+
+  it('laisse Ana voter, commenter et mettre en favori sa recette masquée', async () => {
+    await hideRecipe(admin, hidden);
+
+    const vote = await ana.request(`/api/recipes/${hidden}/vote`, jsonRequest('PUT', { value: 1 }));
+    const comment = await ana.request(
+      `/api/recipes/${hidden}/comments`,
+      jsonRequest('POST', aCommentInput()),
+    );
+    const favorite = await ana.request(`/api/me/favorites/${hidden}`, { method: 'PUT' });
+
+    expect(vote.status).toBe(200);
+    expect(await vote.json()).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(comment.status).toBe(201);
+    expect(favorite.status).toBe(204);
+    expect(await (await ana.request('/api/me/favorites')).json()).toEqual({ recipeIds: [hidden] });
   });
 
   it('montre à Ana sa recette masquée dans « Mes recettes », avec sa date de masquage', async () => {

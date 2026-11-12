@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import {
   type CommentStore,
@@ -6,8 +6,10 @@ import {
   StoredCommentSchema,
   toPage,
 } from '../feedback/comment-store.js';
+import { type ReadScope, UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { recipeComments, recipes, users } from './schema.js';
+import { recipeVisibleTo } from './visibility.js';
 
 interface CommentRow {
   readonly id: string;
@@ -40,36 +42,37 @@ const joinedColumns = {
 };
 
 export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
-  const getById = async (id: string): Promise<StoredComment | null> => {
-    const [row] = await db
+  const selectVisible = (scope: ReadScope, condition: SQL | undefined) =>
+    db
       .select(joinedColumns)
       .from(recipeComments)
       .innerJoin(users, eq(users.id, recipeComments.authorId))
-      .where(eq(recipeComments.id, id));
+      .innerJoin(recipes, eq(recipes.id, recipeComments.recipeId))
+      .where(and(condition, recipeVisibleTo(scope)));
+
+  const getById = async (id: string, scope: ReadScope): Promise<StoredComment | null> => {
+    const [row] = await selectVisible(scope, eq(recipeComments.id, id));
     return row ? toStoredComment(row) : null;
   };
 
   return {
-    async page(recipeId, { after, limit }) {
-      const rows = await db
-        .select(joinedColumns)
-        .from(recipeComments)
-        .innerJoin(users, eq(users.id, recipeComments.authorId))
-        .where(
-          and(
-            eq(recipeComments.recipeId, recipeId),
-            after === null
-              ? undefined
-              : sql`(${recipeComments.createdAt}, ${recipeComments.id}) < (${after.createdAt}::timestamptz, ${after.id})`,
-          ),
-        )
+    async page(recipeId, { after, limit }, scope) {
+      const rows = await selectVisible(
+        scope,
+        and(
+          eq(recipeComments.recipeId, recipeId),
+          after === null
+            ? undefined
+            : sql`(${recipeComments.createdAt}, ${recipeComments.id}) < (${after.createdAt}::timestamptz, ${after.id})`,
+        ),
+      )
         .orderBy(desc(recipeComments.createdAt), desc(recipeComments.id))
         .limit(limit + 1);
       return toPage(rows.map(toStoredComment), limit);
     },
 
     // L'existence de la recette est vérifiée par l'insertion elle-même : aucune course lecture/écriture.
-    async create(recipeId, author, input, at) {
+    async create(recipeId, author, input, at, scope) {
       const [row] = await db
         .insert(recipeComments)
         .select(
@@ -85,7 +88,7 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
               hiddenAt: sql<Date | null>`NULL::timestamptz`.as('hidden_at'),
             })
             .from(recipes)
-            .where(eq(recipes.id, recipeId)),
+            .where(and(eq(recipes.id, recipeId), recipeVisibleTo(scope))),
         )
         .returning();
       return row ? toStoredComment({ ...row, authorName: author.name }) : null;
@@ -99,7 +102,7 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
         .set({ kind, body, updatedAt: at })
         .where(eq(recipeComments.id, id))
         .returning({ id: recipeComments.id });
-      return row ? getById(row.id) : null;
+      return row ? getById(row.id, UNRESTRICTED_SCOPE) : null;
     },
 
     async remove(id) {

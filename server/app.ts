@@ -298,7 +298,7 @@ export function createApp(deps: AppDeps) {
   app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
-    c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),
+    c.json({ recipeIds: await favorites.list(c.var.viewer.id, readScopeOf(c.var.viewer)) }),
   );
 
   app.put(
@@ -307,7 +307,7 @@ export function createApp(deps: AppDeps) {
     signedIn,
     validate('param', IdParamSchema),
     async (c) =>
-      (await favorites.add(c.var.viewer.id, c.req.valid('param').id))
+      (await favorites.add(c.var.viewer.id, c.req.valid('param').id, readScopeOf(c.var.viewer)))
         ? c.body(null, 204)
         : notFound(c),
   );
@@ -330,7 +330,11 @@ export function createApp(deps: AppDeps) {
     validate('json', MergeFavoritesSchema),
     async (c) =>
       c.json({
-        recipeIds: await favorites.merge(c.var.viewer.id, c.req.valid('json').recipeIds),
+        recipeIds: await favorites.merge(
+          c.var.viewer.id,
+          c.req.valid('json').recipeIds,
+          readScopeOf(c.var.viewer),
+        ),
       }),
   );
 

@@ -1,16 +1,18 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { UserId } from '../auth/auth-service.js';
 import type { FavoriteStore } from '../favorites/favorite-store.js';
+import type { ReadScope } from '../moderation/read-scope.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { favorites, recipes } from './schema.js';
+import { recipeVisibleTo } from './visibility.js';
 
 export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
   const ofUser = (userId: UserId) => eq(favorites.userId, userId);
   const favoriteOf = (userId: UserId, recipeId: string) =>
     and(ofUser(userId), eq(favorites.recipeId, recipeId));
 
-  // L'existence de la recette est vérifiée par l'insertion elle-même : aucune course lecture/écriture.
-  const insertExisting = (userId: UserId, recipeFilter: SQL) =>
+  // Existence et visibilité de la recette vérifiées par l'insertion elle-même : aucune course lecture/écriture.
+  const insertVisible = (userId: UserId, recipeFilter: SQL, scope: ReadScope) =>
     db
       .insert(favorites)
       .select(
@@ -21,28 +23,28 @@ export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
             createdAt: sql<Date>`now()`.as('created_at'),
           })
           .from(recipes)
-          .where(recipeFilter),
+          .where(and(recipeFilter, recipeVisibleTo(scope))),
       )
       .onConflictDoNothing();
 
-  const list = async (userId: UserId): Promise<readonly string[]> => {
-    const rows = await db
+  const selectVisible = (scope: ReadScope, condition: SQL | undefined) =>
+    db
       .select({ recipeId: favorites.recipeId })
       .from(favorites)
-      .where(ofUser(userId));
+      .innerJoin(recipes, eq(recipes.id, favorites.recipeId))
+      .where(and(condition, recipeVisibleTo(scope)));
+
+  const list = async (userId: UserId, scope: ReadScope): Promise<readonly string[]> => {
+    const rows = await selectVisible(scope, ofUser(userId));
     return rows.map((row) => row.recipeId);
   };
 
   return {
     list,
 
-    async add(userId, recipeId) {
-      await insertExisting(userId, eq(recipes.id, recipeId));
-      const [row] = await db
-        .select({ recipeId: favorites.recipeId })
-        .from(favorites)
-        .where(favoriteOf(userId, recipeId))
-        .limit(1);
+    async add(userId, recipeId, scope) {
+      await insertVisible(userId, eq(recipes.id, recipeId), scope);
+      const [row] = await selectVisible(scope, favoriteOf(userId, recipeId)).limit(1);
       return row !== undefined;
     },
 
@@ -50,9 +52,11 @@ export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
       await db.delete(favorites).where(favoriteOf(userId, recipeId));
     },
 
-    async merge(userId, recipeIds) {
-      if (recipeIds.length > 0) await insertExisting(userId, inArray(recipes.id, [...recipeIds]));
-      return list(userId);
+    async merge(userId, recipeIds, scope) {
+      if (recipeIds.length > 0) {
+        await insertVisible(userId, inArray(recipes.id, [...recipeIds]), scope);
+      }
+      return list(userId, scope);
     },
 
     async clear(userId) {

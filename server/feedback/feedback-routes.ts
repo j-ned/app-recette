@@ -7,7 +7,7 @@ import {
 import { CastVoteSchema } from '../../src/app/core/models/recipe-vote.model.js';
 import type { AuthService, UserId, Viewer } from '../auth/auth-service.js';
 import { loadViewer, requireUser } from '../auth/session.js';
-import { readScopeOf } from '../moderation/read-scope.js';
+import { type ReadScope, readScopeOf } from '../moderation/read-scope.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
@@ -70,9 +70,10 @@ export function feedbackRoutes({
     }>,
     write: (recipeOwnerId: UserId | null) => Promise<Response>,
   ): Promise<Response> {
-    const comment = await comments.getById(id);
+    const scope = readScopeOf(viewer);
+    const comment = await comments.getById(id, scope);
     const recipeOwnerId = comment
-      ? ((await store.getById(comment.recipeId, readScopeOf(viewer)))?.ownerId ?? null)
+      ? ((await store.getById(comment.recipeId, scope))?.ownerId ?? null)
       : null;
     const decision = decideCommentAction(comment, recipeOwnerId, viewer, action);
     if (decision.kind === 'forbidden') {
@@ -80,6 +81,17 @@ export function feedbackRoutes({
     }
     if (decision.kind === 'not-found') return notFound(c);
     return write(recipeOwnerId);
+  }
+
+  // La recette peut disparaître entre l'écriture et la relecture : 404 plutôt qu'un corps nul.
+  async function tallyOrNotFound(
+    c: Context,
+    recipeId: string,
+    voter: UserId,
+    scope: ReadScope,
+  ): Promise<Response> {
+    const tally = await votes.tally(recipeId, voter, scope);
+    return tally ? c.json(tally) : notFound(c);
   }
 
   return new Hono()
@@ -94,9 +106,10 @@ export function feedbackRoutes({
         const after = cursor === undefined ? null : decodeCursor(cursor);
         if (cursor !== undefined && after === null) return invalidCursor(c);
         const { viewer } = c.var;
-        const recipe = await store.getById(id, readScopeOf(viewer));
+        const scope = readScopeOf(viewer);
+        const recipe = await store.getById(id, scope);
         if (!recipe) return notFound(c);
-        const page = await comments.page(id, { after, limit });
+        const page = await comments.page(id, { after, limit }, scope);
         // `canEdit` / `canDelete` dépendent du lecteur : aucune réponse ne doit être servie par un cache partagé.
         c.header('cache-control', 'no-store');
         return c.json({
@@ -114,7 +127,13 @@ export function feedbackRoutes({
       async (c) => {
         const { id } = c.req.valid('param');
         const { viewer } = c.var;
-        const created = await comments.create(id, viewer, c.req.valid('json'), now());
+        const created = await comments.create(
+          id,
+          viewer,
+          c.req.valid('json'),
+          now(),
+          readScopeOf(viewer),
+        );
         if (!created) return notFound(c);
         // L'auteur a tous les droits sur son commentaire : le propriétaire de la recette n'y change rien.
         return c.json(toCommentView(created, viewer, null), 201);
@@ -144,10 +163,15 @@ export function feedbackRoutes({
     .get('/recipes/:id/votes', loadViewer(auth), validate('param', IdParamSchema), async (c) => {
       const { id } = c.req.valid('param');
       const { viewer } = c.var;
-      if (!(await store.getById(id, readScopeOf(viewer)))) return notFound(c);
+      const tally = await votes.tally(
+        id,
+        viewer.kind === 'user' ? viewer.id : null,
+        readScopeOf(viewer),
+      );
+      if (!tally) return notFound(c);
       // `mine` dépend du lecteur : aucune réponse ne doit être servie par un cache partagé.
       c.header('cache-control', 'no-store');
-      return c.json(await votes.tally(id, viewer.kind === 'user' ? viewer.id : null));
+      return c.json(tally);
     })
     .put(
       '/recipes/:id/vote',
@@ -158,10 +182,11 @@ export function feedbackRoutes({
       async (c) => {
         const { id } = c.req.valid('param');
         const { viewer } = c.var;
-        if (!(await votes.cast(viewer.id, id, c.req.valid('json').value))) {
+        const scope = readScopeOf(viewer);
+        if (!(await votes.cast(viewer.id, id, c.req.valid('json').value, scope))) {
           return notFound(c);
         }
-        return c.json(await votes.tally(id, viewer.id));
+        return tallyOrNotFound(c, id, viewer.id, scope);
       },
     )
     .delete(
@@ -172,9 +197,10 @@ export function feedbackRoutes({
       async (c) => {
         const { id } = c.req.valid('param');
         const { viewer } = c.var;
-        if (!(await store.getById(id, readScopeOf(viewer)))) return notFound(c);
+        const scope = readScopeOf(viewer);
+        if (!(await votes.tally(id, viewer.id, scope))) return notFound(c);
         await votes.retract(viewer.id, id);
-        return c.json(await votes.tally(id, viewer.id));
+        return tallyOrNotFound(c, id, viewer.id, scope);
       },
     );
 }

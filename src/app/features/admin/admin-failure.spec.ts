@@ -50,4 +50,19 @@ describe('adminFailureNotice (échec d’une action d’administration)', () => 
       text: 'Le service est indisponible. Réessayez plus tard.',
     });
   });
+
+  it('informe qu’une double authentification est déjà retirée', () => {
+    expect(
+      adminFailureNotice(
+        refusal(409, { code: 'TWO_FACTOR_NOT_ENABLED', title: 'Conflit', status: 409 }),
+      ),
+    ).toEqual({ kind: 'info', text: 'La double authentification n’est déjà plus active.' });
+  });
+
+  it('rend le message générique d’un conflit sans code', () => {
+    expect(adminFailureNotice(refusal(409, { title: 'Conflit', status: 409 }))).toEqual({
+      kind: 'warning',
+      text: 'La demande est en conflit avec l’état actuel. Rechargez la page.',
+    });
+  });
 });

@@ -35,6 +35,8 @@ const REFUSED_TARGETS = {
   'admin-target': { code: 'ADMIN_TARGET', title: 'Action impossible sur un compte administrateur' },
 } as const;
 
+const noContent = (c: Context) => c.body(null, 204);
+
 /** Ordre fixe : journal, débit, rôle, puis validation — un non-admin n'apprend rien de la forme attendue. */
 export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) {
   const { administration } = auth;
@@ -44,7 +46,7 @@ export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) 
     c: Context,
     actor: AdminViewer,
     id: AccountId,
-    write: (target: ManageableAccount) => Promise<void>,
+    write: (target: ManageableAccount) => Promise<Response>,
   ): Promise<Response> {
     const decision = decideAccountAction(actor, await administration.find(id));
     if (decision.kind === 'not-found') {
@@ -53,8 +55,7 @@ export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) 
     if (decision.kind !== 'allowed') {
       return problem(c, { ...REFUSED_TARGETS[decision.kind], status: 403 });
     }
-    await write(decision.target);
-    return c.body(null, 204);
+    return write(decision.target);
   }
 
   return new Hono()
@@ -96,9 +97,13 @@ export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) 
       validate('json', BanAccountSchema),
       async (c) => {
         const { reason, durationDays } = c.req.valid('json');
-        return onManageable(c, c.var.admin, c.req.valid('param').id, (target) =>
-          administration.ban(target, { reason, expiresAt: banExpiry(durationDays, clock.now()) }),
-        );
+        return onManageable(c, c.var.admin, c.req.valid('param').id, async (target) => {
+          await administration.ban(target, {
+            reason,
+            expiresAt: banExpiry(durationDays, clock.now()),
+          });
+          return noContent(c);
+        });
       },
     )
     .delete(
@@ -108,8 +113,38 @@ export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) 
       requireAdmin(auth),
       validate('param', AccountParamSchema),
       async (c) =>
-        onManageable(c, c.var.admin, c.req.valid('param').id, (target) =>
-          administration.unban(target),
+        onManageable(c, c.var.admin, c.req.valid('param').id, async (target) => {
+          await administration.unban(target);
+          return noContent(c);
+        }),
+    )
+    .delete(
+      '/accounts/:id/sessions',
+      adminAudit('admin-sessions-revoke'),
+      adminLimit,
+      requireAdmin(auth),
+      validate('param', AccountParamSchema),
+      async (c) =>
+        onManageable(c, c.var.admin, c.req.valid('param').id, async (target) => {
+          await administration.revokeSessions(target);
+          return noContent(c);
+        }),
+    )
+    .delete(
+      '/accounts/:id/two-factor',
+      adminAudit('admin-two-factor-remove'),
+      adminLimit,
+      requireAdmin(auth),
+      validate('param', AccountParamSchema),
+      async (c) =>
+        onManageable(c, c.var.admin, c.req.valid('param').id, async (target) =>
+          (await administration.removeTwoFactor(target)) === 'removed'
+            ? noContent(c)
+            : problem(c, {
+                code: 'TWO_FACTOR_NOT_ENABLED',
+                title: 'Double authentification déjà inactive',
+                status: 409,
+              }),
         ),
     );
 }

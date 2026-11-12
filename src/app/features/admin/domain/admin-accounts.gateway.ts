@@ -8,4 +8,6 @@ export abstract class AdminAccountsGateway {
   abstract page(query: AccountsQuery): Observable<AdminAccountPage>;
   abstract ban(id: string, input: BanAccountInput): Observable<void>;
   abstract unban(id: string): Observable<void>;
+  abstract revokeSessions(id: string): Observable<void>;
+  abstract removeTwoFactor(id: string): Observable<void>;
 }

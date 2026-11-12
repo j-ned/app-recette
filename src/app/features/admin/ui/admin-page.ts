@@ -1,4 +1,4 @@
-import { Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
+import { DOCUMENT, Component, ElementRef, effect, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import type { BanAccountInput } from '../../../core/models/admin-account.model';
 import { SessionStore } from '../../auth/session.store';
@@ -51,6 +51,8 @@ import { BanDialog } from './ban-dialog';
           [busyAccountId]="accounts.busyAccountId()"
           (banRequested)="askToBan($event)"
           (unbanRequested)="unban($event)"
+          (revokeSessionsRequested)="revokeSessions($event)"
+          (removeTwoFactorRequested)="removeTwoFactor($event)"
         />
         <app-accounts-pagination
           [page]="accounts.page()"
@@ -72,6 +74,7 @@ export default class AdminPage {
   protected readonly accounts = inject(AdminAccountsFacade);
   private readonly session = inject(SessionStore);
   private readonly router = inject(Router);
+  private readonly document = inject(DOCUMENT);
   private readonly accountsHeading = viewChild.required<ElementRef<HTMLElement>>('accountsHeading');
 
   protected readonly banTarget = signal<AccountRow | null>(null);
@@ -101,6 +104,18 @@ export default class AdminPage {
 
   protected unban(row: AccountRow): void {
     void this.accounts.unban(row);
+  }
+
+  protected async revokeSessions(row: AccountRow): Promise<void> {
+    if (await this.accounts.revokeSessions(row)) this.focusRow(row);
+  }
+
+  protected async removeTwoFactor(row: AccountRow): Promise<void> {
+    if (await this.accounts.removeTwoFactor(row)) this.focusRow(row);
+  }
+
+  private focusRow(row: AccountRow): void {
+    this.document.getElementById(`account-${row.id}`)?.focus();
   }
 
   private focusAccounts(): void {

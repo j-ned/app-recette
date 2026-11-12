@@ -31,7 +31,12 @@ interface AccountSecurityEvent {
 }
 
 type AdminAction =
-  'admin-accounts-list' | 'admin-account-ban' | 'admin-account-unban' | 'admin-role-change';
+  | 'admin-accounts-list'
+  | 'admin-account-ban'
+  | 'admin-account-unban'
+  | 'admin-sessions-revoke'
+  | 'admin-two-factor-remove'
+  | 'admin-role-change';
 
 /** Ni email, ni motif, ni terme de recherche : des identifiants opaques seulement. */
 export interface AdminAuditEvent {

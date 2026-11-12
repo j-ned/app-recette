@@ -1,12 +1,15 @@
 import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom, map } from 'rxjs';
+import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
+import type { ConfirmationRequest } from '../../core/dialogs/confirmation-request';
 import { toAppError } from '../../core/http/http-problem';
 import type { AdminAccountPage, BanAccountInput } from '../../core/models/admin-account.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
 import { SessionStore } from '../auth/session.store';
 import { adminFailureNotice } from './admin-failure';
 import { type AccountRow, toAccountRow } from './domain/account-row';
+import { sessionsRevocationRequest, twoFactorRemovalRequest } from './domain/admin-confirmations';
 import { type AccountsQuery, AdminAccountsGateway } from './domain/admin-accounts.gateway';
 
 type ShownPage = Readonly<{ page: AdminAccountPage; searchedFor: string }>;
@@ -16,6 +19,7 @@ export class AdminAccountsFacade {
   private readonly gateway = inject(AdminAccountsGateway);
   private readonly notifications = inject(NotificationStore);
   private readonly session = inject(SessionStore);
+  private readonly confirmations = inject(ConfirmationFacade);
   private readonly query = signal<AccountsQuery>({ q: '', page: 1 });
 
   private readonly accounts = rxResource({
@@ -68,23 +72,54 @@ export class AdminAccountsFacade {
     this.accounts.reload();
   }
 
-  ban(row: AccountRow, input: BanAccountInput): Promise<void> {
+  /** Chaque action rend `true` seulement si elle a abouti : annulée, ignorée ou refusée, `false`. */
+  ban(row: AccountRow, input: BanAccountInput): Promise<boolean> {
     return this.act(row, this.gateway.ban(row.id, input), `Compte de ${row.name} banni.`);
   }
 
-  unban(row: AccountRow): Promise<void> {
+  unban(row: AccountRow): Promise<boolean> {
     return this.act(row, this.gateway.unban(row.id), `Compte de ${row.name} débanni.`);
   }
 
-  private async act(row: AccountRow, command: Observable<void>, success: string): Promise<void> {
-    if (this.actingOn() !== null) return;
+  revokeSessions(row: AccountRow): Promise<boolean> {
+    return this.confirmThenAct(
+      row,
+      sessionsRevocationRequest(row.name),
+      this.gateway.revokeSessions(row.id),
+      `Sessions de ${row.name} révoquées.`,
+    );
+  }
+
+  removeTwoFactor(row: AccountRow): Promise<boolean> {
+    return this.confirmThenAct(
+      row,
+      twoFactorRemovalRequest(row.name),
+      this.gateway.removeTwoFactor(row.id),
+      `Double authentification de ${row.name} retirée.`,
+    );
+  }
+
+  private async confirmThenAct(
+    row: AccountRow,
+    request: ConfirmationRequest,
+    command: Observable<void>,
+    success: string,
+  ): Promise<boolean> {
+    if (this.actingOn() !== null || !(await this.confirmations.ask(request))) return false;
+    return this.act(row, command, success);
+  }
+
+  private async act(row: AccountRow, command: Observable<void>, success: string): Promise<boolean> {
+    if (this.actingOn() !== null) return false;
     this.actingOn.set(row.id);
     try {
       await firstValueFrom(command, { defaultValue: undefined });
       this.notifications.notify({ kind: 'success', text: success });
       this.accounts.reload();
+      return true;
     } catch (cause) {
       await this.recoverFrom(cause);
+      return false;
     } finally {
       this.actingOn.set(null);
     }
@@ -93,7 +128,7 @@ export class AdminAccountsFacade {
   private async recoverFrom(cause: unknown): Promise<void> {
     this.notifications.notify(adminFailureNotice(cause));
     const error = toAppError(cause);
-    if (error.kind === 'not-found') {
+    if (error.kind === 'not-found' || error.kind === 'conflict') {
       this.accounts.reload();
     } else if (error.kind === 'forbidden' && error.code === undefined) {
       // Un refus sans code dit que le rôle a été retiré : la page quitte l'espace sur la session relue.

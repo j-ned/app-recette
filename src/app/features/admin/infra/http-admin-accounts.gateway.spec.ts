@@ -11,6 +11,8 @@ import {
   anAdminAccount,
   isAccountsRead,
   isBan,
+  isRemoveTwoFactor,
+  isRevokeSessions,
   isUnban,
 } from '../testing/admin-http';
 
@@ -124,5 +126,53 @@ describe('HttpAdminAccountsGateway', () => {
       );
 
     await expect(done).rejects.toMatchObject({ status: 403, error: { code: 'ADMIN_TARGET' } });
+  });
+
+  it('révoque les sessions d’un compte en DELETE sans corps', async () => {
+    const done = firstValueFrom(gateway.revokeSessions('account-bob'));
+
+    const req = httpMock.expectOne(isRevokeSessions('account-bob'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toBeNull();
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it('retire la double authentification d’un compte en DELETE sans corps', async () => {
+    const done = firstValueFrom(gateway.removeTwoFactor('account-bob'));
+
+    const req = httpMock.expectOne(isRemoveTwoFactor('account-bob'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toBeNull();
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it.each([
+    ['sessions', (id: string) => gateway.revokeSessions(id), isRevokeSessions],
+    ['two-factor', (id: string) => gateway.removeTwoFactor(id), isRemoveTwoFactor],
+  ])('encode l’identifiant du compte dans le chemin …/%s', (segment, act, matcher) => {
+    void firstValueFrom(act('compte/étrange'));
+
+    const req = httpMock.expectOne(matcher('compte/étrange'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.url).toBe(`/api/admin/accounts/compte%2F%C3%A9trange/${segment}`);
+  });
+
+  it('propage le refus d’une double authentification déjà retirée', async () => {
+    const done = firstValueFrom(gateway.removeTwoFactor('account-bob'));
+
+    httpMock
+      .expectOne(isRemoveTwoFactor('account-bob'))
+      .flush(
+        { code: 'TWO_FACTOR_NOT_ENABLED', title: 'Double authentification inactive' },
+        { status: 409, statusText: 'Conflict' },
+      );
+
+    await expect(done).rejects.toMatchObject({
+      status: 409,
+      error: { code: 'TWO_FACTOR_NOT_ENABLED' },
+    });
   });
 });

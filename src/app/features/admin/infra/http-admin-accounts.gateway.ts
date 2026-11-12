@@ -10,7 +10,7 @@ import { type AccountsQuery, AdminAccountsGateway } from '../domain/admin-accoun
 
 const ACCOUNTS_PATH = '/api/admin/accounts';
 
-const banPathOf = (id: string): string => `${ACCOUNTS_PATH}/${encodeURIComponent(id)}/ban`;
+const accountPathOf = (id: string): string => `${ACCOUNTS_PATH}/${encodeURIComponent(id)}`;
 
 @Injectable()
 export class HttpAdminAccountsGateway implements AdminAccountsGateway {
@@ -24,10 +24,22 @@ export class HttpAdminAccountsGateway implements AdminAccountsGateway {
   }
 
   ban(id: string, input: BanAccountInput): Observable<void> {
-    return this.http.post<unknown>(banPathOf(id), input).pipe(map(() => undefined));
+    return this.http.post<unknown>(`${accountPathOf(id)}/ban`, input).pipe(map(() => undefined));
   }
 
   unban(id: string): Observable<void> {
-    return this.http.delete<unknown>(banPathOf(id)).pipe(map(() => undefined));
+    return this.delete(`${accountPathOf(id)}/ban`);
+  }
+
+  revokeSessions(id: string): Observable<void> {
+    return this.delete(`${accountPathOf(id)}/sessions`);
+  }
+
+  removeTwoFactor(id: string): Observable<void> {
+    return this.delete(`${accountPathOf(id)}/two-factor`);
+  }
+
+  private delete(path: string): Observable<void> {
+    return this.http.delete<unknown>(path).pipe(map(() => undefined));
   }
 }

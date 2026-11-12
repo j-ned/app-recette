@@ -40,4 +40,7 @@ export interface AccountAdministration {
     ban: { readonly reason: string; readonly expiresAt: Date | null },
   ): Promise<void>;
   unban(target: ManageableAccount): Promise<void>;
+  revokeSessions(target: ManageableAccount): Promise<void>;
+  /** Efface secret et codes de secours, puis révoque ses sessions. */
+  removeTwoFactor(target: ManageableAccount): Promise<'removed' | 'not-enabled'>;
 }

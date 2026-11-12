@@ -13,7 +13,7 @@ interface AdapterContext {
     AuthContext['internalAdapter'],
     'listUsers' | 'countTotalUsers' | 'findUserById' | 'updateUser' | 'deleteUserSessions'
   >;
-  readonly adapter: Pick<AuthContext['adapter'], 'findMany'>;
+  readonly adapter: Pick<AuthContext['adapter'], 'findMany' | 'deleteMany'>;
 }
 
 const absentAsNull = <T extends z.ZodType>(schema: T) =>
@@ -106,6 +106,22 @@ export function createBetterAuthAdministration(
         banReason: null,
         banExpires: null,
       });
+    },
+    async revokeSessions(target) {
+      const { internalAdapter } = await context();
+      await internalAdapter.deleteUserSessions(target.id);
+    },
+    // Séquence du `disable` du plugin twoFactor, suivie de la révocation de toutes les sessions.
+    async removeTwoFactor(target) {
+      if (!target.twoFactorEnabled) return 'not-enabled';
+      const { internalAdapter, adapter } = await context();
+      await internalAdapter.updateUser(target.id, { twoFactorEnabled: false });
+      await adapter.deleteMany({
+        model: 'twoFactor',
+        where: [{ field: 'userId', value: target.id }],
+      });
+      await internalAdapter.deleteUserSessions(target.id);
+      return 'removed';
     },
   };
 }

@@ -10,5 +10,8 @@ export function adminFailureNotice(cause: unknown): NoticeMessage {
   if (error.kind === 'forbidden' && error.code !== undefined && REFUSED_TARGETS.has(error.code)) {
     return { kind: 'error', text: 'Cette action est impossible sur ce compte.' };
   }
+  if (error.kind === 'conflict' && error.code === 'TWO_FACTOR_NOT_ENABLED') {
+    return { kind: 'info', text: 'La double authentification n’est déjà plus active.' };
+  }
   return failureNotice(cause);
 }

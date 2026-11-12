@@ -17,6 +17,8 @@ import {
   anAdminAccount,
   isAccountsRead,
   isBan,
+  isRemoveTwoFactor,
+  isRevokeSessions,
   isUnban,
   noContent,
   servePage,
@@ -225,7 +227,7 @@ describe('AdminPage — /admin', () => {
       'Actif',
       'Désactivée',
       '2 sessions actives',
-      'Bannir',
+      'Bannir Révoquer les sessions',
     ]);
   });
 
@@ -423,7 +425,7 @@ describe('AdminPage — /admin', () => {
         [BOB, CHLOE, EMMA].map((account) =>
           actionsOf(account).getAllByRole('button').map(normalized),
         ),
-      ).toEqual([['Bannir'], ['Débannir'], ['Débannir']]);
+      ).toEqual([['Bannir', 'Révoquer les sessions'], ['Débannir'], ['Débannir']]);
       expect(
         within(table()).getByRole('button', { name: 'Bannir', description: /Bob Martin/ }),
       ).toBe(actionsOf(BOB).getByRole('button', { name: 'Bannir' }));
@@ -681,6 +683,259 @@ describe('AdminPage — /admin', () => {
     it('n’a aucune violation axe, modale de bannissement ouverte', async () => {
       const app = await openAdmin();
       const { dialog } = await app.askToBan(BOB);
+
+      const results = await axe.run(app.root, AXE_OPTIONS);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  describe('révoquer les sessions et retirer la double authentification', () => {
+    const IRIS = anAdminAccount({
+      id: 'account-iris',
+      name: 'Iris Caron',
+      email: 'iris@example.com',
+      twoFactorEnabled: true,
+      activeSessions: 1,
+    });
+    const JULES = anAdminAccount({
+      id: 'account-jules',
+      name: 'Jules Faure',
+      email: 'jules@example.com',
+      twoFactorEnabled: true,
+      activeSessions: 0,
+    });
+    const PAGE = anAccountPage([ANA, BOB, CHLOE, DENIS, IRIS, JULES]);
+
+    const REVOKE = {
+      button: 'Révoquer les sessions',
+      title: (name: string) => `Révoquer les sessions de ${name} ?`,
+      message: 'Toutes ses sessions seront fermées ; il sera déconnecté à sa prochaine action.',
+      confirm: 'Révoquer',
+      request: isRevokeSessions,
+    };
+    const REMOVE_TWO_FACTOR = {
+      button: 'Retirer la 2FA',
+      title: (name: string) => `Retirer la double authentification de ${name} ?`,
+      message:
+        'Son secret et ses codes de secours seront effacés et ses sessions fermées. Il se reconnectera avec son mot de passe et pourra la réactiver.',
+      confirm: 'Retirer',
+      request: isRemoveTwoFactor,
+    };
+    type Action = typeof REVOKE;
+
+    const openWithActions = async () => {
+      const app = await openAdmin(PAGE);
+      const confirmations = () => app.view.queryAllByRole('alertdialog');
+      const askTo = async (action: Action, account: AdminAccount) => {
+        const opener = app.actionsOf(account).getByRole('button', { name: action.button });
+        await userEvent.click(opener);
+        await app.settle();
+        const dialog = asDialog(
+          app.view.getByRole('alertdialog', {
+            name: action.title(account.name),
+            description: action.message,
+          }),
+        );
+        const inside = within(dialog);
+        const confirm = () => inside.getByRole('button', { name: action.confirm });
+        return { opener, dialog, inside, confirm };
+      };
+      const requestsOf = (action: Action, account: AdminAccount) => {
+        TestBed.tick();
+        return app.httpMock.match(action.request(account.id));
+      };
+      return { ...app, confirmations, askTo, requestsOf };
+    };
+
+    it('propose Révoquer les sessions aux comptes qui en ont et Retirer la 2FA à ceux qui l’ont activée', async () => {
+      const { actionsOf, table } = await openWithActions();
+
+      expect(
+        [BOB, CHLOE, IRIS, JULES].map((account) =>
+          actionsOf(account).getAllByRole('button').map(normalized),
+        ),
+      ).toEqual([
+        ['Bannir', 'Révoquer les sessions'],
+        ['Débannir'],
+        ['Bannir', 'Révoquer les sessions', 'Retirer la 2FA'],
+        ['Bannir', 'Retirer la 2FA'],
+      ]);
+      expect(
+        within(table()).getByRole('button', {
+          name: 'Révoquer les sessions',
+          description: /Iris Caron/,
+        }),
+      ).toBe(actionsOf(IRIS).getByRole('button', { name: 'Révoquer les sessions' }));
+      expect(
+        within(table()).getByRole('button', { name: 'Retirer la 2FA', description: /Jules Faure/ }),
+      ).toBe(actionsOf(JULES).getByRole('button', { name: 'Retirer la 2FA' }));
+      expect(actionsOf(ANA).queryAllByRole('button')).toEqual([]);
+    });
+
+    it('demande confirmation avant de révoquer, sans requête tant qu’elle est ouverte', async () => {
+      const app = await openWithActions();
+
+      const { dialog, inside } = await app.askTo(REVOKE, BOB);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(inside.getAllByRole('button').map(normalized)).toEqual(['Annuler', 'Révoquer']);
+      expect(app.requestsOf(REVOKE, BOB)).toEqual([]);
+    });
+
+    it('révoque après confirmation, annonce, rafraîchit la liste et met le focus sur la ligne', async () => {
+      const app = await openWithActions();
+      const { confirm } = await app.askTo(REVOKE, BOB);
+
+      await userEvent.click(confirm());
+      const revoke = await app.pending(isRevokeSessions(BOB.id));
+      expect(revoke.request.body).toBeNull();
+      noContent(revoke);
+      const reread = await app.pendingRead();
+      servePage(withAccount(PAGE, anAdminAccount({ ...BOB, activeSessions: 0 })))(reread);
+      await app.settle();
+
+      expect(accountsQueryOf(reread.request)).toEqual({ page: '1' });
+      expect(app.confirmations()).toEqual([]);
+      expect(app.toasts()).toEqual(['Succès : Sessions de Bob Martin révoquées.']);
+      expect(normalized(app.cellOf(BOB, 4))).toBe('Aucune session');
+      expect(app.actionsOf(BOB).getAllByRole('button').map(normalized)).toEqual(['Bannir']);
+      expect(document.activeElement).toBe(app.rowHeaderOf(BOB));
+    });
+
+    it('retire la 2FA après confirmation, annonce, rafraîchit la liste et met le focus sur la ligne', async () => {
+      const app = await openWithActions();
+      const { confirm } = await app.askTo(REMOVE_TWO_FACTOR, IRIS);
+
+      await userEvent.click(confirm());
+      const removal = await app.pending(isRemoveTwoFactor(IRIS.id));
+      expect(removal.request.body).toBeNull();
+      noContent(removal);
+      servePage(
+        withAccount(PAGE, anAdminAccount({ ...IRIS, twoFactorEnabled: false, activeSessions: 0 })),
+      )(await app.pendingRead());
+      await app.settle();
+
+      expect(app.confirmations()).toEqual([]);
+      expect(app.toasts()).toEqual(['Succès : Double authentification de Iris Caron retirée.']);
+      expect(normalized(app.cellOf(IRIS, 3))).toBe('Désactivée');
+      expect(app.actionsOf(IRIS).getAllByRole('button').map(normalized)).toEqual(['Bannir']);
+      expect(document.activeElement).toBe(app.rowHeaderOf(IRIS));
+    });
+
+    it.each([
+      ['révocation', 'Annuler', REVOKE, BOB],
+      ['révocation', 'Échap', REVOKE, BOB],
+      ['retrait de la 2FA', 'Annuler', REMOVE_TWO_FACTOR, IRIS],
+      ['retrait de la 2FA', 'Échap', REMOVE_TWO_FACTOR, IRIS],
+    ])(
+      'n’envoie rien quand la confirmation de %s est annulée par %s, focus rendu au bouton',
+      async (_action, way, action, account) => {
+        const app = await openWithActions();
+        const { opener, inside } = await app.askTo(action, account);
+
+        if (way === 'Échap') await userEvent.keyboard('{Escape}');
+        else await userEvent.click(inside.getByRole('button', { name: 'Annuler' }));
+        await app.settle();
+
+        expect(app.confirmations()).toEqual([]);
+        expect(app.requestsOf(action, account)).toEqual([]);
+        expect(app.toasts()).toEqual([]);
+        expect(document.activeElement).toBe(opener);
+      },
+    );
+
+    it('ignore un second clic pendant l’envoi, sans nouvelle confirmation', async () => {
+      const app = await openWithActions();
+      const { opener, confirm } = await app.askTo(REVOKE, BOB);
+      await userEvent.click(confirm());
+      const revoke = await app.pending(isRevokeSessions(BOB.id));
+
+      await userEvent.click(opener);
+      await app.settle();
+
+      expect(app.confirmations()).toEqual([]);
+      expect(app.requestsOf(REVOKE, BOB)).toEqual([]);
+      expect(app.rowOf(BOB).getAttribute('aria-busy')).toBe('true');
+
+      noContent(revoke);
+      servePage(withAccount(PAGE, anAdminAccount({ ...BOB, activeSessions: 0 })))(
+        await app.pendingRead(),
+      );
+      await app.settle();
+
+      expect(app.rowOf(BOB).hasAttribute('aria-busy')).toBe(false);
+    });
+
+    it('signale une 2FA déjà retirée et rafraîchit la liste', async () => {
+      const app = await openWithActions();
+      const { confirm } = await app.askTo(REMOVE_TWO_FACTOR, IRIS);
+      await userEvent.click(confirm());
+
+      refuse(409, {
+        type: 'about:blank',
+        title: 'Double authentification inactive',
+        status: 409,
+        code: 'TWO_FACTOR_NOT_ENABLED',
+      })(await app.pending(isRemoveTwoFactor(IRIS.id)));
+      servePage(withAccount(PAGE, anAdminAccount({ ...IRIS, twoFactorEnabled: false })))(
+        await app.pendingRead(),
+      );
+      await app.settle();
+
+      expect(app.toasts()).toEqual([
+        'Information : La double authentification n’est déjà plus active.',
+      ]);
+      expect(normalized(app.cellOf(IRIS, 3))).toBe('Désactivée');
+      expect(app.actionsOf(IRIS).queryByRole('button', { name: 'Retirer la 2FA' })).toBeNull();
+    });
+
+    it('signale un compte disparu au retrait de la 2FA et rafraîchit la liste', async () => {
+      const app = await openWithActions();
+      const { confirm } = await app.askTo(REMOVE_TWO_FACTOR, JULES);
+      await userEvent.click(confirm());
+
+      refuse(404, { type: 'about:blank', title: 'Ressource introuvable', status: 404 })(
+        await app.pending(isRemoveTwoFactor(JULES.id)),
+      );
+      servePage(withoutAccount(PAGE, JULES))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Avertissement : Ce compte n’existe plus.']);
+      expect(
+        within(app.table())
+          .getAllByRole('rowheader')
+          .filter((header) => within(header).queryByText(JULES.name) !== null),
+      ).toEqual([]);
+    });
+
+    it('annonce l’échec avec le délai sur 429, sans relire la liste', async () => {
+      const app = await openWithActions();
+      const { confirm } = await app.askTo(REVOKE, BOB);
+      await userEvent.click(confirm());
+
+      (await app.pending(isRevokeSessions(BOB.id))).flush(null, {
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: { 'Retry-After': '30' },
+      });
+      await app.settle();
+
+      expect(app.toasts()).toEqual([
+        'Avertissement : Trop de requêtes. Réessayez dans 30 secondes.',
+      ]);
+      expect(app.noReadInFlight()).toEqual([]);
+      expect(normalized(app.cellOf(BOB, 4))).toBe('2 sessions actives');
+    });
+
+    it('n’a aucune violation axe, confirmation ouverte', async () => {
+      const app = await openWithActions();
+      const { dialog } = await app.askTo(REMOVE_TWO_FACTOR, IRIS);
 
       const results = await axe.run(app.root, AXE_OPTIONS);
 

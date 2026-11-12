@@ -1008,6 +1008,77 @@ ligne` ; `n’envoie rien quand la confirmation est annulée` ; `retire la 2FA a
 `n’affiche Retirer la 2FA que si elle est active` ; `signale une 2FA déjà retirée et rafraîchit`
 (409) ; `annonce l’échec avec le délai sur 429`.
 
+**RED (qa)** — fichiers (nombre de tests neufs) :
+
+- `server/admin/admin-sessions-two-factor.spec.ts` (13, PGlite, `Clock` figée au 2026-11-08 12:00 UTC) :
+  révocation → 204, les 2 sessions de Bob (lien de vérification + mot de passe) → `get-session` nul, session de
+  l’admin intacte, liste `{ active, twoFactorEnabled: false, activeSessions: 0 }` ; reconnexion par mot de passe
+  possible après révocation (révoquer n’est pas bannir) ; 204 sur un compte sans session ; retrait de la 2FA → 204,
+  ligne `two_factors` de Bob absente, ses 2 sessions nulles, liste `twoFactorEnabled: false`, 0 session, **et** la
+  2FA et la session de Carl intactes ; après retrait : `sign-in/email` → 200 sans `twoFactorRedirect`, session
+  ouverte, puis `two-factor/enable` + `verify-totp` → liste `twoFactorEnabled: true`, une ligne `two_factors`, et
+  la connexion suivante redemande le défi ; 409 problem+json `code: 'TWO_FACTOR_NOT_ENABLED'` sans couper la
+  session ni rien modifier ; `describe.each` × 2 routes : `SELF_TARGET` / `ADMIN_TARGET` (titres exacts, sessions
+  intactes) et 404 avec l’événement `refused` + `targetId` ; journal exact (égalité stricte) : révocation et retrait
+  `succeeded`, puis second retrait (409) `refused`, `actorId` / `targetId` / `at`.
+- `server/admin/admin-access.spec.ts` (+4) : lignes `DELETE /api/admin/accounts/user-bob/sessions` et
+  `…/two-factor` ajoutées à `ADMIN_ROUTES` (401 / 403 × 2).
+- `src/app/features/admin/ui/admin-page.spec.ts` (13, `describe('révoquer les sessions et retirer la double
+authentification')`, application complète, `ConfirmDialog` du shell) : page de 6 comptes (Iris : 2FA + 1 session ;
+  Jules : 2FA, 0 session) ; boutons d’une ligne dans l’ordre `Bannir` / `Révoquer les sessions` / `Retirer la 2FA`,
+  « Révoquer » seulement si `activeSessions > 0`, « Retirer la 2FA » seulement si active, chacun décrit par sa ligne,
+  aucun bouton sur son propre compte même avec 2FA et session ; `alertdialog` modal nommé par le titre et décrit par
+  le message du plan § 6, boutons « Annuler » puis « Révoquer », aucune requête tant qu’elle est ouverte ; révocation
+  confirmée → `DELETE …/sessions` sans corps, relecture `?page=1`, toast « Succès : Sessions de Bob Martin
+  révoquées. », « Aucune session », bouton retiré, focus sur le `rowheader` de la ligne ; retrait confirmé → `DELETE
+…/two-factor`, toast « Succès : Double authentification de Iris Caron retirée. », « Désactivée », focus sur la
+  ligne ; Annuler / Échap × 2 actions (`it.each`) → aucune requête, aucun toast, focus rendu au bouton ; second clic
+  en vol → ni confirmation ni requête, ligne `aria-busy` puis retiré ; 409 → « Information : La double
+  authentification n’est déjà plus active. » + relecture ; 404 → « Avertissement : Ce compte n’existe plus. » +
+  relecture sans la ligne ; 429 `Retry-After: 30` → « Avertissement : Trop de requêtes. Réessayez dans 30
+  secondes. », aucune relecture ; axe sans violation, confirmation ouverte.
+- `src/app/features/admin/infra/http-admin-accounts.gateway.spec.ts` (+5) : `revokeSessions` / `removeTwoFactor` en
+  `DELETE` sans corps, identifiant encodé sur les deux chemins (`it.each`), refus 409 propagé avec son `code`.
+- `src/app/features/admin/admin-failure.spec.ts` (+2) : 409 `TWO_FACTOR_NOT_ENABLED` → `info` « La double
+  authentification n’est déjà plus active. » ; 409 sans code → message générique de `failureNotice` (garde de
+  discriminance : vert dès le RED, il tue une implémentation qui rendrait tout 409 en `info`).
+- Harnais `admin-http.ts` : `isRevokeSessions(id)`, `isRemoveTwoFactor(id)` (chemin encodé).
+
+Contrat modifié (boutons visibles selon l’état) : Bob (2 sessions) gagne « Révoquer les sessions ». Dans
+`admin-page.spec.ts`, `affiche le titre Administration…` attend la cellule Actions de Bob `'Bannir Révoquer les
+sessions'` et `propose Bannir aux membres actifs…` attend `['Bannir', 'Révoquer les sessions']` pour Bob. Valeurs
+attendues changées à dessein : rouges d’assertion, comptés ci-dessous.
+
+Écarts et choix au RED :
+
+- « Révoquer les sessions » n’est affiché qu’aux comptes ayant au moins une session active (demande de la session
+  principale : actions « visibles selon l’état ») ; le plan § 6 le liste sans condition. La route reste idempotente
+  (204 sans session).
+- Révoquer n’est pas bannir : la reconnexion après révocation est épinglée (non demandée par le plan).
+- Pas de `admin-confirmations.spec.ts` : les trois champs de chaque `ConfirmationRequest` sont épinglés par la page
+  (nom, description, libellé du bouton de confirmation) ; un spec isolé imposerait un module que le plan laisse libre.
+- Focus après un échec (409, 404, 429) non épinglé (plan muet) ; titre du problem 409 non épinglé (plan muet).
+- Ordre serveur épinglé : `SELF_TARGET` passe avant 409 (l’admin n’a pas de 2FA dans ce cas).
+- Non testés : 413, 429 serveur (budget `admin` partagé, déjà couvert par la liste).
+
+Scaffold dû au GREEN : `pnpm typecheck` ne garde que 5 erreurs, dans `tsconfig.spec.json`, toutes de cette nature :
+`TS2339` sur `revokeSessions` / `removeTwoFactor` de `HttpAdminAccountsGateway`. `tsconfig.app` et `tsconfig.server`
+verts. Lint : 11 erreurs `no-unsafe-*`, toutes en cascade de ces symboles, dans ce seul fichier. Format vert. Le
+builder Angular ne compile pas ce fichier tant que les symboles manquent : la preuve front est prise sans lui (5 tests
+neufs, rouges par symbole manquant, qui entrent au GREEN).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le 2026-11-12 18:46,
+17 failed / 1569 total, et `pnpm run test --exclude app/features/admin/infra/http-admin-accounts.gateway.spec.ts`
+le 2026-11-12 18:48 après `pnpm ng cache clean`, 16 failed / 1952 total). Nature : serveur, uniquement des
+assertions — `expected 404 to be 204` (route absente, `app.notFound`) une fois les préconditions passées (2FA
+activée, ligne `two_factors` présente, sessions lisibles, défi `twoFactorRedirect`), problem 404 au lieu de
+401 / 403 / 409, aucun événement d’audit (`expected [] to deeply equal [ … ]`, `expected undefined …`). Front :
+3 égalités profondes (boutons d’une ligne : 2 tests adaptés + liste neuve), 1 égalité `{ kind: 'warning' }` au lieu
+de `info`, et 12 tests dont l’ouverture échoue sur `Unable to find … role "button" and name "Révoquer les sessions"
+/ "Retirer la 2FA"` (bouton absent : leurs assertions de confirmation, requête, toast et focus ne peuvent s’exercer
+qu’après). Aucune erreur de harnais, de DI ni d’expiration ; `security-page.spec.ts` vert dans cette exécution. Les
+1552 autres tests serveur et 1936 tests front restent verts.
+
 ### Tranche 6 — supprimer un compte et finitions
 
 **Routes** — `server/admin/admin-account-delete.spec.ts` (PGlite, `eraseAccountData` composé comme
@@ -1035,6 +1106,7 @@ production avec l'accord de l'utilisateur.
 - **Tranche 2 — l’espace `/admin` en lecture** : GREEN front 1906 passed / 1906 total, serveur 1497 passed / 1497 total · refactor : signal `total` de la facade retiré (aucun consommateur), focus de « Comptes » sans `preventScroll` (le titre revient à l’écran, `scroll-mt-28` sous la barre fixe), colonnes Compte et État élargies (`min-w-56`) après lecture à 375 px ; passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 3 — bannir, débannir, connexion refusée** : GREEN serveur 1552 passed / 1552 total, front 1913 passed / 1913 total · refactor : `manageable` de `toAdminAccountView` lu dans `decideAccountAction` (une seule règle « ni soi-même, ni un admin »), passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 4 — bannir et débannir depuis `/admin`** : GREEN front 1946 passed / 1946 total, serveur rapide 1223 passed / 1512 total (289 Postgres sautés par `test:server:quick`) · refactor : aucun (passe manuelle, simplify indisponible en sous-agent) ; correctif trouvé au verify, tests inchangés : région du tableau en `relative` (le texte masqué « Aucune action possible » débordait la page à 375 px)
+- **Tranche 5 — sessions et second facteur** : GREEN serveur 1569 passed / 1569 total, front 1966 passed / 1966 total · refactor : aucun (passe manuelle, simplify indisponible en sous-agent : noms, wrappers, presenter et répétitions relus sur le diff, rien à reprendre)
 
 ## Implémentation
 
@@ -1154,6 +1226,29 @@ production avec l'accord de l'utilisateur.
   texte `sr-only` (absolu) de la colonne « Actions » sortait de la région et élargissait la page à 1061 px à 375 px de
   large. Classe déjà présente dans la feuille globale, aucun test modifié.
 - Bundle initial : **994,81 kB** (avant : 994,86 kB), aucun avertissement. Chunk lazy `admin-routes` : 20,14 kB.
+
+### Tranche 5
+
+- Port serveur : `revokeSessions` (`deleteUserSessions`) et `removeTwoFactor` → `'removed' | 'not-enabled'`. Le retrait
+  suit le `disable` du plugin `twoFactor` (vérifié dans `better-auth/dist/plugins/two-factor/index.mjs`) :
+  `updateUser({ twoFactorEnabled: false })`, suppression de la ligne `twoFactor` (`adapter.deleteMany`, au lieu du
+  `adapter.delete` du plugin : une ligne par compte, même effet), puis `deleteUserSessions`. `not-enabled` est décidé sur
+  le compte relu par `find` juste avant (aucune écriture dans ce cas).
+- Routes `DELETE …/:id/sessions` et `…/:id/two-factor`, même chaîne que le bannissement. `onManageable` reçoit
+  désormais une écriture qui rend la `Response` (`noContent(c)` ou le 409 `TWO_FACTOR_NOT_ENABLED`, titre
+  « Double authentification déjà inactive ») : l'ordre 404 → 403 `SELF_TARGET` / `ADMIN_TARGET` → 409 tient par
+  construction. `AdminAction` gagne `admin-sessions-revoke` et `admin-two-factor-remove`.
+- Front : gateway `revokeSessions` / `removeTwoFactor` (`DELETE` sans corps, chemins par `accountPathOf`) ;
+  confirmations dans `domain/admin-confirmations.ts` (textes du plan § 6) ; `adminFailureNotice` : 409
+  `TWO_FACTOR_NOT_ENABLED` → `info`, tout autre 409 → `failureNotice`.
+- Facade : les actions rendent `Promise<boolean>` (`true` = aboutie) plutôt que `'done' | 'cancelled' | 'failed'` :
+  la page ne distingue que « aboutie » (focus sur la ligne) du reste, aucun consommateur ne sépare annulation et
+  échec. Une action en vol est ignorée **avant** d'ouvrir la confirmation (second clic sans modale). Relecture de la
+  liste sur 404 **et** 409.
+- `AccountActions` : « Révoquer les sessions » si `activeSessions > 0`, « Retirer la 2FA » si `twoFactorEnabled`,
+  décrits par la ligne comme « Bannir ». `AdminPage` met le focus sur le `th` de la ligne (`DOCUMENT.getElementById`)
+  quand l'action aboutit ; après une annulation, `ModalDialog` rend le focus à l'ouvreur.
+- Bundle initial : **994,81 kB** (inchangé), aucun avertissement. Chunk lazy `admin-routes` : 23,11 kB (20,14 kB avant).
 
 ## Verify
 
@@ -1321,3 +1416,60 @@ projet subit ce comportement, `ConfirmDialog` compris : il ne vient pas de la tr
 **Non vérifié au navigateur** : 404 / 403 `ADMIN_TARGET` / 403 sans code (prouvés par `admin-page.spec.ts` ; l'API refuse
 déjà ces cas en amont de l'interface), contraste réel des nouveaux contrôles (classes reprises de `ConfirmDialog` et des
 boutons secondaires existants, ratios du plan § 6).
+
+### Tranche 5 (angular-expert, 2026-11-12)
+
+API sur `http://localhost:3001` lancée par un script jetable du scratchpad : `createApp` + `createAuth` sur **PGlite migré
+en mémoire** (aucune base distante), journal `consoleSecurityLog`. Comptes inscrits par l'API, emails marqués vérifiés,
+Ana promue par `assignRole`, Bob connecté deux fois, Chloé une fois, Iris et Jules avec 2FA activée par le vrai parcours
+(`two-factor/enable` + `verify-totp`). Application réelle sur `http://localhost:4201` (`ng serve`, proxy vers 3001).
+Surfaces touchées et atteignables : `/admin` (colonne « Actions ») et les deux routes.
+
+**Steps — API** (`curl`, cookie d'Ana, en-tête `origin: http://localhost:4201`) :
+
+1. Liste : Bob `{ twoFactorEnabled: false, activeSessions: 2 }`.
+2. `DELETE /api/admin/accounts/{Bob}/sessions` → 204 ; liste : Bob `activeSessions: 0`.
+3. `DELETE …/{Ana}/sessions` → 403 `SELF_TARGET` « Action impossible sur votre propre compte ».
+4. `DELETE …/{Chloé}/two-factor` (sans 2FA) → 409 `application/problem+json`, `code: TWO_FACTOR_NOT_ENABLED` ; Chloé
+   garde sa session (`activeSessions: 1`).
+5. `DELETE …/inconnu/sessions` → 404 ; sans cookie `DELETE …/{Bob}/two-factor` → 401.
+6. `DELETE …/{Jules}/two-factor` → 204 ; liste : Jules `{ twoFactorEnabled: false, activeSessions: 0 }` ; Jules se
+   reconnecte par mot de passe → 200 **sans** `twoFactorRedirect`.
+
+**Steps — navigateur** (connexion d'Ana par `/connexion?returnUrl=%2Fadmin`) :
+
+7. Boutons par ligne : Jules et Chloé « Bannir · Révoquer les sessions » ; Iris « Bannir · Révoquer les sessions ·
+   Retirer la 2FA » ; Bob (0 session) « Bannir » ; Ana « — » (« Aucune action possible »).
+8. « Révoquer les sessions » de Chloé → `alertdialog` modal (`:modal`) « Révoquer les sessions de Chloé Durand ? », texte
+   du plan, focus sur « Annuler » ; **Échap** → modale fermée, focus rendu au bouton de Chloé (`aria-describedby` de sa
+   ligne), aucune requête.
+9. « Retirer la 2FA » d'Iris → « Retirer la double authentification de Iris Caron ? » ; « Annuler » → fermée, focus rendu
+   au bouton, aucune requête.
+10. « Retirer la 2FA » d'Iris puis « Retirer » → `DELETE …/two-factor` 204, toast « Succès : Double authentification de
+    Iris Caron retirée. », ligne « Désactivée · Aucune session · Bannir », focus sur le `th` de la ligne d'Iris.
+11. « Révoquer les sessions » de Chloé puis « Révoquer » → `DELETE …/sessions` 204, toast « Succès : Sessions de Chloé
+    Durand révoquées. », ligne « Aucune session · Bannir », focus sur le `th` de la ligne de Chloé.
+
+**Verdict : PASS.**
+
+**Capture** : `/admin` après le retrait de la 2FA d'Iris (ligne « Désactivée », toast affiché), prise dans le panneau
+navigateur de la session. Journal de l'API, extrait :
+
+```
+{"action":"admin-sessions-revoke","outcome":"succeeded","actorId":"CFYs…","targetId":"hdGx…","at":"2026-11-12T17:59:38.457Z"}
+{"action":"admin-sessions-revoke","outcome":"refused","actorId":"CFYs…","targetId":"CFYs…","at":"2026-11-12T17:59:38.495Z"}
+{"action":"admin-two-factor-remove","outcome":"refused","actorId":"CFYs…","targetId":"6wGi…","at":"2026-11-12T17:59:38.512Z"}
+{"action":"admin-two-factor-remove","outcome":"succeeded","actorId":"CFYs…","targetId":"dQo7…","at":"2026-11-12T18:00:44.786Z"}
+--> DELETE /api/admin/accounts/dQo7…/two-factor 204 19ms
+{"action":"admin-sessions-revoke","outcome":"succeeded","actorId":"CFYs…","targetId":"6wGi…","at":"2026-11-12T18:00:56.000Z"}
+--> DELETE /api/admin/accounts/6wGi…/sessions 204 12ms
+```
+
+**Console** : aucune erreur (`read_console_messages`, filtre erreurs) ; 0 ligne `error` / `exception` dans les journaux de
+l'API et de `ng serve`. Serveurs arrêtés par groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+**Note d'environnement** : `tabs_context` donnait le panneau navigateur « masqué », l'Échap a pourtant fermé la
+confirmation (étape 8).
+
+**Non vérifié au navigateur** : 409 et 429 dans l'interface, second clic en vol (prouvés par `admin-page.spec.ts`),
+rendu à 375 px des nouveaux boutons (classes identiques à « Bannir », boutons en `flex-wrap`).

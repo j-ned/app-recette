@@ -27,6 +27,18 @@ export const isUnban =
   (req: HttpRequest<unknown>): boolean =>
     req.method === 'DELETE' && urlOf(req).pathname === banPathOf(id);
 
+const accountPathOf = (id: string): string => `${ACCOUNTS_PATH}/${encodeURIComponent(id)}`;
+
+export const isRevokeSessions =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === `${accountPathOf(id)}/sessions`;
+
+export const isRemoveTwoFactor =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === `${accountPathOf(id)}/two-factor`;
+
 export const noContent: Reply = (req) => {
   req.flush(null, { status: 204, statusText: 'No Content' });
 };

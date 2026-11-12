@@ -13,6 +13,8 @@ const ADMIN_ROUTES = [
   { method: 'GET', path: '/api/admin/accounts' },
   { method: 'POST', path: '/api/admin/accounts/user-bob/ban' },
   { method: 'DELETE', path: '/api/admin/accounts/user-bob/ban' },
+  { method: 'DELETE', path: '/api/admin/accounts/user-bob/sessions' },
+  { method: 'DELETE', path: '/api/admin/accounts/user-bob/two-factor' },
 ] as const;
 
 const BETTER_AUTH_ADMIN_PATHS = [

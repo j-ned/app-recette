@@ -39,6 +39,11 @@ export const isRemoveTwoFactor =
   (req: HttpRequest<unknown>): boolean =>
     req.method === 'DELETE' && urlOf(req).pathname === `${accountPathOf(id)}/two-factor`;
 
+export const isDeleteAccount =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === accountPathOf(id);
+
 export const noContent: Reply = (req) => {
   req.flush(null, { status: 204, statusText: 'No Content' });
 };

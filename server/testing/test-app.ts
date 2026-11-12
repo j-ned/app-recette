@@ -20,11 +20,12 @@ export interface TestApp {
 interface TestAuthOptions {
   readonly google?: CreateAuthOptions['google'];
   readonly database?: CreateAuthOptions['database'];
+  readonly eraseAccountData?: CreateAuthOptions['eraseAccountData'];
 }
 
 export function buildTestApp(
   overrides: Partial<AppDeps> = {},
-  { google, database = { kind: 'memory' } }: TestAuthOptions = {},
+  { google, database = { kind: 'memory' }, eraseAccountData }: TestAuthOptions = {},
 ): TestApp {
   const emails = new RecordingEmailSender();
   const securityLog = new RecordingSecurityLog();
@@ -52,6 +53,7 @@ export function buildTestApp(
       rateLimiter,
       clock,
       ...(google === undefined ? {} : { google }),
+      ...(eraseAccountData === undefined ? {} : { eraseAccountData }),
     }),
     ...overrides,
   });

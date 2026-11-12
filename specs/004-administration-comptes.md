@@ -1100,6 +1100,77 @@ aucune barre horizontale de page), parcours clavier navigateur, mesure du bundle
 après (`pnpm build`), puis répétition de `0008` sur branche Neon jetable et application en
 production avec l'accord de l'utilisateur.
 
+**RED (qa)** — fichiers (nombre de tests neufs) :
+
+- `server/admin/admin-account-delete.spec.ts` (10, PGlite migré + recettes de démonstration, stores Drizzle,
+  `createPhotoLibrary` sur un `InMemoryImageStorage` sous-classé localement (panne), `eraseAccountData` composé comme
+  `compose.ts`, `Clock` figée au 2026-11-08 12:00 UTC) : Bob et Carl publient (avec photo), posent avatar, favoris,
+  commentaires et votes chez eux et l’un chez l’autre, Bob active la 2FA et garde un envoi en attente ; préconditions
+  épinglées (Bob : 1 compte, 2 sessions, 1 compte lié, 1 `two_factors`, 1 recette, 2 favoris, 2 commentaires, 2 votes,
+  3 envois ; 5 objets R2) ; suppression → 204 et **toutes** ces lignes à 0 ; R2 ne garde que les 2 objets de Carl
+  (égalité exacte) ; catalogue = démos + recette de Carl, favoris de Carl = [démo], commentaires de la démo = celui de
+  Carl, aucun sous la recette de Carl, recette de Bob → 404, votes de Carl intacts, sessions de Carl et de l’admin
+  intactes ; session de Bob nulle et `sign-in/email` → 401 ; `SELF_TARGET` / `ADMIN_TARGET` (titres exacts) sans
+  rien effacer (session et recette de l’autre admin intactes) ; 404 inconnu avec l’événement `refused` + `targetId` ;
+  journal exact (égalité stricte) : suppression `succeeded` puis seconde suppression 404 `refused`, `actorId` /
+  `targetId` / `at` ; panne R2 → 500, compte, session et recette intacts, puis nouvelle demande → 204, R2 vide, lignes
+  effacées ; `POST /api/auth/admin/remove-user` d’un admin → 404 problem+json, Bob intact (garde, vert dès le RED).
+- `server/admin/admin-access.spec.ts` (+2) : ligne `DELETE /api/admin/accounts/user-bob` ajoutée à `ADMIN_ROUTES`
+  (401 / 403).
+- `src/app/features/admin/ui/admin-page.spec.ts` (9, `describe('supprimer un compte')`, application complète, page de
+  5 comptes) : « Supprimer » décrit par sa ligne, absent sur soi-même et sur un admin ; `alertdialog` modal
+  « Supprimer le compte de Bob Martin ? » décrit par le message du plan § 6, boutons « Annuler » puis « Supprimer »,
+  aucune requête tant qu’elle est ouverte ; confirmé → `DELETE /api/admin/accounts/account-bob` sans corps, relecture
+  `?page=1`, toast « Succès : Compte de Bob Martin supprimé. », ligne absente, statut « 4 comptes », focus sur `h2`
+  « Comptes » ; Annuler / Échap (`it.each`) → aucune requête, aucun toast, lignes inchangées, focus rendu au bouton ;
+  404 → « Avertissement : Ce compte n’existe plus. » + relecture sans Bob ; 403 `ADMIN_TARGET` → « Erreur : Cette
+  action est impossible sur ce compte. », aucune relecture, ligne gardée ; parcours clavier : Tab depuis « Bannir » de
+  Bob → « Révoquer les sessions » → « Supprimer » → « Débannir » de Chloé, Maj+Tab revient sur « Supprimer », Entrée
+  ouvre la confirmation focalisée sur « Annuler », Tab → « Supprimer », Entrée supprime, toast et focus sur `h2` ;
+  axe sans violation, confirmation de suppression ouverte.
+- `src/app/features/admin/infra/http-admin-accounts.gateway.spec.ts` (+2) : `deleteAccount` en `DELETE` sans corps,
+  identifiant encodé (`/api/admin/accounts/compte%2F%C3%A9trange`).
+- Harnais : `admin-http.ts` gagne `isDeleteAccount(id)` ; `server/testing/test-app.ts` : `buildTestApp` accepte
+  `eraseAccountData` (transmis à `createAuth`, absent par défaut : aucune suite existante ne change).
+
+Contrat modifié (« Supprimer » sur chaque ligne gérable, en dernier) : dans `admin-page.spec.ts`, 5 tests des tranches
+2, 4 et 5 attendent « Supprimer » en fin de liste — cellule Actions de Bob `'Bannir Révoquer les sessions Supprimer'`,
+listes de boutons de Bob / Chloé / Emma / Iris / Jules, et `['Bannir', 'Supprimer']` après révocation (Bob) et retrait
+de la 2FA (Iris). Valeurs attendues changées à dessein : rouges d’assertion, comptés ci-dessous.
+
+Écarts et choix au RED :
+
+- Plan de test : « même jeu de données que `account-deletion.spec.ts` » repris en plus riche (deux comptes croisés,
+  avatar, envoi en attente, 2FA) ; les helpers de peuplement sont locaux au fichier (ils le sont aussi dans
+  `account-deletion.spec.ts`) : une extraction commune toucherait une suite verte hors tranche.
+- Postgres seul : la cascade est prouvée sur PGlite. En base, toutes les tables suivent `users` par `ON DELETE
+CASCADE` : c’est la suppression des **photos R2** et la reprise après panne qui discriminent l’appel à
+  `eraseAccountData` avant `deleteUser`.
+- Panne de stockage (hors plan, conséquence de « même cascade ») : 500, compte entier, puis reprise. L’audit d’un 5xx
+  n’est pas épinglé.
+- `remove-user` : déjà couvert par les 34 chemins fermés (rôle inchangé) ; le test neuf prouve qu’aucun compte n’est
+  supprimé par ce chemin. Vert dès le RED, il tue un relais qui rouvrirait l’endpoint.
+- Pas de `admin-confirmations.spec.ts` : la demande de suppression est épinglée par la page (titre, description,
+  bouton).
+- Focus après 404 / 403 non épinglé (plan muet). Second clic en vol non répété (garde commune à `act`, prouvée en
+  tranches 4 et 5).
+- Finitions hors suite : rendu 1280 / 375 px, parcours clavier au navigateur, bundle initial (`pnpm build`).
+
+Scaffold dû au GREEN : `pnpm typecheck` ne garde que 2 erreurs, dans `tsconfig.spec.json` : `TS2339` sur `deleteAccount`
+de `HttpAdminAccountsGateway` (×2). `tsconfig.app` et `tsconfig.server` verts. Lint : 4 erreurs `no-unsafe-*`, en cascade
+de ce symbole, dans ce seul fichier. Format vert. La preuve front est prise sans ce fichier (2 tests neufs, rouges par
+symbole manquant, qui entrent au GREEN).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le 2026-11-12 19:16,
+11 failed / 1581 total, et `pnpm run test --exclude app/features/admin/infra/http-admin-accounts.gateway.spec.ts`
+le 2026-11-12 19:17 après `pnpm ng cache clean`, 14 failed / 1961 total). Nature : serveur, uniquement des
+assertions, une fois les préconditions passées (lignes et objets R2 de Bob présents) — `expected 404 to be 204`
+(route absente, `app.notFound`), problem 404 au lieu de 401 / 403 / 500, session encore ouverte, catalogue à 11
+recettes au lieu de 10, aucun événement d’audit. Front : 5 égalités profondes (tests adaptés, « Supprimer »
+manquant) et 9 tests neufs sur `Unable to find … role "button" and name "Supprimer"` (bouton absent ; dans le parcours
+clavier, Tab passe de « Révoquer les sessions » à « Débannir »). Aucune erreur de harnais, de DI ni d’expiration ;
+`security-page.spec.ts` vert dans cette exécution. Les 1570 autres tests serveur et 1947 tests front restent verts.
+
 ## Journal des tranches
 
 - **Tranche 1 — rôle en base et liste des comptes côté serveur** : GREEN serveur 1497 passed / 1497 total, front 1865 passed / 1865 total · refactor : `SetRoleArgs` et `RoleAssignmentOutcome` rendus privés (aucun consommateur hors de leur fichier), lecture des booléens du plugin mise en commun (`absentAsFalse`, deux sites dans le même fichier), message de refus de `--confirm` reformulé (il répétait le nom de l'option) ; passe manuelle (simplify indisponible en sous-agent)
@@ -1107,6 +1178,7 @@ production avec l'accord de l'utilisateur.
 - **Tranche 3 — bannir, débannir, connexion refusée** : GREEN serveur 1552 passed / 1552 total, front 1913 passed / 1913 total · refactor : `manageable` de `toAdminAccountView` lu dans `decideAccountAction` (une seule règle « ni soi-même, ni un admin »), passe manuelle (simplify indisponible en sous-agent)
 - **Tranche 4 — bannir et débannir depuis `/admin`** : GREEN front 1946 passed / 1946 total, serveur rapide 1223 passed / 1512 total (289 Postgres sautés par `test:server:quick`) · refactor : aucun (passe manuelle, simplify indisponible en sous-agent) ; correctif trouvé au verify, tests inchangés : région du tableau en `relative` (le texte masqué « Aucune action possible » débordait la page à 375 px)
 - **Tranche 5 — sessions et second facteur** : GREEN serveur 1569 passed / 1569 total, front 1966 passed / 1966 total · refactor : aucun (passe manuelle, simplify indisponible en sous-agent : noms, wrappers, presenter et répétitions relus sur le diff, rien à reprendre)
+- **Tranche 6 — supprimer un compte et finitions** : GREEN serveur 1581 passed / 1581 total, front 1977 passed / 1977 total · refactor : classes et `aria-describedby` des quatre boutons de `AccountActions` mis en commun (`actionClass`, `rowHeaderId`), conversion `UserId` de l'effacement posée une fois dans `createAuth` (partagée par `/delete-user` et l'administration) ; passe manuelle (simplify indisponible en sous-agent)
 
 ## Implémentation
 
@@ -1249,6 +1321,24 @@ production avec l'accord de l'utilisateur.
   décrits par la ligne comme « Bannir ». `AdminPage` met le focus sur le `th` de la ligne (`DOCUMENT.getElementById`)
   quand l'action aboutit ; après une annulation, `ModalDialog` rend le focus à l'ouvreur.
 - Bundle initial : **994,81 kB** (inchangé), aucun avertissement. Chunk lazy `admin-routes` : 23,11 kB (20,14 kB avant).
+
+### Tranche 6
+
+- Port serveur : `deleteAccount(target)` = `eraseAccountData(id)` (photos R2, favoris, votes, commentaires, recettes),
+  puis `internalAdapter.deleteUser(id)` et `deleteUserSessions(id)` — séquence de `/delete-user` vérifiée dans
+  `better-auth/dist/api/routes/update-user.mjs` (`beforeDelete` → `deleteUser` → `deleteUserSessions`). Une panne de
+  stockage lève avant toute écriture de compte : 500, compte entier ; la demande suivante reprend (étapes idempotentes,
+  ADR-0009 décision 4).
+- `createBetterAuthAdministration(context, { eraseAccountData })` : `createAuth` construit une seule fonction
+  `eraseAccountData(id: string)` (`UserIdSchema.parse` puis l'option, absente = rien à effacer hors Better Auth) partagée
+  par `beforeDelete` et l'administration. `compose.ts` inchangé : il passait déjà `eraseAccountData` à `createAuth`.
+- Route `DELETE /api/admin/accounts/:id` : même chaîne que les autres écritures (`adminAudit('admin-account-delete')`
+  → débit → `requireAdmin` → param → `onManageable` → 204). `AdminAction` gagne `admin-account-delete`. L'audit d'un 500
+  n'émet rien (règle existante 3xx/5xx).
+- Front : `deleteAccount` dans la gateway (`DELETE` sans corps sur `accountPathOf(id)`), `accountDeletionRequest`
+  (textes du plan § 6), facade `deleteAccount` par `confirmThenAct` (toast « Compte de {nom} supprimé. », relecture),
+  bouton « Supprimer » en dernier sur chaque ligne gérable, focus sur `h2` « Comptes » quand la suppression aboutit.
+- Bundle initial : **994,81 kB** (inchangé), aucun avertissement. Chunk lazy `admin-routes` : 23,95 kB (23,11 kB avant).
 
 ## Verify
 
@@ -1473,3 +1563,65 @@ confirmation (étape 8).
 
 **Non vérifié au navigateur** : 409 et 429 dans l'interface, second clic en vol (prouvés par `admin-page.spec.ts`),
 rendu à 375 px des nouveaux boutons (classes identiques à « Bannir », boutons en `flex-wrap`).
+
+### Tranche 6 (angular-expert, 2026-11-12)
+
+API sur `http://localhost:3001` lancée par un script jetable du scratchpad : `createApp` + `createAuth` sur **PGlite migré
+en mémoire** (aucune base distante), recettes de démonstration, stores Drizzle, `createPhotoLibrary` sur un
+`InMemoryImageStorage`, `eraseAccountData` composé comme `compose.ts`, journal `consoleSecurityLog`. Ana et Denis promus
+admin par `assignRole`, Bob, Chloé et 20 membres inscrits ; Bob publie une recette avec photo hébergée et met une démo en
+favori. Application réelle sur `http://localhost:4201` (`ng serve`, proxy vers 3001). Surfaces touchées et atteignables :
+`/admin` (colonne « Actions » de chaque ligne gérable) et la nouvelle route.
+
+**Steps — API** (`curl`, en-tête `origin: http://localhost:4201`) :
+
+1. Avant : R2 = 1 objet (`recipes/….webp` de Bob), catalogue = 10 recettes.
+2. `DELETE /api/admin/accounts/{Bob}` sans cookie → 401 ; avec le cookie de Bob (user) → 403 « Action réservée à
+   l’administration ».
+3. Ana sur elle-même → 403 `SELF_TARGET` ; sur Denis → 403 `ADMIN_TARGET` (titres exacts).
+4. Ana supprime Bob → 204 ; `get-session` avec le cookie de Bob → `null` ; Bob se reconnecte → 401 ; R2 = `[]` ;
+   catalogue = 9 ; liste `?q=bob` → `total: 0`.
+5. Seconde suppression → 404 problem+json.
+
+**Steps — navigateur** (connexion d'Ana par `/connexion?returnUrl=%2Fadmin`) :
+
+6. Chaque membre : « Bannir · Supprimer » ; Ana et Denis : « — ».
+7. Clavier : focus sur « Bannir » de Membre 20, Tab → « Supprimer » (`aria-describedby` = `th` de la ligne), Tab →
+   « Bannir » de Membre 19, Maj+Tab → « Supprimer », Entrée → `alertdialog` modal « Supprimer le compte de Membre 20 ? »,
+   message du plan, focus sur « Annuler » ; Tab → « Supprimer », Entrée → `DELETE` 204, confirmation fermée, toast
+   « Succès : Compte de Membre 20 supprimé. », statut « 22 comptes », ligne absente, focus sur `h2` « Comptes ».
+8. « Supprimer » de Membre 19 puis Échap → confirmation fermée (`open: false`), focus rendu au bouton, aucune requête
+   (journal : un seul `DELETE` venu du navigateur).
+9. axe-core 4.14.0 (servi localement, injecté dans la page ; tags WCAG 2.0/2.1/2.2 A-AA + best-practice) : **0 violation**
+   confirmation ouverte, à 1280 × 900 et à 375 × 812. Contraste : 211 nœuds conformes ; « incomplets » limités à la barre
+   de navigation (fond en dégradé, hors tranche) et au message de `ConfirmDialog` pendant son animation d'entrée.
+10. Rendu : 1280 px → page 1265 px de contenu, tableau sans défilement (1150 / 1150) ; 375 px → page 375 px (aucun
+    défilement horizontal), tableau défilant dans sa région (341 / 1118 px).
+
+**Verdict : PASS.**
+
+**Captures** : `/admin` à 1280 px (boutons « Bannir · Supprimer »), confirmation de suppression ouverte, `/admin` à 375 px —
+prises dans le panneau navigateur de la session. Journal de l'API, extrait :
+
+```
+{"action":"admin-account-delete","outcome":"refused","targetId":"u9Tj…","at":"2026-11-12T18:30:20.585Z"}
+{"action":"admin-account-delete","outcome":"refused","actorId":"gMtt…","targetId":"gMtt…","at":"2026-11-12T18:30:20.617Z"}
+{"action":"admin-account-delete","outcome":"refused","actorId":"gMtt…","targetId":"ay2j…","at":"2026-11-12T18:30:20.632Z"}
+{"action":"admin-account-delete","outcome":"succeeded","actorId":"gMtt…","targetId":"u9Tj…","at":"2026-11-12T18:30:20.663Z"}
+--> DELETE /api/admin/accounts/u9Tj… 204 24ms
+--> DELETE /api/admin/accounts/u9Tj… 404 8ms
+--> DELETE /api/admin/accounts/2Rmf… 204 18ms
+```
+
+**Console** : aucune erreur (`read_console_messages`, filtre erreurs) ; 0 ligne `error` / `exception` dans les journaux de
+l'API et de `ng serve`. Serveurs (API, `ng serve`, serveur statique d'axe sur 3002) arrêtés par groupe de processus ;
+`ss -ltnp` : aucun écouteur sur 3000, 3001, 3002, 4200 ni 4201.
+
+**Bundle** (`pnpm run build`, aucun avertissement) : initial **994,81 kB** (budget d'avertissement 1 MB), chunk lazy
+`admin-routes` 23,95 kB, absent du bundle initial.
+
+**Note d'environnement** : panneau navigateur masqué ; les captures suivent l'état du DOM avec retard et l'élément de la
+confirmation reste dans le DOM après l'Échap (fermé, `open: false`), comme consigné en tranche 4 pour tout `<dialog>`.
+
+**Non vérifié au navigateur** : panne de stockage (500 puis reprise) et 404 / 403 dans l'interface (prouvés par
+`admin-account-delete.spec.ts` et `admin-page.spec.ts`) ; contraste de la barre de navigation (hors tranche).

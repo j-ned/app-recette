@@ -128,6 +128,9 @@ function limitedPerAddress(
 
 export function createAuth(options: CreateAuthOptions): AuthService {
   const emailSender = limitedPerAddress(options.emailSender, options);
+  const eraseAccountData = async (id: string) => {
+    await options.eraseAccountData?.(UserIdSchema.parse(id));
+  };
   const auth = betterAuth({
     database: adapterFor(options.database),
     secret: options.secret,
@@ -146,9 +149,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       // Sans `sendDeleteAccountVerification` : la preuve est le mot de passe ou une session fraîche.
       deleteUser: {
         enabled: true,
-        beforeDelete: async (user) => {
-          await options.eraseAccountData?.(UserIdSchema.parse(user.id));
-        },
+        beforeDelete: (user) => eraseAccountData(user.id),
       },
     },
     emailAndPassword: {
@@ -265,6 +266,6 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         credentialAccountId: credential?.id ?? null,
       };
     },
-    administration: createBetterAuthAdministration(() => auth.$context),
+    administration: createBetterAuthAdministration(() => auth.$context, { eraseAccountData }),
   };
 }

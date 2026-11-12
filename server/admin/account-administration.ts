@@ -43,4 +43,6 @@ export interface AccountAdministration {
   revokeSessions(target: ManageableAccount): Promise<void>;
   /** Efface secret et codes de secours, puis révoque ses sessions. */
   removeTwoFactor(target: ManageableAccount): Promise<'removed' | 'not-enabled'>;
+  /** Efface ses données (photos comprises) avant le compte : une panne laisse le compte entier. */
+  deleteAccount(target: ManageableAccount): Promise<void>;
 }

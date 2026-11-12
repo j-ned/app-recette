@@ -11,6 +11,7 @@ import {
   anAdminAccount,
   isAccountsRead,
   isBan,
+  isDeleteAccount,
   isRemoveTwoFactor,
   isRevokeSessions,
   isUnban,
@@ -174,5 +175,24 @@ describe('HttpAdminAccountsGateway', () => {
       status: 409,
       error: { code: 'TWO_FACTOR_NOT_ENABLED' },
     });
+  });
+
+  it('supprime un compte en DELETE sans corps', async () => {
+    const done = firstValueFrom(gateway.deleteAccount('account-bob'));
+
+    const req = httpMock.expectOne(isDeleteAccount('account-bob'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.body).toBeNull();
+    await expect(done).resolves.toBeFalsy();
+  });
+
+  it('encode l’identifiant du compte supprimé dans le chemin', () => {
+    void firstValueFrom(gateway.deleteAccount('compte/étrange'));
+
+    const req = httpMock.expectOne(isDeleteAccount('compte/étrange'));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.url).toBe('/api/admin/accounts/compte%2F%C3%A9trange');
   });
 });

@@ -91,6 +91,7 @@ import { AccountActions } from './account-actions';
                 (unbanRequested)="unbanRequested.emit(row)"
                 (revokeSessionsRequested)="revokeSessionsRequested.emit(row)"
                 (removeTwoFactorRequested)="removeTwoFactorRequested.emit(row)"
+                (deleteRequested)="deleteRequested.emit(row)"
               />
             </td>
           </tr>
@@ -109,4 +110,5 @@ export class AccountsTable {
   readonly unbanRequested = output<AccountRow>();
   readonly revokeSessionsRequested = output<AccountRow>();
   readonly removeTwoFactorRequested = output<AccountRow>();
+  readonly deleteRequested = output<AccountRow>();
 }

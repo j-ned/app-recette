@@ -10,4 +10,5 @@ export abstract class AdminAccountsGateway {
   abstract unban(id: string): Observable<void>;
   abstract revokeSessions(id: string): Observable<void>;
   abstract removeTwoFactor(id: string): Observable<void>;
+  abstract deleteAccount(id: string): Observable<void>;
 }

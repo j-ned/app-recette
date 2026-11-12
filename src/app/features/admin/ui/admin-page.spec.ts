@@ -17,6 +17,7 @@ import {
   anAdminAccount,
   isAccountsRead,
   isBan,
+  isDeleteAccount,
   isRemoveTwoFactor,
   isRevokeSessions,
   isUnban,
@@ -227,7 +228,7 @@ describe('AdminPage — /admin', () => {
       'Actif',
       'Désactivée',
       '2 sessions actives',
-      'Bannir Révoquer les sessions',
+      'Bannir Révoquer les sessions Supprimer',
     ]);
   });
 
@@ -425,7 +426,11 @@ describe('AdminPage — /admin', () => {
         [BOB, CHLOE, EMMA].map((account) =>
           actionsOf(account).getAllByRole('button').map(normalized),
         ),
-      ).toEqual([['Bannir', 'Révoquer les sessions'], ['Débannir'], ['Débannir']]);
+      ).toEqual([
+        ['Bannir', 'Révoquer les sessions', 'Supprimer'],
+        ['Débannir', 'Supprimer'],
+        ['Débannir', 'Supprimer'],
+      ]);
       expect(
         within(table()).getByRole('button', { name: 'Bannir', description: /Bob Martin/ }),
       ).toBe(actionsOf(BOB).getByRole('button', { name: 'Bannir' }));
@@ -761,10 +766,10 @@ describe('AdminPage — /admin', () => {
           actionsOf(account).getAllByRole('button').map(normalized),
         ),
       ).toEqual([
-        ['Bannir', 'Révoquer les sessions'],
-        ['Débannir'],
-        ['Bannir', 'Révoquer les sessions', 'Retirer la 2FA'],
-        ['Bannir', 'Retirer la 2FA'],
+        ['Bannir', 'Révoquer les sessions', 'Supprimer'],
+        ['Débannir', 'Supprimer'],
+        ['Bannir', 'Révoquer les sessions', 'Retirer la 2FA', 'Supprimer'],
+        ['Bannir', 'Retirer la 2FA', 'Supprimer'],
       ]);
       expect(
         within(table()).getByRole('button', {
@@ -804,7 +809,10 @@ describe('AdminPage — /admin', () => {
       expect(app.confirmations()).toEqual([]);
       expect(app.toasts()).toEqual(['Succès : Sessions de Bob Martin révoquées.']);
       expect(normalized(app.cellOf(BOB, 4))).toBe('Aucune session');
-      expect(app.actionsOf(BOB).getAllByRole('button').map(normalized)).toEqual(['Bannir']);
+      expect(app.actionsOf(BOB).getAllByRole('button').map(normalized)).toEqual([
+        'Bannir',
+        'Supprimer',
+      ]);
       expect(document.activeElement).toBe(app.rowHeaderOf(BOB));
     });
 
@@ -824,7 +832,10 @@ describe('AdminPage — /admin', () => {
       expect(app.confirmations()).toEqual([]);
       expect(app.toasts()).toEqual(['Succès : Double authentification de Iris Caron retirée.']);
       expect(normalized(app.cellOf(IRIS, 3))).toBe('Désactivée');
-      expect(app.actionsOf(IRIS).getAllByRole('button').map(normalized)).toEqual(['Bannir']);
+      expect(app.actionsOf(IRIS).getAllByRole('button').map(normalized)).toEqual([
+        'Bannir',
+        'Supprimer',
+      ]);
       expect(document.activeElement).toBe(app.rowHeaderOf(IRIS));
     });
 
@@ -936,6 +947,189 @@ describe('AdminPage — /admin', () => {
     it('n’a aucune violation axe, confirmation ouverte', async () => {
       const app = await openWithActions();
       const { dialog } = await app.askTo(REMOVE_TWO_FACTOR, IRIS);
+
+      const results = await axe.run(app.root, AXE_OPTIONS);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  describe('supprimer un compte', () => {
+    const PAGE = anAccountPage([ANA, BOB, CHLOE, DENIS, EMMA]);
+    const DELETE_TITLE = 'Supprimer le compte de Bob Martin ?';
+    const DELETE_MESSAGE =
+      'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Cette action est définitive.';
+
+    const openForDeletion = async () => {
+      const app = await openAdmin(PAGE);
+      const confirmations = () => app.view.queryAllByRole('alertdialog');
+      const deleteButtonOf = (account: AdminAccount) =>
+        app.actionsOf(account).getByRole('button', { name: 'Supprimer' });
+      const askToDelete = async (account: AdminAccount) => {
+        const opener = deleteButtonOf(account);
+        await userEvent.click(opener);
+        await app.settle();
+        const dialog = asDialog(
+          app.view.getByRole('alertdialog', {
+            name: `Supprimer le compte de ${account.name} ?`,
+            description: DELETE_MESSAGE,
+          }),
+        );
+        const inside = within(dialog);
+        const confirm = () => inside.getByRole('button', { name: 'Supprimer' });
+        return { opener, dialog, inside, confirm };
+      };
+      const deletionsOf = (account: AdminAccount) => {
+        TestBed.tick();
+        return app.httpMock.match(isDeleteAccount(account.id));
+      };
+      const rowNames = () =>
+        within(app.table())
+          .getAllByRole('rowheader')
+          .map(
+            (header) =>
+              [ANA, BOB, CHLOE, DENIS, EMMA].find((a) => within(header).queryByText(a.name))?.name,
+          );
+      return { ...app, confirmations, deleteButtonOf, askToDelete, deletionsOf, rowNames };
+    };
+
+    it('propose Supprimer à chaque compte gérable, décrit par sa ligne, jamais à soi-même ni à un admin', async () => {
+      const { table, actionsOf, deleteButtonOf } = await openForDeletion();
+
+      expect(
+        within(table()).getByRole('button', { name: 'Supprimer', description: /Emma Petit/ }),
+      ).toBe(deleteButtonOf(EMMA));
+      expect(
+        [ANA, DENIS].map((account) =>
+          actionsOf(account).queryByRole('button', { name: 'Supprimer' }),
+        ),
+      ).toEqual([null, null]);
+    });
+
+    it('demande confirmation avant de supprimer, sans requête tant qu’elle est ouverte', async () => {
+      const app = await openForDeletion();
+
+      const { dialog, inside } = await app.askToDelete(BOB);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(normalized(inside.getByRole('heading'))).toBe(DELETE_TITLE);
+      expect(inside.getAllByRole('button').map(normalized)).toEqual(['Annuler', 'Supprimer']);
+      expect(app.deletionsOf(BOB)).toEqual([]);
+    });
+
+    it('supprime après confirmation, retire la ligne, annonce et met le focus sur Comptes', async () => {
+      const app = await openForDeletion();
+      const { confirm } = await app.askToDelete(BOB);
+
+      await userEvent.click(confirm());
+      const deletion = await app.pending(isDeleteAccount(BOB.id));
+      expect(deletion.request.body).toBeNull();
+      noContent(deletion);
+      const reread = await app.pendingRead();
+      servePage(withoutAccount(PAGE, BOB))(reread);
+      await app.settle();
+
+      expect(accountsQueryOf(reread.request)).toEqual({ page: '1' });
+      expect(app.confirmations()).toEqual([]);
+      expect(app.toasts()).toEqual(['Succès : Compte de Bob Martin supprimé.']);
+      expect(app.rowNames()).toEqual([ANA.name, CHLOE.name, DENIS.name, EMMA.name]);
+      expect(normalized(app.main().getByRole('status'))).toBe('4 comptes');
+      expect(document.activeElement).toBe(app.accountsHeading());
+    });
+
+    it.each(['Annuler', 'Échap'])(
+      'n’envoie rien quand la confirmation est annulée par %s, focus rendu au bouton Supprimer',
+      async (way) => {
+        const app = await openForDeletion();
+        const { opener, inside } = await app.askToDelete(BOB);
+
+        if (way === 'Échap') await userEvent.keyboard('{Escape}');
+        else await userEvent.click(inside.getByRole('button', { name: 'Annuler' }));
+        await app.settle();
+
+        expect(app.confirmations()).toEqual([]);
+        expect(app.deletionsOf(BOB)).toEqual([]);
+        expect(app.toasts()).toEqual([]);
+        expect(app.rowNames()).toEqual([ANA.name, BOB.name, CHLOE.name, DENIS.name, EMMA.name]);
+        expect(document.activeElement).toBe(opener);
+      },
+    );
+
+    it('signale un compte déjà supprimé et rafraîchit la liste', async () => {
+      const app = await openForDeletion();
+      const { confirm } = await app.askToDelete(BOB);
+      await userEvent.click(confirm());
+
+      refuse(404, { type: 'about:blank', title: 'Ressource introuvable', status: 404 })(
+        await app.pending(isDeleteAccount(BOB.id)),
+      );
+      servePage(withoutAccount(PAGE, BOB))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Avertissement : Ce compte n’existe plus.']);
+      expect(app.rowNames()).toEqual([ANA.name, CHLOE.name, DENIS.name, EMMA.name]);
+    });
+
+    it('signale une suppression impossible sur un compte devenu admin, sans relire la liste', async () => {
+      const app = await openForDeletion();
+      const { confirm } = await app.askToDelete(BOB);
+      await userEvent.click(confirm());
+
+      refuse(403, {
+        type: 'about:blank',
+        title: 'Action impossible sur un compte administrateur',
+        status: 403,
+        code: 'ADMIN_TARGET',
+      })(await app.pending(isDeleteAccount(BOB.id)));
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Erreur : Cette action est impossible sur ce compte.']);
+      expect(app.noReadInFlight()).toEqual([]);
+      expect(app.rowNames()).toEqual([ANA.name, BOB.name, CHLOE.name, DENIS.name, EMMA.name]);
+    });
+
+    it('parcourt toutes les actions d’une ligne au clavier et supprime sans souris', async () => {
+      const app = await openForDeletion();
+      const first = app.actionsOf(BOB).getByRole('button', { name: 'Bannir' });
+      first.focus();
+      const tabToNext = async (): Promise<string> => {
+        await userEvent.tab();
+        return document.activeElement === null ? '' : normalized(document.activeElement);
+      };
+      const reached = [await tabToNext(), await tabToNext(), await tabToNext()];
+
+      expect(reached).toEqual(['Révoquer les sessions', 'Supprimer', 'Débannir']);
+      expect(document.activeElement).toBe(
+        app.actionsOf(CHLOE).getByRole('button', { name: 'Débannir' }),
+      );
+
+      await userEvent.tab({ shift: true });
+      expect(document.activeElement).toBe(app.deleteButtonOf(BOB));
+      await userEvent.keyboard('{Enter}');
+      await app.settle();
+      const dialog = app.view.getByRole('alertdialog', { name: DELETE_TITLE });
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Annuler' }));
+      await userEvent.tab();
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole('button', { name: 'Supprimer' }),
+      );
+      await userEvent.keyboard('{Enter}');
+      noContent(await app.pending(isDeleteAccount(BOB.id)));
+      servePage(withoutAccount(PAGE, BOB))(await app.pendingRead());
+      await app.settle();
+
+      expect(app.toasts()).toEqual(['Succès : Compte de Bob Martin supprimé.']);
+      expect(document.activeElement).toBe(app.accountsHeading());
+    });
+
+    it('n’a aucune violation axe, confirmation de suppression ouverte', async () => {
+      const app = await openForDeletion();
+      const { dialog } = await app.askToDelete(BOB);
 
       const results = await axe.run(app.root, AXE_OPTIONS);
 

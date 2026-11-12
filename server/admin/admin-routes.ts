@@ -146,5 +146,17 @@ export function adminRoutes({ auth, clock, adminLimit, adminAudit }: AdminDeps) 
                 status: 409,
               }),
         ),
+    )
+    .delete(
+      '/accounts/:id',
+      adminAudit('admin-account-delete'),
+      adminLimit,
+      requireAdmin(auth),
+      validate('param', AccountParamSchema),
+      async (c) =>
+        onManageable(c, c.var.admin, c.req.valid('param').id, async (target) => {
+          await administration.deleteAccount(target);
+          return noContent(c);
+        }),
     );
 }

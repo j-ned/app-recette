@@ -9,7 +9,11 @@ import { NotificationStore } from '../../core/notifications/notification-store';
 import { SessionStore } from '../auth/session.store';
 import { adminFailureNotice } from './admin-failure';
 import { type AccountRow, toAccountRow } from './domain/account-row';
-import { sessionsRevocationRequest, twoFactorRemovalRequest } from './domain/admin-confirmations';
+import {
+  accountDeletionRequest,
+  sessionsRevocationRequest,
+  twoFactorRemovalRequest,
+} from './domain/admin-confirmations';
 import { type AccountsQuery, AdminAccountsGateway } from './domain/admin-accounts.gateway';
 
 type ShownPage = Readonly<{ page: AdminAccountPage; searchedFor: string }>;
@@ -96,6 +100,15 @@ export class AdminAccountsFacade {
       twoFactorRemovalRequest(row.name),
       this.gateway.removeTwoFactor(row.id),
       `Double authentification de ${row.name} retirée.`,
+    );
+  }
+
+  deleteAccount(row: AccountRow): Promise<boolean> {
+    return this.confirmThenAct(
+      row,
+      accountDeletionRequest(row.name),
+      this.gateway.deleteAccount(row.id),
+      `Compte de ${row.name} supprimé.`,
     );
   }
 

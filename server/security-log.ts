@@ -36,6 +36,7 @@ type AdminAction =
   | 'admin-account-unban'
   | 'admin-sessions-revoke'
   | 'admin-two-factor-remove'
+  | 'admin-account-delete'
   | 'admin-role-change';
 
 /** Ni email, ni motif, ni terme de recherche : des identifiants opaques seulement. */

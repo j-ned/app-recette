@@ -12,3 +12,10 @@ export const twoFactorRemovalRequest = (name: string): ConfirmationRequest => ({
     'Son secret et ses codes de secours seront effacés et ses sessions fermées. Il se reconnectera avec son mot de passe et pourra la réactiver.',
   confirmLabel: 'Retirer',
 });
+
+export const accountDeletionRequest = (name: string): ConfirmationRequest => ({
+  title: `Supprimer le compte de ${name} ?`,
+  message:
+    'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Cette action est définitive.',
+  confirmLabel: 'Supprimer',
+});

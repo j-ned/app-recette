@@ -53,6 +53,7 @@ import { BanDialog } from './ban-dialog';
           (unbanRequested)="unban($event)"
           (revokeSessionsRequested)="revokeSessions($event)"
           (removeTwoFactorRequested)="removeTwoFactor($event)"
+          (deleteRequested)="deleteAccount($event)"
         />
         <app-accounts-pagination
           [page]="accounts.page()"
@@ -112,6 +113,10 @@ export default class AdminPage {
 
   protected async removeTwoFactor(row: AccountRow): Promise<void> {
     if (await this.accounts.removeTwoFactor(row)) this.focusRow(row);
+  }
+
+  protected async deleteAccount(row: AccountRow): Promise<void> {
+    if (await this.accounts.deleteAccount(row)) this.focusAccounts();
   }
 
   private focusRow(row: AccountRow): void {

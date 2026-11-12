@@ -39,6 +39,10 @@ export class HttpAdminAccountsGateway implements AdminAccountsGateway {
     return this.delete(`${accountPathOf(id)}/two-factor`);
   }
 
+  deleteAccount(id: string): Observable<void> {
+    return this.delete(accountPathOf(id));
+  }
+
   private delete(path: string): Observable<void> {
     return this.http.delete<unknown>(path).pipe(map(() => undefined));
   }

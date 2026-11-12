@@ -15,6 +15,7 @@ const ADMIN_ROUTES = [
   { method: 'DELETE', path: '/api/admin/accounts/user-bob/ban' },
   { method: 'DELETE', path: '/api/admin/accounts/user-bob/sessions' },
   { method: 'DELETE', path: '/api/admin/accounts/user-bob/two-factor' },
+  { method: 'DELETE', path: '/api/admin/accounts/user-bob' },
 ] as const;
 
 const BETTER_AUTH_ADMIN_PATHS = [

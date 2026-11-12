@@ -11,7 +11,12 @@ import {
 interface AdapterContext {
   readonly internalAdapter: Pick<
     AuthContext['internalAdapter'],
-    'listUsers' | 'countTotalUsers' | 'findUserById' | 'updateUser' | 'deleteUserSessions'
+    | 'listUsers'
+    | 'countTotalUsers'
+    | 'findUserById'
+    | 'updateUser'
+    | 'deleteUser'
+    | 'deleteUserSessions'
   >;
   readonly adapter: Pick<AuthContext['adapter'], 'findMany' | 'deleteMany'>;
 }
@@ -56,6 +61,7 @@ function searchClauses(search: string | null): Where[] | undefined {
 /** Passe par l'adaptateur de Better Auth : un seul chemin d'accès à ses tables, mémoire comme Postgres. */
 export function createBetterAuthAdministration(
   context: () => Promise<AdapterContext>,
+  { eraseAccountData }: { readonly eraseAccountData: (id: AccountId) => Promise<void> },
 ): AccountAdministration {
   return {
     async list({ search, offset, limit }) {
@@ -122,6 +128,13 @@ export function createBetterAuthAdministration(
       });
       await internalAdapter.deleteUserSessions(target.id);
       return 'removed';
+    },
+    // Séquence de `/delete-user` : relancée après une panne, chaque étape reprend sans erreur.
+    async deleteAccount(target) {
+      await eraseAccountData(target.id);
+      const { internalAdapter } = await context();
+      await internalAdapter.deleteUser(target.id);
+      await internalAdapter.deleteUserSessions(target.id);
     },
   };
 }

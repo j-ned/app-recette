@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const RecipeIngredientSchema = z.object({
   name: z.string().min(1, "Le nom de l'ingrédient est requis"),

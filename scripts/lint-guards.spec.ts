@@ -16,6 +16,30 @@ const NATIVE_DIALOGS = [
   '',
 ].join('\n');
 
+const ZOD_IMPORTS = [
+  "import { z } from 'zod';",
+  "import * as zod from 'zod';",
+  "import { ZodError } from 'zod';",
+  '',
+  'export const schemas = [z.string(), zod.number(), ZodError];',
+  '',
+].join('\n');
+
+describe('Garde de lint — import de Zod', () => {
+  it('refuse en erreur le seul import nommé `z`, qui embarque toutes les traductions de Zod', async () => {
+    const eslint = new ESLint({ cwd: root });
+
+    const [result] = await eslint.lintText(ZOD_IMPORTS, { filePath: FRONT_FILE });
+
+    expect(result?.fatalErrorCount).toBe(0);
+    expect(
+      result?.messages
+        .filter((message) => message.ruleId === 'local/zod-namespace-import')
+        .map(({ line, severity }) => ({ line, severity })),
+    ).toEqual([{ line: 1, severity: 2 }]);
+  });
+});
+
 describe('Garde de lint — boîtes natives du navigateur', () => {
   it('refuse en erreur alert, confirm et window.prompt dans le code front', async () => {
     const eslint = new ESLint({ cwd: root });

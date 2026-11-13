@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   GetSessionResponse,
   GetSessionResponseSchema,

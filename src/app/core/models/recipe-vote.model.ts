@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const VoteValueSchema = z.union([z.literal(1), z.literal(-1)]);
 

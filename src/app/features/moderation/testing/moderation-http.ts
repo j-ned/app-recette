@@ -1,5 +1,5 @@
 import type { HttpRequest } from '@angular/common/http';
-import type { z } from 'zod';
+import type * as z from 'zod';
 import { ADMIN_PAGE_SIZE } from '../../../core/models/admin-account.model';
 import type { HiddenContentSchema } from '../../../core/models/moderation.model';
 import type { Reply } from '../../auth/testing/auth-page.harness';

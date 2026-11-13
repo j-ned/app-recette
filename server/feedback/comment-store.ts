@@ -6,6 +6,7 @@ import {
   type UpdateCommentInput,
 } from '../../src/app/core/models/recipe-comment.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+import { newestHiddenFirst } from '../moderation/hidden-content.js';
 import {
   type Hiding,
   isVisibleTo,
@@ -59,6 +60,9 @@ export interface CommentStore {
   getById(id: string, scope: ReadScope): Promise<StoredComment | null>;
   /** `null` pour un commentaire inconnu. */
   setHidden(id: string, hidden: Hiding): Promise<StoredComment | null>;
+  /** Commentaires masqués de toutes les recettes, masquées comprises, du plus récent au plus ancien masquage. */
+  listHidden(limit: number): Promise<readonly StoredComment[]>;
+  countHidden(): Promise<number>;
   /** `updatedAt` reçoit `at` ; `null` pour un commentaire inconnu. */
   update(id: string, patch: UpdateCommentInput, at: Date): Promise<StoredComment | null>;
   /** `false` si le commentaire n'existait pas. */
@@ -115,6 +119,15 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
     return updated;
   };
 
+  const hiddenComments = async (): Promise<StoredComment[]> => {
+    const kept = await Promise.all(
+      comments
+        .filter((comment) => comment.hiddenAt !== null)
+        .map((comment) => getById(comment.id, UNRESTRICTED_SCOPE)),
+    );
+    return kept.filter((comment) => comment !== null);
+  };
+
   return {
     async page(recipeId, { after, limit }, scope) {
       if (!(await recipes.getById(recipeId, scope))) return { items: [], next: null };
@@ -159,6 +172,14 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
         ...current,
         hiddenAt: hidden === null ? null : (current.hiddenAt ?? hidden.at.toISOString()),
       }));
+    },
+
+    async listHidden(limit) {
+      return (await hiddenComments()).sort(newestHiddenFirst).slice(0, limit);
+    },
+
+    async countHidden() {
+      return (await hiddenComments()).length;
     },
 
     async remove(id) {

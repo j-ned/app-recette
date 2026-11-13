@@ -1021,7 +1021,114 @@ figurer un contenu rétabli`.
 route de modération sans session` / `403 à un compte user` (`it.each` × 8) ; `répond 429 au-delà de
 60 requêtes admin par minute`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — tests neufs : `server/moderation/hidden-content.spec.ts` (11),
+`server/store.spec.ts` (+5 par implémentation, 10 exécutions), `server/comment-store.spec.ts` (+6, 12
+exécutions), `server/auth/auth-account-names.spec.ts` (3 par base, 6 exécutions),
+`server/moderation/hidden-content-list.spec.ts` (13), `server/moderation/admin-moderation-access.spec.ts`
+(24), `src/app/core/models/moderation.model.spec.ts` (10), `server/security-log.spec.ts` (1 épinglage de
+type). Builders front : `src/app/features/moderation/testing/moderation-http.ts` (`aHiddenRecipe`,
+`aHiddenComment`, `aHiddenContentPage`) ; serveur : `aStoredRecipe` / `aStoredComment` réutilisés.
+
+- Pur : `excerptOf` (`it.each` : court rendu tel quel ; 120 points de code exactement, rendu tel quel ;
+  121 → 120 + « … » ; émojis non coupés ; espaces et retours à la ligne réduits à un ; réduction **avant**
+  le comptage) ; `mergeHiddenPage` : `classe recettes et commentaires du plus récent au plus ancien
+masquage` ; `place les recettes avant les commentaires masqués au même instant, puis par identifiant
+décroissant` ; `découpe la deuxième page` ; `rend une dernière page incomplète` ; `rend une page vide
+au-delà du dernier contenu`.
+- Contrat recettes (mémoire + Postgres, démonstrations aux identifiants connus pour les égalités de
+  date) : `liste les recettes masquées de la plus récente à la plus ancienne, bornées par la limite` ;
+  `départage par identifiant décroissant les recettes masquées au même instant` ; `rend entières les
+recettes masquées de tous les auteurs, démonstrations comprises` ; `compte les recettes masquées` ;
+  `n’y fait plus figurer une recette rétablie`.
+- Contrat commentaires (sur la matrice `seedHiddenComments` de la tranche 3) : `liste les commentaires
+masqués du plus récent au plus ancien, bornés par la limite` ; `départage par identifiant décroissant…` ;
+  `liste les commentaires masqués de toutes les recettes, masquées comprises, avec le nom de leur auteur`
+  (égalité complète) ; `compte les commentaires masqués` ; `n’y fait plus figurer un commentaire rétabli` ;
+  `n’y fait plus figurer le commentaire masqué d’une recette supprimée` (tue l'absence d'émulation de la
+  clé étrangère en mémoire).
+- `namesOf` (Better Auth, mémoire + Postgres) : `rend le nom de chaque compte demandé` ; `ne rend que les
+comptes demandés et ignore un identifiant inconnu` ; `rend une table vide pour une liste vide`.
+- Routes (`moderationScene`, horloge avancée d'une minute à chaque écriture : dates distinctes, budgets
+  de débit renouvelés) : `liste recettes et commentaires masqués, 20 par page, du plus récent au plus
+ancien, sans trou ni doublon` (23 contenus : 2 recettes intercalées parmi **21** commentaires, la page 2
+  dépend du 21ᵉ commentaire — tue une lecture de 20 lignes par store au lieu de `page × 20`) ; `rend type,
+titre ou extrait, nom de l’auteur et date de masquage, sans le texte complet` (égalité exacte de la
+  page : commentaire de Bob sous la recette masquée d'Ana, `excerpt` de 120 points de code + « … », aucun
+  `body` ; recette d'Ana `authorName: 'Ana'` ; démonstration `authorName: null`) ; `place la recette avant
+le commentaire masqués au même instant` ; `ne liste plus les contenus rétablis` ; `rend une page vide
+au-delà du total, jusqu’à la page 50` ; `refuse 400 %s` (`it.each` : nulle, négative, décimale, non
+  numérique, 51) ; `ne laisse aucune réponse en cache` ; `refuse 401 sans session et 403 à un compte user,
+avant de valider la page` ; `journalise la consultation et le refus d’un compte user, sans contenu`
+  (égalité exacte, sans `contentId`).
+- Balayage : `refuse 401 $method $path sans session`, `refuse 403 … à un compte user`, `répond 429 à …
+au-delà de 60 requêtes admin par minute et par IP` (`it.each` × 8 routes ; budget épuisé par 60 requêtes
+  anonymes sur `/api/admin/accounts` depuis la même IP : prouve un budget `admin` partagé et posé avant
+  le rôle ; horloge figée).
+- Type : `ModerationAuditEvent['action']` épinglé sur les 8 actions (`security-log.spec.ts`, niveau
+  module).
+- Front : `accepte une page mêlant commentaire, recette d’un membre et recette de démonstration` ; `refuse
+%s` (type inconnu, commentaire sans recette, commentaire sans auteur, date de masquage absente) ; `lit la
+page 1 par défaut et accepte la page 50` ; `refuse la page %s` (0, 51, 1.5, deux).
+
+Écarts au plan :
+
+- `mergeHiddenPage` : le plan ne fixe pas sa sortie ; les tests la fixent à
+  `readonly HiddenEntry[]`, `HiddenEntry = { kind: 'recipe'; recipe: StoredRecipe } | { kind: 'comment';
+comment: StoredComment }`, entrées passées dans l'ordre des stores (`hidden_at DESC, id DESC`).
+- `excerptOf` : « 120 points de code au plus, … ajouté si coupé » est lu comme 120 points de code de
+  texte **puis** « … » (121 au total) ; espaces réduits avant le comptage ; aucune exigence sur le `trim`.
+- `namesOf` testé directement sur l'adaptateur Better Auth (mémoire + Postgres) en plus de la route ; le
+  test « une seule requête » n'est pas posé (non observable sans espion de l'adaptateur).
+- Balayage 429 sur les 8 routes (le plan n'en demandait qu'un) ; les 21 lignes des 7 routes existantes
+  sont vertes par construction (contre-épreuves : elles verrouillent l'ordre `audit → débit → rôle`), les
+  3 lignes de `GET /hidden` sont rouges.
+- Borne de lecture (1 000 lignes par store à la page 50) : non observable par la route ; couverte par le
+  400 à la page 51 et la découpe pure.
+
+Sweep (signatures, ancien contrat, états seedés) :
+
+- Signatures : `RecipeStore` et `CommentStore` gagnent `listHidden` / `countHidden` — doublures
+  littérales de `RecipeStore` (grep `: RecipeStore = {`, `): RecipeStore =>`) : `recipe-photo-lifecycle.spec.ts`
+  et `uploads.spec.ts` ; aucune doublure de `CommentStore` ni d'`AccountAdministration` (grep
+  `implements`, littéraux, `satisfies`) ; `ModerationAction` s'élargit (`admin-hidden-list`), l'épinglage
+  existant exclut déjà `ModerationAuditEvent`.
+- Adaptation mécanique : `server/images/recipe-photo-lifecycle.spec.ts` et `server/images/uploads.spec.ts`
+  — 2 sites chacun (relais `listHidden` / `countHidden` vers le store sain). Aucune valeur attendue modifiée.
+- Aucun changement de contrat : aucune valeur existante ne change (la liste est neuve, aucun état seedé ne
+  change de sens).
+
+À faire au GREEN :
+
+- `server/moderation/hidden-content.ts` : `excerptOf(body)`, `HiddenEntry`, `mergeHiddenPage(recipes,
+comments, { offset, limit })`, `toHiddenContentView(...)`.
+- `RecipeStore.listHidden(limit)` / `countHidden()` (mémoire + Drizzle, `hidden_at DESC, id DESC`) ;
+  `CommentStore.listHidden(limit)` / `countHidden()` (mémoire : commentaires d'une recette supprimée
+  exclus ; Drizzle : nom courant de l'auteur joint, comme `page`).
+- `AccountAdministration.namesOf(ids)` + implémentation Better Auth (`findMany` `in`, `limit: ids.length`,
+  vide sans requête).
+- `src/app/core/models/moderation.model.ts` : `HiddenContentSchema`, `HiddenContentPageSchema`,
+  `HIDDEN_CONTENT_MAX_PAGE = 50`, `HiddenContentQuerySchema`.
+- `ModerationAction` + `'admin-hidden-list'` ; route `GET /api/admin/hidden` (`moderationAudit →
+adminLimit → requireAdmin → validate('query', HiddenContentQuerySchema)`, `no-store`, `namesOf` sur les
+  `ownerId` non nuls de la page) ; `moderationRoutes` reçoit l'administration (`auth.administration`).
+
+Scaffold dû au GREEN — typecheck : `tsconfig.server.json` 33 erreurs, toutes de cette nature (`TS2339` /
+`TS2551` `listHidden` / `countHidden` / `namesOf` absents, `TS2561` sur les deux doublures, `TS2307`
+`hidden-content.js`, `TS2344` sur l'épinglage de `ModerationAction`, `TS7006` / `TS7031` en cascade) ;
+`tsconfig.spec.json` et `tsconfig.app.json` : `TS2307` `moderation.model` seulement (le fichier
+`testing/moderation-http.ts` entre aussi dans le programme de l'app, comme `admin-http.ts`). Lint : 58
+`no-unsafe-*` en cascade de ces symboles ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-13 18:19, 44 failed / 1824 total, plus 1 fichier en échec d'import attendu —
+`server/moderation/hidden-content.spec.ts`, module `hidden-content.ts` absent, 11 tests non collectés,
+précédent tranches 1 et 4 —, et `pnpm run test` le 2026-11-13 18:24 après `pnpm ng cache clean` : échec
+de construction attendu, `Could not resolve "./moderation.model"`, module partagé absent, 10 tests non
+collectés). Nature : stores et `namesOf` → `TypeError: … is not a function` (méthodes du port absentes,
+précédent tranches 1 et 3, 28 exécutions) ; routes → 16 `AssertionError` (`expected 404 to be 200`,
+problem+json 404 au lieu de 400 / 401 / 403, `expected 404 to be 429`). Les 1780 autres tests serveur
+(1759 des tranches 1 à 4 et les 21 lignes vertes du balayage) restent verts ; front sans le nouveau
+fichier (`pnpm run test --exclude src/app/core/models/moderation.model.spec.ts`) : 1983 passed / 1983.
 
 ### Tranche 6 — l'auteur et l'admin voient l'état masqué
 
@@ -1109,6 +1216,8 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 - **Tranche 3 — masquer et rétablir un commentaire côté serveur** : GREEN 1730 passed / 1730 total (serveur), 1983 passed / 1983 total (front) · refactor : `Hiding` (ex-`RecipeHiding` de `store.ts`) déplacé dans `read-scope.ts`, partagé par les deux ports ; `hiddenAtAfter(column, hidden)` (`COALESCE` de la première date) dans `visibility.ts`, appelé par `setHidden` des deux stores Drizzle ; `replace` partagé par `update` / `setHidden` du store mémoire de commentaires. Écarts au plan : aucun ; filtrage du commentaire dans le `WHERE` (Drizzle) et avant `slice(0, limit + 1)` (mémoire) ; la vue d'admin calcule `canDelete` sur le propriétaire relu en `UNRESTRICTED_SCOPE`. Bundle initial 994,89 kB (994,85 kB avant, +0,04 kB), aucun budget relevé.
 
 - **Tranche 4 — supprimer et modifier côté serveur** : GREEN 1759 passed / 1759 total (serveur), 1983 passed / 1983 total (front) · refactor : le corps de `PUT /api/admin/recipes/:id` sorti du handler en `editDemoRecipe` (existence, propriétaire, photo, puis écriture), à côté de `setRecipeHidden` / `setCommentHidden`. Écarts au plan : `DELETE /api/admin/comments/:id` s'appuie sur le booléen de `comments.remove(id)` (le port rend `false` pour un commentaire inconnu, masqué compris) sans relecture préalable `getById(id, UNRESTRICTED_SCOPE)` — même réponse, une requête de moins ; sans R2 configuré (`photos` absent), `isHosted` n'est pas consulté et aucune adresse n'est refusée en 422. Bundle initial 994,89 kB (inchangé), aucun budget relevé.
+
+- **Tranche 5 — liste des contenus masqués côté serveur** : GREEN 1835 passed / 1835 total (serveur), 1993 passed / 1993 total (front) · refactor : aucun (l'ordre `hidden_at DESC, id DESC` est écrit une fois, `newestHiddenFirst` dans `hidden-content.ts`, appelé par les deux stores mémoire ; `mergeHiddenPage` y ajoute le départage par type). Écarts au plan : `HIDDEN_CONTENT_MAX_PAGE` reste privé à `moderation.model.ts` (aucun consommateur hors du fichier) ; le nom d'un propriétaire absent de `namesOf` (compte effacé entre les deux lectures) est rendu `''`, jamais `null` (réservé aux démonstrations) ; `moderationRoutes` lit `auth.administration` depuis ses dépendances existantes, sans nouveau paramètre. Bundle initial 994,89 kB (inchangé : `moderation.model.ts` n'est importé que par le serveur et le builder de test), aucun budget relevé.
 
 ## Verify
 
@@ -1309,3 +1418,61 @@ portent ni titre ni texte. Un premier passage du script avait choisi la « démo
 visiteur (où `canEdit` est faux partout) et visé la recette d'Ana : serveur relancé à neuf, steps corrigés
 (catalogue lu par Ana), la passe ci-dessus est la seconde. Serveur arrêté par son groupe de processus ; `ss -ltnp` :
 aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+### Tranche 5 (angular-expert, 2026-11-13)
+
+Même montage que les tranches précédentes : API seule sur `http://localhost:3001`, script jetable du scratchpad
+(`moderationScene` : PGlite migré **en mémoire**, stores Drizzle et auth sur la même base), servi par
+`@hono/node-server`, `DATABASE_URL` retirée de l'environnement, aucune base distante. Horloge du script avancée
+d'une minute à chaque lecture (dates de masquage distinctes, budgets de débit renouvelés : le 429 n'est pas exercé
+ici, il l'est par `admin-moderation-access.spec.ts`). Surface touchée : la nouvelle route `GET /api/admin/hidden`,
+atteignable par l'API seule (aucun écran ne la lit avant la tranche 8).
+
+**Steps** (`curl`, origine autorisée pour les écritures) :
+
+1. Ana publie 12 recettes ; Bob commente la démo `recette-1` (texte long, espaces multiples) et une recette d'Ana.
+2. Admin masque les 9 démonstrations, le commentaire long, les 12 recettes d'Ana, puis le commentaire court (23 contenus).
+3. `GET /api/admin/hidden` (admin) → 200, 20 lignes, `total: 23`, du plus récent au plus ancien, `cache-control: no-store`.
+4. `?page=2` → 3 lignes (les trois démonstrations masquées en premier) ; `?page=50` → `items: []`, `total: 23`.
+5. `?page=51` → 400 problem+json ; anonyme → 401 ; Ana (compte user) → 403.
+6. Admin rétablit le commentaire long et `recette-1` → 200, 200 ; `?page=2` → `total: 21`, 1 ligne.
+
+**Verdict : PASS.**
+
+**Capture** (sortie des steps et journal serveur, extraits) :
+
+```
+5. page 1 :
+total=23 page=1 pageSize=20 items=20
+  comment bf91e880 "Trop sucré." auteur="Bob" 2026-11-13T19:06:25.138Z
+  recipe f31266f2 "Recette d’Ana 12" auteur="Ana" 2026-11-13T19:03:25.138Z
+  …
+  comment 3d3f03e9 "Bob trouve ça très très … très t…" auteur="Bob" 2026-11-13T18:27:25.138Z
+  recipe recette- "Tarte aux poireaux et aux lardons" auteur=null 2026-11-13T18:24:25.138Z
+  …
+   en-tête : cache-control: no-store
+6. page 2 :
+total=23 page=2 pageSize=20 items=3
+7. page 50 :
+total=23 page=50 pageSize=20 items=0
+8. page 51 (admin) : {"type":"about:blank","title":"Requête invalide","status":400,…} 400
+9. anonyme : 401 ; Ana (user) : 403
+10. admin rétablit C1 et recette-1 : 200 200
+11. page 2 après rétablissement :
+total=21 page=2 pageSize=20 items=1
+
+{"action":"admin-hidden-list","outcome":"succeeded","actorId":"6paE…","at":"2026-11-13T19:09:25.138Z"}
+--> GET /api/admin/hidden 200 25ms
+{"action":"admin-hidden-list","outcome":"refused","actorId":"6paE…","at":"…"}
+--> GET /api/admin/hidden?page=51 400 6ms
+{"action":"admin-hidden-list","outcome":"refused","at":"…"}
+--> GET /api/admin/hidden?page=51 401 1ms
+{"action":"admin-hidden-list","outcome":"refused","actorId":"NqOy…","at":"…"}
+--> GET /api/admin/hidden?page=51 403 6ms
+```
+
+Aucune ligne ne porte `body` (le texte complet) ; l'extrait réduit les espaces et coupe à 120 points de code + « … ».
+Les événements d'audit ne portent ni `contentId`, ni titre, ni texte.
+
+**Console** : propre (0 ligne `error` / `exception` / `Erreur` dans le journal de l'API). Serveur arrêté par son
+groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.

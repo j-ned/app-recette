@@ -61,6 +61,8 @@ function storeWithFailingWrite() {
     getAll: (scope) => healthy.getAll(scope),
     getById: (id, scope) => healthy.getById(id, scope),
     setHidden: (id, hidden) => healthy.setHidden(id, hidden),
+    listHidden: (limit) => healthy.listHidden(limit),
+    countHidden: () => healthy.countHidden(),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: (data, ownerId) => healthy.create(data, ownerId),
     update: (id, data) => {

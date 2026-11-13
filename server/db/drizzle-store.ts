@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, isNotNull } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -70,6 +70,24 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
         .where(eq(recipes.id, id))
         .returning();
       return row ? toStoredRecipe(row) : null;
+    },
+
+    async listHidden(limit) {
+      const rows = await db
+        .select()
+        .from(recipes)
+        .where(isNotNull(recipes.hiddenAt))
+        .orderBy(desc(recipes.hiddenAt), desc(recipes.id))
+        .limit(limit);
+      return rows.map(toStoredRecipe);
+    },
+
+    async countHidden() {
+      const [row] = await db
+        .select({ hidden: count() })
+        .from(recipes)
+        .where(isNotNull(recipes.hiddenAt));
+      return row?.hidden ?? 0;
     },
 
     async listOwnedBy(ownerId, limit) {

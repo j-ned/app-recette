@@ -33,6 +33,8 @@ export interface AccountAdministration {
     ids: readonly AccountId[],
     now: Date,
   ): Promise<ReadonlyMap<AccountId, number>>;
+  /** Les identifiants inconnus sont absents de la table rendue. */
+  namesOf(ids: readonly AccountId[]): Promise<ReadonlyMap<AccountId, string>>;
   find(id: AccountId): Promise<AdministeredAccount | null>;
   /** Révoque aussi toutes ses sessions. */
   ban(

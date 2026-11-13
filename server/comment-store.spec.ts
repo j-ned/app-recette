@@ -620,6 +620,87 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       });
       expect(await comments.getById(created.id, memberScope(bob.id))).toEqual(updated);
     });
+
+    describe('liste des commentaires masqués', () => {
+      const hidingAt = (hour: number) => new Date(Date.UTC(2026, 10, 12, hour, 0, 0));
+
+      it('liste les commentaires masqués du plus récent au plus ancien, bornés par la limite', async () => {
+        const oldest = await post(first, bob, 1);
+        const newest = await post(first, ana, 2);
+        const middle = await post(second, cleo, 3);
+        await post(first, cleo, 4);
+        await comments.setHidden(oldest.id, { at: hidingAt(9) });
+        await comments.setHidden(newest.id, { at: hidingAt(11) });
+        await comments.setHidden(middle.id, { at: hidingAt(10) });
+        const hidden = (comment: StoredComment, hour: number) => ({
+          ...comment,
+          hiddenAt: hidingAt(hour).toISOString(),
+        });
+
+        expect(await comments.listHidden(10)).toEqual([
+          hidden(newest, 11),
+          hidden(middle, 10),
+          hidden(oldest, 9),
+        ]);
+        expect(await comments.listHidden(2)).toEqual([hidden(newest, 11), hidden(middle, 10)]);
+      });
+
+      it('départage par identifiant décroissant les commentaires masqués au même instant', async () => {
+        const posted = [
+          await post(first, bob, 1),
+          await post(first, ana, 2),
+          await post(first, cleo, 3),
+        ];
+        for (const comment of posted) {
+          await comments.setHidden(comment.id, { at: hidingAt(9) });
+        }
+
+        expect((await comments.listHidden(10)).map((comment) => comment.id)).toEqual(
+          posted.map((comment) => comment.id).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)),
+        );
+      });
+
+      it('liste les commentaires masqués de toutes les recettes, masquées comprises, avec le nom de leur auteur', async () => {
+        const { bobHidden, underHiddenRecipe } = await seedHiddenComments();
+
+        expect(await comments.listHidden(10)).toEqual(
+          [
+            { ...bobHidden, hiddenAt: MATRIX_HIDDEN_ISO },
+            { ...underHiddenRecipe, hiddenAt: MATRIX_HIDDEN_ISO },
+          ].sort(byIdDesc),
+        );
+      });
+
+      it('compte les commentaires masqués', async () => {
+        expect(await comments.countHidden()).toBe(0);
+
+        await seedHiddenComments();
+
+        expect(await comments.countHidden()).toBe(2);
+      });
+
+      it('n’y fait plus figurer un commentaire rétabli', async () => {
+        const { bobHidden, underHiddenRecipe } = await seedHiddenComments();
+
+        await comments.setHidden(bobHidden.id, null);
+
+        expect(await comments.listHidden(10)).toEqual([
+          { ...underHiddenRecipe, hiddenAt: MATRIX_HIDDEN_ISO },
+        ]);
+        expect(await comments.countHidden()).toBe(1);
+      });
+
+      it('n’y fait plus figurer le commentaire masqué d’une recette supprimée', async () => {
+        const { m, bobHidden } = await seedHiddenComments();
+
+        await harness.recipes.delete(m.anaHidden);
+
+        expect(await comments.listHidden(10)).toEqual([
+          { ...bobHidden, hiddenAt: MATRIX_HIDDEN_ISO },
+        ]);
+        expect(await comments.countHidden()).toBe(1);
+      });
+    });
   });
 });
 

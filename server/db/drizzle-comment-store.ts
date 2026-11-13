@@ -1,4 +1,4 @@
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import {
   type CommentStore,
@@ -115,6 +115,21 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
         .where(eq(recipeComments.id, id))
         .returning({ id: recipeComments.id });
       return row ? getById(row.id, UNRESTRICTED_SCOPE) : null;
+    },
+
+    async listHidden(limit) {
+      const rows = await selectVisible(UNRESTRICTED_SCOPE, isNotNull(recipeComments.hiddenAt))
+        .orderBy(desc(recipeComments.hiddenAt), desc(recipeComments.id))
+        .limit(limit);
+      return rows.map(toStoredComment);
+    },
+
+    async countHidden() {
+      const [row] = await db
+        .select({ hidden: count() })
+        .from(recipeComments)
+        .where(isNotNull(recipeComments.hiddenAt));
+      return row?.hidden ?? 0;
     },
 
     async remove(id) {

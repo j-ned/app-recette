@@ -434,4 +434,65 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
       expect(owned).toHaveLength(2);
     });
   });
+
+  describe('contenus masqués', () => {
+    const at = (hour: number) => new Date(Date.UTC(2026, 10, 12, hour, 0, 0));
+    const listed = async (limit: number) =>
+      (await store.listHidden(limit)).map(({ id, hiddenAt }) => ({ id, hiddenAt }));
+
+    it('liste les recettes masquées de la plus récente à la plus ancienne, bornées par la limite', async () => {
+      await store.setHidden('recette-3', { at: at(9) });
+      await store.setHidden('recette-7', { at: at(11) });
+      await store.setHidden('recette-5', { at: at(10) });
+
+      expect(await listed(10)).toEqual([
+        { id: 'recette-7', hiddenAt: at(11).toISOString() },
+        { id: 'recette-5', hiddenAt: at(10).toISOString() },
+        { id: 'recette-3', hiddenAt: at(9).toISOString() },
+      ]);
+      expect(await listed(2)).toEqual([
+        { id: 'recette-7', hiddenAt: at(11).toISOString() },
+        { id: 'recette-5', hiddenAt: at(10).toISOString() },
+      ]);
+    });
+
+    it('départage par identifiant décroissant les recettes masquées au même instant', async () => {
+      for (const id of ['recette-3', 'recette-7', 'recette-5']) {
+        await store.setHidden(id, { at: at(9) });
+      }
+
+      expect((await store.listHidden(10)).map((recipe) => recipe.id)).toEqual([
+        'recette-7',
+        'recette-5',
+        'recette-3',
+      ]);
+    });
+
+    it('rend entières les recettes masquées de tous les auteurs, démonstrations comprises', async () => {
+      const created = await store.create(pizza, owner);
+      const demo = await store.setHidden('recette-4', { at: at(9) });
+      const own = await store.setHidden(created.id, { at: at(10) });
+
+      expect(await store.listHidden(10)).toEqual([own, demo]);
+    });
+
+    it('compte les recettes masquées', async () => {
+      expect(await store.countHidden()).toBe(0);
+
+      await store.setHidden('recette-3', { at: at(9) });
+      await store.setHidden('recette-7', { at: at(10) });
+
+      expect(await store.countHidden()).toBe(2);
+    });
+
+    it('n’y fait plus figurer une recette rétablie', async () => {
+      await store.setHidden('recette-3', { at: at(9) });
+      await store.setHidden('recette-7', { at: at(10) });
+
+      await store.setHidden('recette-7', null);
+
+      expect(await listed(10)).toEqual([{ id: 'recette-3', hiddenAt: at(9).toISOString() }]);
+      expect(await store.countHidden()).toBe(1);
+    });
+  });
 });

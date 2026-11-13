@@ -56,7 +56,8 @@ type ModerationAction =
   | 'admin-recipe-edit'
   | 'admin-comment-hide'
   | 'admin-comment-restore'
-  | 'admin-comment-delete';
+  | 'admin-comment-delete'
+  | 'admin-hidden-list';
 
 /** Identifiants opaques seulement : ni titre, ni texte, ni nom d'auteur. */
 export interface ModerationAuditEvent {

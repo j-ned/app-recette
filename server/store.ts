@@ -6,6 +6,7 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { type UserId, UserIdSchema } from './auth/auth-service.js';
+import { newestHiddenFirst } from './moderation/hidden-content.js';
 import { type Hiding, isVisibleTo, type ReadScope } from './moderation/read-scope.js';
 
 /** Recette telle que stockée : jamais servie telle quelle, l'auteur ne sort pas du serveur. */
@@ -20,6 +21,9 @@ export interface RecipeStore {
   getAll(scope: ReadScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null>;
+  /** Toutes les recettes masquées, de tous les auteurs, du plus récent au plus ancien masquage. */
+  listHidden(limit: number): Promise<StoredRecipe[]>;
+  countHidden(): Promise<number>;
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
@@ -57,6 +61,14 @@ class InMemoryStore implements RecipeStore {
     );
   }
 
+  listHidden(limit: number): Promise<StoredRecipe[]> {
+    return Promise.resolve(this.hidden().sort(newestHiddenFirst).slice(0, limit));
+  }
+
+  countHidden(): Promise<number> {
+    return Promise.resolve(this.hidden().length);
+  }
+
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]> {
     return Promise.resolve(
       this.recipes
@@ -91,6 +103,10 @@ class InMemoryStore implements RecipeStore {
   deleteAllOwnedBy(ownerId: UserId): Promise<void> {
     this.recipes = this.recipes.filter((r) => r.ownerId !== ownerId);
     return Promise.resolve();
+  }
+
+  private hidden(): StoredRecipe[] {
+    return this.recipes.filter((r) => r.hiddenAt !== null);
   }
 
   private replace(

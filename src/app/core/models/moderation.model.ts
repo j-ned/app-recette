@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Lecture par fusion de `page × 20` lignes par type : la borne plafonne ce que lit une requête. */
-const HIDDEN_CONTENT_MAX_PAGE = 50;
+export const HIDDEN_CONTENT_MAX_PAGE = 50;
 
 /** `authorName: null` sur une recette : recette de démonstration, sans auteur. */
 export const HiddenContentSchema = z.discriminatedUnion('kind', [

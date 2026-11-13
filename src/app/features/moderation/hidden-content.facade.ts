@@ -11,7 +11,10 @@ import {
 import { rxResource } from '@angular/core/rxjs-interop';
 import { type Observable, firstValueFrom } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
-import type { HiddenContentPage } from '../../core/models/moderation.model';
+import {
+  HIDDEN_CONTENT_MAX_PAGE,
+  type HiddenContentPage,
+} from '../../core/models/moderation.model';
 import type { RecipeComment } from '../../core/models/recipe-comment.model';
 import type { Recipe } from '../../core/models/recipe.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
@@ -22,7 +25,6 @@ import { ModerationGateway } from './domain/moderation.gateway';
 import { MODERATION_NOTICES, moderationFailureNotice } from './moderation-notices';
 
 // Au-delà, le serveur refuse la page : la lecture par fusion y est plafonnée.
-const MAX_PAGE = 50;
 
 type Outcome = 'done' | 'gone' | 'failed';
 
@@ -55,7 +57,7 @@ export class HiddenContentFacade {
   readonly pageCount = computed(() => {
     const shown = this.shown();
     if (shown === undefined) return 1;
-    return Math.min(MAX_PAGE, Math.max(1, Math.ceil(shown.total / shown.pageSize)));
+    return Math.min(HIDDEN_CONTENT_MAX_PAGE, Math.max(1, Math.ceil(shown.total / shown.pageSize)));
   });
   readonly loading = this.hidden.isLoading;
   readonly summary = computed(() => {

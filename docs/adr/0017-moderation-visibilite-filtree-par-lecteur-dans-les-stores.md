@@ -1,6 +1,6 @@
 # ADR-0017 — Modération : masquage par horodatage, visibilité filtrée par lecteur dans chaque lecture des stores
 
-- Statut : proposé (spec 004 bis)
+- Statut : accepté (spec 004 bis, revue APPROVED le 2026-11-13)
 - Date : 2026-11-12
 
 ## Context

@@ -5,13 +5,14 @@ import { SessionStore } from '../../auth/session.store';
 import { AdminAccountsFacade } from '../admin-accounts.facade';
 import type { AccountRow } from '../domain/account-row';
 import { AccountSearch } from './account-search';
-import { AccountsPagination } from './accounts-pagination';
+import { AdminPagination } from './admin-pagination';
 import { AccountsTable } from './accounts-table';
 import { BanDialog } from './ban-dialog';
+import { HiddenContentSection } from '../../moderation/ui/hidden-content-section';
 
 @Component({
   selector: 'app-admin-page',
-  imports: [AccountSearch, AccountsTable, AccountsPagination, BanDialog],
+  imports: [AccountSearch, AccountsTable, AdminPagination, BanDialog, HiddenContentSection],
   providers: [AdminAccountsFacade],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
@@ -55,12 +56,14 @@ import { BanDialog } from './ban-dialog';
           (removeTwoFactorRequested)="removeTwoFactor($event)"
           (deleteRequested)="deleteAccount($event)"
         />
-        <app-accounts-pagination
+        <app-admin-pagination
+          label="Pages des comptes"
           [page]="accounts.page()"
           [pageCount]="accounts.pageCount()"
           (pageRequested)="goTo($event)"
         />
       }
+      <app-hidden-content-section />
     </section>
     @if (banTarget(); as target) {
       <app-ban-dialog

@@ -1406,7 +1406,108 @@ défilant dans sa région, aucune barre horizontale de page), mesure du bundle i
 après (`pnpm build`), puis répétition de `0009` sur branche Neon jetable et application en
 production avec l'accord de l'utilisateur, **avant** fusion.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 25 tests neufs, tous rouges ; 1 harnais et 1 suite existante adaptés à iso-invariant.
+
+- `src/app/features/moderation/domain/hidden-content-row.spec.ts` (créé, 5) : `présente une recette masquée par
+son titre et son auteur` (`toEqual` complet : `kindLabel 'Recette'`, `label` = titre, `recipeId` = `id`) ;
+  `présente une recette de démonstration, sans auteur, comme telle` (`authorLabel 'Recette de démonstration'`) ;
+  `présente un commentaire masqué par son extrait, son auteur et la recette qui le porte` (`toEqual` complet,
+  `recipeId` de la recette) ; `date le masquage … à l’heure de Paris` (`it.each` : `2026-11-12T23:30Z` → « 13
+  novembre 2026 », `2026-07-31T22:15Z` → « 1 août 2026 », heure d'hiver et d'été).
+- `src/app/features/moderation/ui/hidden-content-section.spec.ts` (créé, 20 ; `AdminPage` rendue dans le shell par
+  `openAccountApp`, comptes et contenus masqués servis à l'arrivée, toasts lus dans `ToastStack`) :
+  - lecture : `demande la première page des contenus masqués à l’arrivée` (`GET /api/admin/hidden?page=1`) ;
+    `liste les contenus masqués sous les comptes…` (`h2` `['Comptes', 'Contenus masqués']`, statut « 3 contenus
+    masqués », tableau nommé « Contenus masqués, page 1 sur 1 », colonnes `Type, Contenu, Auteur, Masqué le,
+Actions`, `rowheader` = cellule Contenu (titre ou extrait), cellules exactes dont « Recette de démonstration » et « Voir Rétablir ») ;
+    `enveloppe le tableau dans une région défilante nommée par sa légende` (`tabindex="0"`) ; `décrit Voir et
+Rétablir par le contenu de leur ligne` (`aria-describedby` → titre ou extrait exact) ; `annonce qu’aucun contenu
+n’est masqué` (« Aucun contenu masqué. », aucun bouton) ; `affiche l’erreur de lecture après %s et relit sur
+Réessayer` (`it.each` : 500, réponse invalide au schéma — `role="alert"` « La liste des contenus masqués n’a pas
+    pu être chargée. », aucun tableau ni toast, comptes intacts, relecture page 1).
+  - pagination : `a sa propre navigation, distincte de celle des comptes` (« Pages des comptes » / « Pages des
+    contenus masqués ») ; `passe à la page suivante puis précédente…` (`aria-busy="true"` pendant la lecture,
+    `page=2` puis `page=1`, légende « page 2 sur 2 », focus sur le `h2`, bornes inactives sans requête) ; `plafonne
+la pagination à 50 pages` (`total` 1234 → « page 1 sur 50 »).
+  - rétablir : `rétablit %s` (`it.each` recette / commentaire : `DELETE /api/admin/{recipes|comments}/:id/hidden`,
+    relecture page 1, ligne restante exacte, « 1 contenu masqué », toast « Succès : Recette rétablie. » /
+    « Commentaire rétabli. », focus sur le `h2`) ; `n’envoie qu’un rétablissement pour un double clic` ; `signale un
+contenu disparu et relit la liste` (404 → « Avertissement : Ce contenu n’existe plus. ») ; `annonce un refus pour
+trop de requêtes sans relire la liste` (429, « Réessayez dans 30 secondes. », ligne gardée).
+  - voir : `ouvre la fiche %s` (`it.each` : recette masquée, recette d'un commentaire — `GET /api/recipes/:recipeId`,
+    `h2` de la fiche) ; `relit la page courante à la fermeture de la fiche ouverte depuis la liste` (« Fermer » →
+    `page=1`, lignes et statut relus) ; `signale une recette disparue à l’ouverture et relit la liste` (404 →
+    « Ce contenu n’existe plus. », aucune fiche).
+  - axe sur la page complète, contenus listés.
+
+Harnais et doublures (test seul) : `moderation-http.ts` gagne `isHiddenContentRead`, `hiddenContentQueryOf`,
+`serveHiddenContent` ; `account-app.harness.ts` répond aux lectures de fond `GET /api/admin/hidden` par une page vide
+(sans quoi la lecture en vol retiendrait `whenStable` dans toute suite qui ouvre `/admin`).
+
+Sweep (états seedés, ancien contrat) : toute suite qui ouvre `/admin` va recevoir une seconde section avec son propre
+`role="status"`, son tableau et sa pagination. `admin-page.spec.ts` — seul consommateur — interrogeait sans portée
+`getByRole('status')`, `getByRole('table')` et les boutons « Page précédente / suivante » : ils lèveraient « plusieurs
+éléments » au GREEN. Adaptation mécanique : `admin-page.spec.ts` — 10 sites repointés (statut des comptes hors de la
+région « Contenus masqués », tableau nommé `/^Comptes inscrits, page /`, boutons dans la navigation « Pages des
+comptes »), aucune valeur attendue modifiée, aucune assertion ajoutée ni retirée ; ces 55 tests restent verts avant et
+après le renommage `AdminPagination` (le nom « Pages des comptes » est déjà celui de l'hôte actuel). `require-admin.guard
+.spec.ts` (routes factices) et `account-page.spec.ts` (lien seulement) ne rendent pas `AdminPage` : non impactés.
+Aucune valeur calibrée ne change.
+
+Décisions de la session principale (2026-11-13, après le premier RED) :
+
+- En-tête de ligne : la cellule **Contenu** (titre ou extrait) est le `th scope="row"`, pas le type — c'est elle qui
+  distingue les lignes au lecteur d'écran ; « Voir » et « Rétablir » restent décrits par elle. Seule l'assertion des
+  `rowheader` change (`['Trop sucré à mon goût.', 'Soupe d’Ana', 'Gratin dauphinois']`) ; cellules, colonnes et
+  descriptions inchangées.
+- Auteur effacé (`authorName: ''`, course rare) : pas de test ; l'implémentation affiche un tiret.
+- Rétablir depuis la liste ne met pas à jour le catalogue (`RecipeService`) : pas de test, dette notée.
+- Textes d'erreur et de 404, relecture après 404, aucune relecture après 429, plafond front de 50 pages, aucun test de
+  gateway pour `hiddenPage` : choix acceptés.
+
+Écarts au plan :
+
+- Aucun ajout à `http-moderation.gateway.spec.ts` pour `hiddenPage` : appeler une méthode absente casse la compilation
+  du fichier et en exclurait les 11 tests verts ; verbe, URL, `page` et parse Zod (réponse invalide → erreur inline)
+  sont prouvés par la section.
+- « Ce contenu n’existe plus. » au 404 de « Voir » et de « Rétablir », relecture après un 404, aucune relecture après un
+  429 : plan muet sur les échecs de `restore` et sur le texte du 404 d'`open` — alignés sur `moderationFailureNotice`
+  et sur `AdminAccountsFacade`.
+- Plafond de 50 pages appliqué aussi au front (`pageCount`), sinon « Page suivante » mènerait à un 400.
+
+À faire au GREEN :
+
+- `domain/hidden-content-row.ts` : `toHiddenContentRow(item)` → `{ id, kind, kindLabel, label, authorLabel, hiddenOn,
+recipeId }` (`formatLongDate`) ; `ModerationGateway.hiddenPage(page)` + `HttpModerationGateway` (`GET
+/api/admin/hidden`, `params: { page }`, `HiddenContentPageSchema.parse`).
+- `hidden-content.facade.ts` : `rxResource` sur `page`, page affichée gardée pendant la lecture, `pageCount` =
+  `min(50, ceil(total / pageSize))`, `summary` (« N contenus masqués » / « 1 contenu masqué » / « Aucun contenu
+  masqué. »), `readFailed` + `retry`, `restore` (une action à la fois, toast de `MODERATION_NOTICES`, relecture ;
+  404 → `moderationFailureNotice` + relecture ; autre échec → toast seul), `open` (`RecipeGateway.getById` puis
+  `openRecipeDetail` ; 404 → toast + relecture), `effect` de relecture à la fermeture d'une fiche ouverte depuis la liste.
+- `ui/hidden-content-section.ts` : `<section aria-labelledby>` + `h2` « Contenus masqués » (`tabindex="-1"`, focus après
+  rétablissement et changement de page), `<p role="status">`, erreur `role="alert"` « La liste des contenus masqués n’a
+  pas pu être chargée. » + « Réessayer » ; `ui/hidden-content-table.ts` : hôte `role="region"` `tabindex="0"`
+  `aria-busy`, légende « Contenus masqués, page X sur Y », cellule Contenu en `th scope="row"` (colonnes dans l'ordre Type, Contenu, Auteur, Masqué le, Actions), « Voir » / « Rétablir » décrits par son `id` ; fournit `HiddenContentFacade` et `ModerationGateway`.
+- `accounts-pagination.ts` → `admin-pagination.ts` (`AdminPagination`, entrée `label`) ; `AdminPage` rend la section
+  sous les comptes.
+- Hors suite : parcours clavier, rendu 1280 / 375 px, bundle initial (997,90 kB, marge 2,10 kB — le code ajouté reste
+  dans le chunk `/admin`), puis `0009` sur branche Neon jetable et production avec l'accord de l'utilisateur.
+
+Scaffold dû au GREEN — typecheck : `tsconfig.spec.json` 1 erreur, `TS2307` `./hidden-content-row`
+(`hidden-content-row.spec.ts`) ; `tsconfig.app.json` et `tsconfig.server.json` verts. Lint : 7 `no-unsafe-*` en
+cascade de ce module absent, aucune autre erreur ; format vert ; aucun motif d'archéologie. Contrôle préalable avec un
+scaffold **inerte** jetable (`toHiddenContentRow` rendant `{ id }`, retiré ensuite) : `pnpm run test` le 2026-11-13
+19:57, 25 failed / 2100 total — les 5 tests purs tombent sur `AssertionError` (`expected { id: 'recette-ana' } to deeply
+equal …`, `to match object { authorLabel }`, `{ hiddenOn }`), aucune erreur de harnais.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/features/moderation/domain/hidden-content-row.spec.ts` le 2026-11-13 20:02, après la décision sur l'en-tête de ligne ; première prise à 19:59, même compte, après `pnpm ng cache clean`,
+20 failed / 2095 total). Nature : 20 échecs d'assertion `HttpTestingController` — `Expected one matching request for
+criteria "Match by function: isHiddenContentRead", found none` (la page `/admin` ne lit aucun contenu masqué), aucune
+erreur de DI, de compilation ni d'expiration de stabilité. Les 2075 autres tests front (dont les 55 de
+`admin-page.spec.ts` adaptés) restent verts ; serveur non touché (`tsconfig.server.json` vert, `pnpm run test:server`
+non relancé).
 
 ## Journal des tranches
 
@@ -1422,6 +1523,7 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 
 - **Tranche 6 — l'auteur et l'admin voient l'état masqué** : GREEN 2018 passed / 2018 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : aucun (l'enveloppe de « Titres Similaires » portée par l'hôte de `SimilarRecipes` dès l'extraction, comme celle de `HiddenNotice`). Fiche `recipe-detail-modal.ts` : 393 → 353 lignes. Écarts au plan : bandeau porté par l'hôte `app-hidden-notice` (`role="note"`), pas par un `<p>` enveloppant ; mention de l'autrice affichée selon `recipe.canEdit` ; bandeau en tête du corps de la fiche (sous la bannière et son `h2`), pour ne pas surcharger l'image à 375 px. Bundle initial 997,06 kB (994,89 kB avant, **+2,17 kB**, au-delà de la tolérance de 1 kB du plan : environ 1,2 kB pour `HiddenNotice` et ~0,3 kB de surcoût de composant pour `SimilarRecipes`, le reste aux quatre points d'usage) ; limite de 1 MB tenue, aucun budget relevé.
 - **Tranche 7 — modérer depuis la fiche** : GREEN 2075 passed / 2075 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : `RecipeCommentsFacade.replace` partagé par `edit` et `apply` ; les quatre actions de `ModerationFacade` passent par un seul `perform` (action en cours exclusive, confirmation, requête, effets, 404). Écarts au plan : les effets d'une action (catalogue, fiche, ligne de commentaire, toast) sont appliqués **dans** `perform`, sous une tâche `PendingTasks` ouverte après la confirmation, et non par l'appelant après un `Promise<'done' | …>` : sans cela la stabilité de l'application précède la mise à jour (tests rouges) ; d'où `toggleComment(row, changed)` / `deleteComment(row, changed)` à rappel, et les actions de recette rendent `void` ; boutons jamais désactivés (le focus reste sur « Masquer » / « Rétablir »), l'action en cours ignore les suivantes ; groupe « Modération » sous le bandeau, en tête du corps de la fiche ; en-tête d'un commentaire séparé par des espaces (`&ngsp;`) : sa description lue avec chaque action valait « BobAvisavant-hier » ; `moderation-notices.ts` en `domain/` (chemin du test) importe `failureNotice` / `toAppError` de `core/http`, sans import direct d'`@angular/*`. Bundle initial 997,90 kB (997,06 kB avant, **+0,84 kB** : `main` 279,71 → 284,53 kB, chunk partagé initial 634,57 → 630,61 kB, `styles` 74,15 kB inchangé) ; code de modération en différé : `recipe-moderation` 1,62 kB, `comment-moderation` 1,72 kB, chunk commun (facade, gateway, notices) 3,02 kB ; aucun avertissement, aucun budget relevé.
+- **Tranche 8 — contenus masqués dans `/admin` et finitions** : GREEN 2100 passed / 2100 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : `HiddenContentFacade.restore` et `open` passent par un seul `act` (action exclusive, tâche `PendingTasks`, toast d'échec, relecture sur 404) ; trois utilitaires Tailwind neufs remplacés par des utilitaires déjà présents (`min-w-[52rem]`, `min-w-56`, espacement porté par le `space-y-6` du parent), boutons « Voir » / « Rétablir » sur une ligne après le verify à 1280 px. Écarts au plan : `HiddenContentSection` porte la région par son hôte (`role="region"` + `aria-labelledby`), pas un `<section>` enveloppant ; tableau et pagination affichés tant que `total > 0` (une page vidée par un rétablissement garde sa navigation) ; `restore` rend `true` aussi après un 404 (la ligne quitte la liste : focus sur le `h2`), `false` après 429 ou refus ; auteur effacé (`''`) affiché « — » ; `AdminPagination` reçoit `label` en entrée requise, comptes inchangés (`label="Pages des comptes"`). Dettes notées : rétablir depuis la liste ne met pas à jour le catalogue (`RecipeService`) ; la fiche ouverte par « Voir » ne reçoit pas le focus (comportement de la fiche, identique depuis le catalogue). Bundle initial 997,90 kB (997,90 kB avant, **+0,00 kB** : `main` 284,53, chunk partagé 630,61, `styles` 74,15 kB, tous inchangés) ; section, table, facade et `toHiddenContentRow` dans `admin-routes` (31,74 kB), gateway dans le chunk différé partagé avec la modération de la fiche ; aucun avertissement, aucun budget relevé.
 
 ## Verify
 
@@ -1771,3 +1873,46 @@ Ana      : {group: 0, modButtons: 0, authorDelete: 1, modChunks: []}
 **Console** : propre — 0 erreur dans la console du navigateur ; 0 ligne `error` / `exception` dans les journaux de l'API et
 du serveur statique ; API : 6 requêtes de modération, toutes 200 / 204. Serveurs arrêtés par leur groupe de processus ;
 `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201 (3000 et 4200 n'avaient été ni lancés ni touchés).
+
+### Tranche 8 (angular-expert, 2026-11-13)
+
+Bundle de **production** (`pnpm run build`) servi sur `http://localhost:4201` par le serveur statique jetable du scratchpad
+(`/api` relayé vers `3001`). API sur `http://localhost:3001` : `moderationScene` (PGlite migré **en mémoire**, stores
+Drizzle et auth sur la même base), `DATABASE_URL` retirée de l'environnement, aucune base distante ; session admin par
+`verify_as=admin`. Jeu : « Tarte fine aux pommes » d'Ana et la recette de démonstration « Ramen Tonkotsu » masquées,
+5 avis de Bob sous « Clafoutis aux cerises » masqués (le 6ᵉ avis a reçu 429 de la limite de débit : la pagination à deux
+pages reste prouvée par la suite, pas au navigateur). Surface atteignable touchée : `/admin` (section neuve, pagination
+des comptes renommée).
+
+**Steps** :
+
+1. Admin, 1280 px, ouvre `/admin` : `h2` `['Comptes', 'Contenus masqués']`, statut « 7 contenus masqués », légende
+   « Contenus masqués, page 1 sur 1 », démonstration en tête avec l'auteur « Recette de démonstration » ; scripts chargés :
+   les 5 initiaux + `admin-routes` et ses deux chunks différés.
+2. axe (WCAG 2.2 AA, **contraste compris**) sur le document entier : 0 violation ; région du tableau 1150 / 1150 px,
+   aucun débordement de page.
+3. Clavier : focus sur « Contenus masqués », Tab → région du tableau (`aria-labelledby` = légende), Tab → « Voir », Tab →
+   « Rétablir » décrit par « Ramen Tonkotsu & Œuf Ajitsuke Mollet » ; Entrée : `DELETE /api/admin/recipes/recette-3/hidden`
+   200, `GET /api/admin/hidden?page=1` relu, statut « 6 contenus masqués », ligne retirée, focus sur « Contenus masqués »,
+   toast « Recette rétablie. ».
+4. Entrée sur « Voir » de l'avis 5 de Bob : `GET /api/recipes/<clafoutis>` 200, fiche « Clafoutis aux cerises » ouverte
+   (groupe « Modération » visible) ; « Fermer » : `GET /api/admin/hidden?page=1` relu, statut « 6 contenus masqués ».
+5. 375 px : axe 0 violation ; aucun débordement horizontal de la page ; le tableau défile dans sa région (341 px visibles
+   sur 832) ; pagination 343 px.
+
+**Verdict : PASS.**
+
+**Captures** (navigateur intégré) : `/admin` à 1280 px avant correction (boutons empilés, corrigé puis rebâti) et après
+rétablissement (toast « Recette rétablie. », boutons sur une ligne) ; fiche du clafoutis ouverte depuis « Voir » ; `/admin`
+à 375 px (tableau défilant dans sa région). Relevés :
+
+```
+1280 px   : {violations: [], pageOverflow: false, tableRegion: {client: 1150, scroll: 1150}}
+Rétablir  : {focused: "Contenus masqués", status: "6 contenus masqués", toasts: ["Succès : Recette rétablie."]}
+Voir      : {h2: ["Comptes", "Contenus masqués", "Clafoutis aux cerises"]} ; fermer → GET /api/admin/hidden?page=1 200
+375 px    : {violations: [], pageOverflow: false, tableRegion: {client: 341, scroll: 832}, pagination: 343}
+```
+
+**Console** : propre, aucune erreur ni warning — 0 erreur dans la console du navigateur ; 0 ligne `error` / `exception` dans les journaux de l'API et
+du serveur statique. Serveurs arrêtés par leur groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni
+4201 (3000 et 4200 n'avaient été ni lancés ni touchés). Copie temporaire d'`axe.min.js` dans `dist/` retirée.

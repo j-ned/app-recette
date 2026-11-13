@@ -1,6 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { type Observable, map } from 'rxjs';
+import {
+  type HiddenContentPage,
+  HiddenContentPageSchema,
+} from '../../../core/models/moderation.model';
 import { type Recipe, RecipeSchema } from '../../../core/models/recipe.model';
 import { type RecipeComment, RecipeCommentSchema } from '../../../core/models/recipe-comment.model';
 import { ModerationGateway } from '../domain/moderation.gateway';
@@ -34,6 +38,12 @@ export class HttpModerationGateway implements ModerationGateway {
 
   deleteComment(commentId: string): Observable<void> {
     return this.http.delete<unknown>(commentPath(commentId)).pipe(map(() => undefined));
+  }
+
+  hiddenPage(page: number): Observable<HiddenContentPage> {
+    return this.http
+      .get<unknown>('/api/admin/hidden', { params: { page } })
+      .pipe(map((body) => HiddenContentPageSchema.parse(body)));
   }
 
   private recipeFrom(response: Observable<unknown>): Observable<Recipe> {

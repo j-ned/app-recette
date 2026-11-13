@@ -1,6 +1,8 @@
+import type { HttpRequest } from '@angular/common/http';
 import type { z } from 'zod';
 import { ADMIN_PAGE_SIZE } from '../../../core/models/admin-account.model';
 import type { HiddenContentSchema } from '../../../core/models/moderation.model';
+import type { Reply } from '../../auth/testing/auth-page.harness';
 
 type HiddenContent = z.infer<typeof HiddenContentSchema>;
 type HiddenRecipe = Extract<HiddenContent, { kind: 'recipe' }>;
@@ -44,6 +46,22 @@ export const aHiddenContentPage = (
 });
 
 const ADMIN_PATH = '/api/admin';
+const HIDDEN_PATH = `${ADMIN_PATH}/hidden`;
+
+const urlOf = (req: HttpRequest<unknown>): URL => new URL(req.urlWithParams, 'http://localhost');
+
+export const isHiddenContentRead = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'GET' && urlOf(req).pathname === HIDDEN_PATH;
+
+export const hiddenContentQueryOf = (req: HttpRequest<unknown>): Record<string, string> =>
+  Object.fromEntries(urlOf(req).searchParams);
+
+export const serveHiddenContent =
+  (page: HiddenContentPage): Reply =>
+  (req) => {
+    req.flush(page);
+  };
+
 const recipePathOf = (id: string): string => `${ADMIN_PATH}/recipes/${encodeURIComponent(id)}`;
 const commentPathOf = (id: string): string => `${ADMIN_PATH}/comments/${encodeURIComponent(id)}`;
 

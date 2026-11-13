@@ -106,12 +106,30 @@ const REASON_TOO_LONG = 'Le motif ne doit pas dépasser 200 caractères.';
 
 const normalized = (element: Element): string => element.textContent.replace(/\s+/g, ' ').trim();
 
+const ACCOUNTS_TABLE = /^Comptes inscrits, page /;
+
+type Scope = ReturnType<Awaited<ReturnType<typeof openAccountApp>>['main']>;
+
+// La page porte aussi la section « Contenus masqués », avec son propre statut et sa pagination.
+const accountsStatusIn = (main: Scope): HTMLElement => {
+  const hiddenSection = main.queryByRole('region', { name: 'Contenus masqués' });
+  const [status, ...others] = main
+    .getAllByRole('status')
+    .filter((candidate) => hiddenSection?.contains(candidate) !== true);
+  if (status === undefined || others.length > 0)
+    throw new Error('un seul statut des comptes attendu');
+  return status;
+};
+
+const accountsPagesIn = (main: Scope): Scope =>
+  within(main.getByRole('navigation', { name: 'Pages des comptes' }));
+
 const isInactive = (button: HTMLElement): boolean =>
   button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true';
 
 const openAdmin = async (page: AdminAccountPage = FIRST_PAGE) => {
   const app = await openAccountApp('/admin', ADMIN_SESSION, [accountsPage(page)]);
-  const table = () => app.main().getByRole('table');
+  const table = () => app.main().getByRole('table', { name: ACCOUNTS_TABLE });
   const rowHeaderOf = (account: AdminAccount): HTMLElement => {
     const header = within(table())
       .getAllByRole('rowheader')
@@ -244,12 +262,14 @@ describe('AdminPage — /admin', () => {
   it('annonce le nombre de comptes', async () => {
     const { main } = await openAdmin();
 
-    expect(normalized(main().getByRole('status'))).toBe('23 comptes');
+    expect(normalized(accountsStatusIn(main()))).toBe('23 comptes');
   });
 
   it('cherche par nom ou email à la soumission, et repart de la première page', async () => {
     const app = await openAdmin();
-    await userEvent.click(app.main().getByRole('button', { name: 'Page suivante' }));
+    await userEvent.click(
+      accountsPagesIn(app.main()).getByRole('button', { name: 'Page suivante' }),
+    );
     servePage(SECOND_PAGE)(await app.pendingRead());
     await app.settle();
 
@@ -277,7 +297,7 @@ describe('AdminPage — /admin', () => {
     await app.settle();
 
     expect(accountsQueryOf(search.request)).toEqual({ q: 'ana', page: '1' });
-    expect(normalized(app.main().getByRole('status'))).toBe('2 comptes');
+    expect(normalized(accountsStatusIn(app.main()))).toBe('2 comptes');
     expect(within(app.table()).getAllByRole('rowheader')).toHaveLength(2);
     expect(document.activeElement).toBe(app.accountsHeading());
   });
@@ -294,15 +314,14 @@ describe('AdminPage — /admin', () => {
     await app.settle();
 
     expect(accountsQueryOf(search.request)).toEqual({ q: 'zoé', page: '1' });
-    expect(normalized(app.main().getByRole('status'))).toBe(
-      'Aucun compte ne correspond à « zoé ».',
-    );
+    expect(normalized(accountsStatusIn(app.main()))).toBe('Aucun compte ne correspond à « zoé ».');
   });
 
   it('passe à la page suivante puis précédente, boutons inactifs aux bornes, focus sur Comptes', async () => {
     const app = await openAdmin();
-    const previous = () => app.main().getByRole('button', { name: 'Page précédente' });
-    const next = () => app.main().getByRole('button', { name: 'Page suivante' });
+    const previous = () =>
+      accountsPagesIn(app.main()).getByRole('button', { name: 'Page précédente' });
+    const next = () => accountsPagesIn(app.main()).getByRole('button', { name: 'Page suivante' });
     expect(isInactive(previous())).toBe(true);
     await userEvent.click(previous());
     expect(app.noReadInFlight()).toEqual([]);
@@ -372,7 +391,7 @@ describe('AdminPage — /admin', () => {
     const failure = 'La liste des comptes n’a pas pu être chargée.';
 
     expect(app.main().getByText(failure)).toBeTruthy();
-    expect(app.main().queryByRole('table')).toBeNull();
+    expect(app.main().queryByRole('table', { name: ACCOUNTS_TABLE })).toBeNull();
     expect(toastStackOf(app.root).queryByRole('list', { name: 'Notifications' })).toBeNull();
 
     await userEvent.click(app.main().getByRole('button', { name: 'Réessayer' }));
@@ -382,7 +401,9 @@ describe('AdminPage — /admin', () => {
 
     expect(accountsQueryOf(retry.request)).toEqual({ page: '1' });
     expect(app.main().queryByText(failure)).toBeNull();
-    expect(within(app.main().getByRole('table')).getAllByRole('rowheader')).toHaveLength(20);
+    expect(
+      within(app.main().getByRole('table', { name: ACCOUNTS_TABLE })).getAllByRole('rowheader'),
+    ).toHaveLength(20);
   });
 
   it('quitte l’espace vers l’accueil quand la session perd le rôle admin', async () => {
@@ -1038,7 +1059,7 @@ describe('AdminPage — /admin', () => {
       expect(app.confirmations()).toEqual([]);
       expect(app.toasts()).toEqual(['Succès : Compte de Bob Martin supprimé.']);
       expect(app.rowNames()).toEqual([ANA.name, CHLOE.name, DENIS.name, EMMA.name]);
-      expect(normalized(app.main().getByRole('status'))).toBe('4 comptes');
+      expect(normalized(accountsStatusIn(app.main()))).toBe('4 comptes');
       expect(document.activeElement).toBe(app.accountsHeading());
     });
 

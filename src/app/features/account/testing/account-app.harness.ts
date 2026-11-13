@@ -11,6 +11,7 @@ import { appConfig } from '../../../app.config';
 import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-page.harness';
 import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
+import { aHiddenContentPage, isHiddenContentRead } from '../../moderation/testing/moderation-http';
 import { AVAILABILITY } from '../../uploads/testing/upload-http';
 import {
   aCommentPage,
@@ -66,6 +67,7 @@ export async function startAccountApp(
     for (const req of httpMock.match(AVAILABILITY)) req.flush({ enabled: false });
     for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
     for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
+    for (const req of httpMock.match(isHiddenContentRead)) req.flush(aHiddenContentPage([]));
     await answerAccountFavorites(httpMock);
   };
   // Un bloc différé émet ses lectures une fois chargé : on continue d'y répondre jusqu'à la stabilité.

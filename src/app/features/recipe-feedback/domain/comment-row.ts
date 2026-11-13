@@ -13,6 +13,7 @@ export type CommentRow = Readonly<{
   edited: boolean;
   canEdit: boolean;
   canDelete: boolean;
+  hidden: boolean;
 }>;
 
 const KIND_LABELS: Readonly<Record<CommentKind, string>> = {
@@ -33,5 +34,6 @@ export function toCommentRow(comment: RecipeComment, nowMs: number): CommentRow 
     edited: comment.editedAt !== null,
     canEdit: comment.canEdit,
     canDelete: comment.canDelete,
+    hidden: comment.hiddenAt !== null,
   };
 }

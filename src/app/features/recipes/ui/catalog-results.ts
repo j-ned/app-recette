@@ -3,11 +3,12 @@ import { RecipeService } from '../../../core/services/recipe.service';
 import { CatalogFacade } from '../catalog.facade';
 import { totalMinutes } from '../domain/catalog-filter';
 import { foundLabel } from '../domain/catalog-view';
+import { HiddenNotice } from '../../../shared/ui/hidden-notice';
 import { NoMatchingRecipes } from './no-matching-recipes';
 
 @Component({
   selector: 'app-catalog-results',
-  imports: [NoMatchingRecipes],
+  imports: [HiddenNotice, NoMatchingRecipes],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
     <ng-content />
@@ -65,6 +66,9 @@ import { NoMatchingRecipes } from './no-matching-recipes';
               >
                 {{ recipe.category }}
               </span>
+              @if (recipe.hiddenAt) {
+                <app-hidden-notice variant="badge" class="absolute top-2 right-2" />
+              }
             </div>
 
             <div class="p-3 space-y-1.5">

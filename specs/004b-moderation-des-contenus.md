@@ -1147,7 +1147,94 @@ comme avant` (extraction, comportement constant) ; `n’a aucune violation axe a
 
 **Hors suite** : `pnpm build`, budget initial avant / après (consigné au journal).
 
-**RED (qa)** — à venir.
+**RED (qa)** — 25 tests neufs, 18 rouges, 7 verts par construction (contre-épreuves et caractérisation) :
+
+- `src/app/features/recipe-feedback/domain/comment-row.spec.ts` (créé, 2) : `marque masqué un commentaire
+qui a une date de masquage` (`hidden: true`) ; `ne marque pas masqué un commentaire sans date de
+masquage` (`hidden: false`, tue un champ absent).
+- `src/app/features/recipes/catalog.facade.spec.ts` (+4) : `ne met jamais une recette masquée en vitrine,
+%s` (`it.each` : favori masqué à bannière → `curry` ; première recette à bannière masquée → `tatin` ;
+  première recette masquée sans aucune bannière → `risotto`) ; `ne met rien en avant quand toutes les
+recettes sont masquées` (`null`).
+- `src/app/features/recipes/ui/catalog-page.spec.ts` (+3, session d'Ana, recette masquée `canEdit`) :
+  `marque d’un badge chaque carte de la recette masquée, et seulement elle` (badges par carte des
+  carrousels : `[1, 1, …]` pour la recette masquée, `[0, …]` pour l'autre) ; `marque d’un badge la recette
+masquée dans les résultats d’une recherche` (grille de résultats, `[1]`) ; `ne présente aucune violation
+axe avec une carte marquée masquée`.
+- `src/app/features/account/ui/my-recipes-page.spec.ts` (+3) : `marque d’un badge la recette masquée,
+toujours ouvrable et supprimable` (badges par carte `[1, 0]`, boutons « Soupe au pistou » et « Supprimer
+  Soupe au pistou » présents) ; `affiche « Masqué » et réserve « par la modération » aux lecteurs d’écran`
+  (badge « Masqué » au texte complet « Masqué par la modération », partie `sr-only` = `['par la modération']`) ; axe avec la recette masquée.
+- `src/app/features/recipe-feedback/ui/recipe-feedback.spec.ts` (+3) : `marque d’un badge le commentaire
+masqué lu par %s, et seulement lui` (`it.each` : son auteur, qui garde « Modifier » et « Supprimer » ;
+  l'admin, sans action en tranche 6) ; axe avec un commentaire masqué.
+- `src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts` (+10) : `affiche à l’autrice, sous le
+titre, le bandeau « Masqué par la modération » avec la mention qu’elle seule et l’administration la
+voient` (un seul `role="note"`, après le `h2` dans l'ordre du document, aucune image annoncée dedans) ;
+  `affiche à l’admin le même bandeau, sans la mention réservée à l’autrice` (texte exact
+  `Masqué par la modération`) ; axe avec le bandeau — rouges. Vertes par construction : `n’affiche aucun
+bandeau pour une recette visible`, `ne propose pas « Rétablir » à l’autrice` ; caractérisation de
+  « Titres Similaires » (verrou de l'extraction) : `affiche jusqu’à trois titres de la même catégorie, sans
+la recette ouverte, dans l’ordre du catalogue`, `n’affiche pas « Titres Similaires » sans autre recette
+de la même catégorie`, `ouvre la fiche d’un titre similaire par %s` (clic, Entrée, Espace).
+
+Écarts au plan :
+
+- Aucun spec isolé de `HiddenNotice` : composant présentationnel, son contrat (rôle `note` du bandeau,
+  texte « Masqué par la modération », icône non annoncée, partie `sr-only` du badge) est épinglé par les
+  parents qui le composent. Bénéfice induit : aucun import d'un module absent, la suite front se construit
+  et le RED est lisible test par test.
+- Aucun test existant ne couvrait « Titres Similaires » (le plan supposait des tests à garder) : la
+  caractérisation ci-dessus est écrite à la fiche, point d'entrée stable avant et après l'extraction.
+- Badge aussi dans la **grille de résultats** (`catalog-results.ts`, absent du tableau des fichiers) :
+  décision de l'utilisateur « l'auteur voit sa recette masquée dans le catalogue, avec le badge » et CA4
+  (recherche, filtres).
+- Badge du commentaire vérifié aussi pour l'admin (CA4 « l'admin le voit partout, avec le même bandeau »).
+- `toCommentRow` asserté par `toMatchObject({ hidden })` : le builder `@angular/build:unit-test` type-check
+  les specs, un accès `.hidden` sur `CommentRow` aurait cassé la construction de toute la suite.
+
+Sweep (signatures, ancien contrat, états seedés) : aucun schéma partagé ne change en tranche 6 (`hiddenAt`
+déjà requis depuis les tranches 1 et 3, builders `aRecipe` / `aComment` à `hiddenAt: null`) ; aucun état
+seedé ne change de sens (une recette ou un commentaire à `hiddenAt: null` reste sans badge ni bandeau,
+grep `hiddenAt` dans `src/**/*.spec.ts` : seuls les tests neufs le posent) ; `heroRecipe` : les 8 tests
+existants servent des recettes non masquées, inchangés. Adaptation mécanique :
+`recipe-detail-modal.spec.ts` — `openDetailOf` délègue à `openFicheOf(recipe, { session, … })` (session et
+recette paramétrables, titre attendu relu sur la recette) ; aucune valeur attendue modifiée.
+
+À faire au GREEN :
+
+- `src/app/shared/ui/hidden-notice.ts` : bandeau `<p role="note">`, icône décorative, texte « Masqué par la
+  modération » dans son propre élément ; phrase « Seuls vous et l’administration le voyez. » dans son
+  propre élément, pour l'autrice seulement (pas pour l'admin) ; badge = « Masqué » + `<span
+class="sr-only">` « par la modération » (espace compris : texte complet « Masqué par la modération »).
+- Fiche : bandeau sous le `h2`, hors du titre ; « Titres Similaires » extrait dans
+  `features/recipes/ui/similar-recipes.ts`, sortie identique.
+- Badges : cartes de `row-slider.ts` **et** de `catalog-results.ts` ; carte de « Mes recettes » (le nom du
+  bouton d'ouverture reste le titre seul) ; en-tête de `comment-item.ts` (via `CommentRow.hidden`).
+- `toCommentRow` : `hidden: comment.hiddenAt !== null` ; `CatalogFacade.heroRecipe` ignore les recettes à
+  `hiddenAt` posé.
+- Hors suite : `pnpm build`, bundle initial avant / après (≤ 1 kB), au journal.
+
+Correction après le GREEN (décision de la session principale, 2026-11-13) : les 9 tests de badge cherchaient
+« Masqué par la modération » par `getByText` / `queryAllByText`, qui ne compare que les nœuds texte propres
+d'un élément : le badge prescrit `<span>Masqué<span class="sr-only"> par la modération</span></span>` était
+introuvable par construction. Seule la façon de trouver le badge change : helper partagé
+`src/app/shared/ui/testing/hidden-badges.ts` — `hiddenBadgesIn(container)` cherche `getAllByText('Masqué', {
+exact: true })` (le bandeau de la fiche, lui, porte « Masqué par la modération » en texte propre) et vérifie sur
+chaque badge trouvé `textContent` normalisé = « Masqué par la modération » et `.sr-only` = `['par la
+modération']` (`badgeParts`). Décomptes par carte (`[1, 0]`, `[1, 1, …]`, `[1]`) et « sur elle seule »
+inchangés ; aucune valeur attendue modifiée (le test `sr-only` de « Mes recettes » attend la même partie
+`['par la modération']`, accompagnée du texte complet). Fichiers : `catalog-page.spec.ts` (3 tests),
+`my-recipes-page.spec.ts` (3), `recipe-feedback.spec.ts` (2 cas de l'`it.each` + axe).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-13 18:53
+après `pnpm ng cache clean`, 18 failed / 2018 total ; première prise le 2026-11-13 18:47, même compte, avant la
+correction de la recherche du badge). Nature : 18 échecs d'assertion comportementale — 15 `AssertionError`
+(`hidden` absent de la ligne, vitrine sur la recette masquée, badges « Masqué » comptés `0` ou absents) et 3
+`TestingLibraryElementError` d'élément absent (aucun `role="note"` dans la fiche), aucune erreur de harnais.
+Typecheck (`pnpm run typecheck`, trois projets) vert, lint et format verts sur les fichiers touchés ; serveur
+non touché (`pnpm run test:server` non relancé). Les 2000 autres tests front (1993 des tranches précédentes et
+les 7 verts par construction) restent verts.
 
 ### Tranche 7 — modérer depuis la fiche
 
@@ -1218,6 +1305,8 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 - **Tranche 4 — supprimer et modifier côté serveur** : GREEN 1759 passed / 1759 total (serveur), 1983 passed / 1983 total (front) · refactor : le corps de `PUT /api/admin/recipes/:id` sorti du handler en `editDemoRecipe` (existence, propriétaire, photo, puis écriture), à côté de `setRecipeHidden` / `setCommentHidden`. Écarts au plan : `DELETE /api/admin/comments/:id` s'appuie sur le booléen de `comments.remove(id)` (le port rend `false` pour un commentaire inconnu, masqué compris) sans relecture préalable `getById(id, UNRESTRICTED_SCOPE)` — même réponse, une requête de moins ; sans R2 configuré (`photos` absent), `isHosted` n'est pas consulté et aucune adresse n'est refusée en 422. Bundle initial 994,89 kB (inchangé), aucun budget relevé.
 
 - **Tranche 5 — liste des contenus masqués côté serveur** : GREEN 1835 passed / 1835 total (serveur), 1993 passed / 1993 total (front) · refactor : aucun (l'ordre `hidden_at DESC, id DESC` est écrit une fois, `newestHiddenFirst` dans `hidden-content.ts`, appelé par les deux stores mémoire ; `mergeHiddenPage` y ajoute le départage par type). Écarts au plan : `HIDDEN_CONTENT_MAX_PAGE` reste privé à `moderation.model.ts` (aucun consommateur hors du fichier) ; le nom d'un propriétaire absent de `namesOf` (compte effacé entre les deux lectures) est rendu `''`, jamais `null` (réservé aux démonstrations) ; `moderationRoutes` lit `auth.administration` depuis ses dépendances existantes, sans nouveau paramètre. Bundle initial 994,89 kB (inchangé : `moderation.model.ts` n'est importé que par le serveur et le builder de test), aucun budget relevé.
+
+- **Tranche 6 — l'auteur et l'admin voient l'état masqué** : GREEN 2018 passed / 2018 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : aucun (l'enveloppe de « Titres Similaires » portée par l'hôte de `SimilarRecipes` dès l'extraction, comme celle de `HiddenNotice`). Fiche `recipe-detail-modal.ts` : 393 → 353 lignes. Écarts au plan : bandeau porté par l'hôte `app-hidden-notice` (`role="note"`), pas par un `<p>` enveloppant ; mention de l'autrice affichée selon `recipe.canEdit` ; bandeau en tête du corps de la fiche (sous la bannière et son `h2`), pour ne pas surcharger l'image à 375 px. Bundle initial 997,06 kB (994,89 kB avant, **+2,17 kB**, au-delà de la tolérance de 1 kB du plan : environ 1,2 kB pour `HiddenNotice` et ~0,3 kB de surcoût de composant pour `SimilarRecipes`, le reste aux quatre points d'usage) ; limite de 1 MB tenue, aucun budget relevé.
 
 ## Verify
 
@@ -1476,3 +1565,43 @@ Les événements d'audit ne portent ni `contentId`, ni titre, ni texte.
 
 **Console** : propre (0 ligne `error` / `exception` / `Erreur` dans le journal de l'API). Serveur arrêté par son
 groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201.
+
+### Tranche 6 (angular-expert, 2026-11-13)
+
+Front `ng serve` sur `http://localhost:4201` (proxy `/api` → `3001`), API par un script jetable du scratchpad sur
+`http://localhost:3001` : `moderationScene` (PGlite migré **en mémoire**, stores Drizzle et auth sur la même base),
+`DATABASE_URL` retirée de l'environnement, aucune base distante. Le script ouvre les sessions d'Ana, Bob et de l'admin par
+le harnais et substitue le cookie de session selon un cookie `verify_as` posé dans le navigateur. Ana publie
+« Clafoutis aux cerises » et « Tarte fine aux pommes » ; Bob et Ana commentent le clafoutis ; l'admin masque le clafoutis et
+le commentaire d'Ana. Surfaces atteignables touchées : cartes du catalogue, fiche (bandeau, « Titres Similaires » extraits),
+commentaires, « Mes recettes ».
+
+**Steps** :
+
+1. Ana, 1280 px, `/` : 2 badges (deux carrousels), texte normalisé « Masqué par la modération », classes de position du
+   parent fusionnées avec celles de l'hôte, fond `amber-950` / texte `amber-300` calculés ; vitrine sur une autre recette.
+2. Ana ouvre le clafoutis : un bandeau `role="note"` « Masqué par la modération / Seuls vous et l’administration le voyez. »
+   sous le titre ; badge sur son commentaire masqué (« Modifier », « Supprimer » conservés) ; aucun « Rétablir » ;
+   « Titres Similaires » : Tarte fine aux pommes, Moelleux, Tiramisu (même catégorie, ordre du catalogue).
+3. Ana, 375 px : bandeau lisible sous les actions, aucune barre horizontale ; `/compte/recettes` : badge sur la seule carte
+   du clafoutis, au-dessus du titre, bouton « Supprimer » présent.
+4. Visiteur (sans cookie) : 0 badge, clafoutis absent du catalogue, tarte présente.
+5. Admin : 2 badges au catalogue ; fiche : bandeau « Masqué par la modération » seul (sans la mention de l'autrice) ; badge sur
+   le commentaire masqué ; aucun « Rétablir » (tranche 7).
+
+**Verdict : PASS.**
+
+**Captures** (navigateur intégré) : carte du carrousel avec le badge « Masqué » en bas à gauche de l'image ; fiche à 1280 px,
+bandeau ambre sous les actions ; commentaire d'Ana avec badge ; fiche et « Mes recettes » à 375 px. Relevés DOM :
+
+```
+Ana /       : {count: 2, texts: ["Masqué par la modération" ×2], cls: "rounded bg-amber-950 text-amber-300 absolute bottom-2 left-2 z-10 font-bold inline-block px-2 py-0.5 text-[10px]"}
+Ana fiche   : {h2: "Clafoutis aux cerises", note: "Masqué par la modérationSeuls vous et l’administration le voyez.", restore: 0}
+Ana 375 px  : {w: 375, overflow: false} ; Mes recettes : [{badge: false, "Tarte fine…"}, {badge: true, "Masqué par la modération Clafoutis aux cerises Supprimer…"}]
+Visiteur    : {badges: 0, clafoutis: false, tarte: true, signedIn: false}
+Admin fiche : {badges: 2, note: "Masqué par la modération", commentBadges: 1, restore: 0}
+```
+
+**Console** : propre — 0 erreur dans la console du navigateur (Ana, visiteur, admin), 0 ligne `error` / `exception` dans le
+journal de l'API et de `ng serve`. Serveurs arrêtés par leur groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000,
+3001, 4200 ni 4201 (3000 et 4200 n'avaient pas été lancés ni touchés).

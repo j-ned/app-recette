@@ -38,6 +38,7 @@ import { goBack } from './testing/history';
 
 const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => aRecipe({ ...recipe, canEdit: false }));
 const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
+const HIDDEN_AT = '2026-11-13T09:30:00.000Z';
 
 const idsOf = (recipes: readonly { readonly id: string }[]) => recipes.map((recipe) => recipe.id);
 
@@ -149,6 +150,47 @@ describe('CatalogFacade — « Ma Liste » et recette mise en avant', () => {
 
   it('ne met rien en avant quand le catalogue est vide', async () => {
     const { facade } = await startFacade([], ['tatin']);
+
+    expect(facade.heroRecipe()).toBeNull();
+  });
+
+  it.each([
+    {
+      cas: 'pas même le favori qui a une bannière',
+      catalogue: [aRecipe({ ...tatinAvecBanniere, hiddenAt: HIDDEN_AT }), curryAvecBanniere],
+      favoris: ['tatin'],
+      hero: 'curry',
+    },
+    {
+      cas: 'pas même la première recette qui a une bannière',
+      catalogue: [
+        velouteSansBanniere,
+        aRecipe({ ...curryAvecBanniere, hiddenAt: HIDDEN_AT }),
+        tatinAvecBanniere,
+      ],
+      favoris: [],
+      hero: 'tatin',
+    },
+    {
+      cas: 'pas même la première recette quand aucune n’a de bannière',
+      catalogue: [aRecipe({ ...velouteSansBanniere, hiddenAt: HIDDEN_AT }), risottoSansBanniere],
+      favoris: [],
+      hero: 'risotto',
+    },
+  ])('ne met jamais une recette masquée en vitrine, $cas', async ({ catalogue, favoris, hero }) => {
+    const { facade } = await startFacade(catalogue, favoris);
+
+    expect(facade.heroRecipe()?.id).toBe(hero);
+  });
+
+  it('ne met rien en avant quand toutes les recettes sont masquées', async () => {
+    const { facade } = await startFacade(
+      [
+        aRecipe({ ...tatinAvecBanniere, hiddenAt: HIDDEN_AT }),
+        aRecipe({ ...velouteSansBanniere, hiddenAt: HIDDEN_AT }),
+      ],
+      ['tatin'],
+    );
 
     expect(facade.heroRecipe()).toBeNull();
   });

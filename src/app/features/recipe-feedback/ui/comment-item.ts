@@ -11,11 +11,12 @@ import {
 } from '@angular/core';
 import type { CreateCommentInput } from '../../../core/models/recipe-comment.model';
 import type { CommentRow } from '../domain/comment-row';
+import { HiddenNotice } from '../../../shared/ui/hidden-notice';
 import { CommentForm } from './comment-form';
 
 @Component({
   selector: 'app-comment-item',
-  imports: [CommentForm],
+  imports: [CommentForm, HiddenNotice],
   host: {
     role: 'article',
     tabindex: '-1',
@@ -43,6 +44,9 @@ import { CommentForm } from './comment-form';
       >
       @if (comment().edited) {
         <span class="text-zinc-400">(modifié)</span>
+      }
+      @if (comment().hidden) {
+        <app-hidden-notice variant="badge" />
       }
     </p>
     @if (editing()) {

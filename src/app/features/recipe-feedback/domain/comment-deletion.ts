@@ -2,7 +2,9 @@ import type { ConfirmationRequest } from '../../../core/dialogs/confirmation-req
 import type { RecipeComment } from '../../../core/models/recipe-comment.model';
 
 /** Seul l'auteur peut modifier : `canEdit` distingue sa propre suppression d'une modération. */
-export function commentDeletionRequest(comment: RecipeComment): ConfirmationRequest {
+export function commentDeletionRequest(
+  comment: Pick<RecipeComment, 'canEdit' | 'authorName'>,
+): ConfirmationRequest {
   return {
     title: comment.canEdit
       ? 'Supprimer votre commentaire ?'

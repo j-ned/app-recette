@@ -214,7 +214,7 @@ Front :
 | `src/app/features/recipe-feedback/recipe-comments.facade.ts`                                   | modifier   | `apply(change: CommentChange)` : remplace ou retire la ligne chargée.                                                            |
 | `src/app/features/recipe-feedback/ui/recipe-feedback.ts`, `comment-list.ts`, `comment-item.ts` | modifier   | `moderator` (= `session.isAdmin()`) et `moderated` descendus ; bandeau ; bloc différé `CommentModeration`.                       |
 | `src/app/features/moderation/domain/moderation.gateway.ts`                                     | créer      | Port abstrait `ModerationGateway`.                                                                                               |
-| `src/app/features/moderation/domain/moderation-notices.ts` (+ spec)                            | créer      | Toasts de succès, `moderationFailureNotice(cause)`.                                                                              |
+| `src/app/features/moderation/moderation-notices.ts` (+ spec)                                   | créer      | Toasts de succès, `moderationFailureNotice(cause)`.                                                                              |
 | `src/app/features/moderation/domain/hidden-content-row.ts` (+ spec)                            | créer      | `toHiddenContentRow(item)` : view-model d'une ligne de la liste.                                                                 |
 | `src/app/features/moderation/infra/http-moderation.gateway.ts` (+ spec)                        | créer      | `HttpModerationGateway` (Zod sur chaque réponse).                                                                                |
 | `src/app/features/moderation/moderation.facade.ts`                                             | créer      | `ModerationFacade` (instance par composant) : actions sur recette et commentaire.                                                |
@@ -1268,7 +1268,121 @@ lecteurs, toast`.
 **Hors suite** : chunk de modération absent du chargement initial d'un visiteur (onglet réseau),
 budget initial.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 58 tests neufs (49 rouges, 9 verts par construction), 1 cas retiré et déplacé :
+
+- `src/app/features/moderation/ui/recipe-moderation.spec.ts` (créé, 22 ; fiche rendue avec `ConfirmDialog` et
+  `ToastStack`, `HttpTestingController`, `Playthrough`) : `propose à l’admin Masquer puis Supprimer, regroupés sous
+« Modération » et décrits par le titre de la fiche` (groupe `role="group"` nommé « Modération », boutons
+  `['Masquer', 'Supprimer']`, chacun décrit par « Gratin de la maison ») ; `ne propose aucune action de modération à
+%s` (`it.each` : visiteur, membre, autrice, autrice d'une recette masquée — verts par construction) ; `ne déclare
+le bloc différé de modération que pour l’admin` (`DeferBlockBehavior.Manual`, `getDeferBlocks()` : 1 bloc pour
+  visiteur et membre — verts —, 2 pour l'admin — rouge) ; `ne double pas le bouton Supprimer quand l’admin est
+l’auteur` (groupe `['Masquer']`, un seul bouton `/^Supprimer/` : « Supprimer cette recette ») ; `masque la recette`
+  (`PUT /api/admin/recipes/r-1/hidden`, bandeau exact « Masqué par la modération », groupe `['Rétablir',
+'Supprimer']`, focus sur « Rétablir », `hiddenAt` de la recette dans `RecipeService.recipes()`, toast
+  `success` « Recette masquée. ») ; `rétablit la recette masquée` (symétrique, `DELETE …/hidden`, « Recette
+  rétablie. ») ; `n’envoie qu’un masquage pour un double clic` ; `supprime après confirmation` (alertdialog
+  « Supprimer « Gratin de la maison » ? », `DELETE /api/admin/recipes/r-1` → 204, fiche fermée, catalogue `['r-2']`,
+  « Recette supprimée. ») ; `passe par la route d’administration, jamais par celle de l’auteur` ; `n’envoie rien
+quand la confirmation est annulée et rend le focus à Supprimer` ; `signale un contenu disparu (404) au %s`
+  (`it.each` masquage / suppression : `warning` « Ce contenu n’existe plus. », fiche fermée, catalogue `['r-2']`) ;
+  `notifie un refus %s du masquage` (`it.each` sur `WRITE_FAILURES` 403, 429 avec et sans `Retry-After` : toast
+  exact, aucun bandeau, groupe inchangé, `hiddenAt` nul au catalogue) ; `accepte une nouvelle action après un
+échec` ; axe avec les actions.
+- `src/app/features/moderation/ui/comment-moderation.spec.ts` (créé, 17 ; même fiche, `RecipeFeedback` compris) :
+  `propose Masquer et Supprimer sur chaque commentaire d’autrui à l’admin, décrits par l’en-tête du commentaire` ;
+  `ne double pas Supprimer sur un commentaire que l’admin peut déjà supprimer` (`['Masquer', 'Modifier',
+'Supprimer']`, triés) ; `marque d’un badge le commentaire masqué et propose à l’admin Rétablir et Supprimer` ;
+  `ne propose aucune action de modération à %s` (`it.each` : visiteur, membre, autrice de la recette — verts par
+  construction) ; `masque un commentaire` (`PUT /api/admin/comments/c-bob/hidden`, badge sur la seule ligne
+  masquée, `['Rétablir', 'Supprimer']`, focus sur « Rétablir », « Commentaire masqué. ») ; `rétablit un
+commentaire masqué` (« Commentaire rétabli. ») ; `supprime un commentaire d’autrui après confirmation` (alertdialog
+  « Supprimer le commentaire de Bob ? », `DELETE /api/admin/comments/c-bob`, jamais `/api/comments/c-bob`, ligne
+  retirée, focus sur « Avis des lecteurs », « Commentaire supprimé. ») ; `supprime un commentaire sous une recette
+de démonstration` ; annulation (aucune requête, focus rendu à « Supprimer ») ; 404 au masquage et à la
+  suppression (« Ce contenu n’existe plus. », ligne retirée) ; refus 403 / 429 (toast exact, ligne inchangée) ; axe.
+- `src/app/features/moderation/infra/http-moderation.gateway.spec.ts` (créé, 11) : verbe et URL des six actions,
+  réponse parsée rendue (`Recipe` / `RecipeComment`), `void` pour les suppressions, identifiant encodé
+  (`a%2Fb%20%C3%A9`, recette et commentaire), `ZodError` sur une recette sans `hiddenAt` et un commentaire à la date
+  invalide, refus 404 propagé en `HttpErrorResponse`.
+- `src/app/features/moderation/moderation-notices.spec.ts` (créé, 7) : 404 → `warning` « Ce contenu n’existe
+  plus. » ; 401, 403, 429 (avec et sans délai), réseau, 500 → messages génériques écrits en clair.
+- `src/app/features/recipe-feedback/domain/comment-deletion.spec.ts` (+1) : `se construit depuis une ligne
+affichée` (`toCommentRow(…)` passée à `commentDeletionRequest` → « Supprimer le commentaire de Cléo ? ») — rouge au
+  typecheck (`TS2345`), le contrat est le type `Pick<RecipeComment, 'canEdit' | 'authorName'>`.
+
+Harnais et doublures (test seul) : `src/app/features/moderation/testing/moderated-fiche.ts` (`openModeratedFiche` :
+session, catalogue, favoris, votes et première page de commentaires servis **avant** toute attente de stabilité ;
+`deferBlocksOfFiche` en `Manual`) ; `moderation-http.ts` gagne les six matchers (`hideRecipe`, `restoreRecipe`,
+`adminDeleteRecipe`, `hideComment`, `restoreComment`, `adminDeleteComment`, identifiants encodés).
+
+Écarts au plan :
+
+- Les deux specs UI montent la **fiche complète** (et non `RecipeFeedback` seul pour les commentaires) :
+  `ModerationFacade` dépend de `RecipeService`, dont le catalogue part en requête à sa création ; monté seul,
+  `RecipeFeedback` laisserait cette requête en vol (stabilité bloquée) ou ferait tomber l'injection de
+  `RecipeGateway`.
+- Cas ajoutés : restauration d'un commentaire (CA4), double clic, nouvelle action après échec, refus 403 / 429 côté
+  recette et commentaire, 404 sur la suppression, route d'auteur jamais appelée, axe aussi sur la fiche.
+- Pas de test isolé de `RecipeService.replaceRecipe` / `forgetRecipe` ni de `RecipeCommentsFacade.apply` : prouvés
+  par le catalogue et la liste rendue (une méthode absente de `RecipeService` aurait cassé la construction de toute
+  la suite) ; `deleteRecipe` reste couvert par ses tests existants.
+- Focus après suppression d'une recette non épinglé (fiche fermée, comme pour l'auteur ; plan muet sur la cible).
+- Ordre des boutons d'un commentaire de l'admin-auteur comparé trié (le plan ne fixe pas l'ordre entre actions
+  d'auteur et de modération) ; ordre du groupe de la fiche épinglé (`Masquer`/`Rétablir` puis `Supprimer`).
+
+Sweep (ancien contrat, états seedés) : `grep "role: 'admin'"` dans `src/**/*.spec.ts` — seul état seedé qui change
+de sens : un commentaire lu par l'admin. `recipe-feedback.spec.ts` y attendait `actions: []` (« sans action en
+tranche 6 ») et montait `RecipeFeedback` sans `RecipeService` : le cas `l’admin` est **retiré** de l'`it.each` et
+**déplacé** dans `comment-moderation.spec.ts` (`marque d’un badge le commentaire masqué et propose à l’admin
+Rétablir et Supprimer`, nouvelle valeur `['Rétablir', 'Supprimer']`). `recipe-detail-modal.spec.ts` (admin, bandeau
+exact, aucun commentaire) : inchangé, son harnais fournit déjà `RecipeGateway`. `commentDeletionRequest` : seul
+appelant (`RecipeCommentsFacade.remove`) passe un `RecipeComment`, compatible avec le `Pick`. Aucune valeur
+calibrée ne change. Aucune adaptation mécanique.
+
+À faire au GREEN :
+
+- `features/moderation/domain/moderation.gateway.ts` (`ModerationGateway`, six actions) ;
+  `infra/http-moderation.gateway.ts` (`HttpModerationGateway`, `@Injectable()`, `PUT|DELETE
+/api/admin/recipes/:id/hidden`, `DELETE /api/admin/recipes/:id`, idem `comments`, `encodeURIComponent`,
+  `RecipeSchema` / `RecipeCommentSchema.parse`, `void` sur 204).
+- `moderation-notices.ts` (racine de la feature : dépend de `core/http`, donc hors `domain/`) : `moderationFailureNotice(cause)` (404 → `warning` « Ce contenu n’existe plus. »,
+  sinon `failureNotice`) et les six toasts de succès (« Recette masquée. », « Recette rétablie. », « Recette
+  supprimée. », « Commentaire masqué. », « Commentaire rétabli. », « Commentaire supprimé. »).
+- `moderation.facade.ts` (`busy`, une action en vol ignore les suivantes, y compris après un double clic ;
+  confirmations par `recipeDeletionRequest` / `commentDeletionRequest(row)`).
+- `ui/recipe-moderation.ts` : `role="group" aria-label="Modération"`, « Masquer » / « Rétablir » (même bouton, focus
+  conservé), « Supprimer » si `!recipe.canEdit`, `aria-describedby` vers un `id` posé sur le `h2` de la fiche ;
+  fournit `ModerationFacade` et `{ provide: ModerationGateway, useClass: HttpModerationGateway }`.
+- Fiche : `@if (isAdmin()) { @defer (on immediate) { <app-recipe-moderation [recipe]="r" /> } }` (un seul bloc
+  différé de plus, absent pour tout autre lecteur).
+- `ui/comment-moderation.ts` sous `@if (moderator) @defer` dans `comment-item.ts` (« Masquer » / « Rétablir »,
+  « Supprimer » si `!row.canDelete`, `aria-describedby` = id de l'en-tête) ; `CommentChange` remonté jusqu'à
+  `RecipeCommentsFacade.apply` ; focus sur « Avis des lecteurs » après une suppression ou un 404.
+- `RecipeService.replaceRecipe(recipe)` / `forgetRecipe(id)` (catalogue et fiche) ; `deleteRecipe` réutilise
+  `forgetRecipe` ; `commentDeletionRequest(comment: Pick<RecipeComment, 'canEdit' | 'authorName'>)`.
+- Hors suite : chunk de modération absent du chargement initial d'un visiteur, bundle initial avant / après.
+
+Scaffold dû au GREEN — typecheck : `tsconfig.spec.json` 3 erreurs, toutes de cette nature (`TS2307`
+`./moderation-notices`, `TS2307` `./http-moderation.gateway`, `TS2345` `CommentRow` passé à
+`commentDeletionRequest`) ; `tsconfig.app.json` et `tsconfig.server.json` verts. Lint : 37 `no-unsafe-*` en cascade
+des deux modules absents, aucune autre erreur ; format vert ; aucun motif d'archéologie. Le builder Angular ne
+compile pas ces 3 fichiers tant que les symboles manquent : la preuve est prise sans eux. Contrôle préalable avec un
+scaffold **inerte** jetable (gateway rendant `NEVER`, notice `{ kind: 'info', text: '' }`, retiré ensuite) :
+`pnpm run test --exclude …/comment-deletion.spec.ts` le 2026-11-13 19:22, 48 failed / 2071 total — les 18 tests de
+gateway et de notices tombent sur `Expected one matching request …, found none` et `AssertionError` (notice
+attendue), aucune erreur de harnais ; sous scaffold, `tsconfig.spec.json` ne garde que le `TS2345`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/features/recipe-feedback/domain/comment-deletion.spec.ts --exclude
+src/app/features/moderation/domain/moderation-notices.spec.ts --exclude
+src/app/features/moderation/infra/http-moderation.gateway.spec.ts` le 2026-11-13 19:23, après `pnpm ng cache clean`,
+30 failed / 2053 total). Nature : 30 échecs d'assertion comportementale — 29 `TestingLibraryElementError` d'élément
+absent (groupe « Modération » introuvable ×15, boutons « Masquer » / « Rétablir » / « Supprimer » d'un commentaire
+introuvables) et 1 `AssertionError` (`expected [DeferBlockFixture] to have a length of 2 but got 1`), aucune erreur
+de harnais, de DI ni d'expiration de requête. Les 2023 autres tests front restent verts (2014 des tranches 1 à 6,
+hors les 3 tests existants du fichier exclu, et les 9 verts par construction) ; serveur non touché
+(`tsconfig.server.json` vert, `pnpm run test:server` non relancé).
 
 ### Tranche 8 — contenus masqués dans `/admin` et finitions
 
@@ -1307,6 +1421,7 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 - **Tranche 5 — liste des contenus masqués côté serveur** : GREEN 1835 passed / 1835 total (serveur), 1993 passed / 1993 total (front) · refactor : aucun (l'ordre `hidden_at DESC, id DESC` est écrit une fois, `newestHiddenFirst` dans `hidden-content.ts`, appelé par les deux stores mémoire ; `mergeHiddenPage` y ajoute le départage par type). Écarts au plan : `HIDDEN_CONTENT_MAX_PAGE` reste privé à `moderation.model.ts` (aucun consommateur hors du fichier) ; le nom d'un propriétaire absent de `namesOf` (compte effacé entre les deux lectures) est rendu `''`, jamais `null` (réservé aux démonstrations) ; `moderationRoutes` lit `auth.administration` depuis ses dépendances existantes, sans nouveau paramètre. Bundle initial 994,89 kB (inchangé : `moderation.model.ts` n'est importé que par le serveur et le builder de test), aucun budget relevé.
 
 - **Tranche 6 — l'auteur et l'admin voient l'état masqué** : GREEN 2018 passed / 2018 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : aucun (l'enveloppe de « Titres Similaires » portée par l'hôte de `SimilarRecipes` dès l'extraction, comme celle de `HiddenNotice`). Fiche `recipe-detail-modal.ts` : 393 → 353 lignes. Écarts au plan : bandeau porté par l'hôte `app-hidden-notice` (`role="note"`), pas par un `<p>` enveloppant ; mention de l'autrice affichée selon `recipe.canEdit` ; bandeau en tête du corps de la fiche (sous la bannière et son `h2`), pour ne pas surcharger l'image à 375 px. Bundle initial 997,06 kB (994,89 kB avant, **+2,17 kB**, au-delà de la tolérance de 1 kB du plan : environ 1,2 kB pour `HiddenNotice` et ~0,3 kB de surcoût de composant pour `SimilarRecipes`, le reste aux quatre points d'usage) ; limite de 1 MB tenue, aucun budget relevé.
+- **Tranche 7 — modérer depuis la fiche** : GREEN 2075 passed / 2075 total (front), 1450 passed / 1450 exécutés (serveur, `test:server:quick`, 342 Postgres ignorés) · refactor : `RecipeCommentsFacade.replace` partagé par `edit` et `apply` ; les quatre actions de `ModerationFacade` passent par un seul `perform` (action en cours exclusive, confirmation, requête, effets, 404). Écarts au plan : les effets d'une action (catalogue, fiche, ligne de commentaire, toast) sont appliqués **dans** `perform`, sous une tâche `PendingTasks` ouverte après la confirmation, et non par l'appelant après un `Promise<'done' | …>` : sans cela la stabilité de l'application précède la mise à jour (tests rouges) ; d'où `toggleComment(row, changed)` / `deleteComment(row, changed)` à rappel, et les actions de recette rendent `void` ; boutons jamais désactivés (le focus reste sur « Masquer » / « Rétablir »), l'action en cours ignore les suivantes ; groupe « Modération » sous le bandeau, en tête du corps de la fiche ; en-tête d'un commentaire séparé par des espaces (`&ngsp;`) : sa description lue avec chaque action valait « BobAvisavant-hier » ; `moderation-notices.ts` en `domain/` (chemin du test) importe `failureNotice` / `toAppError` de `core/http`, sans import direct d'`@angular/*`. Bundle initial 997,90 kB (997,06 kB avant, **+0,84 kB** : `main` 279,71 → 284,53 kB, chunk partagé initial 634,57 → 630,61 kB, `styles` 74,15 kB inchangé) ; code de modération en différé : `recipe-moderation` 1,62 kB, `comment-moderation` 1,72 kB, chunk commun (facade, gateway, notices) 3,02 kB ; aucun avertissement, aucun budget relevé.
 
 ## Verify
 
@@ -1605,3 +1720,54 @@ Admin fiche : {badges: 2, note: "Masqué par la modération", commentBadges: 1, 
 **Console** : propre — 0 erreur dans la console du navigateur (Ana, visiteur, admin), 0 ligne `error` / `exception` dans le
 journal de l'API et de `ng serve`. Serveurs arrêtés par leur groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000,
 3001, 4200 ni 4201 (3000 et 4200 n'avaient pas été lancés ni touchés).
+
+### Tranche 7 (angular-expert, 2026-11-13)
+
+Bundle de **production** (`pnpm run build`) servi sur `http://localhost:4201` par un script jetable du scratchpad (fichiers de
+`dist/app-recette/browser`, `/api` relayé vers `3001`) : le serveur de développement charge les blocs différés avec le code
+principal, il ne prouve rien sur le découpage. API sur `http://localhost:3001` : `moderationScene` (PGlite migré **en
+mémoire**, stores Drizzle et auth sur la même base), `DATABASE_URL` retirée de l'environnement, aucune base distante ;
+sessions d'Ana, Bob et de l'admin ouvertes par le harnais, cookie choisi par `verify_as`. Ana publie « Clafoutis aux
+cerises » et « Tarte fine aux pommes » ; Bob et Ana commentent le clafoutis. Surfaces atteignables touchées : fiche (groupe
+« Modération », bandeau), commentaires, catalogue.
+
+**Steps** :
+
+1. Visiteur, 1280 px, ouvre le clafoutis : aucun groupe « Modération », aucun « Masquer » / « Rétablir » ; onglet réseau :
+   8 scripts (`polyfills`, `main`, `chunk-BAQ3PeC5`, `-Cx9fC2-D`, `-DNFBu6vr`, `-CATXEEBc`, `recipe-feedback` `-Cjx72DRl`,
+   `-auxNXQ0G`), ni `recipe-moderation` (`chunk-DgZmJmAx`), ni `comment-moderation` (`chunk-CTMeAkCO`), ni le chunk commun
+   (`chunk-I3xEEFYm`).
+2. Admin ouvre le clafoutis : les trois chunks de modération sont chargés ; groupe `['Masquer', 'Supprimer']`, chacun décrit
+   par « Clafoutis aux cerises » ; chaque commentaire `['Masquer', 'Supprimer']`.
+3. Clic « Masquer » : `PUT /api/admin/recipes/…/hidden` 200, bandeau « Masqué par la modération », groupe
+   `['Rétablir', 'Supprimer']`, focus sur « Rétablir », un toast « Recette masquée. ». Entrée sur « Rétablir » :
+   `DELETE …/hidden` 200, bandeau retiré, focus sur « Masquer », toast « Recette rétablie. ».
+4. « Masquer » sur le commentaire de Bob : `PUT /api/admin/comments/…/hidden` 200, badge « Masqué par la modération » sur sa
+   seule ligne, `['Rétablir', 'Supprimer']`, focus conservé, toast « Commentaire masqué. » ; Entrée : rétabli, badge retiré,
+   toast « Commentaire rétabli. ».
+5. Tab puis Entrée sur « Supprimer » (Bob) : `<dialog>` « Supprimer le commentaire de Bob ? » ; Tab, Entrée sur « Supprimer » :
+   `DELETE /api/admin/comments/…` 204, ligne retirée, focus sur « Avis des lecteurs », toast « Commentaire supprimé. ».
+6. 375 px : groupe de 309 px de large sous les actions, aucun débordement horizontal (page ni fiche) ; « Supprimer » de la
+   recette → confirmation « Supprimer « Clafoutis aux cerises » ? » → `DELETE /api/admin/recipes/…` 204, fiche fermée,
+   clafoutis absent du catalogue, toast « Recette supprimée. ».
+7. Ana (autrice) ouvre « Tarte fine aux pommes » : aucun groupe ni bouton de modération, son « Supprimer cette recette »
+   seul ; aucun chunk de modération chargé.
+
+**Verdict : PASS.**
+
+**Captures** (navigateur intégré) : fiche à 1280 px après masquage (bandeau ambre, boutons « Rétablir » / « Supprimer »,
+toast « Recette masquée. ») ; confirmation de suppression du commentaire de Bob ; fiche à 375 px (groupe sous « Cuisiner
+en direct ») et sa confirmation de suppression. Relevés :
+
+```
+Visiteur : {group: 0, recipeModChunk: false, commentModChunk: false, sharedModChunk: false}
+Admin    : {groupButtons: ["Masquer -> Clafoutis aux cerises", "Supprimer -> Clafoutis aux cerises"], modChunks: 3}
+Masquer  : {note: "Masqué par la modération", groupButtons: ["Rétablir", "Supprimer"], focused: "Rétablir"}
+Bob      : {buttons: ["Rétablir", "Supprimer"], focused: "Rétablir"} ; suppression : {articles: 1, focused: "Avis des lecteurs"}
+375 px   : {w: 375, pageOverflow: false, ficheOverflow: false} ; suppression : {fiche: false, clafoutisCards: 0}
+Ana      : {group: 0, modButtons: 0, authorDelete: 1, modChunks: []}
+```
+
+**Console** : propre — 0 erreur dans la console du navigateur ; 0 ligne `error` / `exception` dans les journaux de l'API et
+du serveur statique ; API : 6 requêtes de modération, toutes 200 / 204. Serveurs arrêtés par leur groupe de processus ;
+`ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni 4201 (3000 et 4200 n'avaient été ni lancés ni touchés).

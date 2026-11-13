@@ -42,3 +42,21 @@ export const aHiddenContentPage = (
   pageSize: ADMIN_PAGE_SIZE,
   ...overrides,
 });
+
+const ADMIN_PATH = '/api/admin';
+const recipePathOf = (id: string): string => `${ADMIN_PATH}/recipes/${encodeURIComponent(id)}`;
+const commentPathOf = (id: string): string => `${ADMIN_PATH}/comments/${encodeURIComponent(id)}`;
+
+export const hideRecipe = (id: string) => ({ method: 'PUT', url: `${recipePathOf(id)}/hidden` });
+export const restoreRecipe = (id: string) => ({
+  method: 'DELETE',
+  url: `${recipePathOf(id)}/hidden`,
+});
+export const adminDeleteRecipe = (id: string) => ({ method: 'DELETE', url: recipePathOf(id) });
+
+export const hideComment = (id: string) => ({ method: 'PUT', url: `${commentPathOf(id)}/hidden` });
+export const restoreComment = (id: string) => ({
+  method: 'DELETE',
+  url: `${commentPathOf(id)}/hidden`,
+});
+export const adminDeleteComment = (id: string) => ({ method: 'DELETE', url: commentPathOf(id) });

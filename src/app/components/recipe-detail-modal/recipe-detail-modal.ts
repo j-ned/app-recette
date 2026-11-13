@@ -8,10 +8,12 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { SessionStore } from '../../features/auth/session.store';
+import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation';
 
 @Component({
   selector: 'app-recipe-detail-modal',
-  imports: [FavoriteToggle, HiddenNotice, Icon, RecipeFeedback, SimilarRecipes],
+  imports: [FavoriteToggle, HiddenNotice, Icon, RecipeFeedback, RecipeModeration, SimilarRecipes],
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
@@ -55,7 +57,10 @@ import { HiddenNotice } from '../../shared/ui/hidden-notice';
               >
                 {{ r.category }}
               </span>
-              <h2 class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg">
+              <h2
+                [id]="titleId"
+                class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg"
+              >
                 {{ r.title }}
               </h2>
 
@@ -110,8 +115,17 @@ import { HiddenNotice } from '../../shared/ui/hidden-notice';
 
           <!-- Corps de la modale -->
           <div class="p-6 sm:p-8 space-y-8">
-            @if (r.hiddenAt) {
-              <app-hidden-notice variant="banner" [forAuthor]="r.canEdit" />
+            @if (r.hiddenAt || isAdmin()) {
+              <div class="space-y-3">
+                @if (r.hiddenAt) {
+                  <app-hidden-notice variant="banner" [forAuthor]="r.canEdit" />
+                }
+                @if (isAdmin()) {
+                  @defer (on immediate) {
+                    <app-recipe-moderation [recipe]="r" [describedBy]="titleId" />
+                  }
+                }
+              </div>
             }
             <!-- Grille métadonnées & Synopsis -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -287,6 +301,8 @@ import { HiddenNotice } from '../../shared/ui/hidden-notice';
 export class RecipeDetailModalComponent {
   protected readonly recipeService = inject(RecipeService);
   private readonly confirmations = inject(ConfirmationFacade);
+  protected readonly isAdmin = inject(SessionStore).isAdmin;
+  protected readonly titleId = 'recipe-detail-title';
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier

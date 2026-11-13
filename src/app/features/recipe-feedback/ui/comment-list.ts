@@ -8,6 +8,7 @@ import {
   viewChildren,
 } from '@angular/core';
 import type { CreateCommentInput } from '../../../core/models/recipe-comment.model';
+import type { CommentChange } from '../domain/comment-change';
 import type { CommentRow } from '../domain/comment-row';
 import type { CommentsReadState } from '../recipe-comments.facade';
 import { CommentItem } from './comment-item';
@@ -36,7 +37,13 @@ import { CommentItem } from './comment-item';
       <ul role="list" class="space-y-3" [attr.aria-busy]="busy()">
         @for (comment of comments(); track comment.id) {
           <li>
-            <app-comment-item [comment]="comment" [edit]="edit()" [remove]="remove()" />
+            <app-comment-item
+              [comment]="comment"
+              [edit]="edit()"
+              [remove]="remove()"
+              [moderator]="moderator()"
+              [moderated]="moderated()"
+            />
           </li>
         }
       </ul>
@@ -55,6 +62,8 @@ export class CommentList {
   readonly edit =
     input.required<(commentId: string, input: CreateCommentInput) => Promise<boolean>>();
   readonly remove = input.required<(commentId: string) => Promise<void>>();
+  readonly moderator = input.required<boolean>();
+  readonly moderated = input.required<(change: CommentChange) => void>();
   readonly retry = output();
 
   private readonly items = viewChildren(CommentItem);

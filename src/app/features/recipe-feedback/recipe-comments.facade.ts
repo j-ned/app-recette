@@ -20,6 +20,7 @@ import type {
 import { NotificationStore } from '../../core/notifications/notification-store';
 import { Clock } from '../../core/time/clock';
 import { SessionStore } from '../auth/session.store';
+import type { CommentChange } from './domain/comment-change';
 import { type CommentRow, toCommentRow } from './domain/comment-row';
 import { commentDeletionRequest } from './domain/comment-deletion';
 import { CommentsGateway } from './domain/comments.gateway';
@@ -113,9 +114,7 @@ export class RecipeCommentsFacade {
   async edit(commentId: string, input: CreateCommentInput): Promise<CommentEditOutcome> {
     try {
       const updated = await firstValueFrom(this.gateway.update(commentId, input));
-      this.loaded.update((shown) =>
-        shown.map((comment) => (comment.id === commentId ? updated : comment)),
-      );
+      this.replace(updated);
       this.notifications.notify({ kind: 'success', text: 'Commentaire modifié.' });
       return 'saved';
     } catch (cause) {
@@ -139,6 +138,14 @@ export class RecipeCommentsFacade {
     }
   }
 
+  apply(change: CommentChange): void {
+    if (change.kind === 'removed') {
+      this.drop(change.id);
+      return;
+    }
+    this.replace(change.comment);
+  }
+
   // Le message générique d'un 404 parlerait d'une recette introuvable : on nomme le commentaire.
   private writeFailed(commentId: string, cause: unknown): CommentEditOutcome {
     if (toAppError(cause).kind !== 'not-found') {
@@ -148,6 +155,12 @@ export class RecipeCommentsFacade {
     this.drop(commentId);
     this.notifications.notify({ kind: 'warning', text: 'Ce commentaire n’existe plus.' });
     return 'gone';
+  }
+
+  private replace(updated: RecipeComment): void {
+    this.loaded.update((shown) =>
+      shown.map((comment) => (comment.id === updated.id ? updated : comment)),
+    );
   }
 
   private drop(commentId: string): void {

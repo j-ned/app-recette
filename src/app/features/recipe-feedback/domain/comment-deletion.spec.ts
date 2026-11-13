@@ -1,4 +1,5 @@
 import { commentDeletionRequest } from './comment-deletion';
+import { toCommentRow } from './comment-row';
 import { aComment } from '../testing/feedback-http';
 
 describe('commentDeletionRequest', () => {
@@ -24,4 +25,17 @@ describe('commentDeletionRequest', () => {
       });
     },
   );
+
+  it('se construit depuis une ligne affichée, pour la modération d’un commentaire', () => {
+    const row = toCommentRow(
+      aComment({ authorName: 'Cléo', canEdit: false, canDelete: false }),
+      Date.UTC(2026, 10, 11, 12, 0, 0),
+    );
+
+    expect(commentDeletionRequest(row)).toEqual({
+      title: 'Supprimer le commentaire de Cléo ?',
+      message: 'Cette action est définitive.',
+      confirmLabel: 'Supprimer',
+    });
+  });
 });

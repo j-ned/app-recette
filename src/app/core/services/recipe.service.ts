@@ -134,15 +134,28 @@ export class RecipeService {
 
   async deleteRecipe(id: string): Promise<boolean> {
     const deleted = await this.send(this.gateway.delete(id).pipe(map(() => true)), () => {
-      if (this.catalogue.hasValue()) {
-        this.catalogue.update((current) => current.filter((r) => r.id !== id));
-      }
-      if (this.selectedRecipeSignal()?.id === id) {
-        this.selectedRecipeSignal.set(null);
-      }
+      this.forgetRecipe(id);
       this.notifications.notify(DELETED_NOTICE);
     });
     return deleted ?? false;
+  }
+
+  replaceRecipe(recipe: Recipe): void {
+    if (this.catalogue.hasValue()) {
+      this.catalogue.update((current) => current.map((r) => (r.id === recipe.id ? recipe : r)));
+    }
+    if (this.selectedRecipeSignal()?.id === recipe.id) {
+      this.selectedRecipeSignal.set(recipe);
+    }
+  }
+
+  forgetRecipe(id: string): void {
+    if (this.catalogue.hasValue()) {
+      this.catalogue.update((current) => current.filter((r) => r.id !== id));
+    }
+    if (this.selectedRecipeSignal()?.id === id) {
+      this.selectedRecipeSignal.set(null);
+    }
   }
 
   importRecipeFromUrl(url: string): Promise<CreateRecipeInput | null> {

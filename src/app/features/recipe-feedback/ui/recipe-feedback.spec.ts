@@ -1684,14 +1684,6 @@ describe('RecipeFeedback — commentaire masqué', () => {
       visibleText: 'Un peu moins de crème ?',
       actions: ['Modifier', 'Supprimer'],
     },
-    {
-      reader: 'l’admin',
-      session: aSessionBody({ id: 'user-admin', name: 'Admin', role: 'admin' }),
-      comments: [MINE, aComment({ ...BOBS, canDelete: false, hiddenAt: HIDDEN_AT })],
-      hiddenText: 'Un peu moins de crème ?',
-      visibleText: 'Texte d’origine',
-      actions: [],
-    },
   ])(
     'marque d’un badge le commentaire masqué lu par $reader, et seulement lui',
     async ({ session, comments, hiddenText, visibleText, actions }) => {

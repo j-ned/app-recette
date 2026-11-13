@@ -78,6 +78,8 @@ export interface PhotoLibrary {
   eraseAllOf(ownerId: UserId): Promise<void>;
   /** Photo définitive à cette clé ; `null` sans lire le stockage si la clé n'en est pas une. */
   photoAt(key: string): Promise<StoredObject | null>;
+  /** Vrai pour toute adresse sous la base des photos, envoi temporaire ou adresse décorée compris. */
+  isHosted(url: string): boolean;
 }
 
 const objectKeyOf = ({ id, status, purpose, contentType }: StoredUpload) =>
@@ -247,6 +249,10 @@ export function createPhotoLibrary({
 
     photoAt(key) {
       return parseFinalKey(key) ? storage.get(key) : Promise.resolve(null);
+    },
+
+    isHosted(url) {
+      return classifyImageUrl(url, publicBaseUrl).kind !== 'external';
     },
   };
 }

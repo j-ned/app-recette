@@ -917,7 +917,85 @@ commentaires` — photo de **son propriétaire** effacée, autres données intac
 inconnue`.
 - `journalise la modification`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — tests neufs : `server/moderation/moderation-decision.spec.ts` (4),
+`server/moderation/content-removal.spec.ts` (12), `server/moderation/demo-recipe-edit.spec.ts` (13).
+Harnais : `server/testing/moderation.ts` — `moderationScene(clock, { photos })` (photos facultatives,
+appels existants inchangés), `adminRecipePath`, `adminCommentPath`. Photos par `withPhotos({ clock })`
+(`InMemoryImageStorage` + inventaire mémoire), stores et cascade sur PGlite migré ; traces relues en base
+(`recipes`, `favorites`, `recipe_votes`, `recipe_comments` par `recipe_id`).
+
+- Pur : `refuse de modifier une recette inconnue` ; `refuse de modifier la recette d’un membre` ;
+  `autorise une recette de démonstration et la rend` ; `autorise une recette de démonstration masquée`.
+- Suppression : `supprime la recette d’un membre avec sa photo hébergée, ses favoris, ses votes et ses
+commentaires` (204 sans corps ; recette, favori, vote et commentaire de Bob effacés ; l’autre recette d’Ana
+  garde les siens et sa photo ; inventaire d’Ana réduit à l’autre photo — tue un `discard` fait au nom de
+  l’acteur) ; `supprime une recette de démonstration sans toucher au stockage` (aucune opération de stockage,
+  traces effacées) ; `supprime une recette masquée, avec sa photo hébergée` ; `supprime un commentaire de Bob
+%s, sans toucher aux autres` (`it.each` : sous la recette d’Ana, sous une démonstration, masqué) ;
+  `laisse inchangée la suppression par l’autrice, photo comprise` (200 `{ id }`) ; `refuse à l’admin la route
+d’auteur sur la recette d’un membre, sans rien supprimer` ; `refuse 401 sans session et 403 à son auteur sur
+la suppression de $route, sans rien supprimer, refus journalisés` (`it.each` × 2 routes, événements exacts) ;
+  `répond 404 pour $route inconnu, refus journalisé` (`it.each` × 2) ; `journalise chaque suppression avec
+acteur et identifiant, sans titre ni texte` (égalité exacte).
+- Modification : `modifie une recette de démonstration, qui reste sans propriétaire` (vue admin `canEdit:
+false`, ligne relue en base `owner_id` nul, champs non envoyés intacts, Ana la lit `canEdit: false` et
+  reçoit 403 sur la route d’auteur) ; `modifie une recette de démonstration masquée, qui reste masquée` ;
+  `refuse 403 OWNED_RECIPE la recette d’un membre, sans la modifier` (code et titre du plan) ; `refuse 422
+HOSTED_PHOTO_UNSUPPORTED pour $cas, sans toucher au stockage` (`it.each` : photo hébergée d’une recette
+  d’Ana, adresse de photo définitive sans envoi, envoi temporaire `/photos/tmp/<uuid>`, adresse de photo avec
+  paramètres `?w=800`) ; `accepte une adresse de photo externe` ; `refuse 400 un
+corps invalide, sans rien modifier` ; `refuse 401 sans session et 403 à un compte user avant toute
+validation` (corps invalide → 403 rôle, et Ana sur sa propre recette → 403 rôle, pas `OWNED_RECIPE`) ;
+  `répond 404 pour une recette inconnue, refus journalisé` ; `journalise la modification et le refus sur la
+recette d’un membre, sans titre`.
+
+Écarts au plan : `removeRecipe` n’a pas de spec unitaire propre — fonction d’orchestration mince, prouvée par
+les deux routes qui l’appellent (photo du propriétaire, démonstration sans stockage, route d’auteur
+constante) ; `decideModeratorEdit` gagne le cas « démonstration masquée » ; 413 non rejoué (`bodyLimit`
+global, déjà couvert par `app.spec.ts`) ; le 403 de rôle est porté par l’auteur du contenu (Ana, Bob).
+Décision de la session principale (2026-11-13, incohérence relevée au RED) : sur `PUT
+/api/admin/recipes/:id`, toute adresse d’image que `classifyImageUrl(url, base)` ne classe pas `external`
+est refusée en 422 `HOSTED_PHOTO_UNSUPPORTED`, sans aucune opération de stockage — photo définitive
+hébergée, mais aussi envoi temporaire et adresse sous la base des photos décorée (`?query`), que
+`hostedPhotoAt` aurait laissé passer comme externes. Contre-épreuves vertes par construction : `laisse inchangée la suppression par l’autrice…` et `refuse à
+l’admin la route d’auteur…` (elles verrouillent l’extraction de `removeRecipe`, comportement constant).
+
+Sweep (signatures, ancien contrat, états seedés) :
+
+- Signatures : `moderationScene` gagne un second paramètre facultatif (2 appels existants inchangés) ;
+  `PhotoLibrary` gagne `isHosted` — aucune doublure littérale du port dans les specs (grep `PhotoLibrary` :
+  toutes passent par `createPhotoLibrary`, `account-erasure.ts` n’en prend qu’un `Pick<…, 'eraseAllOf'>`) ;
+  `moderationRoutes` n’est appelé que par `app.ts` ; `ModerationAction` s’élargit, l’épinglage de
+  `security-log.spec.ts` exclut déjà `ModerationAuditEvent`. Route d’auteur `DELETE` : contrat inchangé
+  (200 `{ id }`), couvert par `recipe-photo-lifecycle.spec.ts` et `app.spec.ts`, aucun test à adapter.
+- Aucun changement de contrat, aucune adaptation mécanique ; front non touché (aucun schéma partagé ne
+  change en tranche 4).
+
+À faire au GREEN :
+
+- `server/moderation/moderation-decision.ts` : `ModeratorEditDecision`, `decideModeratorEdit(recipe | null)`
+  (seule erreur de typecheck actuelle : `TS2307` sur ce module ; lint : 4 `no-unsafe-call` en cascade).
+- `server/recipes/recipe-removal.ts` : `removeRecipe({ store, photos }, recipe)` → `boolean` ; route d’auteur
+  `DELETE /api/recipes/:id` refaite dessus (200 `{ id }` et 404 « disparue » inchangés).
+- `PhotoLibrary.isHosted(url)` = `classifyImageUrl(url, publicBaseUrl).kind !== 'external'` (pas
+  `hostedPhotoAt(...) !== null`, cf. décision ci-dessus).
+- `ModerationAction` + `'admin-recipe-delete' | 'admin-comment-delete' | 'admin-recipe-edit'`.
+- `moderationRoutes` reçoit `photos` ; routes `DELETE /recipes/:id` (204), `DELETE /comments/:id` (204,
+  `comments.remove` après `getById(id, UNRESTRICTED_SCOPE)`), `PUT /recipes/:id` (`UpdateRecipeSchema` ;
+  404 → 403 `{ code: 'OWNED_RECIPE', title: 'Recette d’un membre : seul son auteur la modifie' }` → 422
+  `{ code: 'HOSTED_PHOTO_UNSUPPORTED' }` → `store.update`, vue `toRecipeView(updated, admin)`), chaînes
+  `moderationAudit → adminLimit → requireAdmin → validate`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-13 17:49, 23 failed / 1755 total, plus 1 fichier en échec d’import attendu —
+`server/moderation/moderation-decision.spec.ts`, module `moderation-decision.ts` absent, 4 tests non
+collectés, précédent tranche 1). Nature : 23 `AssertionError` — `expected 404 to be 204 | 200` (routes
+absentes), problem+json 404 au lieu de 401 / 403 / 400 / 422 / `OWNED_RECIPE`, événements d’audit absents
+(`expected [] to deeply equal [ … ]`). Les deux cas ajoutés après décision (envoi temporaire, adresse
+avec paramètres) sont rouges aujourd’hui par l’absence de route (problem+json 404 au lieu de 422) ; avec la
+route et un `isHosted` fondé sur `hostedPhotoAt`, ils resteraient rouges (200 au lieu de 422). Typecheck : seule erreur `TS2307` ci-dessus ; lint et format verts sur
+les fichiers touchés hors cascade de ce module. Les 1732 autres tests serveur (tranches 1 à 3 et les deux
+contre-épreuves comprises) restent verts ; front non touché (`pnpm run test` non relancé).
 
 ### Tranche 5 — liste des contenus masqués côté serveur
 
@@ -1029,6 +1107,8 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 - **Tranche 2 — le masquage tient au niveau de chaque store de retours** : GREEN 1688 passed / 1688 total (serveur), 1980 passed / 1980 total (front), après repointage par la session principale d’un site non adapté du sweep RED (`server/comment-store.spec.ts`, `comments.page` sans portée ; `unrestrictedScope` ajouté, valeur attendue inchangée) · refactor : `selectVisible` (jointure `recipes` + `recipeVisibleTo`) partagé par `getById` / `page` du store Drizzle de commentaires et par `list` / `add` du store Drizzle de favoris ; `tallyOrNotFound` partagé par `PUT` / `DELETE …/vote`. Écarts au plan : aucun ; `GET …/votes` ne relit plus la recette (`tally` `null` → 404), `DELETE …/vote` vérifie la visibilité par `tally` avant `retract` ; contrat HTTP front inchangé (404 ou compteurs, `VoteTallySchema`).
 
 - **Tranche 3 — masquer et rétablir un commentaire côté serveur** : GREEN 1730 passed / 1730 total (serveur), 1983 passed / 1983 total (front) · refactor : `Hiding` (ex-`RecipeHiding` de `store.ts`) déplacé dans `read-scope.ts`, partagé par les deux ports ; `hiddenAtAfter(column, hidden)` (`COALESCE` de la première date) dans `visibility.ts`, appelé par `setHidden` des deux stores Drizzle ; `replace` partagé par `update` / `setHidden` du store mémoire de commentaires. Écarts au plan : aucun ; filtrage du commentaire dans le `WHERE` (Drizzle) et avant `slice(0, limit + 1)` (mémoire) ; la vue d'admin calcule `canDelete` sur le propriétaire relu en `UNRESTRICTED_SCOPE`. Bundle initial 994,89 kB (994,85 kB avant, +0,04 kB), aucun budget relevé.
+
+- **Tranche 4 — supprimer et modifier côté serveur** : GREEN 1759 passed / 1759 total (serveur), 1983 passed / 1983 total (front) · refactor : le corps de `PUT /api/admin/recipes/:id` sorti du handler en `editDemoRecipe` (existence, propriétaire, photo, puis écriture), à côté de `setRecipeHidden` / `setCommentHidden`. Écarts au plan : `DELETE /api/admin/comments/:id` s'appuie sur le booléen de `comments.remove(id)` (le port rend `false` pour un commentaire inconnu, masqué compris) sans relecture préalable `getById(id, UNRESTRICTED_SCOPE)` — même réponse, une requête de moins ; sans R2 configuré (`photos` absent), `isHosted` n'est pas consulté et aucune adresse n'est refusée en 422. Bundle initial 994,89 kB (inchangé), aucun budget relevé.
 
 ## Verify
 
@@ -1172,3 +1252,60 @@ et `PATCH` / `DELETE /api/comments/:id` (relecture à portée). C'est elles que 
 **Console** : propre (0 ligne `error` / `exception` / `Erreur` dans le journal de l'API). Les événements d'audit
 ne portent aucun texte de commentaire. Serveur arrêté par son groupe de processus ; `ss -ltnp` : aucun écouteur
 sur 3001 ni 4201 (3000 et 4200 non touchés).
+
+### Tranche 4 (angular-expert, 2026-11-13)
+
+Même montage que les tranches précédentes : API seule sur `http://localhost:3001`, script jetable du scratchpad
+(`moderationScene(clock, { photos })` : PGlite migré **en mémoire**, stores Drizzle et auth sur la même base,
+photos sur `withPhotos` — `InMemoryImageStorage` et inventaire mémoire), servi par `@hono/node-server`,
+`DATABASE_URL` retirée de l'environnement, aucune base distante. Envoi navigateur de la photo d'Ana simulé dans le
+processus (`receiveBrowserPut`), état du stockage exposé par une route de diagnostic du seul script. Surfaces
+atteignables touchées : la route d'auteur `DELETE /api/recipes/:id` (refaite sur `removeRecipe`) et les trois
+nouvelles routes d'admin.
+
+**Steps** (`curl`, origine autorisée pour les écritures) :
+
+1. Ana publie « Clafoutis aux cerises » avec sa photo hébergée → 201 ; stockage : 1 clé, 1 envoi inventorié.
+2. Bob vote (200), met en favori (204), commente la recette d'Ana (201).
+3. Bob commente la démonstration `recette-9` ; admin `DELETE /api/admin/comments/:id` → 204 ; la démo n'a plus de commentaire.
+4. Admin `PUT /api/admin/recipes/<recette d'Ana>` → 403 `OWNED_RECIPE`.
+5. Admin `PUT /api/admin/recipes/recette-9` avec la photo hébergée d'Ana → 422 `HOSTED_PHOTO_UNSUPPORTED`.
+6. Admin `PUT /api/admin/recipes/recette-9` `{ title }` → 200, `canEdit: false`, `hiddenAt: null` ; Ana la lit modifiée, `canEdit: false`, et reçoit 403 sur la route d'auteur.
+7. `DELETE /api/admin/recipes/<recette d'Ana>` : Ana → 403, anonyme → 401, recette inconnue (admin) → 404.
+8. Admin `DELETE /api/admin/recipes/<recette d'Ana>` → 204 ; fiche → 404 ; favoris de Bob vides ; stockage : 0 clé, 0 envoi d'Ana (photo effacée au nom de la propriétaire).
+
+**Verdict : PASS.**
+
+**Capture** (sortie des steps et journal serveur, extraits) :
+
+```
+1. Ana publie avec sa photo hébergée: 385aac4d-…
+   stockage: {"keys":["recipes/23d3d9f5-….webp"],"anaUploads":1}
+4. admin DELETE /api/admin/comments/7d4e85ed-…: 204
+   commentaires de la démo (admin): 0
+5. … {"title":"Recette d’un membre : seul son auteur la modifie","status":403,"code":"OWNED_RECIPE"} 403
+6. … {"title":"Photo hébergée refusée pour une recette de démonstration","status":422,"code":"HOSTED_PHOTO_UNSUPPORTED"} 422
+7. admin PUT démo titre: {"title":"Tarte revisitée","canEdit":false,"hiddenAt":null}
+   Ana lit la démo: {"title":"Tarte revisitée","canEdit":false} ; Ana PUT route d'auteur: 403
+8. Ana DELETE (403): 403 ; anonyme (401): 401 ; inconnue (404): 404
+9. admin DELETE /api/admin/recipes/385aac4d-…: 204
+   fiche (admin): 404 ; favoris de Bob: {"recipeIds":[]}
+   stockage: {"keys":[],"anaUploads":0}
+
+{"action":"admin-comment-delete","outcome":"succeeded","actorId":"4083…","contentId":"7d4e85ed-…","at":"…"}
+{"action":"admin-recipe-edit","outcome":"refused","actorId":"4083…","contentId":"385aac4d-…","at":"…"}
+--> PUT /api/admin/recipes/recette-9 422
+{"action":"admin-recipe-edit","outcome":"succeeded","actorId":"4083…","contentId":"recette-9","at":"…"}
+{"action":"admin-recipe-delete","outcome":"refused","actorId":"L9zr…","contentId":"385aac4d-…","at":"…"}
+--> DELETE /api/admin/recipes/385aac4d-… 403
+{"action":"admin-recipe-delete","outcome":"refused","contentId":"385aac4d-…","at":"…"}
+--> DELETE /api/admin/recipes/385aac4d-… 401
+{"action":"admin-recipe-delete","outcome":"succeeded","actorId":"4083…","contentId":"385aac4d-…","at":"…"}
+--> DELETE /api/admin/recipes/385aac4d-… 204
+```
+
+**Console** : propre (0 ligne `error` / `exception` / `Erreur` dans le journal de l'API). Les événements d'audit ne
+portent ni titre ni texte. Un premier passage du script avait choisi la « démonstration » dans le catalogue du
+visiteur (où `canEdit` est faux partout) et visé la recette d'Ana : serveur relancé à neuf, steps corrigés
+(catalogue lu par Ana), la passe ci-dessus est la seconde. Serveur arrêté par son groupe de processus ; `ss -ltnp` :
+aucun écouteur sur 3000, 3001, 4200 ni 4201.

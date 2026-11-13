@@ -26,6 +26,7 @@ import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
 import { readScopeOf } from './moderation/read-scope.js';
 import { decideWrite } from './recipes/authorization.js';
+import { removeRecipe } from './recipes/recipe-removal.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
 import type { PhotoLibrary } from './images/photo-library.js';
@@ -278,11 +279,9 @@ export function createApp(deps: AppDeps) {
     async (c) => {
       const { id } = c.req.valid('param');
       const { viewer } = c.var;
-      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
-        if (!(await store.delete(id))) return notFound(c);
-        await photos?.discard(viewer.id, 'recipe', current.imageUrl);
-        return c.json({ id });
-      });
+      return writeAsAuthor(c, store, { id, viewer }, async (current) =>
+        (await removeRecipe(deps, current)) ? c.json({ id }) : notFound(c),
+      );
     },
   );
 

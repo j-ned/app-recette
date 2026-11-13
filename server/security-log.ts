@@ -50,7 +50,13 @@ export interface AdminAuditEvent {
 }
 
 type ModerationAction =
-  'admin-recipe-hide' | 'admin-recipe-restore' | 'admin-comment-hide' | 'admin-comment-restore';
+  | 'admin-recipe-hide'
+  | 'admin-recipe-restore'
+  | 'admin-recipe-delete'
+  | 'admin-recipe-edit'
+  | 'admin-comment-hide'
+  | 'admin-comment-restore'
+  | 'admin-comment-delete';
 
 /** Identifiants opaques seulement : ni titre, ni texte, ni nom d'auteur. */
 export interface ModerationAuditEvent {

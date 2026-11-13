@@ -6,6 +6,7 @@ import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import { seedRecipes } from '../db/seed-data.js';
+import type { PhotoLibrary } from '../images/photo-library.js';
 import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 import type { AdminScene } from './admin.js';
@@ -15,7 +16,10 @@ import type { TestSession } from './session.js';
 import { buildTestApp } from './test-app.js';
 
 /** Stores Drizzle et authentification sur la même base : un masquage se lit comme en production. */
-export async function moderationScene(clock: Clock): Promise<AdminScene> {
+export async function moderationScene(
+  clock: Clock,
+  { photos }: { readonly photos?: PhotoLibrary } = {},
+): Promise<AdminScene> {
   const harness = await pgliteHarness();
   assert(harness.database.kind === 'drizzle', 'base Drizzle attendue');
   const { db } = harness.database;
@@ -23,6 +27,7 @@ export async function moderationScene(clock: Clock): Promise<AdminScene> {
   const testApp = buildTestApp(
     {
       clock,
+      photos,
       store: createDrizzleStore(db),
       favorites: createDrizzleFavoriteStore(db),
       votes: createDrizzleVoteStore(db),
@@ -32,6 +37,10 @@ export async function moderationScene(clock: Clock): Promise<AdminScene> {
   );
   return { ...testApp, db, dispose: harness.dispose };
 }
+
+export const adminRecipePath = (id: string) => `/api/admin/recipes/${encodeURIComponent(id)}`;
+
+export const adminCommentPath = (id: string) => `/api/admin/comments/${encodeURIComponent(id)}`;
 
 export const recipeHiddenPath = (id: string) =>
   `/api/admin/recipes/${encodeURIComponent(id)}/hidden`;

@@ -54,10 +54,14 @@ export const recipes = pgTable(
       .default(sql`'[]'::jsonb`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     ownerId: text('owner_id').references(() => users.id, { onDelete: 'cascade' }),
+    hiddenAt: timestamp('hidden_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
     index('recipes_created_at_idx').on(t.createdAt.desc()),
     index('recipes_owner_id_idx').on(t.ownerId),
+    index('recipes_hidden_at_idx')
+      .on(t.hiddenAt.desc(), t.id.desc())
+      .where(sql`${t.hiddenAt} IS NOT NULL`),
   ],
 );
 
@@ -225,6 +229,7 @@ export const recipeComments = pgTable(
     body: text('body').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }),
+    hiddenAt: timestamp('hidden_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
     // NULLS FIRST = ordre implicite de `ORDER BY … DESC` : la page se lit sur l'index, sans tri.
@@ -234,6 +239,9 @@ export const recipeComments = pgTable(
       t.id.desc().nullsFirst(),
     ),
     index('recipe_comments_author_id_idx').on(t.authorId),
+    index('recipe_comments_hidden_at_idx')
+      .on(t.hiddenAt.desc(), t.id.desc())
+      .where(sql`${t.hiddenAt} IS NOT NULL`),
     check('recipe_comments_kind_check', sql`${t.kind} IN ('avis', 'suggestion')`),
     check('recipe_comments_body_check', sql`char_length(${t.body}) BETWEEN 1 AND 500`),
   ],

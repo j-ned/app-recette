@@ -15,12 +15,14 @@ const served = {
   editedAt: null,
   canEdit: false,
   canDelete: true,
+  hiddenAt: null,
 };
 
 describe('RecipeCommentSchema (commentaire servi par l’API)', () => {
   it.each([
     served,
     { ...served, kind: 'avis', editedAt: '2026-11-11T11:30:00.000Z', canEdit: true },
+    { ...served, hiddenAt: '2026-11-12T09:30:00.000Z' },
   ])('accepte le commentaire %o', (comment) => {
     expect(RecipeCommentSchema.parse(comment)).toEqual(comment);
   });
@@ -41,6 +43,8 @@ describe('RecipeCommentSchema (commentaire servi par l’API)', () => {
     ['une date de modification absente', { ...served, editedAt: undefined }],
     ['un droit absent', { ...served, canDelete: undefined }],
     ['un auteur absent', { ...served, authorName: undefined }],
+    ['une date de masquage absente', { ...served, hiddenAt: undefined }],
+    ['une date de masquage invalide', { ...served, hiddenAt: 'hier' }],
   ])('refuse %s', (_case, comment) => {
     expect(RecipeCommentSchema.safeParse(comment).success).toBe(false);
   });

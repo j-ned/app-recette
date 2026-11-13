@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
+import { HiddenNotice } from '../../../shared/ui/hidden-notice';
 import { SessionStore } from '../../auth/session.store';
 import { recipeDeletionRequest } from '../../recipes/domain/recipe-deletion';
 import { AccountGateway } from '../domain/account.gateway';
@@ -11,7 +12,7 @@ import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
   selector: 'app-my-recipes-page',
-  imports: [RouterLink, FocusOnArrival],
+  imports: [RouterLink, FocusOnArrival, HiddenNotice],
   template: `
     <section aria-labelledby="my-recipes-title" class="space-y-6">
       <h2
@@ -60,15 +61,20 @@ import { FocusOnArrival } from './focus-on-arrival';
                   class="aspect-video w-full bg-zinc-800 object-cover"
                 />
                 <div class="flex flex-1 items-start justify-between gap-3 p-4">
-                  <h3 class="min-w-0 text-base font-semibold text-white">
-                    <button
-                      type="button"
-                      (click)="open(recipe)"
-                      class="cursor-pointer text-left line-clamp-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                    >
-                      {{ recipe.title }}
-                    </button>
-                  </h3>
+                  <div class="min-w-0 space-y-2">
+                    @if (recipe.hiddenAt) {
+                      <app-hidden-notice variant="badge" />
+                    }
+                    <h3 class="text-base font-semibold text-white">
+                      <button
+                        type="button"
+                        (click)="open(recipe)"
+                        class="cursor-pointer text-left line-clamp-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                      >
+                        {{ recipe.title }}
+                      </button>
+                    </h3>
+                  </div>
                   @if (recipe.canEdit) {
                     <button
                       type="button"

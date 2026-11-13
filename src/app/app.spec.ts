@@ -77,7 +77,9 @@ const AXE_OPTIONS = {
   runOnly: { type: 'tag', values: WCAG_22_AA },
   rules: { 'color-contrast': { enabled: false } },
 } as const;
-const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) => ({ ...recipe, canEdit: false }));
+const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) =>
+  aRecipe({ ...recipe, canEdit: false }),
+);
 const heroTitle = catalogue.at(0)?.title ?? '';
 
 const bootAppAt = async (url: string, sessionBody: object | null) => {

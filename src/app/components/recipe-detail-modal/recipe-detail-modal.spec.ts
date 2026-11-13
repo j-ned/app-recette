@@ -1,3 +1,4 @@
+import { assert } from 'vitest';
 import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -46,8 +47,29 @@ const openDetailOf = async (
   accountFavorites: readonly string[] = [],
   otherRecipes: readonly Recipe[] = [],
   tally: VoteTally = aTally(),
+) =>
+  openFicheOf(aRecipe({ id: 'r-1', title: 'Gratin de la maison', canEdit }), {
+    accountFavorites,
+    otherRecipes,
+    tally,
+  });
+
+interface FicheOptions {
+  readonly session?: object;
+  readonly accountFavorites?: readonly string[];
+  readonly otherRecipes?: readonly Recipe[];
+  readonly tally?: VoteTally;
+}
+
+const openFicheOf = async (
+  recipe: Recipe,
+  {
+    session = aSessionBody(),
+    accountFavorites = [],
+    otherRecipes = [],
+    tally = aTally(),
+  }: FicheOptions = {},
 ) => {
-  const recipe = aRecipe({ id: 'r-1', title: 'Gratin de la maison', canEdit });
   const { fixture } = await render(SHELL_MODALS, {
     deferBlockBehavior: DeferBlockBehavior.Playthrough,
     imports: [RecipeDetailModalComponent, ConfirmDialog, ToastStack],
@@ -63,7 +85,7 @@ const openDetailOf = async (
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
-  await answerSession(httpMock, aSessionBody());
+  await answerSession(httpMock, session);
   TestBed.tick();
   httpMock.expectOne(LIST).flush([recipe, ...otherRecipes]);
   await answerAccountFavorites(httpMock, accountFavorites);
@@ -78,7 +100,7 @@ const openDetailOf = async (
   await answerComments(httpMock);
   await fixture.whenStable();
   const view = within(fixture.nativeElement as HTMLElement);
-  expect(view.getByRole('heading', { name: 'Gratin de la maison' })).toBeTruthy();
+  expect(view.getByRole('heading', { name: recipe.title })).toBeTruthy();
   return { view, httpMock, fixture };
 };
 
@@ -340,5 +362,143 @@ describe('RecipeDetailModalComponent — confirmation de suppression', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+});
+
+const HIDDEN_NOTICE = 'Masqué par la modération';
+const AUTHOR_MENTION = 'Seuls vous et l’administration le voyez.';
+const textOf = (element: HTMLElement) => element.textContent.replace(/\s+/g, ' ').trim();
+
+describe('RecipeDetailModalComponent — recette masquée', () => {
+  const hiddenGratin = (canEdit: boolean) =>
+    aRecipe({
+      id: 'r-1',
+      title: 'Gratin de la maison',
+      canEdit,
+      hiddenAt: '2026-11-13T09:30:00.000Z',
+    });
+  const ADMIN = aSessionBody({ id: 'user-admin', name: 'Admin', role: 'admin' });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('affiche à l’autrice, sous le titre, le bandeau « Masqué par la modération » avec la mention qu’elle seule et l’administration la voient', async () => {
+    const { view } = await openFicheOf(hiddenGratin(true));
+
+    const notes = view.getAllByRole('note');
+    expect(notes).toHaveLength(1);
+    const [note] = notes;
+    assert(note, 'un bandeau attendu');
+    expect(within(note).getByText(HIDDEN_NOTICE)).toBeTruthy();
+    expect(within(note).getByText(AUTHOR_MENTION)).toBeTruthy();
+    expect(within(note).queryAllByRole('img')).toEqual([]);
+    const title = view.getByRole('heading', { level: 2, name: 'Gratin de la maison' });
+    expect(title.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('affiche à l’admin le même bandeau, sans la mention réservée à l’autrice', async () => {
+    const { view } = await openFicheOf(hiddenGratin(false), { session: ADMIN });
+
+    expect(view.getAllByRole('note').map(textOf)).toEqual([HIDDEN_NOTICE]);
+  });
+
+  it('n’affiche aucun bandeau pour une recette visible', async () => {
+    const { view } = await openDetailOf(true);
+
+    expect(view.queryAllByRole('note')).toEqual([]);
+  });
+
+  it('ne propose pas « Rétablir » à l’autrice', async () => {
+    const { view } = await openFicheOf(hiddenGratin(true));
+
+    expect(view.queryAllByRole('button', { name: /Rétablir/ })).toEqual([]);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec le bandeau', async () => {
+    const { view, fixture } = await openFicheOf(hiddenGratin(true));
+
+    const results = await axe.run(fixture.nativeElement as HTMLElement, AXE_OPTIONS);
+
+    expect(view.getAllByRole('note')).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('RecipeDetailModalComponent — titres similaires', () => {
+  const sameCategory = ['Lasagnes', 'Quiche lorraine', 'Hachis parmentier', 'Pot-au-feu'].map(
+    (title, index) => aRecipe({ id: `t-${String(index)}`, title, category: 'Tendances' }),
+  );
+  const otherCategory = aRecipe({
+    id: 'd-1',
+    title: 'Mousse au chocolat',
+    category: 'Desserts & Douceurs',
+  });
+  const similarSection = (view: Awaited<ReturnType<typeof openDetailOf>>['view']) => {
+    const heading = view.getByRole('heading', { level: 3, name: 'Titres Similaires' });
+    assert(heading.parentElement, 'section des titres similaires attendue');
+    return within(heading.parentElement);
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('affiche jusqu’à trois titres de la même catégorie, sans la recette ouverte, dans l’ordre du catalogue', async () => {
+    const { view } = await openDetailOf(false, [], [otherCategory, ...sameCategory]);
+
+    expect(
+      similarSection(view)
+        .getAllByRole('button')
+        .map((card) => within(card).getByRole('heading', { level: 5 }).textContent.trim()),
+    ).toEqual(['Lasagnes', 'Quiche lorraine', 'Hachis parmentier']);
+  });
+
+  it('n’affiche pas « Titres Similaires » sans autre recette de la même catégorie', async () => {
+    const { view } = await openDetailOf(false, [], [otherCategory]);
+
+    expect(view.queryAllByRole('heading', { name: 'Titres Similaires' })).toEqual([]);
+  });
+
+  it.each([
+    [
+      'un clic',
+      async (card: HTMLElement) => {
+        await userEvent.click(card);
+      },
+    ],
+    [
+      'Entrée',
+      async (card: HTMLElement) => {
+        card.focus();
+        await userEvent.keyboard('{Enter}');
+      },
+    ],
+    [
+      'Espace',
+      async (card: HTMLElement) => {
+        card.focus();
+        await userEvent.keyboard(' ');
+      },
+    ],
+  ] as const)('ouvre la fiche d’un titre similaire par %s', async (_way, activate) => {
+    const { view } = await openDetailOf(false, [], sameCategory);
+    const [first] = similarSection(view).getAllByRole('button');
+    assert(first, 'un titre similaire attendu');
+
+    await activate(first);
+
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(
+        view.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent.trim()),
+      ).toEqual(['Lasagnes']);
+    });
   });
 });

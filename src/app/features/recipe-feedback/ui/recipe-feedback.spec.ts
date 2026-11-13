@@ -53,6 +53,7 @@ import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { WRITE_FAILURES } from '../../recipes/testing/write-failures';
 import { spriteIconsIn } from '../../../shared/ui/icon/testing/sprite-icons';
+import { hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
 
 const GRATIN = aRecipe({ id: 'gratin', title: 'Gratin dauphinois' });
 const SOUPE = aRecipe({ id: 'soupe', title: 'Soupe au pistou' });
@@ -1665,4 +1666,53 @@ describe('RecipeFeedback — accessibilité du bloc complet', () => {
       ).toEqual([]);
     },
   );
+});
+
+describe('RecipeFeedback — commentaire masqué', () => {
+  const HIDDEN_AT = '2026-11-11T11:30:00.000Z';
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      reader: 'son auteur',
+      session: aSessionBody(),
+      comments: [aComment({ ...MINE, hiddenAt: HIDDEN_AT }), BOBS],
+      hiddenText: 'Texte d’origine',
+      visibleText: 'Un peu moins de crème ?',
+      actions: ['Modifier', 'Supprimer'],
+    },
+  ])(
+    'marque d’un badge le commentaire masqué lu par $reader, et seulement lui',
+    async ({ session, comments, hiddenText, visibleText, actions }) => {
+      const { articleOf } = await openWriting(comments, session);
+
+      const hidden = articleOf(hiddenText);
+      expect(hiddenBadgesIn(hidden)).toHaveLength(1);
+      expect(hiddenBadgesIn(articleOf(visibleText))).toEqual([]);
+      expect(
+        within(hidden)
+          .queryAllByRole('button')
+          .map((button) => button.textContent.trim()),
+      ).toEqual(actions);
+    },
+  );
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec un commentaire masqué', async () => {
+    const { fixture, articleOf } = await openWriting([
+      aComment({ ...MINE, hiddenAt: HIDDEN_AT }),
+      BOBS,
+    ]);
+
+    const results = await axe.run(fixture.nativeElement as HTMLElement, AXE_OPTIONS);
+
+    expect(hiddenBadgesIn(articleOf('Texte d’origine'))).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
 });

@@ -53,8 +53,11 @@ class FinalDeleteFailingStorage extends InMemoryImageStorage {
 const storeFailingOnCreate = (failure: Error): RecipeStore => {
   const healthy = createInMemoryStore();
   return {
-    getAll: () => healthy.getAll(),
-    getById: (id) => healthy.getById(id),
+    getAll: (scope) => healthy.getAll(scope),
+    getById: (id, scope) => healthy.getById(id, scope),
+    setHidden: (id, hidden) => healthy.setHidden(id, hidden),
+    listHidden: (limit) => healthy.listHidden(limit),
+    countHidden: () => healthy.countHidden(),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: () => Promise.reject(failure),
     update: (id, data) => healthy.update(id, data),

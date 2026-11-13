@@ -9,6 +9,7 @@ import { createInMemoryRateLimiter, systemClock } from './rate-limit.js';
 import {
   securityAudit,
   type AdminAuditEvent,
+  type ModerationAuditEvent,
   type SecurityEvent,
   type SecurityLog,
 } from './security-log.js';
@@ -50,8 +51,18 @@ const SECURITY_ACTIONS = [
   'passwordless-sign-in',
 ] as const;
 
-expectTypeOf<Exclude<SecurityEvent, AdminAuditEvent>['action']>().toEqualTypeOf<
-  (typeof SECURITY_ACTIONS)[number]
+expectTypeOf<
+  Exclude<SecurityEvent, AdminAuditEvent | ModerationAuditEvent>['action']
+>().toEqualTypeOf<(typeof SECURITY_ACTIONS)[number]>();
+expectTypeOf<ModerationAuditEvent['action']>().toEqualTypeOf<
+  | 'admin-recipe-hide'
+  | 'admin-recipe-restore'
+  | 'admin-recipe-delete'
+  | 'admin-recipe-edit'
+  | 'admin-comment-hide'
+  | 'admin-comment-restore'
+  | 'admin-comment-delete'
+  | 'admin-hidden-list'
 >();
 expectTypeOf<SecurityEvent['outcome']>().toEqualTypeOf<'succeeded' | 'refused'>();
 

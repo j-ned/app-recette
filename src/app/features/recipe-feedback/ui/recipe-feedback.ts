@@ -13,6 +13,7 @@ import type { CreateCommentInput } from '../../../core/models/recipe-comment.mod
 import type { Recipe } from '../../../core/models/recipe.model';
 import { returnUrlQuery, safeReturnUrl } from '../../auth/domain/return-url';
 import { SessionStore } from '../../auth/session.store';
+import type { CommentChange } from '../domain/comment-change';
 import { RecipeCommentsFacade } from '../recipe-comments.facade';
 import { RecipeVotesFacade } from '../recipe-votes.facade';
 import { CommentForm } from './comment-form';
@@ -75,6 +76,8 @@ import { VoteButtons } from './vote-buttons';
       [loadMore]="loadMoreComments"
       [edit]="editComment"
       [remove]="removeComment"
+      [moderator]="moderator()"
+      [moderated]="moderateComment"
       (retry)="comments.retry()"
     />
   `,
@@ -91,6 +94,7 @@ export class RecipeFeedback {
   protected readonly comments = new RecipeCommentsFacade(this.recipeId);
   protected readonly visitor = computed(() => this.session.state().status === 'anonymous');
   protected readonly member = computed(() => this.session.state().status === 'authenticated');
+  protected readonly moderator = this.session.isAdmin;
   protected readonly loadMoreComments = (): Promise<boolean> => this.comments.loadMore();
   protected readonly publishComment = (comment: CreateCommentInput): Promise<boolean> =>
     this.comments.publish(comment);
@@ -105,6 +109,11 @@ export class RecipeFeedback {
   };
   protected readonly removeComment = async (commentId: string): Promise<void> => {
     if (await this.comments.remove(commentId)) this.focusTitle();
+  };
+
+  protected readonly moderateComment = (change: CommentChange): void => {
+    this.comments.apply(change);
+    if (change.kind === 'removed') this.focusTitle();
   };
 
   protected signInQuery(): ReturnType<typeof returnUrlQuery> {

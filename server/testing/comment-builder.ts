@@ -21,5 +21,6 @@ export const aStoredComment = (overrides: Partial<StoredComment> = {}): StoredCo
     body: 'Délicieux, toute la famille en a repris.',
     createdAt: '2026-11-11T10:00:00.000Z',
     updatedAt: null,
+    hiddenAt: null,
     ...overrides,
   });

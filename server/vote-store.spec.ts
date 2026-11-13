@@ -9,8 +9,10 @@ import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
 import { createInMemoryVoteStore, type VoteStore } from './feedback/vote-store.js';
 import { createInMemoryStore, type RecipeStore } from './store.js';
+import { MATRIX_HIDDEN_AT, seedRecipeVisibilityMatrix } from './testing/moderation.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
+import { memberScope, publicScope, unrestrictedScope } from './testing/read-scopes.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -77,99 +79,198 @@ describe.each(Object.entries(harnesses))('VoteStore — %s', (_name, makeHarness
   });
 
   it('compte zéro pouce sur une recette sans vote, pour un visiteur comme pour un compte', async () => {
-    expect(await votes.tally(first, null)).toEqual(noVote);
-    expect(await votes.tally(first, ana)).toEqual(noVote);
+    expect(await votes.tally(first, null, unrestrictedScope)).toEqual(noVote);
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual(noVote);
   });
 
   it('enregistre un pouce levé sur la seule recette votée', async () => {
-    expect(await votes.cast(ana, first, 1)).toBe(true);
+    expect(await votes.cast(ana, first, 1, unrestrictedScope)).toBe(true);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 1, down: 0, mine: 1 });
-    expect(await votes.tally(second, ana)).toEqual(noVote);
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(second, ana, unrestrictedScope)).toEqual(noVote);
   });
 
   it('enregistre un pouce baissé', async () => {
-    expect(await votes.cast(ana, first, -1)).toBe(true);
+    expect(await votes.cast(ana, first, -1, unrestrictedScope)).toBe(true);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 0, down: 1, mine: -1 });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 0, down: 1, mine: -1 });
   });
 
   it('remplace le vote quand la même personne change d’avis, sans en ajouter un second', async () => {
-    await votes.cast(ana, first, 1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
 
-    expect(await votes.cast(ana, first, -1)).toBe(true);
-    expect(await votes.tally(first, ana)).toEqual({ up: 0, down: 1, mine: -1 });
+    expect(await votes.cast(ana, first, -1, unrestrictedScope)).toBe(true);
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 0, down: 1, mine: -1 });
   });
 
   it('garde un seul vote quand la même personne envoie deux fois le même pouce', async () => {
-    await votes.cast(ana, first, 1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
 
-    expect(await votes.cast(ana, first, 1)).toBe(true);
-    expect(await votes.tally(first, ana)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.cast(ana, first, 1, unrestrictedScope)).toBe(true);
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
   });
 
   it('additionne les votes de chacun et ne rend que le vote du lecteur demandé', async () => {
-    await votes.cast(ana, first, 1);
-    await votes.cast(bob, first, 1);
-    await votes.cast(cleo, first, -1);
-    await votes.cast(bob, second, -1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
+    await votes.cast(bob, first, 1, unrestrictedScope);
+    await votes.cast(cleo, first, -1, unrestrictedScope);
+    await votes.cast(bob, second, -1, unrestrictedScope);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 2, down: 1, mine: 1 });
-    expect(await votes.tally(first, cleo)).toEqual({ up: 2, down: 1, mine: -1 });
-    expect(await votes.tally(first, withoutVote)).toEqual({ up: 2, down: 1, mine: null });
-    expect(await votes.tally(first, null)).toEqual({ up: 2, down: 1, mine: null });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 2, down: 1, mine: 1 });
+    expect(await votes.tally(first, cleo, unrestrictedScope)).toEqual({ up: 2, down: 1, mine: -1 });
+    expect(await votes.tally(first, withoutVote, unrestrictedScope)).toEqual({
+      up: 2,
+      down: 1,
+      mine: null,
+    });
+    expect(await votes.tally(first, null, unrestrictedScope)).toEqual({
+      up: 2,
+      down: 1,
+      mine: null,
+    });
   });
 
   it('retire le vote de la seule personne qui le retire', async () => {
-    await votes.cast(ana, first, 1);
-    await votes.cast(bob, first, -1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
+    await votes.cast(bob, first, -1, unrestrictedScope);
 
     await votes.retract(ana, first);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 0, down: 1, mine: null });
-    expect(await votes.tally(first, bob)).toEqual({ up: 0, down: 1, mine: -1 });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({
+      up: 0,
+      down: 1,
+      mine: null,
+    });
+    expect(await votes.tally(first, bob, unrestrictedScope)).toEqual({ up: 0, down: 1, mine: -1 });
   });
 
   it('accepte le retrait d’un vote absent ou sur une recette inconnue, sans effet', async () => {
-    await votes.cast(ana, first, 1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
 
     await votes.retract(ana, second);
     await votes.retract(ana, 'recette-inconnue');
     await votes.retract(bob, first);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
   });
 
   it('refuse un vote sur une recette inconnue, sans rien enregistrer', async () => {
-    expect(await votes.cast(ana, 'recette-inconnue', 1)).toBe(false);
+    expect(await votes.cast(ana, 'recette-inconnue', 1, unrestrictedScope)).toBe(false);
 
-    expect(await votes.tally('recette-inconnue', ana)).toEqual(noVote);
+    expect(await votes.tally('recette-inconnue', ana, unrestrictedScope)).toBeNull();
   });
 
   it('vide les votes du seul compte visé, et termine sans effet une seconde fois', async () => {
-    await votes.cast(ana, first, 1);
-    await votes.cast(ana, second, -1);
-    await votes.cast(bob, first, 1);
+    await votes.cast(ana, first, 1, unrestrictedScope);
+    await votes.cast(ana, second, -1, unrestrictedScope);
+    await votes.cast(bob, first, 1, unrestrictedScope);
 
     await votes.clear(ana);
     await votes.clear(ana);
     await votes.clear(withoutVote);
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 1, down: 0, mine: null });
-    expect(await votes.tally(second, ana)).toEqual(noVote);
-    expect(await votes.tally(first, bob)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({
+      up: 1,
+      down: 0,
+      mine: null,
+    });
+    expect(await votes.tally(second, ana, unrestrictedScope)).toEqual(noVote);
+    expect(await votes.tally(first, bob, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
   });
 
   it('oublie les votes d’une recette supprimée, sans toucher à ceux des autres recettes', async () => {
     const created = await harness.recipes.create(aCreateRecipeInput(), ana);
-    await votes.cast(bob, created.id, 1);
-    await votes.cast(ana, created.id, -1);
-    await votes.cast(bob, first, 1);
+    await votes.cast(bob, created.id, 1, unrestrictedScope);
+    await votes.cast(ana, created.id, -1, unrestrictedScope);
+    await votes.cast(bob, first, 1, unrestrictedScope);
 
     await harness.recipes.delete(created.id);
 
-    expect(await votes.tally(created.id, bob)).toEqual(noVote);
-    expect(await votes.tally(first, bob)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(created.id, bob, unrestrictedScope)).toBeNull();
+    expect(await votes.tally(first, bob, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
+  });
+
+  describe('visibilité', () => {
+    const seedVotedMatrix = async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+      await votes.cast(bob, m.anaHidden, 1, unrestrictedScope);
+      await votes.cast(cleo, m.anaHidden, -1, unrestrictedScope);
+      await votes.cast(bob, m.demoHidden, 1, unrestrictedScope);
+      return m;
+    };
+
+    it.each([
+      ['le visiteur', null, publicScope],
+      ['Bob', bob, memberScope(bob)],
+    ] as const)(
+      'ne compte rien et rend null pour une recette masquée invisible du lecteur (%s)',
+      async (_reader, voter, scope) => {
+        const m = await seedVotedMatrix();
+
+        expect(await votes.tally(m.anaHidden, voter, scope)).toBeNull();
+        expect(await votes.tally(m.demoHidden, voter, scope)).toBeNull();
+        expect(await votes.tally(m.anaVisible, voter, scope)).toEqual(noVote);
+      },
+    );
+
+    it('compte les votes de la recette masquée pour son autrice et sans restriction', async () => {
+      const m = await seedVotedMatrix();
+
+      expect(await votes.tally(m.anaHidden, ana, memberScope(ana))).toEqual({
+        up: 1,
+        down: 1,
+        mine: null,
+      });
+      expect(await votes.tally(m.anaHidden, bob, unrestrictedScope)).toEqual({
+        up: 1,
+        down: 1,
+        mine: 1,
+      });
+      expect(await votes.tally(m.demoHidden, null, unrestrictedScope)).toEqual({
+        up: 1,
+        down: 0,
+        mine: null,
+      });
+      expect(await votes.tally(m.demoHidden, ana, memberScope(ana))).toBeNull();
+    });
+
+    it('refuse un vote sur une recette masquée invisible, sans rien enregistrer', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+
+      expect(await votes.cast(bob, m.anaHidden, 1, memberScope(bob))).toBe(false);
+      expect(await votes.cast(ana, m.demoHidden, -1, memberScope(ana))).toBe(false);
+
+      expect(await votes.tally(m.anaHidden, bob, unrestrictedScope)).toEqual(noVote);
+      expect(await votes.tally(m.demoHidden, ana, unrestrictedScope)).toEqual(noVote);
+    });
+
+    it('accepte le vote de l’autrice sur sa recette masquée', async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);
+
+      expect(await votes.cast(ana, m.anaHidden, 1, memberScope(ana))).toBe(true);
+
+      expect(await votes.tally(m.anaHidden, ana, memberScope(ana))).toEqual({
+        up: 1,
+        down: 0,
+        mine: 1,
+      });
+    });
+
+    it('conserve les votes d’une recette masquée et les recompte après rétablissement', async () => {
+      const created = await harness.recipes.create(aCreateRecipeInput(), ana);
+      expect(await votes.cast(bob, created.id, 1, memberScope(bob))).toBe(true);
+      expect(await votes.cast(cleo, created.id, -1, memberScope(cleo))).toBe(true);
+
+      await harness.recipes.setHidden(created.id, { at: MATRIX_HIDDEN_AT });
+      expect(await votes.tally(created.id, bob, memberScope(bob))).toBeNull();
+      await harness.recipes.setHidden(created.id, null);
+
+      expect(await votes.tally(created.id, bob, memberScope(bob))).toEqual({
+        up: 1,
+        down: 1,
+        mine: 1,
+      });
+    });
   });
 });
 
@@ -186,12 +287,16 @@ describe('VoteStore — Postgres : cycle de vie lié aux comptes', () => {
 
   it('fait disparaître les votes d’un compte supprimé, sans toucher à ceux des autres', async () => {
     const { db, votes } = harness;
-    await votes.cast(ana, first, -1);
-    await votes.cast(bob, first, 1);
+    await votes.cast(ana, first, -1, unrestrictedScope);
+    await votes.cast(bob, first, 1, unrestrictedScope);
 
     await db.delete(schema.users).where(eq(schema.users.id, ana));
 
-    expect(await votes.tally(first, ana)).toEqual({ up: 1, down: 0, mine: null });
-    expect(await votes.tally(first, bob)).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await votes.tally(first, ana, unrestrictedScope)).toEqual({
+      up: 1,
+      down: 0,
+      mine: null,
+    });
+    expect(await votes.tally(first, bob, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
   });
 });

@@ -38,7 +38,7 @@ import {
   deletion,
 } from '../../features/recipes/testing/write-failures';
 
-const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => ({ ...recipe, canEdit: false }));
+const DEMO_CATALOGUE = INITIAL_RECIPES.map((recipe) => aRecipe({ ...recipe, canEdit: false }));
 const OWN_RECIPE = aRecipe({ id: 'recette-ana', title: 'Gratin de la maison', canEdit: true });
 const MARMITON_POIREAUX =
   'https://www.marmiton.org/recettes/recette_tarte-aux-poireaux-et-aux-lardons_12850.aspx';

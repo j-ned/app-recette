@@ -79,6 +79,7 @@ export const aComment = (overrides: Partial<RecipeComment> = {}): RecipeComment 
     editedAt: null,
     canEdit: false,
     canDelete: false,
+    hiddenAt: null,
     ...overrides,
   });
 

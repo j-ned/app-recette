@@ -42,6 +42,8 @@ const AdministeredAccountSchema = z.object({
   twoFactorEnabled: absentAsFalse,
 }) satisfies z.ZodType<AdministeredAccount>;
 
+const AccountNameSchema = AdministeredAccountSchema.pick({ id: true, name: true });
+
 const SessionOwnerSchema = z.object({ userId: AccountIdSchema });
 
 /** `findMany` s'arrête à 100 lignes par défaut : la borne est posée explicitement. */
@@ -89,6 +91,18 @@ export function createBetterAuthAdministration(
         counts.set(userId, (counts.get(userId) ?? 0) + 1);
       }
       return counts;
+    },
+    async namesOf(ids) {
+      const names = new Map<AccountId, string>();
+      if (ids.length === 0) return names;
+      const { adapter } = await context();
+      const users = await adapter.findMany({
+        model: 'user',
+        where: [{ field: 'id', operator: 'in', value: [...ids] }],
+        limit: ids.length,
+      });
+      for (const { id, name } of z.array(AccountNameSchema).parse(users)) names.set(id, name);
+      return names;
     },
     async find(id) {
       const { internalAdapter } = await context();

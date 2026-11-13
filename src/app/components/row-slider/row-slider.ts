@@ -2,11 +2,12 @@ import { Component, ElementRef, inject, input, viewChild } from '@angular/core';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
+import { HiddenNotice } from '../../shared/ui/hidden-notice';
 import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle, Icon],
+  imports: [FavoriteToggle, HiddenNotice, Icon],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -84,6 +85,10 @@ import { Icon } from '../../shared/ui/icon/icon';
                       {{ recipe.category }}
                     </span>
                   </div>
+
+                  @if (recipe.hiddenAt) {
+                    <app-hidden-notice variant="badge" class="absolute bottom-2 left-2 z-10" />
+                  }
 
                   <!-- Bouton Favori rapide -->
                   <button

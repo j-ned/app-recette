@@ -42,6 +42,7 @@ import {
 import { ProfileService } from '../../../core/services/profile.service';
 import { DEFAULT_PROFILES } from '../../../core/models/profile.model';
 import { ALL_THREE_CRITERIA_URL, CRITERIA_CATALOGUE } from '../testing/catalog-criteria';
+import { hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -899,5 +900,68 @@ describe('CatalogPage — critères de l’adresse', () => {
     await fixture.whenStable();
 
     expect(view.getAllByRole('button', { name: `✕ ${RESET}` })).toHaveLength(1);
+  });
+});
+
+describe('CatalogPage — recette masquée vue par son autrice', () => {
+  const CLAFOUTIS = aRecipe({
+    id: 'clafoutis',
+    title: 'Clafoutis aux cerises',
+    category: 'Desserts & Douceurs',
+    canEdit: true,
+    hiddenAt: '2026-11-13T09:30:00.000Z',
+  });
+  const CURRY = aRecipe({ id: 'curry', title: 'Curry de légumes', category: 'Saveurs du Monde' });
+
+  const cardOf = (heading: HTMLElement): HTMLElement => {
+    let card = heading.parentElement;
+    while (card !== null && card.querySelector('img') === null) card = card.parentElement;
+    if (card === null) throw new Error(`Aucune carte autour de « ${heading.textContent} »`);
+    return card;
+  };
+  const badgesPerCard = (view: CatalogView, title: string) =>
+    view
+      .getAllByRole('heading', { level: 3, name: new RegExp(`^${title}`) })
+      .map((heading) => hiddenBadgesIn(cardOf(heading)).length);
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('marque d’un badge chaque carte de la recette masquée, et seulement elle', async () => {
+    const { view } = await openCatalog(flushList([CLAFOUTIS, CURRY]), aSessionBody());
+
+    const clafoutis = badgesPerCard(view, 'Clafoutis aux cerises');
+    const curry = badgesPerCard(view, 'Curry de légumes');
+
+    expect(clafoutis.length).toBeGreaterThan(0);
+    expect(clafoutis).toEqual(clafoutis.map(() => 1));
+    expect(curry).toEqual(curry.map(() => 0));
+  });
+
+  it('marque d’un badge la recette masquée dans les résultats d’une recherche', async () => {
+    const { view, fixture } = await openCatalog(flushList([CLAFOUTIS, CURRY]), aSessionBody());
+
+    TestBed.inject(RecipeService).setSearchQuery('Clafoutis');
+    await fixture.whenStable();
+
+    expect(badgesPerCard(view, 'Clafoutis aux cerises')).toEqual([1]);
+  });
+
+  it('ne présente aucune violation axe avec une carte marquée masquée', async () => {
+    const { fixture } = await openCatalog(flushList([CLAFOUTIS, CURRY]), aSessionBody());
+
+    const results = await axe.run(fixture.nativeElement as HTMLElement, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(hiddenBadgesIn(fixture.nativeElement as HTMLElement).length).toBeGreaterThan(0);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 });

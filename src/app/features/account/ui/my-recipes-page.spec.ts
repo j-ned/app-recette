@@ -1,3 +1,4 @@
+import { assert } from 'vitest';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -8,6 +9,7 @@ import { aRecipe } from '../../recipes/testing/recipe.builder';
 import { deletion } from '../../recipes/testing/write-failures';
 import { asDialog, openedAsModal } from '../../../../testing/dialog-polyfill';
 import { openAccountApp } from '../testing/account-app.harness';
+import { badgeParts, hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
 
 const MY_RECIPES = { method: 'GET', url: '/api/me/recipes' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -401,5 +403,52 @@ describe('MyRecipesPage — /compte/recettes', () => {
       ['Soupe au pistou', 'Supprimer Soupe au pistou'],
       ['Tarte aux pommes', 'Supprimer Tarte aux pommes'],
     ]);
+  });
+});
+
+describe('MyRecipesPage — recette masquée par la modération', () => {
+  const hiddenSoupe = aRecipe({
+    id: 'soupe',
+    title: 'Soupe au pistou',
+    hiddenAt: '2026-11-13T09:30:00.000Z',
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('marque d’un badge la recette masquée, toujours ouvrable et supprimable', async () => {
+    const { section } = await openMyRecipes(answer(page([hiddenSoupe, tarte])));
+
+    const cards = section().getAllByRole('listitem');
+
+    expect(cards.map((card) => hiddenBadgesIn(card).length)).toEqual([1, 0]);
+    expect(section().getByRole('button', { name: 'Soupe au pistou' })).toBeTruthy();
+    expect(section().getByRole('button', { name: 'Supprimer Soupe au pistou' })).toBeTruthy();
+  });
+
+  it('affiche « Masqué » et réserve « par la modération » aux lecteurs d’écran', async () => {
+    const { section } = await openMyRecipes(answer(page([hiddenSoupe, tarte])));
+
+    const [hiddenCard] = section().getAllByRole('listitem');
+    assert(hiddenCard, 'une carte attendue');
+
+    expect(hiddenBadgesIn(hiddenCard).map(badgeParts)).toEqual([
+      { text: 'Masqué par la modération', srOnly: ['par la modération'] },
+    ]);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec une recette masquée', async () => {
+    const { root } = await openMyRecipes(answer(page([hiddenSoupe, tarte])));
+
+    const results = await axe.run(root, AXE_OPTIONS);
+
+    expect(hiddenBadgesIn(root)).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 });

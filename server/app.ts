@@ -23,7 +23,10 @@ import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import type { VoteStore } from './feedback/vote-store.js';
+import { moderationRoutes } from './moderation/moderation-routes.js';
+import { readScopeOf } from './moderation/read-scope.js';
 import { decideWrite } from './recipes/authorization.js';
+import { removeRecipe } from './recipes/recipe-removal.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
 import type { PhotoLibrary } from './images/photo-library.js';
@@ -32,7 +35,7 @@ import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
 import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
-import { adminAudit, securityAudit, type SecurityLog } from './security-log.js';
+import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
@@ -101,14 +104,14 @@ function photoNotFound(c: Context): Response {
   return notFound(c);
 }
 
-/** L'existence passe avant le droit : 404 pour un id inconnu, 403 ensuite. */
+/** L'existence passe avant le droit : 404 pour un id inconnu ou masqué au lecteur, 403 ensuite. */
 async function writeAsAuthor(
   c: Context,
   store: RecipeStore,
   { id, viewer }: { readonly id: string; readonly viewer: Viewer },
   write: (current: StoredRecipe) => Promise<Response>,
 ): Promise<Response> {
-  const decision = decideWrite(await store.getById(id), viewer);
+  const decision = decideWrite(await store.getById(id, readScopeOf(viewer)), viewer);
   switch (decision.kind) {
     case 'not-found':
       return notFound(c);
@@ -194,16 +197,20 @@ export function createApp(deps: AppDeps) {
   app.get('/api/recipes', withViewer, validate('query', ListQuerySchema), async (c) => {
     const query = c.req.valid('query');
     const { viewer } = c.var;
+    // La réponse dépend du rôle et de l'auteur : aucun cache partagé ne doit la servir.
+    c.header('cache-control', 'no-store');
     return c.json(
-      (await store.getAll())
+      (await store.getAll(readScopeOf(viewer)))
         .filter((r) => matchesQuery(r, query))
         .map((r) => toRecipeView(r, viewer)),
     );
   });
 
   app.get('/api/recipes/:id', withViewer, validate('param', IdParamSchema), async (c) => {
-    const recipe = await store.getById(c.req.valid('param').id);
-    return recipe ? c.json(toRecipeView(recipe, c.var.viewer)) : notFound(c);
+    const { viewer } = c.var;
+    c.header('cache-control', 'no-store');
+    const recipe = await store.getById(c.req.valid('param').id, readScopeOf(viewer));
+    return recipe ? c.json(toRecipeView(recipe, viewer)) : notFound(c);
   });
 
   app.post(
@@ -272,11 +279,9 @@ export function createApp(deps: AppDeps) {
     async (c) => {
       const { id } = c.req.valid('param');
       const { viewer } = c.var;
-      return writeAsAuthor(c, store, { id, viewer }, async (current) => {
-        if (!(await store.delete(id))) return notFound(c);
-        await photos?.discard(viewer.id, 'recipe', current.imageUrl);
-        return c.json({ id });
-      });
+      return writeAsAuthor(c, store, { id, viewer }, async (current) =>
+        (await removeRecipe(deps, current)) ? c.json({ id }) : notFound(c),
+      );
     },
   );
 
@@ -292,7 +297,7 @@ export function createApp(deps: AppDeps) {
   app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
-    c.json({ recipeIds: await favorites.list(c.var.viewer.id) }),
+    c.json({ recipeIds: await favorites.list(c.var.viewer.id, readScopeOf(c.var.viewer)) }),
   );
 
   app.put(
@@ -301,7 +306,7 @@ export function createApp(deps: AppDeps) {
     signedIn,
     validate('param', IdParamSchema),
     async (c) =>
-      (await favorites.add(c.var.viewer.id, c.req.valid('param').id))
+      (await favorites.add(c.var.viewer.id, c.req.valid('param').id, readScopeOf(c.var.viewer)))
         ? c.body(null, 204)
         : notFound(c),
   );
@@ -324,7 +329,11 @@ export function createApp(deps: AppDeps) {
     validate('json', MergeFavoritesSchema),
     async (c) =>
       c.json({
-        recipeIds: await favorites.merge(c.var.viewer.id, c.req.valid('json').recipeIds),
+        recipeIds: await favorites.merge(
+          c.var.viewer.id,
+          c.req.valid('json').recipeIds,
+          readScopeOf(c.var.viewer),
+        ),
       }),
   );
 
@@ -338,13 +347,11 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);
+  app.route('/api/admin', adminRoutes({ ...deps, adminLimit, adminAudit: adminAudit(deps) }));
   app.route(
     '/api/admin',
-    adminRoutes({
-      ...deps,
-      adminLimit: limit('admin', ADMIN_REQUESTS_PER_MINUTE),
-      adminAudit: adminAudit(deps),
-    }),
+    moderationRoutes({ ...deps, adminLimit, moderationAudit: moderationAudit(deps) }),
   );
 
   app.notFound(notFound);

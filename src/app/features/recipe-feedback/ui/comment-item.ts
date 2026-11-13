@@ -11,11 +11,14 @@ import {
 } from '@angular/core';
 import type { CreateCommentInput } from '../../../core/models/recipe-comment.model';
 import type { CommentRow } from '../domain/comment-row';
+import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import type { CommentChange } from '../domain/comment-change';
+import { CommentModeration } from '../../moderation/ui/comment-moderation';
 import { CommentForm } from './comment-form';
 
 @Component({
   selector: 'app-comment-item',
-  imports: [CommentForm],
+  imports: [CommentForm, CommentModeration, HiddenNotice],
   host: {
     role: 'article',
     tabindex: '-1',
@@ -25,7 +28,8 @@ import { CommentForm } from './comment-form';
   },
   template: `
     <p [id]="headingId()" class="flex flex-wrap items-center gap-2 text-sm">
-      <span class="font-semibold text-white">{{ comment().authorName }}</span>
+      <span class="font-semibold text-white">{{ comment().authorName }}</span
+      >&ngsp;
       <span
         class="rounded-full px-2 py-0.5 text-xs font-semibold"
         [class]="
@@ -34,7 +38,7 @@ import { CommentForm } from './comment-form';
             : 'bg-sky-950 text-sky-300'
         "
         >{{ comment().kindLabel }}</span
-      >
+      >&ngsp;
       <time
         [attr.datetime]="comment().createdAt"
         [title]="comment().publishedAt"
@@ -43,6 +47,9 @@ import { CommentForm } from './comment-form';
       >
       @if (comment().edited) {
         <span class="text-zinc-400">(modifié)</span>
+      }
+      @if (comment().hidden) {
+        <app-hidden-notice variant="badge" />
       }
     </p>
     @if (editing()) {
@@ -57,7 +64,7 @@ import { CommentForm } from './comment-form';
       }
     } @else {
       <p class="whitespace-pre-line break-words text-zinc-300">{{ comment().body }}</p>
-      @if (comment().canEdit || comment().canDelete) {
+      @if (comment().canEdit || comment().canDelete || moderator()) {
         <div class="flex flex-wrap gap-3">
           @if (comment().canEdit) {
             <button
@@ -80,6 +87,15 @@ import { CommentForm } from './comment-form';
               Supprimer
             </button>
           }
+          @if (moderator()) {
+            @defer (on immediate) {
+              <app-comment-moderation
+                [comment]="comment()"
+                [describedBy]="headingId()"
+                (moderated)="moderated()($event)"
+              />
+            }
+          }
         </div>
       }
     }
@@ -91,6 +107,8 @@ export class CommentItem {
   readonly edit =
     input.required<(commentId: string, input: CreateCommentInput) => Promise<boolean>>();
   readonly remove = input.required<(commentId: string) => Promise<void>>();
+  readonly moderator = input.required<boolean>();
+  readonly moderated = input.required<(change: CommentChange) => void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);

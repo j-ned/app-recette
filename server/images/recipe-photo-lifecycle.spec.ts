@@ -11,6 +11,7 @@ import { createR2ImageStorage } from './r2-image-storage.js';
 import { createInMemoryUploadStore, type UploadStore } from './upload-store.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
+import { unrestrictedScope } from '../testing/read-scopes.js';
 import { aTestUser, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp, type TestApp } from '../testing/test-app.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
@@ -57,8 +58,11 @@ function storeWithFailingWrite() {
   const outage = () => Promise.reject(new Error('Panne simulée de la base'));
   const fails = (write: FailingWrite) => failing?.write === write;
   const store: RecipeStore = {
-    getAll: () => healthy.getAll(),
-    getById: (id) => healthy.getById(id),
+    getAll: (scope) => healthy.getAll(scope),
+    getById: (id, scope) => healthy.getById(id, scope),
+    setHidden: (id, hidden) => healthy.setHidden(id, hidden),
+    listHidden: (limit) => healthy.listHidden(limit),
+    countHidden: () => healthy.countHidden(),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: (data, ownerId) => healthy.create(data, ownerId),
     update: (id, data) => {
@@ -195,7 +199,8 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
   const remove = (member: TestSession, id: string) =>
     member.request(`${RECIPES}/${id}`, { method: 'DELETE' });
 
-  const imageOf = async (id: string) => (await recipes.store.getById(id))?.imageUrl;
+  const imageOf = async (id: string) =>
+    (await recipes.store.getById(id, unrestrictedScope))?.imageUrl;
 
   const ticketsOf = (member: TestSession) =>
     photos.uploads.listOwnedBy(UserIdSchema.parse(member.userId));
@@ -223,7 +228,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
     expect(res.status).toBe(200);
     if (ecriture === 'la suppression') {
       expect(await res.json()).toEqual({ id });
-      expect(await recipes.store.getById(id)).toBeNull();
+      expect(await recipes.store.getById(id, unrestrictedScope)).toBeNull();
     } else {
       expect(RecipeSchema.parse(await res.json()).imageUrl).toBe(UNSPLASH);
     }
@@ -307,7 +312,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
       const res = await update(ana, id, { imageUrl: forged.publicUrl, title: 'Retouchée' });
 
       await expectProblem(res, 422, 'IMAGE_REJECTED');
-      expect(await recipes.store.getById(id)).toMatchObject({
+      expect(await recipes.store.getById(id, unrestrictedScope)).toMatchObject({
         imageUrl: old.publicUrl,
         title: aCreateRecipeInput().title,
       });
@@ -333,7 +338,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
       );
 
       expect(res.status).toBe(200);
-      expect(await recipes.store.getById(id)).toMatchObject({
+      expect(await recipes.store.getById(id, unrestrictedScope)).toMatchObject({
         title: 'Revue',
         imageUrl: ticket.publicUrl,
       });
@@ -383,7 +388,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
 
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ id });
-      expect(await recipes.store.getById(id)).toBeNull();
+      expect(await recipes.store.getById(id, unrestrictedScope)).toBeNull();
       expect(photos.storage.keys).toEqual([]);
       expect(await ticketsOf(ana)).toEqual([]);
     });
@@ -398,7 +403,9 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
     });
 
     it('ne supprime rien pour une recette de démonstration, que personne ne peut retirer', async () => {
-      const demo = (await recipes.store.getAll()).find((recipe) => recipe.ownerId === null);
+      const demo = (await recipes.store.getAll(unrestrictedScope)).find(
+        (recipe) => recipe.ownerId === null,
+      );
       expect(demo).toBeDefined();
       const demoId = demo?.id ?? '';
       const { ticket } = await publishWithPhoto(ana);

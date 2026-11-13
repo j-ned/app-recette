@@ -1,10 +1,10 @@
 import { Component, input, output } from '@angular/core';
 
 @Component({
-  selector: 'app-accounts-pagination',
+  selector: 'app-admin-pagination',
   host: {
     role: 'navigation',
-    'aria-label': 'Pages des comptes',
+    '[attr.aria-label]': 'label()',
     class: 'flex flex-wrap items-center justify-between gap-3',
   },
   template: `
@@ -27,7 +27,8 @@ import { Component, input, output } from '@angular/core';
     </button>
   `,
 })
-export class AccountsPagination {
+export class AdminPagination {
+  readonly label = input.required<string>();
   readonly page = input.required<number>();
   readonly pageCount = input.required<number>();
   readonly pageRequested = output<number>();

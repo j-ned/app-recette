@@ -29,5 +29,6 @@ export const aStoredRecipe = (overrides: Partial<StoredRecipe> = {}): StoredReci
     createdAt: '2026-11-07T10:00:00.000Z',
     matchPercentage: 98,
     ownerId: null,
+    hiddenAt: null,
     ...overrides,
   });

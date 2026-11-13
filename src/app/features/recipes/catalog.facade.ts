@@ -55,12 +55,12 @@ export class CatalogFacade {
   );
 
   readonly heroRecipe = computed<Recipe | null>(() => {
-    const visible = this.visibleRecipes();
+    const showcased = this.visibleRecipes().filter((recipe) => recipe.hiddenAt === null);
     const favoriteIds = this.favoriteIds();
     return (
-      visible.find((recipe) => favoriteIds.has(recipe.id) && recipe.bannerUrl) ??
-      visible.find((recipe) => recipe.bannerUrl) ??
-      visible.at(0) ??
+      showcased.find((recipe) => favoriteIds.has(recipe.id) && recipe.bannerUrl) ??
+      showcased.find((recipe) => recipe.bannerUrl) ??
+      showcased.at(0) ??
       null
     );
   });

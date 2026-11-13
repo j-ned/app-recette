@@ -4,6 +4,7 @@ import { UserIdSchema, type AuthService, type UserId } from './auth/auth-service
 import { collectRefusedUser } from './auth/refusal-scope.js';
 import { isSecondFactorRefusal } from './auth/second-factor-policy.js';
 import type { Clock } from './rate-limit.js';
+import { IdParamSchema } from './validate.js';
 
 type SecurityAction =
   | 'password-change'
@@ -48,7 +49,26 @@ export interface AdminAuditEvent {
   readonly at: string;
 }
 
-export type SecurityEvent = AccountSecurityEvent | AdminAuditEvent;
+type ModerationAction =
+  | 'admin-recipe-hide'
+  | 'admin-recipe-restore'
+  | 'admin-recipe-delete'
+  | 'admin-recipe-edit'
+  | 'admin-comment-hide'
+  | 'admin-comment-restore'
+  | 'admin-comment-delete'
+  | 'admin-hidden-list';
+
+/** Identifiants opaques seulement : ni titre, ni texte, ni nom d'auteur. */
+export interface ModerationAuditEvent {
+  readonly action: ModerationAction;
+  readonly outcome: SecurityOutcome;
+  readonly actorId?: UserId;
+  readonly contentId?: string;
+  readonly at: string;
+}
+
+export type SecurityEvent = AccountSecurityEvent | AdminAuditEvent | ModerationAuditEvent;
 
 export interface SecurityLog {
   record(event: SecurityEvent): void;
@@ -114,23 +134,63 @@ interface AdminAuditDeps {
   readonly clock: Clock;
 }
 
+interface AuditedRequest {
+  readonly outcome: SecurityOutcome;
+  readonly actor: { readonly actorId?: UserId };
+  readonly id: string | undefined;
+  readonly at: string;
+}
+
 /** Monté avant limiteur et garde : un refus de rôle laisse la même trace qu'un succès. */
-export function adminAudit({ auth, securityLog, clock }: AdminAuditDeps) {
+function auditedRoute(
+  { auth, securityLog, clock }: AdminAuditDeps,
+  eventOf: (request: AuditedRequest) => SecurityEvent,
+): MiddlewareHandler {
+  return async (c, next) => {
+    const viewer = await auth.getViewer(c.req.raw.headers);
+    await next();
+    const outcome = outcomeOf(c.res.status);
+    if (outcome === undefined) return;
+    recordOrReport(
+      securityLog,
+      eventOf({
+        outcome,
+        actor: viewer.kind === 'user' ? { actorId: viewer.id } : {},
+        id: c.req.param('id'),
+        at: new Date(clock.now()).toISOString(),
+      }),
+    );
+  };
+}
+
+export function adminAudit(deps: AdminAuditDeps) {
   return (action: AdminAction): MiddlewareHandler =>
-    async (c, next) => {
-      const viewer = await auth.getViewer(c.req.raw.headers);
-      await next();
-      const outcome = outcomeOf(c.res.status);
-      if (outcome === undefined) return;
-      const target = AccountIdSchema.safeParse(c.req.param('id'));
-      recordOrReport(securityLog, {
+    auditedRoute(deps, ({ outcome, actor, id, at }) => {
+      const target = AccountIdSchema.safeParse(id);
+      return {
         action,
         outcome,
-        ...(viewer.kind === 'user' ? { actorId: viewer.id } : {}),
+        ...actor,
         ...(target.success ? { targetId: target.data } : {}),
-        at: new Date(clock.now()).toISOString(),
-      });
-    };
+        at,
+      };
+    });
 }
 
 export type AdminAudit = ReturnType<typeof adminAudit>;
+
+export function moderationAudit(deps: AdminAuditDeps) {
+  return (action: ModerationAction): MiddlewareHandler =>
+    auditedRoute(deps, ({ outcome, actor, id, at }) => {
+      const content = IdParamSchema.shape.id.safeParse(id);
+      return {
+        action,
+        outcome,
+        ...actor,
+        ...(content.success ? { contentId: content.data } : {}),
+        at,
+      };
+    });
+}
+
+export type ModerationAudit = ReturnType<typeof moderationAudit>;

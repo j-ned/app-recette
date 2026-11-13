@@ -6,10 +6,14 @@ import { Icon } from '../../shared/ui/icon/icon';
 import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
+import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
+import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { SessionStore } from '../../features/auth/session.store';
+import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation';
 
 @Component({
   selector: 'app-recipe-detail-modal',
-  imports: [FavoriteToggle, Icon, RecipeFeedback],
+  imports: [FavoriteToggle, HiddenNotice, Icon, RecipeFeedback, RecipeModeration, SimilarRecipes],
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
@@ -53,7 +57,10 @@ import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedbac
               >
                 {{ r.category }}
               </span>
-              <h2 class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg">
+              <h2
+                [id]="titleId"
+                class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg"
+              >
                 {{ r.title }}
               </h2>
 
@@ -108,6 +115,18 @@ import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedbac
 
           <!-- Corps de la modale -->
           <div class="p-6 sm:p-8 space-y-8">
+            @if (r.hiddenAt || isAdmin()) {
+              <div class="space-y-3">
+                @if (r.hiddenAt) {
+                  <app-hidden-notice variant="banner" [forAuthor]="r.canEdit" />
+                }
+                @if (isAdmin()) {
+                  @defer (on immediate) {
+                    <app-recipe-moderation [recipe]="r" [describedBy]="titleId" />
+                  }
+                }
+              </div>
+            }
             <!-- Grille métadonnées & Synopsis -->
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
               <!-- Colonne principale : Métadonnées + Synopsis -->
@@ -272,43 +291,7 @@ import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedbac
               <app-recipe-feedback [recipe]="r" />
             }
 
-            <!-- Recettes Similaires / Titres Similaires Netflix -->
-            @if (similarRecipes().length > 0) {
-              <div class="space-y-4 pt-4 border-t border-zinc-800">
-                <h3 class="text-lg font-bold text-white">Titres Similaires</h3>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  @for (sim of similarRecipes(); track sim.id) {
-                    <div
-                      role="button"
-                      tabindex="0"
-                      (click)="recipeService.openRecipeDetail(sim)"
-                      (keydown.enter)="recipeService.openRecipeDetail(sim)"
-                      (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(sim)"
-                      class="group relative rounded-lg overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer transition-all hover:scale-105"
-                    >
-                      <div class="aspect-16/10 w-full overflow-hidden">
-                        <img
-                          [src]="sim.imageUrl"
-                          [alt]="sim.title"
-                          class="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div class="p-2 space-y-1">
-                        <h5
-                          class="text-xs font-bold text-white line-clamp-1 group-hover:text-red-400"
-                        >
-                          {{ sim.title }}
-                        </h5>
-                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
-                          <span class="text-green-400">{{ sim.matchPercentage }}% Match</span>
-                          <span>{{ sim.prepTimeMinutes + sim.cookTimeMinutes }} min</span>
-                        </div>
-                      </div>
-                    </div>
-                  }
-                </div>
-              </div>
-            }
+            <app-similar-recipes [recipe]="r" />
           </div>
         </div>
       </div>
@@ -318,6 +301,8 @@ import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedbac
 export class RecipeDetailModalComponent {
   protected readonly recipeService = inject(RecipeService);
   private readonly confirmations = inject(ConfirmationFacade);
+  protected readonly isAdmin = inject(SessionStore).isAdmin;
+  protected readonly titleId = 'recipe-detail-title';
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier
@@ -345,15 +330,6 @@ export class RecipeDetailModalComponent {
       });
       return { ...ing, amount: scaledAmount };
     });
-  });
-
-  protected readonly similarRecipes = computed<Recipe[]>(() => {
-    const current = this.recipeService.selectedRecipe();
-    if (!current) return [];
-    return this.recipeService
-      .recipes()
-      .filter((r) => r.id !== current.id && r.category === current.category)
-      .slice(0, 3);
   });
 
   protected adjustServings(delta: number, base: number): void {

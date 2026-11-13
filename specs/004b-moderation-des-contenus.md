@@ -531,7 +531,6 @@ moderation.ts`) — recettes : démo visible, démo masquée, recette d'Ana visi
 ### Tranches
 
 - **Tranche 1 — une recette masquée disparaît du public** : `0009` (les deux colonnes et index,
-- **Tranche 2 — le masquage tient au niveau de chaque store de retours** : GREEN 1686 passed / 1688 total (serveur), 1980 passed / 1980 total (front) — les 2 rouges (mémoire + Postgres) sont un site non adapté du sweep RED, `server/comment-store.spec.ts:262` (`comments.page(first, { after: …, limit: 10 })` sans portée, `TypeError` sur `scope.kind`, et le seul `TS2554` restant de `tsconfig.server.json`), à repointer par qa ; les 36 tests RED de la tranche sont verts · refactor : `selectVisible` (jointure `recipes` + `recipeVisibleTo`) partagé par `getById` / `page` du store Drizzle de commentaires et par `list` / `add` du store Drizzle de favoris ; `tallyOrNotFound` partagé par `PUT` / `DELETE …/vote`. Écarts au plan : aucun ; `GET …/votes` ne relit plus la recette (`tally` `null` → 404), `DELETE …/vote` vérifie la visibilité par `tally` avant `retract` (rien retiré sur une recette invisible) ; le contrat HTTP front est inchangé (404 ou compteurs, `VoteTallySchema`).
   une seule migration), `ReadScope` / `readScopeOf` / `isVisibleTo` / `recipeVisibleTo`,
   `RecipeStore` à portée + `setHidden`, `hiddenAt` dans `StoredRecipe` / `RecipeSchema` / vue,
   `GET /api/recipes(/:id)` à portée et `no-store`, `writeAsAuthor` et routes de retours à portée
@@ -818,7 +817,75 @@ masquée. Les 1652 autres tests serveur restent verts (tranche 1 comprise).
 - `refuse 401 / 403, répond 404 pour un commentaire inconnu` (`it.each` × 2 routes).
 - `journalise masquage et rétablissement d’un commentaire sans son texte`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — tests neufs : `server/comment-store.spec.ts` (+12 par implémentation, 24 exécutions),
+`server/moderation/comment-hiding.spec.ts` (18), `src/app/core/models/recipe-comment.model.spec.ts` (+3 :
+date de masquage lue, absente refusée, non ISO refusée). Harnais : `server/testing/moderation.ts` gagne
+`commentHiddenPath` et `hideComment` (miroirs de `recipeHiddenPath` / `hideRecipe`) ; la matrice de
+commentaires est posée dans la suite de contrat elle-même (seul consommateur) sur
+`seedRecipeVisibilityMatrix` : sous la recette visible d'Ana, Ana (min. 1, visible), Bob (min. 2, **masqué**),
+Bob (min. 3, visible) ; sous la recette masquée d'Ana, Bob (min. 4, masqué). Lecteurs : visiteur, Ana
+(propriétaire), Bob (auteur), Cléo (autre membre), sans restriction ; ensembles écrits en clair.
+
+- Contrat : `omet le commentaire masqué de la page lue par %s` (`it.each` visiteur / Ana propriétaire /
+  Cléo) ; `rend le commentaire masqué, à sa place dans l’ordre, à %s` (Bob / sans restriction, `hiddenAt`
+  posé) ; `pagine sans saut ni doublon autour d’un commentaire masqué` (limite 1 : curseur de la première
+  page publique, parcours public `[[visible], [Ana]]`, parcours de Bob `[[visible], [masqué], [Ana]]`,
+  reprise publique après un curseur posé **sur** le masqué → dernier commentaire, sans suite — tue un
+  filtrage appliqué après la coupe `limit + 1`) ; `ne retrouve pas par identifiant un commentaire masqué
+pour un autre que son auteur` (visiteur, Ana, Cléo → `null`) ; `ne rend un commentaire masqué sous une
+recette masquée que sans restriction` (conjonction des deux prédicats : Ana voit sa recette mais pas le
+  commentaire, Bob l'auteur ne voit pas la recette) ; `masque et rétablit un commentaire, et garde la
+première date de masquage` ; `rétablit sans effet un commentaire visible` ; `répond null en masquant ou
+rétablissant un commentaire inconnu` ; `ne touche pas la date de masquage par une modification du texte`.
+- Routes : `masque un commentaire sous une recette de démonstration et le rend à l’admin avec sa date`
+  (vue exacte : `canEdit` / `canDelete` faux, `hiddenAt` de la `Clock`) ; `garde la date du premier
+masquage quand on masque de nouveau` ; `retire le commentaire masqué de la page lue par %s` (visiteur,
+  Ana propriétaire, Cléo) ; `montre le commentaire masqué à %s, à sa place, avec sa date de masquage` (Bob
+  avec ses droits, admin sans droit) ; `laisse Bob modifier puis supprimer son commentaire masqué, qui reste
+masqué` ; `répond 404 à Ana qui supprime / modifie le commentaire masqué de Bob sous sa recette, sans rien
+changer` ; `rétablit un commentaire, de nouveau visible de tous et supprimable par Ana` ; `rétablit sans
+effet un commentaire visible` ; `refuse 401 sans session et 403 à Bob, auteur du commentaire, sur
+PUT / DELETE, sans rien changer` (l'auteur ne rétablit pas lui-même) ; `répond 404 à PUT / DELETE sur un
+commentaire inconnu, refus journalisé` ; `journalise masquage et rétablissement d’un commentaire avec
+acteur et identifiant, sans son texte` (égalité exacte des événements) ; `journalise le refus d’un
+masquage demandé par un compte user`.
+
+Écarts au plan : contre-épreuves et cas ajoutés (re-masquage à la route, rétablissement sans effet, 404
+sur `PATCH` en plus de `DELETE` pour Ana, conjonction recette masquée + commentaire masqué, modification
+qui garde `hiddenAt`). « Compteurs éventuels » : aucun compteur de commentaires n'existe (ni vue de
+recette, ni route) ; rien à tester. Le 403 est porté par Bob, auteur du commentaire.
+
+Sweep (ancien contrat, états seedés, signatures) :
+
+- Signatures : aucune méthode existante ne change de signature en tranche 3 ; `CommentStore` gagne
+  `setHidden`. Aucune doublure de `CommentStore` dans les specs (grep des implémentations littérales) :
+  rien à étendre.
+- Changements de contrat (valeur attendue modifiée, rouges d'assertion) : `comment-store.spec.ts` `rend le
+commentaire créé avec son auteur…` (`+ hiddenAt: null`, 2 exécutions) ; `comments-routes.spec.ts` —
+  `publicView` et la vue attendue de `publie le commentaire…` gagnent `hiddenAt: null` (18 tests :
+  la vue `RecipeComment` porte toujours `hiddenAt`) ; `recipe-comment.model.spec.ts` — `served` gagne
+  `hiddenAt: null` (4 tests : deux acceptations, l'écartement de l'identifiant, la page).
+- Adaptation mécanique : builders `aStoredComment` (serveur) et `aComment` (front) gagnent `hiddenAt: null`
+  (écarté par Zod jusqu'au GREEN) ; `walk` de `comment-store.spec.ts` reçoit une portée (défaut
+  `unrestrictedScope`, appel existant inchangé). Aucune valeur attendue modifiée. Front : tous les
+  commentaires des specs passent par `aComment` (grep `canDelete`, `RecipeComment`) ; `server/account/*`,
+  `server/admin/admin-account-delete.spec.ts` relisent les pages par `CommentPageSchema` ou des `toEqual`
+  sur des commentaires renvoyés par le store : verts par construction.
+
+Scaffold dû au GREEN (typecheck `tsconfig.server.json`, 9 erreurs, toutes `TS2339` « `setHidden` does not
+exist on type `CommentStore` » dans `comment-store.spec.ts` ; `tsconfig.spec.json` et `tsconfig.app.json`
+verts) : `CommentStore.setHidden(id, hidden)`, `StoredComment.hiddenAt`, `RecipeCommentSchema.hiddenAt`,
+`ModerationAction` + `'admin-comment-hide' | 'admin-comment-restore'`. Lint : 12 `no-unsafe-*` en cascade
+de `setHidden` absent ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-13 17:13, 62 failed / 1730 total, et `pnpm run test` le 2026-11-13 17:16 après `pnpm ng cache
+clean`, 7 failed / 1983 total). Nature : contrat → `TypeError: comments.setHidden is not a function` pour les
+24 exécutions qui masquent (méthode du port absente, précédent tranche 1), assertions (`hiddenAt` absent)
+pour les 2 autres ; routes neuves → assertions (`masquage du commentaire … refusé (404)` du harnais,
+`expected 404 to be 200`, événement d'audit absent, 404 au lieu de 401) ; `comments-routes.spec.ts` →
+assertions dont le seul écart est `hiddenAt: null` ; front → assertions (`hiddenAt` écarté ou non exigé).
+Les 1668 autres tests serveur (tranches 1 et 2 comprises) et 1976 front restent verts.
 
 ### Tranche 4 — supprimer et modifier côté serveur
 
@@ -959,6 +1026,10 @@ production avec l'accord de l'utilisateur, **avant** fusion.
 
 - **Tranche 1 — une recette masquée disparaît du public** : GREEN 1646 passed / 1646 total (serveur), 1980 passed / 1980 total (front) · refactor : l'audit admin et l'audit de modération partagent un middleware unique (`auditedRoute` dans `security-log.ts`), les deux routes de masquage un seul corps (`setRecipeHidden`). Écarts au plan : pas de surcharge `readScopeOf(admin: AdminViewer)` (aucun appelant en tranche 1, les routes lisent par `setHidden`) ; `ModerationAction` limité aux deux actions de la tranche ; `drizzle-comment-store.ts` gagne `hidden_at = NULL` dans son `INSERT … SELECT` (Drizzle exige toutes les colonnes depuis `0009`, sans quoi tout commentaire répond 500) ; owner d'un commentaire relu à la portée du lecteur dans `actOnComment` (comportement inchangé tant que les commentaires ne sont pas filtrés, tranche 3).
 
+- **Tranche 2 — le masquage tient au niveau de chaque store de retours** : GREEN 1688 passed / 1688 total (serveur), 1980 passed / 1980 total (front), après repointage par la session principale d’un site non adapté du sweep RED (`server/comment-store.spec.ts`, `comments.page` sans portée ; `unrestrictedScope` ajouté, valeur attendue inchangée) · refactor : `selectVisible` (jointure `recipes` + `recipeVisibleTo`) partagé par `getById` / `page` du store Drizzle de commentaires et par `list` / `add` du store Drizzle de favoris ; `tallyOrNotFound` partagé par `PUT` / `DELETE …/vote`. Écarts au plan : aucun ; `GET …/votes` ne relit plus la recette (`tally` `null` → 404), `DELETE …/vote` vérifie la visibilité par `tally` avant `retract` ; contrat HTTP front inchangé (404 ou compteurs, `VoteTallySchema`).
+
+- **Tranche 3 — masquer et rétablir un commentaire côté serveur** : GREEN 1730 passed / 1730 total (serveur), 1983 passed / 1983 total (front) · refactor : `Hiding` (ex-`RecipeHiding` de `store.ts`) déplacé dans `read-scope.ts`, partagé par les deux ports ; `hiddenAtAfter(column, hidden)` (`COALESCE` de la première date) dans `visibility.ts`, appelé par `setHidden` des deux stores Drizzle ; `replace` partagé par `update` / `setHidden` du store mémoire de commentaires. Écarts au plan : aucun ; filtrage du commentaire dans le `WHERE` (Drizzle) et avant `slice(0, limit + 1)` (mémoire) ; la vue d'admin calcule `canDelete` sur le propriétaire relu en `UNRESTRICTED_SCOPE`. Bundle initial 994,89 kB (994,85 kB avant, +0,04 kB), aucun budget relevé.
+
 ## Verify
 
 ### Tranche 1 (angular-expert, 2026-11-12)
@@ -1052,3 +1123,52 @@ touchées : votes, commentaires, favoris (lecture, ajout, fusion) — c'est elle
 création de la recette). Un `POST …/comments` de Bob après rétablissement a répondu 429 : budget de commentaires
 par compte entamé par ses deux tentatives précédentes, comportement attendu du limiteur. Serveur arrêté par son
 groupe de processus ; `ss -ltnp` : aucun écouteur sur 3001 ni 4201 (3000 et 4200 non touchés).
+
+### Tranche 3 (angular-expert, 2026-11-13)
+
+Même montage que les tranches 1 et 2 : API seule sur `http://localhost:3001`, script jetable du scratchpad
+(`moderationScene` : PGlite migré **en mémoire**, stores Drizzle et auth sur la même base), servi par
+`@hono/node-server`, `DATABASE_URL` retirée de l'environnement, aucune base distante. Sessions admin, Ana, Bob
+et Cléo ouvertes par le harnais. Surfaces atteignables touchées : la page des commentaires (filtrée par lecteur)
+et `PATCH` / `DELETE /api/comments/:id` (relecture à portée). C'est elles que vise la preuve.
+
+**Steps** (`curl`, origine autorisée pour les écritures) :
+
+1. Ana publie « Clafoutis aux cerises » → 201 ; Bob commente, Ana répond → 201.
+2. Admin : `PUT /api/admin/comments/:id/hidden` (commentaire de Bob) → 200, `hiddenAt` posé, `canEdit` / `canDelete` faux.
+3. `GET …/comments` : visiteur, Ana (propriétaire) et Cléo → seul le commentaire d'Ana.
+4. Bob (auteur) et admin → les deux commentaires, celui de Bob avec `hiddenAt`.
+5. Ana : `DELETE /api/comments/:id` sur le commentaire masqué de Bob → 404.
+6. `PUT …/hidden` : Bob → 403, anonyme → 401, commentaire inconnu (admin) → 404.
+7. Admin : `DELETE /api/admin/comments/:id/hidden` → 200, `hiddenAt: null`.
+8. Visiteur et Ana : de nouveau les deux commentaires.
+
+**Verdict : PASS.**
+
+**Capture** (sortie des steps et journal serveur, extraits) :
+
+```
+3. PUT hidden (admin):
+{"id":"bf871e15-…","kind":"avis","body":"Bob : trop sucré.","authorName":"Bob","createdAt":"2026-11-13T16:30:12.838Z","editedAt":null,"canEdit":false,"canDelete":false,"hiddenAt":"2026-11-13T16:30:12.892Z"}
+4. visiteur:  Ana :hidden=null
+   Ana (propriétaire): Ana :hidden=null
+   Cléo: Ana :hidden=null
+5. Bob (auteur): Ana :hidden=null | Bob :hidden=2026-11-13T16:30:12.892Z
+   admin: Ana :hidden=null | Bob :hidden=2026-11-13T16:30:12.892Z
+6. Ana DELETE comment masqué: 404
+7. Bob PUT hidden (403): 403 ; anonyme (401): 401 ; inconnu (404): 404
+9. visiteur:  Ana :hidden=null | Bob :hidden=null
+
+{"action":"admin-comment-hide","outcome":"succeeded","actorId":"Gfao…","contentId":"bf871e15-…","at":"2026-11-13T16:30:12.898Z"}
+{"action":"admin-comment-hide","outcome":"refused","actorId":"YQgR…","contentId":"bf871e15-…","at":"…"}
+--> PUT /api/admin/comments/bf871e15-…/hidden 403
+{"action":"admin-comment-hide","outcome":"refused","contentId":"bf871e15-…","at":"…"}
+--> PUT /api/admin/comments/bf871e15-…/hidden 401
+{"action":"admin-comment-hide","outcome":"refused","actorId":"Gfao…","contentId":"inconnu","at":"…"}
+--> PUT /api/admin/comments/inconnu/hidden 404
+{"action":"admin-comment-restore","outcome":"succeeded","actorId":"Gfao…","contentId":"bf871e15-…","at":"…"}
+```
+
+**Console** : propre (0 ligne `error` / `exception` / `Erreur` dans le journal de l'API). Les événements d'audit
+ne portent aucun texte de commentaire. Serveur arrêté par son groupe de processus ; `ss -ltnp` : aucun écouteur
+sur 3001 ni 4201 (3000 et 4200 non touchés).

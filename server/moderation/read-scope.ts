@@ -6,6 +6,9 @@ export type ReadScope =
   | { readonly kind: 'member'; readonly userId: UserId }
   | { readonly kind: 'unrestricted' };
 
+/** Masquer un contenu déjà masqué garde sa première date ; `null` le rétablit. */
+export type Hiding = { readonly at: Date } | null;
+
 /** Réservée aux routes de modération et aux vérifications d'existence internes des stores. */
 export const UNRESTRICTED_SCOPE: ReadScope = { kind: 'unrestricted' };
 

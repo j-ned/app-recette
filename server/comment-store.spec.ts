@@ -16,7 +16,8 @@ import {
 } from './feedback/comment-store.js';
 import { createInMemoryStore, type RecipeStore } from './store.js';
 import { aCommentInput } from './testing/comment-builder.js';
-import { seedRecipeVisibilityMatrix } from './testing/moderation.js';
+import type { ReadScope } from './moderation/read-scope.js';
+import { MATRIX_HIDDEN_AT, seedRecipeVisibilityMatrix } from './testing/moderation.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
 import { memberScope, publicScope, unrestrictedScope } from './testing/read-scopes.js';
@@ -115,11 +116,11 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
     return created;
   };
 
-  const walk = async (recipeId: string, limit: number) => {
+  const walk = async (recipeId: string, limit: number, scope: ReadScope = unrestrictedScope) => {
     const pages: (readonly string[])[] = [];
     let after: CommentCursor | null = null;
     do {
-      const page = await comments.page(recipeId, { after, limit }, unrestrictedScope);
+      const page = await comments.page(recipeId, { after, limit }, scope);
       pages.push(page.items.map((comment) => comment.id));
       after = page.next;
     } while (after !== null && pages.length < 10);
@@ -157,6 +158,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
       body: 'Un peu moins de sel ?',
       createdAt: '2026-11-11T10:00:00.000Z',
       updatedAt: null,
+      hiddenAt: null,
     });
     expect(await comments.page(first, ALL, unrestrictedScope)).toEqual({
       items: [created],
@@ -479,6 +481,144 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
         items: [onAnaHidden],
         next: null,
       });
+    });
+  });
+
+  describe('visibilité du commentaire', () => {
+    const FIRST_HIDING = new Date('2026-11-12T09:30:00.000Z');
+    const SECOND_HIDING = new Date('2026-11-12T18:45:00.000Z');
+    const MATRIX_HIDDEN_ISO = MATRIX_HIDDEN_AT.toISOString();
+
+    const seedHiddenComments = async () => {
+      const m = await seedRecipeVisibilityMatrix(harness.recipes, ana.id);
+      const anaOwn = await post(m.anaVisible, ana, 1, 'Ana sur son gratin');
+      const bobHidden = await post(m.anaVisible, bob, 2, 'Bob, masqué par la modération');
+      const bobVisible = await post(m.anaVisible, bob, 3, 'Bob, toujours visible');
+      const underHiddenRecipe = await post(m.anaHidden, bob, 4, 'Bob sous la soupe masquée');
+      await comments.setHidden(bobHidden.id, { at: MATRIX_HIDDEN_AT });
+      await comments.setHidden(underHiddenRecipe.id, { at: MATRIX_HIDDEN_AT });
+      return { m, anaOwn, bobHidden, bobVisible, underHiddenRecipe };
+    };
+
+    it.each([
+      ['le visiteur', publicScope],
+      ['Ana, propriétaire de la recette', memberScope(ana.id)],
+      ['Cléo, autre membre', memberScope(cleo.id)],
+    ] as const)('omet le commentaire masqué de la page lue par %s', async (_reader, scope) => {
+      const { m, anaOwn, bobVisible } = await seedHiddenComments();
+
+      expect(await comments.page(m.anaVisible, ALL, scope)).toEqual({
+        items: [bobVisible, anaOwn],
+        next: null,
+      });
+    });
+
+    it.each([
+      ['Bob, son auteur', memberScope(bob.id)],
+      ['sans restriction', unrestrictedScope],
+    ] as const)(
+      'rend le commentaire masqué, à sa place dans l’ordre, à %s',
+      async (_reader, scope) => {
+        const { m, anaOwn, bobHidden, bobVisible } = await seedHiddenComments();
+
+        expect(await comments.page(m.anaVisible, ALL, scope)).toEqual({
+          items: [bobVisible, { ...bobHidden, hiddenAt: MATRIX_HIDDEN_ISO }, anaOwn],
+          next: null,
+        });
+      },
+    );
+
+    it('pagine sans saut ni doublon autour d’un commentaire masqué', async () => {
+      const { m, anaOwn, bobHidden, bobVisible } = await seedHiddenComments();
+
+      const firstPublicPage = await comments.page(
+        m.anaVisible,
+        { after: null, limit: 1 },
+        publicScope,
+      );
+
+      expect(firstPublicPage).toEqual({ items: [bobVisible], next: positionOf(bobVisible) });
+      expect(await walk(m.anaVisible, 1, publicScope)).toEqual([[bobVisible.id], [anaOwn.id]]);
+      expect(await walk(m.anaVisible, 1, memberScope(bob.id))).toEqual([
+        [bobVisible.id],
+        [bobHidden.id],
+        [anaOwn.id],
+      ]);
+      expect(
+        await comments.page(m.anaVisible, { after: positionOf(bobHidden), limit: 1 }, publicScope),
+      ).toEqual({ items: [anaOwn], next: null });
+    });
+
+    it('ne retrouve pas par identifiant un commentaire masqué pour un autre que son auteur', async () => {
+      const { bobHidden } = await seedHiddenComments();
+      const expected = { ...bobHidden, hiddenAt: MATRIX_HIDDEN_ISO };
+
+      expect(await comments.getById(bobHidden.id, publicScope)).toBeNull();
+      expect(await comments.getById(bobHidden.id, memberScope(ana.id))).toBeNull();
+      expect(await comments.getById(bobHidden.id, memberScope(cleo.id))).toBeNull();
+      expect(await comments.getById(bobHidden.id, memberScope(bob.id))).toEqual(expected);
+      expect(await comments.getById(bobHidden.id, unrestrictedScope)).toEqual(expected);
+    });
+
+    it('ne rend un commentaire masqué sous une recette masquée que sans restriction', async () => {
+      const { m, underHiddenRecipe } = await seedHiddenComments();
+      const expected = { ...underHiddenRecipe, hiddenAt: MATRIX_HIDDEN_ISO };
+
+      expect(await comments.page(m.anaHidden, ALL, memberScope(ana.id))).toEqual({
+        items: [],
+        next: null,
+      });
+      expect(await comments.getById(underHiddenRecipe.id, memberScope(ana.id))).toBeNull();
+      expect(await comments.getById(underHiddenRecipe.id, memberScope(bob.id))).toBeNull();
+      expect(await comments.page(m.anaHidden, ALL, unrestrictedScope)).toEqual({
+        items: [expected],
+        next: null,
+      });
+    });
+
+    it('masque et rétablit un commentaire, et garde la première date de masquage', async () => {
+      const created = await post(first, bob, 1);
+
+      const hidden = await comments.setHidden(created.id, { at: FIRST_HIDING });
+      const hiddenAgain = await comments.setHidden(created.id, { at: SECOND_HIDING });
+
+      expect(hidden).toEqual({ ...created, hiddenAt: FIRST_HIDING.toISOString() });
+      expect(hiddenAgain).toEqual(hidden);
+      expect(await comments.getById(created.id, unrestrictedScope)).toEqual(hidden);
+      expect(await comments.getById(created.id, publicScope)).toBeNull();
+
+      const restored = await comments.setHidden(created.id, null);
+
+      expect(restored).toEqual({ ...created, hiddenAt: null });
+      expect(await comments.getById(created.id, publicScope)).toEqual(restored);
+      expect((await comments.page(first, ALL, publicScope)).items).toEqual([restored]);
+    });
+
+    it('rétablit sans effet un commentaire visible', async () => {
+      const visible = await post(first, ana, 1);
+
+      expect(await comments.setHidden(visible.id, null)).toEqual(visible);
+      expect(await comments.getById(visible.id, publicScope)).toEqual(visible);
+    });
+
+    it('répond null en masquant ou rétablissant un commentaire inconnu', async () => {
+      expect(await comments.setHidden('commentaire-inconnu', { at: FIRST_HIDING })).toBeNull();
+      expect(await comments.setHidden('commentaire-inconnu', null)).toBeNull();
+    });
+
+    it('ne touche pas la date de masquage par une modification du texte', async () => {
+      const created = await post(first, bob, 1);
+      await comments.setHidden(created.id, { at: FIRST_HIDING });
+
+      const updated = await comments.update(created.id, { body: 'Texte corrigé' }, atMinute(5));
+
+      expect(updated).toEqual({
+        ...created,
+        body: 'Texte corrigé',
+        updatedAt: '2026-11-11T10:05:00.000Z',
+        hiddenAt: FIRST_HIDING.toISOString(),
+      });
+      expect(await comments.getById(created.id, memberScope(bob.id))).toEqual(updated);
     });
   });
 });

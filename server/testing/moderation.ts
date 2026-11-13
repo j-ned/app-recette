@@ -41,6 +41,14 @@ export async function hideRecipe(admin: TestSession, id: string): Promise<void> 
   assert(res.status === 200, `masquage de ${id} refusé (${String(res.status)})`);
 }
 
+export const commentHiddenPath = (id: string) =>
+  `/api/admin/comments/${encodeURIComponent(id)}/hidden`;
+
+export async function hideComment(admin: TestSession, id: string): Promise<void> {
+  const res = await admin.request(commentHiddenPath(id), { method: 'PUT' });
+  assert(res.status === 200, `masquage du commentaire ${id} refusé (${String(res.status)})`);
+}
+
 export const MATRIX_HIDDEN_AT = new Date('2026-11-12T09:30:00.000Z');
 
 export interface RecipeVisibilityMatrix {

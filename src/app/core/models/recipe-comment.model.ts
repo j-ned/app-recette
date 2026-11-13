@@ -35,6 +35,7 @@ export const RecipeCommentSchema = z
     editedAt: z.iso.datetime().nullable(),
     canEdit: z.boolean(),
     canDelete: z.boolean(),
+    hiddenAt: z.iso.datetime().nullable(),
   })
   .readonly();
 

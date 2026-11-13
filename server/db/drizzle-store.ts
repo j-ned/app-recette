@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -9,7 +9,7 @@ import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store.js';
 import * as schema from './schema.js';
 import { recipes, type NewRecipeRow, type RecipeRow } from './schema.js';
-import { recipeVisibleTo } from './visibility.js';
+import { hiddenAtAfter, recipeVisibleTo } from './visibility.js';
 
 /** Base Drizzle Postgres, quel que soit le driver (Neon HTTP en prod, PGlite en test). */
 export type AppDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
@@ -66,12 +66,7 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
     async setHidden(id, hidden) {
       const [row] = await db
         .update(recipes)
-        .set({
-          hiddenAt:
-            hidden === null
-              ? null
-              : sql`COALESCE(${recipes.hiddenAt}, ${hidden.at.toISOString()}::timestamptz)`,
-        })
+        .set({ hiddenAt: hiddenAtAfter(recipes.hiddenAt, hidden) })
         .where(eq(recipes.id, id))
         .returning();
       return row ? toStoredRecipe(row) : null;

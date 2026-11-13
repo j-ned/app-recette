@@ -9,7 +9,7 @@ import {
 import { type ReadScope, UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { recipeComments, recipes, users } from './schema.js';
-import { recipeVisibleTo } from './visibility.js';
+import { commentVisibleTo, hiddenAtAfter, recipeVisibleTo } from './visibility.js';
 
 interface CommentRow {
   readonly id: string;
@@ -20,6 +20,7 @@ interface CommentRow {
   readonly body: string;
   readonly createdAt: Date;
   readonly updatedAt: Date | null;
+  readonly hiddenAt: Date | null;
 }
 
 /** La base est une frontière : chaque ligne est revalidée avant de sortir du store. */
@@ -28,6 +29,7 @@ const toStoredComment = (row: CommentRow): StoredComment =>
     ...row,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt?.toISOString() ?? null,
+    hiddenAt: row.hiddenAt?.toISOString() ?? null,
   });
 
 const joinedColumns = {
@@ -39,6 +41,7 @@ const joinedColumns = {
   body: recipeComments.body,
   createdAt: recipeComments.createdAt,
   updatedAt: recipeComments.updatedAt,
+  hiddenAt: recipeComments.hiddenAt,
 };
 
 export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
@@ -48,7 +51,7 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
       .from(recipeComments)
       .innerJoin(users, eq(users.id, recipeComments.authorId))
       .innerJoin(recipes, eq(recipes.id, recipeComments.recipeId))
-      .where(and(condition, recipeVisibleTo(scope)));
+      .where(and(condition, recipeVisibleTo(scope), commentVisibleTo(scope)));
 
   const getById = async (id: string, scope: ReadScope): Promise<StoredComment | null> => {
     const [row] = await selectVisible(scope, eq(recipeComments.id, id));
@@ -100,6 +103,15 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
       const [row] = await db
         .update(recipeComments)
         .set({ kind, body, updatedAt: at })
+        .where(eq(recipeComments.id, id))
+        .returning({ id: recipeComments.id });
+      return row ? getById(row.id, UNRESTRICTED_SCOPE) : null;
+    },
+
+    async setHidden(id, hidden) {
+      const [row] = await db
+        .update(recipeComments)
+        .set({ hiddenAt: hiddenAtAfter(recipeComments.hiddenAt, hidden) })
         .where(eq(recipeComments.id, id))
         .returning({ id: recipeComments.id });
       return row ? getById(row.id, UNRESTRICTED_SCOPE) : null;

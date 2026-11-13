@@ -6,7 +6,12 @@ import {
   type UpdateCommentInput,
 } from '../../src/app/core/models/recipe-comment.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
-import { type ReadScope, UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
+import {
+  type Hiding,
+  isVisibleTo,
+  type ReadScope,
+  UNRESTRICTED_SCOPE,
+} from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 import type { CommentCursor } from './comment-cursor.js';
 
@@ -20,6 +25,7 @@ export const StoredCommentSchema = z
     body: z.string(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime().nullable(),
+    hiddenAt: z.iso.datetime().nullable(),
   })
   .readonly();
 
@@ -49,8 +55,10 @@ export interface CommentStore {
     at: Date,
     scope: ReadScope,
   ): Promise<StoredComment | null>;
-  /** `null` pour un commentaire inconnu ou dont la recette n'existe plus ou n'est pas visible. */
+  /** `null` pour un commentaire inconnu, ou invisible dans `scope` (lui ou sa recette). */
   getById(id: string, scope: ReadScope): Promise<StoredComment | null>;
+  /** `null` pour un commentaire inconnu. */
+  setHidden(id: string, hidden: Hiding): Promise<StoredComment | null>;
   /** `updatedAt` reçoit `at` ; `null` pour un commentaire inconnu. */
   update(id: string, patch: UpdateCommentInput, at: Date): Promise<StoredComment | null>;
   /** `false` si le commentaire n'existait pas. */
@@ -83,17 +91,35 @@ const isBefore = (comment: StoredComment, after: CommentCursor): boolean =>
 export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
   let comments: readonly StoredComment[] = [];
 
+  const isVisibleToReader = (scope: ReadScope, comment: StoredComment) =>
+    isVisibleTo(scope, { hiddenAt: comment.hiddenAt, authorId: comment.authorId });
+
   // Pas de clé étrangère en mémoire : le commentaire d'une recette supprimée n'existe plus.
   const getById = async (id: string, scope: ReadScope): Promise<StoredComment | null> => {
     const found = comments.find((comment) => comment.id === id);
-    return found && (await recipes.getById(found.recipeId, scope)) ? found : null;
+    return found &&
+      isVisibleToReader(scope, found) &&
+      (await recipes.getById(found.recipeId, scope))
+      ? found
+      : null;
+  };
+
+  const replace = async (
+    id: string,
+    change: (current: StoredComment) => StoredComment,
+  ): Promise<StoredComment | null> => {
+    const current = await getById(id, UNRESTRICTED_SCOPE);
+    if (!current) return null;
+    const updated = change(current);
+    comments = comments.map((comment) => (comment.id === id ? updated : comment));
+    return updated;
   };
 
   return {
     async page(recipeId, { after, limit }, scope) {
       if (!(await recipes.getById(recipeId, scope))) return { items: [], next: null };
       const rows = comments
-        .filter((comment) => comment.recipeId === recipeId)
+        .filter((comment) => comment.recipeId === recipeId && isVisibleToReader(scope, comment))
         .filter((comment) => after === null || isBefore(comment, after))
         .sort(newestFirst)
         .slice(0, limit + 1);
@@ -111,6 +137,7 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
         body: input.body,
         createdAt: at.toISOString(),
         updatedAt: null,
+        hiddenAt: null,
       };
       comments = [...comments, created];
       return created;
@@ -118,17 +145,20 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
 
     getById,
 
-    async update(id, patch, at) {
-      const current = await getById(id, UNRESTRICTED_SCOPE);
-      if (!current) return null;
-      const updated: StoredComment = {
+    update(id, patch, at) {
+      return replace(id, (current) => ({
         ...current,
         kind: patch.kind ?? current.kind,
         body: patch.body ?? current.body,
         updatedAt: at.toISOString(),
-      };
-      comments = comments.map((comment) => (comment.id === id ? updated : comment));
-      return updated;
+      }));
+    },
+
+    setHidden(id, hidden) {
+      return replace(id, (current) => ({
+        ...current,
+        hiddenAt: hidden === null ? null : (current.hiddenAt ?? hidden.at.toISOString()),
+      }));
     },
 
     async remove(id) {

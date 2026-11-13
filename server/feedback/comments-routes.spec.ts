@@ -80,6 +80,7 @@ const publicView = (comment: StoredComment, { canEdit, canDelete }: Rights) => (
   editedAt: null,
   canEdit,
   canDelete,
+  hiddenAt: null,
 });
 
 const noRights: Rights = { canEdit: false, canDelete: false };
@@ -376,6 +377,7 @@ describe('Commentaires — publier', () => {
         editedAt: null,
         canEdit: true,
         canDelete: true,
+        hiddenAt: null,
       }),
     );
   });

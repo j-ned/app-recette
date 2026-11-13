@@ -49,7 +49,8 @@ export interface AdminAuditEvent {
   readonly at: string;
 }
 
-type ModerationAction = 'admin-recipe-hide' | 'admin-recipe-restore';
+type ModerationAction =
+  'admin-recipe-hide' | 'admin-recipe-restore' | 'admin-comment-hide' | 'admin-comment-restore';
 
 /** Identifiants opaques seulement : ni titre, ni texte, ni nom d'auteur. */
 export interface ModerationAuditEvent {

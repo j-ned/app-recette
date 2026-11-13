@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { UserNameSchema } from './user-name.model.js';
 import { RecipeSchema } from './recipe.model.js';
 

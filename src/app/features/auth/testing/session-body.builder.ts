@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { GetSessionResponseSchema } from '../../../core/models/session.model';
 import type { UserRole } from '../../../core/models/user-role.model';
 

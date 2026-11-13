@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppError } from './app-error';
 
 export type { AppError } from './app-error';

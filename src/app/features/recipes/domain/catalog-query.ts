@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { RecipeDifficultySchema, type RecipeDifficulty } from '../../../core/models/recipe.model';
 import { NO_CRITERIA, TIME_LIMITS, type CatalogCriteria } from './catalog-filter';
 

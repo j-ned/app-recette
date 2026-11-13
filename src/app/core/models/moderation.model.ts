@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 /** Lecture par fusion de `page × 20` lignes par type : la borne plafonne ce que lit une requête. */
 export const HIDDEN_CONTENT_MAX_PAGE = 50;

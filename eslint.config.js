@@ -13,6 +13,34 @@ import aak, {
   aakZonelessRules,
 } from './.claude/eslint/aak-conventions.mjs';
 
+// L'export `z` de Zod est un objet espace de noms : l'importer par son nom empêche esbuild d'élaguer
+// Zod, qui embarque alors ses ~40 traductions et son JSON Schema dans le bundle initial (~330 kB).
+// `no-restricted-imports` refuserait aussi `import * as z`, d'où cette règle ciblée.
+const zodNamespaceImport = {
+  meta: {
+    type: 'problem',
+    messages: { named: "Importer Zod en espace de noms : `import * as z from 'zod'`." },
+    schema: [],
+  },
+  create(context) {
+    return {
+      /** @param {import('estree').ImportDeclaration} node */
+      ImportDeclaration(node) {
+        if (node.source.value !== 'zod') return;
+        for (const specifier of node.specifiers) {
+          if (
+            specifier.type === 'ImportSpecifier' &&
+            specifier.imported.type === 'Identifier' &&
+            specifier.imported.name === 'z'
+          ) {
+            context.report({ node: specifier, messageId: 'named' });
+          }
+        }
+      },
+    };
+  },
+};
+
 export default defineConfig(
   { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/', '.claude/', 'api/_bundle/'] },
   {
@@ -61,7 +89,12 @@ export default defineConfig(
   },
   {
     files: ['src/**/*.ts'],
-    rules: { 'no-console': ['error', { allow: ['error'] }], 'no-alert': 'error' },
+    plugins: { local: { rules: { 'zod-namespace-import': zodNamespaceImport } } },
+    rules: {
+      'no-console': ['error', { allow: ['error'] }],
+      'no-alert': 'error',
+      'local/zod-namespace-import': 'error',
+    },
   },
   {
     // Logs de démarrage et d'exploitation du serveur : canal assumé, pas un résidu.

@@ -3,7 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormRoot, form, required } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
-import { z } from 'zod';
+import * as z from 'zod';
 import { toAppError } from '../../../core/http/http-problem';
 import { NotificationStore } from '../../../core/notifications/notification-store';
 import { AuthGateway, type SignInOutcome } from '../domain/auth.gateway';

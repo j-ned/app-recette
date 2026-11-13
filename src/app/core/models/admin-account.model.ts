@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { UserRoleSchema } from './user-role.model.js';
 
 /** Le client ne choisit pas la taille d'une page. */

@@ -1916,3 +1916,49 @@ Voir      : {h2: ["Comptes", "Contenus masqués", "Clafoutis aux cerises"]} ; fe
 **Console** : propre, aucune erreur ni warning — 0 erreur dans la console du navigateur ; 0 ligne `error` / `exception` dans les journaux de l'API et
 du serveur statique. Serveurs arrêtés par leur groupe de processus ; `ss -ltnp` : aucun écouteur sur 3000, 3001, 4200 ni
 4201 (3000 et 4200 n'avaient été ni lancés ni touchés). Copie temporaire d'`axe.min.js` dans `dist/` retirée.
+
+## Review code
+
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — rejoués le 2026-11-13 après `pnpm ng cache clean` (exit 0) : `pnpm run typecheck` exit 0 (app, spec et server) ; `pnpm run lint` exit 0 ; `pnpm run format:check` exit 0 ; `pnpm run test:server` exit 0, 67 fichiers, 1835 passed / 1835 (Postgres PGlite compris) ; `pnpm run test` exit 0, 90 fichiers, 2100 passed / 2100 ; `pnpm run build` exit 0, bundle initial 997,90 kB, aucun avertissement ; `pnpm check:vercel-function` exit 0 (`/api/health` → 200).
+**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology <motif du profil> --page-suffix -page.ts` — « 11 hit(s) — immutabilite altitude presenter ». `immutabilite` (6) levés : chaque `.sort` porte sur un tableau neuf (`filter`, spread, `map`), aucune structure partagée n'est mutée ; `store.ts:76` et `comment-store.ts:137` existaient déjà. `altitude` et `presenter` : advisory, cf. plus bas. Seuils d'altitude : défauts universels (profil).
+**Warnings de gate** : aucun (sorties complètes lues : typecheck, lint, format, deux suites de tests, build, fonction Vercel).
+**Rendu compilé** : ✅ — `HiddenNotice` (seul ajout sous `shared/ui`) a un sélecteur élément, pas d'encapsulation attribut à vérifier. Les chaînes de modération (`Recette masquée.`, `/api/admin/recipes`) ne sont que dans un chunk différé (`chunk-DgCKqq8c.js`). Aucun des cinq chunks initiaux ne les contient. `main` ne porte que le bandeau.
+**Preuve de verify runtime** : ✅ — section `## Verify`, tranches 1 à 8. Chacune contient steps, verdict PASS, captures ou relevés et console propre, sur les surfaces du diff : API, fiche, catalogue, « Mes recettes », `/admin`. Les tranches 7 et 8 ont été vérifiées sur le bundle de production (chunks de modération absents pour le visiteur et l'autrice, axe 0 violation à 1280 et 375 px).
+**Score de mutation** : N/A (profil sans outil — `Commande de mutation` à câbler)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ✅
+
+Constats vérifiés pendant la revue :
+
+- **Aucune fuite de lecture.** J'ai cherché tous les appels `getAll` / `getById` / `page` / `tally` / `list` / `add` / `merge` hors specs. Chaque lecture publique reçoit `readScopeOf(viewer)` : catalogue, fiche, `writeAsAuthor`, favoris, commentaires (page, création, relecture d'`actOnComment`), votes (`tally` / `cast`). `ReadScope` n'a pas de valeur par défaut : le typecheck l'exige partout. Les seules constructions de portée hors tests sont dans `read-scope.ts`. `UNRESTRICTED_SCOPE` ne sert que dans `moderation-routes.ts`, les contrôles d'existence internes des stores mémoire et les relectures après une écriture déjà autorisée (`update` / `setHidden` des stores, `update` sans champ).
+- **Autres chemins.** « Mes recettes » (`listOwnedBy`) ne sert que l'auteur. `toRecipeView` et `toCommentView` sont appelés après filtrage. Le corps de `GET /api/recipes(/:id)` porte `no-store`. `vercel.json` force `Cache-Control: no-store` sur `/api/*` et n'ajoute aucun autre cache sur ces routes. Le site est rendu côté client uniquement : ni SSR ni prérendu ne figent une fiche.
+- **Autorisation.** Les 8 routes suivent l'ordre `moderationAudit` → `adminLimit` → `requireAdmin` → `validate`. `admin-moderation-access.spec.ts` couvre 401, 403 et 429 en `it.each` sur les huit. `OWNED_RECIPE` vient de `decideModeratorEdit`, après l'existence. Le 422 tombe sur toute adresse non `external` (`isHosted`). `removeRecipe` efface la photo au nom de `recipe.ownerId`. L'auteur passe par la même fonction, sans changement de comportement.
+- **Migration 0009.** Purement additive : deux `ADD COLUMN` nullables sans défaut, deux index partiels, aucun `DROP` / `ALTER COLUMN`. J'ai rejoué le **code de `main`** sur une base PGlite migrée jusqu'à 0009 (worktree jetable, retiré). Résultats : `INSERT … SELECT` de commentaire OK, `hidden_at` NULL ; `getAll`, `page`, `cast`, `favorites.add` et `update` OK. Drizzle énumère les colonnes de son propre schéma, donc l'ancien code n'écrit jamais `hidden_at`. Le risque « revert = démasquage » est documenté (ADR-0017, spec § 9).
+- **Audit.** `ModerationAuditEvent` ne contient que l'action, le résultat, `actorId`, `contentId` (passé par `IdParamSchema`) et `at`. Les tests vérifient l'événement en entier avec `toEqual`, ce qui interdit tout champ en plus.
+- **Front.** Le domaine (`features/*/domain`) n'importe rien d'`@angular/*`. Pas de `changeDetection` explicite (profil 22+). Facades exposées en `Signal`, effet nommé, `@defer` gardé par `isAdmin()`, gateway fournie au niveau composant. A11y : badge `sr-only`, bandeau `role="note"`, `th scope="row"` sur la cellule Contenu, groupe « Modération ».
+
+**Tests notables** :
+
+- ✨ `server/moderation/recipe-hiding.spec.ts:386` — l'événement d'audit est vérifié en entier avec `toEqual`, ce qui interdit structurellement d'ajouter un titre ou un texte au journal.
+- ✨ `server/db/migrations.spec.ts` — « laissent visibles les recettes et commentaires du schéma déployé (0000 → 0008) » : des lignes réelles insérées avant 0009 restent intactes après la migration.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/components/recipe-detail-modal/recipe-detail-modal.ts` — 369 lignes (393 sur `main`), template 283 lignes (304 avant), `presenter` dérivation 4 × DOM 7. Le fichier est déjà au-dessus des seuils et le diff le réduit, mais de −24 lignes et non de −40. Le chiffre de 353 du journal date de la tranche 6 ; la tranche 7 a ajouté le bloc de modération. Points de découpe restants : ingrédients, étapes, portions (hors périmètre, dette connue).
+- ⚠️ `src/app/components/row-slider/row-slider.ts` — template de 156 à 160 lignes (+4 pour le badge), déjà au-dessus du seuil.
+
+**Duplication / dérivation** (advisory) :
+
+- ⚠️ `src/app/features/moderation/hidden-content.facade.ts:25` — `MAX_PAGE = 50` recopie `HIDDEN_CONTENT_MAX_PAGE`, privé dans `moderation.model.ts`. Il a maintenant un second consommateur : il faut l'exporter du modèle partagé, sinon la borne front divergera en silence si le serveur la change.
+
+**Risque résiduel** (advisory, § 8) :
+
+- Réversibilité : continue pour le code, **irréversible** pour 0009 en production. Monitoring : Vercel Observability, encore à mettre en place.
+- ⚠️ `0009` doit être répétée sur une branche Neon jetable puis appliquée en production **avant** la fusion, avec l'accord de l'utilisateur (CA8, incident PR #11). Rien de cela n'est vérifié par cette revue.
+- ⚠️ Revert = démasquage : l'ancien code ignore `hidden_at`. Il faut rétablir ou supprimer les contenus masqués avant tout revert, ou corriger en avant.
+- ⚠️ `/photos/:folder/:file` (`app.ts:166`) sert toujours la photo hébergée d'une recette masquée, avec `immutable` sur un an. L'adresse n'est plus exposée par aucune lecture publique, mais qui l'a déjà la garde. Si une recette est masquée **pour sa photo**, seule la suppression la retire de R2, et le cache CDN la garde jusqu'à expiration (comportement préexistant de la suppression). Hors périmètre de CA4, à arbitrer.
+- Non couvert par les gates : la mise à jour du catalogue après « Rétablir » depuis `/admin`, le focus de la fiche ouverte par « Voir », l'instabilité de `security-page.spec.ts` sous charge (dettes connues et acceptées). Le statut d'ADR-0017 est à passer à « accepté » à la fusion, comme pour ADR-0016.

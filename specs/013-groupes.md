@@ -71,3 +71,771 @@ Le chantier est découpé en trois specs :
 - Chat de groupe (spec 015).
 - Invitation par email, co-gestionnaires, image de groupe, groupes publics ou découvrables.
 - Modération des groupes par l'administration.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0018 (`docs/adr/0018-groupes-invitation-par-jeton-hache-et-transfert-de-propriete.md`).
+S'appuie sur ADR-0004 (404 avant 403), ADR-0009 (`eraseAccountData`, étapes idempotentes),
+ADR-0014 (`ModalDialog`, `ConfirmationFacade`), ADR-0016 (suppression par l'admin via
+`eraseAccountData`), ADR-0017 (portée de lecture, que la spec 014 étendra aux groupes).
+
+### 1. Architecture
+
+```
+Front (tout en chunks lazy)
+  /groupes        (requireSession) ── groups.routes.ts ── GroupsPage ── GroupsFacade ──┐
+  /groupes/:id    (requireSession) ── GroupPage ── GroupFacade ─────────────────────────┤
+                    ├─ GroupMembers · InvitationPanel (propriétaire) · GroupActions       ├─ GroupsGateway
+                    └─ GroupFormDialog (créer / modifier)                                 │  └ HttpGroupsGateway
+  /invitation#<jeton> (sans garde) ── InvitationPage ── InvitationFacade ──────────────────┘
+                    └─ PendingInvitationStorage (localStorage, 1 h) · retour par /connexion?returnUrl=/invitation
+  AccountPage : rubrique « Mes groupes » → /groupes
+
+API Hono  app.route('/api', groupRoutes(deps))
+  GET|POST /groups · GET|PATCH|DELETE /groups/:id · DELETE /groups/:id/membership
+  DELETE /groups/:id/members/:memberId · PUT|DELETE /groups/:id/invitation
+  POST /invitations/preview · POST /invitations/accept          (jeton dans le corps seulement)
+     │ décisions pures (group-rules.ts) · vues (group-view.ts) · jeton (invitation-token.ts)
+     ▼
+GroupStore ── mémoire (runtime dev + contrat) │ Drizzle : lectures sur `db` (HTTP),
+                                              │ écritures dans `transact(tx => …)`
+                                              │   verrou de quota (consultatif) → groupe FOR UPDATE
+                                              ▼
+groups · group_members · group_invitations (0010, additive)
+eraseAccountData ── groups.leaveAll(userId) (suppression par l'utilisateur et par l'admin)
+compose.ts : transact = neonTransactions(DATABASE_URL) (Pool WebSocket par transaction)
+```
+
+- **Serveur** : un sous-routeur `groupRoutes(deps)` (`server/groups/group-routes.ts`) monté sur
+  `/api` comme `feedbackRoutes`. Les handlers valident, appellent **une** méthode du port
+  `GroupStore` qui décide **sous verrou** et rend une issue typée (union discriminée), puis
+  traduisent l'issue en réponse. Les règles (plafonds, succession, droits) sont des fonctions
+  pures (`group-rules.ts`) appelées par les deux implémentations : le contrat partagé
+  (mémoire + PGlite) prouve leur équivalence.
+- **Transactions** (ADR-0018, décision 4) : `createDrizzleGroupStore(db, transact)` ; toute
+  écriture passe par `transact`, qui reçoit un `tx` ; **aucun** appel à `db` à l'intérieur d'une
+  transaction (PGlite tient une connexion exclusive : un appel à `db` dans `transact`
+  interbloque le test).
+- **Front** : `features/groups/` (domain / infra / ui), chargé uniquement par les routes
+  `/groupes` et `/invitation` et par la rubrique du compte (déjà lazy). Le gateway est fourni au
+  niveau des routes (`groups.routes.ts`, précédent `admin.routes.ts`) et de `InvitationPage`
+  (fournisseurs de composant, précédent `RecipeModeration`) — jamais dans `app.config.ts`.
+- **Frontière presenter / view-model** : fonctions pures de `features/groups/domain`
+  (`toGroupCard`, `toGroupView`, `toMemberRow`, `invitationStatus`, `successorOf`) ; les facades
+  portent les `computed` d'écran (précédent specs 004, 004 bis, 012 : pas de classe presenter).
+  Les composants ne gardent que la glue DOM (focus, sélection du lien, dialogue).
+- **Décomposition** (fichiers listés en § 2) : `GroupsPage` = en-tête + `GroupList` +
+  `GroupFormDialog` ; `GroupPage` = en-tête + `GroupMembers` + `InvitationPanel` (propriétaire) +
+  `GroupActions` (modifier, supprimer, quitter) + `GroupFormDialog`. Aucun composant ne mêle
+  dérivation et interaction DOM.
+- **Landmarks** : le shell (`app.html`) porte `main` et `footer` ; les pages rendent une
+  `<section aria-labelledby>` avec un `h1` (précédent `AccountPage`), aucun `header` / `main` /
+  `footer`.
+
+### 2. Fichiers à créer / modifier
+
+Serveur :
+
+| Fichier                                                                              | Action        | Rôle                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/db/schema.ts`                                                                | modifier      | `groups`, `groupMembers`, `groupInvitations` (§ 3).                                                                                                                                        |
+| `server/db/migrations/0010_*.sql` + `meta/0010_snapshot.json` + `meta/_journal.json` | générer       | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre le contrat § 3.                                                                                                              |
+| `server/db/migrations.spec.ts`                                                       | modifier (qa) | Tables, clés, contraintes, index, 0000 → 0010 sans perte.                                                                                                                                  |
+| `server/db/transactions.ts`                                                          | créer         | `Transact` (type) ; `neonTransactions(databaseUrl): Transact` (`Pool` par appel, `pool.on('error', …)` journalisé, `pool.end()` en `finally`).                                             |
+| `server/groups/group-store.ts`                                                       | créer         | Port `GroupStore`, schémas `Stored*` (Zod, `.readonly()`), `GroupId`, issues typées, `createInMemoryGroupStore()`.                                                                         |
+| `server/groups/group-rules.ts`                                                       | créer         | Pur : `decideCreation`, `decideJoin`, `decideLeave`, `decideRemoval`, `decideOwnerAction` (§ 3).                                                                                           |
+| `server/groups/invitation-token.ts`                                                  | créer         | `newInvitationToken(): { token; hash }`, `invitationTokenHash(token)` (`randomBytes(32)`, SHA-256, base64url).                                                                             |
+| `server/groups/group-view.ts`                                                        | créer         | `toGroupSummaryView`, `toGroupDetailView(stored, viewerId, now)` (lien actif seulement pour le propriétaire).                                                                              |
+| `server/groups/group-routes.ts`                                                      | créer         | Les 11 routes (§ 4).                                                                                                                                                                       |
+| `server/db/drizzle-group-store.ts`                                                   | créer         | `createDrizzleGroupStore(db, transact)` ; verrous § 4.                                                                                                                                     |
+| `server/account/account-erasure.ts`                                                  | modifier      | Port `groups: Pick<GroupStore, 'leaveAll'>` ; étape après les photos.                                                                                                                      |
+| `server/app.ts`                                                                      | modifier      | `AppDeps.groups` ; montage `groupRoutes` ; budgets `group-create`, `group-invite`, `group-join`.                                                                                           |
+| `server/compose.ts`                                                                  | modifier      | `groups = db ? createDrizzleGroupStore(db, neonTransactions(url)) : createInMemoryGroupStore()` ; passé à `createApp` et à `eraseAccountData`.                                             |
+| `server/testing/test-app.ts`                                                         | modifier (qa) | `groups` par défaut : `createInMemoryGroupStore()`.                                                                                                                                        |
+| `server/testing/groups.ts`                                                           | créer (qa)    | `groupScene(clock)` (PGlite : auth + store Drizzle des groupes, `transact = (work) => db.transaction(work)`, `eraseAccountData` composé), chemins, `createGroup`, `issueLink`, `joinWith`. |
+| Specs (qa)                                                                           | créer         | `server/group-store.spec.ts` (contrat), `server/groups/*.spec.ts`.                                                                                                                         |
+
+Partagé :
+
+| Fichier                                             | Action | Rôle                                             |
+| --------------------------------------------------- | ------ | ------------------------------------------------ |
+| `src/app/core/models/group.model.ts` (+ `.spec.ts`) | créer  | Schémas et constantes § 3, partagés front / API. |
+
+Front :
+
+| Fichier                                                                                                         | Action     | Rôle                                                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app/app.routes.ts`                                                                                         | modifier   | `groupes` (`canActivate: [requireSession]`, `loadChildren`) ; `invitation` (`loadComponent`, sans garde).                                                                                                                |
+| `src/app/features/groups/groups.routes.ts`                                                                      | créer      | `''` → `GroupsPage`, `':id'` → `GroupPage` ; fournisseur `GroupsGateway`.                                                                                                                                                |
+| `src/app/features/groups/domain/groups.gateway.ts`                                                              | créer      | Port abstrait `GroupsGateway` (§ 5).                                                                                                                                                                                     |
+| `src/app/features/groups/infra/http-groups.gateway.ts` (+ spec)                                                 | créer      | `HttpGroupsGateway` : Zod sur chaque réponse, ids par `encodeURIComponent`, jeton dans le corps.                                                                                                                         |
+| `src/app/features/groups/infra/pending-invitation.storage.ts` (+ spec)                                          | créer      | `PendingInvitationStorage` : `localStorage` `recetteflix_pending_invitation_v1`, `{ token, savedAt }` validé par Zod, expiré après 1 h (`Clock`), tolérant au stockage indisponible (précédent `LocalFavoritesStorage`). |
+| `src/app/features/groups/infra/clipboard.ts`                                                                    | créer      | `copyText(text): Promise<boolean>` (`navigator.clipboard?.writeText`, `false` si absent ou refusé).                                                                                                                      |
+| `src/app/features/groups/domain/group-card.ts` (+ spec)                                                         | créer      | `toGroupCard(summary)` : `{ id, name, membersLabel, roleLabel, link }`.                                                                                                                                                  |
+| `src/app/features/groups/domain/group-view.ts` (+ spec)                                                         | créer      | `toGroupView(detail)`, `toMemberRow(member, viewerRole)`, `successorOf(members, viewerId)`, `invitationStatus(invitation)`.                                                                                              |
+| `src/app/features/groups/domain/invitation-link.ts` (+ spec)                                                    | créer      | `invitationLink(origin, token)`, `tokenFromFragment(fragment)` (Zod, `null` si invalide).                                                                                                                                |
+| `src/app/features/groups/domain/invitation-duration.ts`                                                         | créer      | `INVITATION_DURATIONS` (1, 7, 30 jours ; défaut 7), même forme que `ban-duration.ts`.                                                                                                                                    |
+| `src/app/features/groups/domain/group-confirmations.ts` (+ spec)                                                | créer      | `leaveRequest`, `memberRemovalRequest`, `groupDeletionRequest`, `linkReplacementRequest`.                                                                                                                                |
+| `src/app/features/groups/domain/group-notices.ts` (+ spec)                                                      | créer      | Toasts de succès, `groupFailureNotice(cause)` (codes § 4, puis `failureNotice`).                                                                                                                                         |
+| `src/app/features/groups/groups.facade.ts`                                                                      | créer      | `GroupsFacade` (liste, création).                                                                                                                                                                                        |
+| `src/app/features/groups/group.facade.ts`                                                                       | créer      | `GroupFacade` (détail, actions, lien émis).                                                                                                                                                                              |
+| `src/app/features/groups/invitation.facade.ts`                                                                  | créer      | `InvitationFacade` (jeton, aperçu, adhésion).                                                                                                                                                                            |
+| `src/app/features/groups/ui/groups-page.ts` (+ spec)                                                            | créer      | « Mes groupes » : `h1`, statut, liste, état vide, « Créer un groupe ».                                                                                                                                                   |
+| `src/app/features/groups/ui/group-list.ts`                                                                      | créer      | Liste présentationnelle des cartes (lien, nom, membres, rôle).                                                                                                                                                           |
+| `src/app/features/groups/ui/group-form-dialog.ts` (+ spec)                                                      | créer      | Dialogue créer / modifier (Signal Forms, `validateStandardSchema`, précédent `BanDialog`).                                                                                                                               |
+| `src/app/features/groups/ui/group-page.ts` (+ spec)                                                             | créer      | Page d'un groupe, état introuvable.                                                                                                                                                                                      |
+| `src/app/features/groups/ui/group-members.ts`                                                                   | créer      | Liste des membres, « Retirer » (propriétaire).                                                                                                                                                                           |
+| `src/app/features/groups/ui/invitation-panel.ts` (+ spec)                                                       | créer      | Durée, créer, copier (repli), révoquer, lien actif.                                                                                                                                                                      |
+| `src/app/features/groups/ui/group-actions.ts`                                                                   | créer      | « Modifier », « Supprimer le groupe » (propriétaire), « Quitter le groupe ».                                                                                                                                             |
+| `src/app/features/groups/ui/invitation-page.ts` (+ spec)                                                        | créer      | `/invitation` : lecture du fragment, aperçu, confirmation, états d'erreur.                                                                                                                                               |
+| `src/app/features/account/ui/account-page.ts`                                                                   | modifier   | Rubrique « Mes groupes » (`/groupes`, icônes `users-three` / `users-three-fill`) après « Mes favoris ».                                                                                                                  |
+| `src/app/shared/ui/icon/icons.manifest.json` + sprite généré                                                    | modifier   | `users-three`, `users-three-fill`, `copy` ; `pnpm icons:build`.                                                                                                                                                          |
+| `src/app/features/account/ui/delete-account-section.ts`, `src/app/features/admin/domain/admin-confirmations.ts` | modifier   | Une phrase : les groupes passent au membre le plus ancien (question à l'utilisateur, cf. § 9).                                                                                                                           |
+| `src/app/features/groups/testing/groups-http.ts`                                                                | créer (qa) | `aGroupSummary`, `aGroupDetail`, `aGroupMember`, `anIssuedInvitation`, `anInvitationPreview`, matchers.                                                                                                                  |
+
+### 3. Modèles de données
+
+**Base (`server/db/schema.ts`)** :
+
+```ts
+export const groups = pgTable(
+  'groups',
+  {
+    id: text('id').primaryKey(), // randomUUID()
+    name: text('name').notNull(),
+    description: text('description'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    check('groups_name_check', sql`char_length(${t.name}) BETWEEN 1 AND 60`),
+    check(
+      'groups_description_check',
+      sql`${t.description} IS NULL OR char_length(${t.description}) BETWEEN 1 AND 280`,
+    ),
+  ],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    groupId: text('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').$type<GroupRole>().notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true, precision: 3 }).notNull(),
+    seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.userId] }),
+    index('group_members_user_id_idx').on(t.userId),
+    uniqueIndex('group_members_one_owner_idx')
+      .on(t.groupId)
+      .where(sql`${t.role} = 'owner'`),
+    check('group_members_role_check', sql`${t.role} IN ('owner', 'member')`),
+  ],
+);
+
+export const groupInvitations = pgTable(
+  'group_invitations',
+  {
+    groupId: text('group_id')
+      .primaryKey()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('group_invitations_token_hash_idx').on(t.tokenHash),
+    check('group_invitations_token_hash_check', sql`char_length(${t.tokenHash}) = 43`),
+  ],
+);
+```
+
+- **Contrat SQL attendu de `0010`** : trois `CREATE TABLE`, leurs clés étrangères en `ON DELETE
+CASCADE`, la clé primaire composite, la colonne d'identité, deux index uniques (dont le partiel
+  `WHERE role = 'owner'`), un index simple, quatre `CHECK`. **Aucun** `ALTER` ni `DROP` sur une
+  table existante. Expand pur : l'ancien code ignore les tables.
+- Horodatages en précision 3, fournis par la `Clock` injectée (précédent `recipe_comments`).
+- Pas de défaut SQL sur les dates : le store les écrit toujours (horloge figée en test).
+
+**Schémas partagés** (`src/app/core/models/group.model.ts`, types par `z.infer`, `.readonly()`
+sur les sorties) :
+
+- `GROUP_MAX_MEMBERS = 30`, `MAX_GROUPS_PER_USER = 10`, `GROUP_NAME_MAX = 60`,
+  `GROUP_DESCRIPTION_MAX = 280`.
+- `GroupNameSchema` : refus de tout caractère de contrôle **avant** `trim` (précédent
+  `UserNameSchema`), `trim`, `min(1)`, `max(60)`. `max` compte en unités UTF-16, `char_length` en
+  points de code : l'API n'accepte jamais ce que la base refuse (précédent `CommentBodySchema`).
+- `GroupDescriptionSchema` : même refus des caractères de contrôle (une ligne), `trim`,
+  `max(280)`, chaîne vide → `null`.
+- `CreateGroupSchema = z.object({ name, description: GroupDescriptionSchema.nullable() })` ;
+  `UpdateGroupSchema` = partiel, refus d'un patch vide (précédent `UpdateCommentSchema`).
+- `GroupRoleSchema = z.enum(['owner', 'member'])`.
+- `GroupSummarySchema = { id, name, memberCount: int 1..30, role }` ; liste : tableau `.readonly()`.
+- `GroupMemberSchema = { id, name, role, joinedAt: z.iso.datetime(), isViewer: boolean }`.
+- `GroupDetailSchema = z.discriminatedUnion('viewerRole', [owner, member])` — partie commune
+  `{ id, name, description: string | null, members: array(GroupMemberSchema).max(30) }` ;
+  la variante `owner` porte seule `invitation: { expiresAt } | null` (lien **actif** uniquement).
+  Contrainte structurelle encodée dans le type : un membre ne reçoit aucune information de lien.
+- `members` est **ordonné par arrivée** (contrat) ; le successeur affiché côté front est le
+  premier membre de la liste autre que le lecteur.
+- `InvitationTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)` ;
+  `InvitationRequestSchema = z.object({ token })`.
+- `InvitationDurationSchema = z.union([z.literal(1), z.literal(7), z.literal(30)])` ;
+  `IssueInvitationSchema = z.object({ durationDays })` ; `IssuedInvitationSchema = { token, expiresAt }`.
+- `InvitationPreviewSchema = z.discriminatedUnion('status', [{ status: 'invited', groupName,
+memberCount }, { status: 'member', groupId, groupName }])`.
+- `JoinedGroupSchema = { groupId }` ; `LeftGroupSchema = { outcome: 'left' | 'group-deleted' }`.
+
+**Serveur** (`server/groups/group-store.ts`) :
+
+- `GroupIdSchema = z.uuid().brand<'GroupId'>()` ; un paramètre de route qui ne le satisfait pas
+  vaut 404 (même réponse qu'un groupe inconnu). Préparé pour la spec 014.
+- `GroupMemberIdentity = Readonly<{ id: UserId; name: string }>` (le nom ne sert qu'à
+  l'implémentation mémoire ; Drizzle joint `users.name`, précédent `CommentAuthor`).
+- Port (toutes les écritures décident sous verrou ; `at: Date` vient de la `Clock`) :
+
+```ts
+interface GroupStore {
+  listFor(userId: UserId): Promise<readonly StoredGroupSummary[]>; // joined_at DESC, seq DESC
+  getForMember(id: GroupId, userId: UserId): Promise<StoredGroupDetail | null>; // null : inconnu ou non-membre
+  create(owner: GroupMemberIdentity, input: CreateGroupInput, at: Date): Promise<CreationOutcome>;
+  update(
+    id: GroupId,
+    actor: UserId,
+    patch: UpdateGroupInput,
+  ): Promise<OwnerActionOutcome<StoredGroupDetail>>;
+  remove(id: GroupId, actor: UserId): Promise<OwnerActionOutcome<void>>;
+  leave(id: GroupId, userId: UserId): Promise<LeaveOutcome>;
+  removeMember(id: GroupId, actor: UserId, member: UserId): Promise<RemovalOutcome>;
+  issueInvitation(
+    id: GroupId,
+    actor: UserId,
+    invitation: Readonly<{ tokenHash: string; expiresAt: Date; at: Date }>,
+  ): Promise<OwnerActionOutcome<void>>;
+  revokeInvitation(id: GroupId, actor: UserId): Promise<OwnerActionOutcome<void>>;
+  previewInvitation(tokenHash: string, userId: UserId, at: Date): Promise<PreviewOutcome>;
+  join(tokenHash: string, member: GroupMemberIdentity, at: Date): Promise<JoinOutcome>;
+  leaveAll(userId: UserId): Promise<void>; // idempotent, une transaction par groupe
+}
+```
+
+- Issues (unions discriminées, `assertNever` dans les handlers) :
+  - `CreationOutcome = { kind: 'created'; group: StoredGroupDetail } | { kind: 'quota-reached' }` ;
+  - `OwnerActionOutcome<T> = { kind: 'done'; value: T } | { kind: 'not-found' } | { kind: 'not-owner' }` ;
+  - `LeaveOutcome = { kind: 'left' } | { kind: 'transferred'; to: UserId } | { kind: 'group-deleted' } | { kind: 'not-found' }` ;
+  - `RemovalOutcome = { kind: 'removed' } | { kind: 'not-found' } | { kind: 'not-owner' } | { kind: 'owner-target' }` ;
+  - `PreviewOutcome = { kind: 'invited'; groupName; memberCount } | { kind: 'member'; groupId; groupName } | { kind: 'invalid' }` ;
+  - `JoinOutcome = { kind: 'joined' | 'already-member'; groupId } | { kind: 'invalid' } | { kind: 'group-full' } | { kind: 'quota-reached' }`.
+- `StoredGroupDetail` : `{ id, name, description, members (ordre seq), invitation: { expiresAt } | null }`
+  (brut ; la vue décide de ce que voit le lecteur).
+- **Règles pures** (`group-rules.ts`, carve-out unitaire) :
+  - `decideCreation(groupsOfUser)` → `quota-reached` si `>= 10` ;
+  - `decideJoin({ invitationValid, alreadyMember, memberCount, groupsOfUser })` dans cet ordre :
+    `invalid` → `already-member` → `group-full` (`>= 30`) → `quota-reached` (`>= 10`) → `join` ;
+  - `decideLeave(membersByArrival, leaver)` → `not-member` | `delete-group` (seul) |
+    `leave` | `transfer(heir)` (propriétaire : premier membre par `seq` autre que lui) ;
+  - `decideRemoval(members, actor, target)` → `not-found` (acteur ou cible non membre) |
+    `not-owner` | `owner-target` | `remove`.
+- **Calibrations** (pari explicite, cf. § 9) : le quota de 10 compte **toutes** les adhésions
+  (possédées et rejointes) ; un lien expiré n'est pas purgé (remplacé à la création suivante,
+  supprimé avec le groupe) ; description d'une seule ligne, 280 caractères.
+
+**Immutabilité** : types `readonly` / `ReadonlyArray` ; facades exposées en `Signal<T>`
+(`computed` / `.asReadonly()`), jamais `WritableSignal`.
+
+### 4. API, réactivité et comportements
+
+Chaîne de middlewares : débit → `signedIn` → `validate(param)` → `validate(json)` → store.
+Toutes les réponses de lecture : `cache-control: no-store`. Erreurs RFC 9457 (`problem()`).
+
+| Route                                      | Débit                 | Réponses                                                                                                                             |
+| ------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/groups`                          | —                     | 200 `GroupSummary[]` ; 401.                                                                                                          |
+| `POST /api/groups`                         | `group-create` 5/min  | 201 `GroupDetail` (propriétaire) ; 400 ; 401 ; 409 `GROUP_QUOTA_REACHED` ; 429.                                                      |
+| `GET /api/groups/:id`                      | —                     | 200 `GroupDetail` ; 401 ; 404 (inconnu, non-membre, id non UUID).                                                                    |
+| `PATCH /api/groups/:id`                    | `write`               | 200 `GroupDetail` ; 400 ; 401 ; 403 `GROUP_OWNER_ONLY` ; 404 ; 429.                                                                  |
+| `DELETE /api/groups/:id`                   | `write`               | 204 ; 401 ; 403 `GROUP_OWNER_ONLY` ; 404 ; 429.                                                                                      |
+| `DELETE /api/groups/:id/membership`        | `write`               | 200 `{ outcome: 'left' \| 'group-deleted' }` ; 401 ; 404 ; 429.                                                                      |
+| `DELETE /api/groups/:id/members/:memberId` | `write`               | 204 ; 401 ; 403 `GROUP_OWNER_ONLY` ; 404 (acteur ou cible non membre) ; 409 `OWNER_NOT_REMOVABLE` ; 429.                             |
+| `PUT /api/groups/:id/invitation`           | `group-invite` 10/min | 200 `IssuedInvitation` ; 400 ; 401 ; 403 ; 404 ; 429.                                                                                |
+| `DELETE /api/groups/:id/invitation`        | `group-invite`        | 204 (idempotent) ; 401 ; 403 ; 404 ; 429.                                                                                            |
+| `POST /api/invitations/preview`            | `group-join` 10/min   | 200 `InvitationPreview` ; 400 ; 401 ; 404 `INVITATION_INVALID` ; 429.                                                                |
+| `POST /api/invitations/accept`             | `group-join`          | 200 `{ groupId }` (rejoint ou déjà membre) ; 400 ; 401 ; 404 `INVITATION_INVALID` ; 409 `GROUP_FULL` \| `GROUP_QUOTA_REACHED` ; 429. |
+
+- **Codes de débit** : par IP comme les budgets existants (`limit(bucket, perMinute)`), le
+  budget précède l'authentification (précédent `writeLimit, signedIn`). `group-join` est
+  partagé par l'aperçu et l'adhésion.
+- **Expiration** : `expiresAt = at + durationDays × 86 400 000 ms` ; un lien est valide si
+  `expires_at > at` (strict).
+- **Jeton** : `newInvitationToken()` à chaque `PUT` ; la réponse est le seul endroit où le jeton
+  brut apparaît. Aperçu et adhésion hachent le jeton reçu puis cherchent l'empreinte.
+- **Verrous Drizzle** (ADR-0018, décision 4), dans `transact` :
+  - `create` : verrou de quota de l'utilisateur → compte des adhésions → `decideCreation` →
+    insertion du groupe et de l'adhésion `owner`.
+  - `join` : lecture du lien par empreinte (→ `groupId`) → verrou de quota → `SELECT … FOR
+UPDATE` du groupe → **relecture** du lien (valide, même groupe) et des comptes → `decideJoin`
+    → insertion `member`. Un lien révoqué entre la première lecture et le verrou donne `invalid`.
+  - `leave`, `removeMember`, `update`, `remove`, `issueInvitation`, `revokeInvitation` :
+    `SELECT … FOR UPDATE` du groupe → lecture des adhésions par `seq` → décision → écritures.
+    Transfert : `DELETE` de l'adhésion du partant **puis** `UPDATE … SET role = 'owner'` de
+    l'héritier (l'index partiel unique est respecté à chaque instruction), puis `DELETE` du lien.
+  - `leaveAll` : identifiants des groupes du compte (lecture), puis `leave` par groupe, par
+    identifiant croissant.
+- **Mémoire** : mêmes règles pures, opérations synchrones (aucun `await` entre lecture et
+  écriture), `seq` par compteur.
+- **Vues** (`group-view.ts`) : `viewerRole` du lecteur, `isViewer` par membre ; la variante
+  `owner` ne porte le lien que s'il est actif à `clock.now()`.
+- **Effacement de compte** : `eraseAccountData` → `photos` → **`groups.leaveAll`** →
+  favoris → votes → commentaires → recettes. Transmet ou supprime chaque groupe selon CA6.
+- **Journaux** : aucun événement d'audit (aucune action d'administration) ; le jeton n'apparaît
+  dans aucun chemin, aucune chaîne de requête, aucun message d'erreur ; seule l'empreinte atteint
+  la base.
+
+**Front — réactivité et comportements** (signals d'abord ; `rxResource` + `firstValueFrom`, le
+gateway rend des `Observable`, précédent `AdminAccountsFacade`) :
+
+- `GroupsFacade` (`@Injectable()`, fournie par `GroupsPage`) : `groups = rxResource(list)` ;
+  `cards` (`toGroupCard`), `summary` (« 2 groupes » / « Vous ne faites partie d’aucun groupe. »),
+  `readFailed`, `atQuota` (`>= 10`, information seule : le serveur décide) ; `create(input)` →
+  toast « Groupe « X » créé. » puis navigation `/groupes/:id` ; 409 → toast, dialogue fermé.
+- `GroupFacade` (`@Injectable()`, fournie par `GroupPage`, entrée `id` par
+  `withComponentInputBinding`) : `group = rxResource(get(id))` ; `view` (`toGroupView`) ;
+  `notFound` (404) ; `busy` ; `issued = signal<IssuedLink | null>` (lien à afficher, effacé à la
+  révocation ou au départ de la page) ; actions `rename`, `deleteGroup`, `leave`,
+  `removeMember(row)`, `issueLink(days)`, `revokeLink()`, `copyLink()`. Chaque action :
+  exclusive, confirmation (`ConfirmationFacade`) si destructive, requête, effets et toast
+  **dans** une tâche `PendingTasks` ouverte après la confirmation (précédent `ModerationFacade`,
+  journal 004 bis T7 : sans elle, la stabilité précède la mise à jour), 404 → toast
+  `warning` « Ce groupe n’existe plus ou vous n’en faites plus partie. » + `/groupes`.
+- `InvitationFacade` (`@Injectable()`, fournie par `InvitationPage`) — état unique, union
+  discriminée : `reading` | `signed-out` | `none` (aucun jeton) | `invalid` |
+  `{ kind: 'invited'; groupName; memberCount }` | `{ kind: 'member'; groupId; groupName }` |
+  `joining` | `refused` (`GROUP_FULL` / `GROUP_QUOTA_REACHED`, message) | `failed` (réseau,
+  « Réessayer »). Séquence à l'arrivée :
+  1. jeton lu dans le fragment (`tokenFromFragment`) ; s'il est valide, il est écrit dans
+     `PendingInvitationStorage` ; le fragment est **toujours** retiré
+     (`router.navigate([], { fragment: undefined, replaceUrl: true })`) ;
+  2. sinon, jeton relu du stockage (≤ 1 h) ; aucun → `none` ;
+  3. session inconnue → `await session.whenKnown()` ; visiteur → redirection
+     `/connexion?returnUrl=/invitation` (`replaceUrl`), jeton gardé ;
+  4. connecté → aperçu ; `invalid` → stockage vidé ; confirmer → adhésion → stockage vidé,
+     toast « Vous avez rejoint « X ». », navigation `/groupes/:id`. « Plus tard » vide le
+     stockage et mène à `/groupes`.
+- `returnUrl` : `/invitation` et `/groupes…` passent par `safeReturnUrl` existant (anti
+  open-redirect) ; la garde `requireSession` existante fournit `state.url`.
+- `copyLink()` : `copyText(link)` ; succès → toast « Lien copié. » ; échec → le champ du lien
+  reçoit le focus, son texte est sélectionné, message inline « Copie impossible : le lien est
+  sélectionné, copiez-le avec Ctrl+C ou un appui long. » (pas de `document.execCommand`).
+- **Session** : un lien gardé en stockage est consommé par la première personne connectée sur
+  ce navigateur dans l'heure ; elle doit confirmer (aperçu explicite).
+
+### 5. État partagé & coordination
+
+- **`GroupsFacade`**, **`GroupFacade`**, **`InvitationFacade`** : **facades** instance-scopées
+  à leur page ; elles coordonnent gateway, confirmation, notifications, routeur, stockage.
+  Aucun état partagé entre composants non liés (seuil de store non atteint). Jamais suffixées
+  `Store`.
+- **`GroupsGateway`** (port, `features/groups/domain`) : `list()`, `create(input)`, `get(id)`,
+  `update(id, patch)` → `Observable<GroupDetail>` ; `remove(id)`, `removeMember(id, memberId)`,
+  `revokeInvitation(id)` → `Observable<void>` ; `leave(id)` → `Observable<LeftGroup>` ;
+  `issueInvitation(id, durationDays)` → `Observable<IssuedInvitation>` ; `preview(token)` →
+  `Observable<InvitationPreview>` ; `accept(token)` → `Observable<JoinedGroup>`.
+  `HttpGroupsGateway` valide chaque réponse par Zod.
+- **`PendingInvitationStorage`** : frontière de stockage (seul fake légitime côté front, liste
+  fermée du profil) ; le jeton lu est revalidé par `InvitationTokenSchema`.
+- **Serveur** : `GroupStore` est le gateway de persistance (port injecté dans `createApp`) ;
+  `Transact` est un port d'infrastructure, injecté au store Drizzle seulement.
+
+### 6. Accessibilité, sécurité, rendu
+
+- **« Mes groupes »** : `h1` « Mes groupes » (`appFocusOnArrival` après création annulée ou
+  départ d'un groupe), statut `<p role="status">`, liste `<ul>` de liens (nom, « 3 membres »,
+  badge texte « Propriétaire » / « Membre » — jamais la seule couleur). État vide : phrase,
+  bouton « Créer un groupe », aide « Pour rejoindre un groupe, ouvrez le lien d’invitation
+  reçu. ». Erreur de lecture inline + « Réessayer » (pas de toast).
+- **Page d'un groupe** : `h1` nom ; description en texte ; `h2` « Membres (3 sur 30) »
+  (`tabindex="-1"`, focus après un retrait) ; liste `<ul>` : nom, « (vous) », rôle, « Membre depuis
+  le 14 novembre 2026 » (`formatLongDate`) ; « Retirer » par membre non propriétaire
+  (`aria-describedby` vers le nom). Introuvable : `h1` « Groupe introuvable », lien vers
+  `/groupes`.
+- **Invitation (propriétaire)** : `h2` « Inviter » ; groupe de boutons radio « Durée du lien »
+  (`fieldset` / `legend`, 1, 7, 30 jours, 7 par défaut) ; « Créer le lien » ; lien émis dans un
+  `<input readonly>` étiqueté « Lien d’invitation » + « Copier le lien » ; mention « Ce lien ne
+  sera plus affiché après avoir quitté la page. » ; lien actif : « Un lien est actif jusqu’au
+  … », « Révoquer le lien », « Créer un nouveau lien » (confirmation : l'ancien cesse de
+  fonctionner).
+- **Dialogues** : `GroupFormDialog` (`dialog[appModalDialog]`, `aria-labelledby`, focus initial
+  sur le nom, compteurs `n/60` et `n/280`, erreurs par champ, `focusFirstInvalidField`) ;
+  confirmations par `ConfirmationFacade` / `ConfirmDialog` (ADR-0014) — retour du focus à
+  l'ouvreur à l'annulation.
+- **Confirmations** (textes) : quitter, membre — « Quitter « X » ? » / « Vous n’y aurez plus
+  accès. » ; quitter, propriétaire avec membres — « La propriété passera à {successeur}. » ;
+  quitter, seul — « Vous êtes le dernier membre : le groupe sera supprimé. » ; retirer —
+  « Retirer {nom} du groupe ? » ; supprimer — « Supprimer « X » ? Ses membres en perdront
+  l’accès. Cette action est définitive. » ; nouveau lien — « Le lien actuel cessera de
+  fonctionner. ».
+- **Toasts** (`success`) : « Groupe « X » créé. », « Groupe modifié. », « Groupe supprimé. »,
+  « Vous avez quitté « X ». », « « X » a été supprimé : vous en étiez le dernier membre. »,
+  « {nom} a été retiré du groupe. », « Lien d’invitation créé. », « Lien copié. », « Lien
+  révoqué. », « Vous avez rejoint « X ». ». Échecs : `groupFailureNotice` — `GROUP_QUOTA_REACHED`
+  « Vous faites déjà partie de 10 groupes. », `GROUP_FULL` « Ce groupe a atteint 30 membres. »,
+  `INVITATION_INVALID` « Ce lien d’invitation n’est plus valide. Demandez-en un nouveau. »,
+  `GROUP_OWNER_ONLY` « Action réservée au propriétaire du groupe. », sinon `failureNotice`.
+- **Page `/invitation`** : `h1` « Invitation » ; aperçu « Rejoindre « X » ? 3 membres » +
+  « Rejoindre le groupe » / « Plus tard » ; déjà membre : « Vous faites déjà partie de « X ». »
+  - lien vers le groupe ; invalide : `h1` + message `INVITATION_INVALID`, sans nom de groupe ;
+    statut `role="status"` pendant la lecture, `aria-busy` pendant l'adhésion.
+- **Contrastes** — paires **reprises du tableau calculé de la spec 004 § 6** (OKLCH de
+  `node_modules/tailwindcss/theme.css` → sRGB → luminance WCAG, `(L1 + 0,05) / (L2 + 0,05)`) ;
+  aucune nouvelle paire n'est introduite :
+
+  | Usage                                       | Couleurs                            | Ratio        | Seuil |
+  | ------------------------------------------- | ----------------------------------- | ------------ | ----- |
+  | Boutons secondaires, badges de rôle         | `zinc-200` / `zinc-800`             | 11,74        | 4,5   |
+  | Bouton principal / confirmation destructive | `white` / `red-600`                 | 4,77         | 4,5   |
+  | Textes et dates des listes                  | `zinc-300` · `zinc-400` / `#141414` | 12,46 · 7,02 | 4,5   |
+
+  Toute autre paire introduite au GREEN se calcule par la même formule et s'ajoute ici.
+
+- `focus-visible:outline-2 outline-white` ; nouveaux `:hover` sous `@media (hover: hover)`.
+- **Sécurité** : identité du `Viewer` serveur seule (jamais d'identifiant d'acteur dans un
+  corps) ; 404 sans fuite (non-membre = inconnu, lien expiré = révoqué = inconnu) ; CSRF
+  `Origin`, `bodyLimit` 64 Ko ; textes interpolés, jamais `[innerHTML]` (noms et descriptions
+  saisis par des tiers) ; jeton jamais dans une URL HTTP, un `returnUrl`, un journal, ni
+  l'historique (fragment retiré) ; `no-store`.
+- **Poids** : `app.routes.ts` gagne deux entrées et l'URL du sprite change de hachage ; le reste
+  (modèle, gateway, facades, pages) est en chunks. Mesure avant / après à chaque tranche front
+  (`pnpm build`), écart toléré ≤ 1 kB sur le bundle initial (668,90 kB).
+
+### 7. Bibliothèques
+
+Aucun ajout de dépendance. Nouveaux points d'entrée de paquets déjà installés :
+`drizzle-orm/neon-serverless` et `Pool` de `@neondatabase/serverless@1.2.0` (transactions
+interactives, WebSocket global de Node 24, ADR-0018). Réutilisés : Zod 4, Hono,
+`@angular/forms/signals`, `rxResource`, `ModalDialog`, `ConfirmationFacade`,
+`NotificationStore`, `formatLongDate`, `safeReturnUrl`, `requireSession`, `FocusOnArrival`.
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+- **Contrat `GroupStore`** (`server/group-store.spec.ts`, mémoire + Postgres via PGlite migré,
+  `transact = (work) => db.transaction(work)`) : chaque règle (plafonds aux bornes 9/10 et 29/30,
+  succession par ordre d'arrivée sous horloge figée, suppression du groupe vide, lien unique,
+  expiration stricte, `leaveAll`), ensembles attendus écrits en clair. Concurrence : `Promise.all`
+  de deux adhésions au 29ᵉ membre → exactement une `joined`, une `group-full` ; idem quota.
+  PGlite sérialise : ces tests prouvent la relecture sous transaction, pas l'entrelacement (cf.
+  § 9).
+- **Pur** (carve-out) : `group-rules.ts` (`it.each` des tables de décision, ordre des refus),
+  `invitation-token.ts` (43 caractères base64url, deux jetons distincts, empreinte déterministe
+  et ≠ jeton), schémas Zod partagés, domain front (`toGroupCard`, `toGroupView`,
+  `successorOf`, `invitationLink`, `tokenFromFragment`, `groupFailureNotice`, confirmations).
+- **Routes** (`app.request()`, `groupScene`, sessions réelles, `Clock` figée) : chaque code du
+  tableau § 4 ; 401 sur **chaque** route (`it.each`) ; 404 identiques pour un inconnu et un
+  non-membre (corps comparés) ; débit : `it.each` × 3 budgets ; **jeton absent des journaux** :
+  `vi.spyOn(console, 'log' | 'info' | 'error')` pendant émission, aperçu et adhésion, aucune
+  sortie ne contient le jeton.
+- **Effacement** : suppression de compte par l'utilisateur **et** par l'admin (scènes existantes
+  d'`account-deletion.spec.ts` / `admin-account-delete.spec.ts`) → groupes transmis ou supprimés.
+- **Migrations** : tables, contraintes, index, cascades, refus d'un second propriétaire et d'un
+  doublon d'adhésion, 0000 → 0010.
+- **UI** (Testing Library, `HttpTestingController`, `ConfirmDialog` et `ToastStack` rendus à
+  côté, sessions par le builder) : listes, états vide / erreur / introuvable, dialogues,
+  confirmations acceptées / annulées, toasts, focus, requêtes **sans jeton dans l'URL**
+  (jeton dans le corps), fragment retiré, stockage lu / vidé, axe.
+- **Hors suite** (fin T8) : clavier, 1280 et 375 px, chunks absents du chargement initial,
+  bundle ± 1 kB ; répétition de `0010` sur branche Neon jetable **et** essai du chemin
+  WebSocket (création, adhésion, deux adhésions simultanées au 30ᵉ membre) sur la
+  prévisualisation Vercel, puis application en production avec l'accord de l'utilisateur,
+  **avant** fusion.
+
+### Tranches
+
+- **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : `0010` (les trois
+  tables, une seule migration), `group.model.ts` (création, résumé, détail), `GroupStore`
+  (`create`, `listFor`, `getForMember`) mémoire + Drizzle, `Transact` + `neonTransactions`,
+  `decideCreation`, `group-view.ts`, `POST` / `GET /api/groups`, `GET /api/groups/:id`, budget
+  `group-create`, branchement `compose.ts` / `test-app.ts`. **Fin** : CA1, CA2 et CA3 côté
+  serveur (quota 10, 404 sans fuite, ordre d'arrivée) ; `pnpm check:quick` vert.
+- **Tranche 2 — inviter et rejoindre par lien (serveur)** : `invitation-token.ts`,
+  `issueInvitation` / `revokeInvitation` / `previewInvitation` / `join`, `decideJoin`, `PUT` /
+  `DELETE …/invitation`, `POST /api/invitations/preview|accept`, budgets `group-invite` /
+  `group-join`, variante `owner` du détail avec lien actif. **Fin** : CA4 et CA5 côté serveur
+  (lien unique, expiration, révocation, déjà membre, 30, 10, jeton jamais journalisé).
+- **Tranche 3 — quitter, retirer, transmettre la propriété (serveur)** : `leave`,
+  `removeMember`, `decideLeave`, `decideRemoval`, `DELETE …/membership`, `DELETE
+…/members/:memberId`, lien supprimé au transfert. **Fin** : CA6 côté serveur (membre le plus
+  ancien, groupe supprimé quand le dernier part, propriétaire non retirable).
+- **Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)** : `update`,
+  `remove`, `PATCH` / `DELETE /api/groups/:id`, `leaveAll`, étape de `eraseAccountData`. **Fin** :
+  CA7 et CA8 côté serveur (suppression par l'utilisateur et par l'admin) ; CA9 complet côté
+  serveur.
+- **Tranche 5 — « Mes groupes » et création (front)** : routes `/groupes` lazy + garde,
+  `GroupsGateway` (`list`, `create`), `HttpGroupsGateway`, `GroupsFacade`, `toGroupCard`,
+  `GroupsPage`, `GroupList`, `GroupFormDialog` (création), rubrique du compte, icônes. **Fin** :
+  CA1 et CA2 côté UI (visiteur redirigé puis ramené) ; bundle initial mesuré.
+- **Tranche 6 — consulter, quitter et retirer (front)** : `get`, `leave`, `removeMember`,
+  `GroupFacade`, `toGroupView`, `toMemberRow`, `successorOf`, `GroupPage`, `GroupMembers`,
+  `GroupActions` (quitter), confirmations, toasts, focus, état introuvable. **Fin** : CA3 et CA6
+  côté UI.
+- **Tranche 7 — inviter, modifier et supprimer (front)** : `issueInvitation`,
+  `revokeInvitation`, `update`, `remove`, `InvitationPanel`, `copyText` + repli, `invitationLink`,
+  `GroupFormDialog` (modification), `GroupActions` (modifier, supprimer). **Fin** : CA4 et CA7
+  côté UI.
+- **Tranche 8 — rejoindre par lien (front) et finitions** : route `/invitation`,
+  `InvitationPage`, `InvitationFacade`, `PendingInvitationStorage`, `tokenFromFragment`,
+  `preview` / `accept`, phrases de suppression de compte ; axe et clavier de bout en bout,
+  1280 / 375 px, bundle. **Fin** : CA5, CA8 (textes), CA10 ; `pnpm check` complet vert ; puis,
+  **avec l'accord de l'utilisateur et avant fusion**, `0010` répétée sur branche Neon jetable,
+  chemin WebSocket essayé sur la prévisualisation, migration appliquée en production (CA9) —
+  étape d'exploitation, hors agents.
+
+### 9. Risques & retour arrière
+
+- **Chemin WebSocket nouveau en production** (`Pool` par transaction) : non exerçable en CI
+  (PGlite) ; à éprouver sur la prévisualisation Vercel (branche Neon) avant fusion. En cas
+  d'échec, seules les écritures de groupe répondent 500 ; revert du code sans risque (tables
+  ignorées). La concurrence réelle (verrous) n'est prouvée que par construction et par l'essai
+  manuel sur Neon.
+- **Calibrations à confirmer** (questions remontées à l'utilisateur) : quota de 10 compté sur toutes les
+  adhésions ; description d'une ligne de 280 caractères ; lien supprimé au transfert de
+  propriété. Changer l'une d'elles après la mise en production d'un groupe réel peut exiger une
+  migration (contrainte `CHECK`).
+- **Migration avant fusion** (incident PR #11) : `0010` additive, appliquée en prod **avant**
+  fusion ; purger les branches Neon `preview/*` des PR fusionnées avant la répétition (limite
+  10/10). Le repli du presse-papiers pourrait n'être testable qu'en doublant
+  `navigator.clipboard` (hors liste fermée du profil) : renvoi de tranche T7 si c'est le cas.
+
+## Plan de test
+
+Conventions : noms de tests en français, comportement observable ; serveur par `app.request()`
+(`groupScene` : PGlite migré, store Drizzle des groupes **et** auth sur la même base, sessions
+réelles, `Clock` figée, `transact = (work) => db.transaction(work)`) ; suite de contrat sur
+`mémoire` + `Postgres (Drizzle + migrations)` ; front par Testing Library + `HttpTestingController`,
+requêtes par rôle et nom, `ConfirmDialog` et `ToastStack` rendus à côté. Personnes nommées : Ana
+(propriétaire), Bob (arrivé en premier après Ana), Cléo (arrivée après Bob), Dan (étranger au
+groupe), visiteur. Chaque tranche liste les **cas minimaux** ; qa les précise au RED, justifie
+tout écart, et termine son bloc RED par une rubrique « À faire au GREEN » (scaffold attendu de
+`angular-expert` : modules, signatures, erreurs de typecheck en cascade).
+
+### Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)
+
+**Migrations** — `server/db/migrations.spec.ts` :
+
+- `crée les tables des groupes, des adhésions et des invitations depuis zéro`.
+- `supprime adhésions et lien avec leur groupe, et l’adhésion avec son compte` (cascades).
+- `refuse un second propriétaire et une adhésion en double dans un même groupe`.
+- `refuse un nom vide ou de plus de 60 caractères et une description de plus de 280`.
+- `s’appliquent sur le schéma déployé (0000 → 0009) sans toucher aux données`.
+
+**Schémas** — `src/app/core/models/group.model.spec.ts` : nom rogné, vide refusé, 60 acceptés /
+61 refusés, saut de ligne refusé ; description vide → `null`, 280 / 281 ; détail `member` sans
+champ `invitation`.
+
+**Contrat** — `server/group-store.spec.ts` (mémoire + Postgres) :
+
+- `crée un groupe dont la créatrice est propriétaire et seule membre, datée de l’horloge`.
+- `liste les groupes d’une personne avec le nombre de membres et son rôle, du plus récent au plus
+ancien`.
+- `rend le détail aux seuls membres, membres par ordre d’arrivée, et null à un étranger ou pour
+un groupe inconnu`.
+- `refuse un 11ᵉ groupe et accepte le 10ᵉ`.
+- `n’accepte qu’une création sur deux simultanées au 10ᵉ groupe` (`Promise.all`).
+
+**Routes** — `server/groups/group-routes.spec.ts` (`groupScene`) :
+
+- `crée un groupe et le rend à sa propriétaire (201)`, puis `GET /api/groups` le liste.
+- `refuse 409 GROUP_QUOTA_REACHED au-delà de 10 groupes`.
+- `refuse 400 un nom vide ou trop long, sans rien créer`.
+- `répond 404 identique à un étranger, pour un groupe inconnu et pour un identifiant non UUID`.
+- `refuse 401 sans session` (`it.each` × 3 routes).
+- `limite les créations à 5 par minute (429)`.
+- `ne laisse aucune lecture en cache` (`no-store`).
+
+**RED (qa)** — à venir.
+
+### Tranche 2 — inviter et rejoindre par lien (serveur)
+
+**Pur** — `server/groups/invitation-token.spec.ts` : jeton de 43 caractères base64url ; deux
+jetons distincts ; empreinte de 43 caractères, stable pour un jeton, différente du jeton.
+`server/groups/group-rules.spec.ts` : `decideJoin` (`it.each` : invalide, déjà membre, plein à
+30, quota à 10, ordre des refus quand plusieurs s'appliquent).
+
+**Contrat** — `server/group-store.spec.ts` :
+
+- `n’enregistre que l’empreinte du jeton`.
+- `remplace le lien actif par un nouveau : l’ancien ne permet plus d’adhérer`.
+- `refuse un lien révoqué, expiré (à l’instant exact d’expiration compris) ou inconnu`.
+- `fait adhérer une personne par un lien valide, après les membres existants`.
+- `ne crée aucun doublon pour un membre qui rouvre le lien`.
+- `refuse un 31ᵉ membre et une personne qui a déjà 10 groupes`.
+- `n’accepte qu’une adhésion sur deux simultanées au 30ᵉ membre` (`Promise.all`).
+
+**Routes** — `server/groups/invitation-routes.spec.ts` :
+
+- `crée un lien pour la durée choisie et rend le jeton une seule fois` (`it.each` 1, 7, 30 ;
+  `expiresAt` = horloge + durée) ; le détail du propriétaire porte `invitation.expiresAt`, celui
+  d'un membre n'a pas de champ `invitation`.
+- `refuse 403 à un membre et 404 à un étranger de créer ou révoquer un lien`.
+- `montre le nom et le nombre de membres d’un groupe à une personne connectée qui a le lien`.
+- `signale à un membre qu’il en fait déjà partie, avec l’identifiant du groupe`.
+- `répond la même 404 INVITATION_INVALID pour un lien inconnu, expiré ou révoqué` (corps
+  identiques, aucun nom de groupe).
+- `fait rejoindre le groupe (200 groupId), puis le membre voit le groupe dans sa liste`.
+- `refuse 409 GROUP_FULL et GROUP_QUOTA_REACHED`.
+- `refuse 401 sans session et 400 un jeton mal formé`.
+- `limite émissions et adhésions par minute (429)` (`it.each` × 2 budgets).
+- `n’écrit le jeton dans aucun journal` (`console` espionné pendant émission, aperçu,
+  adhésion, adhésion refusée).
+
+**RED (qa)** — à venir.
+
+### Tranche 3 — quitter, retirer, transmettre la propriété (serveur)
+
+**Pur** — `group-rules.spec.ts` : `decideLeave` (non-membre, seul, membre, propriétaire → premier
+par arrivée autre que lui) ; `decideRemoval` (acteur non membre, cible non membre, acteur
+membre, cible propriétaire, retrait).
+
+**Contrat** — `server/group-store.spec.ts` :
+
+- `un membre quitte le groupe ; les autres restent`.
+- `la propriétaire qui part transmet la propriété au plus ancien membre restant` (Bob, pas Cléo).
+- `supprime le groupe quand son dernier membre part, avec son lien`.
+- `supprime le lien d’invitation quand la propriété change de main`.
+- `le propriétaire retire un membre ; un membre ne retire personne ; le propriétaire ne se
+retire pas lui-même`.
+- `deux départs simultanés (propriétaire et plus ancien membre) laissent un seul propriétaire,
+membre du groupe` (`Promise.all`).
+
+**Routes** — `server/groups/membership-routes.spec.ts` :
+
+- `quitter rend left, puis le groupe répond 404 à l’ancien membre`.
+- `quitter en dernier rend group-deleted, puis le groupe n’existe plus pour personne`.
+- `après le départ d’Ana, Bob est propriétaire et peut inviter`.
+- `retirer un membre (204) ; 403 pour un membre ; 404 pour un étranger ou une cible non
+membre ; 409 OWNER_NOT_REMOVABLE pour soi`.
+- `refuse 401 sans session` (`it.each` × 2 routes).
+
+**RED (qa)** — à venir.
+
+### Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)
+
+**Contrat** — `server/group-store.spec.ts` :
+
+- `le propriétaire renomme le groupe et change ou retire sa description`.
+- `le propriétaire supprime le groupe avec ses adhésions et son lien`.
+- `quitte tous les groupes d’un compte, en transmettant ou supprimant chacun, et recommence sans
+effet` (`leaveAll` idempotent).
+
+**Routes** — `server/groups/group-routes.spec.ts` (suite) :
+
+- `PATCH rend le détail modifié ; 400 patch vide ; 403 membre ; 404 étranger`.
+- `DELETE supprime le groupe (204) ; 403 membre ; 404 étranger`.
+- `refuse 401 sans session` (`it.each` × 2 routes).
+
+**Effacement** — `server/account/account-deletion.spec.ts`, `server/admin/admin-account-delete.spec.ts`
+(scènes Postgres) :
+
+- `supprimer son compte transmet ses groupes au plus ancien membre et supprime ceux où elle était
+seule`.
+- `supprimer un compte depuis l’administration fait de même`.
+- `server/account/account-erasure.spec.ts` : `quitte les groupes du compte effacé` (stores mémoire).
+
+**RED (qa)** — à venir.
+
+### Tranche 5 — « Mes groupes » et création (front)
+
+**Pur** — `group-card.spec.ts` : « 1 membre » / « 3 membres », rôle, lien `/groupes/:id`.
+
+**Infra** — `http-groups.gateway.spec.ts` : `GET /api/groups`, `POST /api/groups` (corps),
+réponse non conforme rejetée.
+
+**UI** — `features/groups/ui/groups-page.spec.ts` :
+
+- `liste mes groupes avec nombre de membres et rôle, et annonce leur nombre`.
+- `annonce l’état vide avec Créer un groupe et l’aide pour rejoindre`.
+- `crée un groupe depuis le dialogue : toast et arrivée sur la page du groupe`.
+- `signale les champs invalides sans requête` ; `ferme le dialogue sur 409 avec le toast du
+quota`.
+- `affiche l’erreur de lecture et Réessayer`.
+- `redirige un visiteur vers la connexion avec returnUrl=/groupes`.
+- `account-page.spec.ts` : rubrique « Mes groupes » vers `/groupes`.
+- `n’a aucune violation axe`.
+
+**RED (qa)** — à venir.
+
+### Tranche 6 — consulter, quitter et retirer (front)
+
+**Pur** — `group-view.spec.ts` : membres dans l'ordre reçu, « (vous) », rôle, date en
+Europe/Paris, « Retirer » pour le seul propriétaire et jamais sur lui-même ; `successorOf`.
+`group-confirmations.spec.ts` : trois variantes de départ, retrait, suppression.
+
+**UI** — `features/groups/ui/group-page.spec.ts` :
+
+- `montre nom, description et membres avec rôle et date d’arrivée`.
+- `affiche Groupe introuvable sur 404, avec un lien vers Mes groupes`.
+- `quitter après confirmation : toast, retour à Mes groupes, focus sur le titre` (`it.each` :
+  membre, propriétaire avec successeur nommé, dernier membre).
+- `annuler la confirmation ne quitte pas et rend le focus au bouton`.
+- `retirer un membre : ligne retirée, toast, focus sur Membres`.
+- `un membre ne voit ni Retirer, ni Inviter, ni Modifier, ni Supprimer`.
+- `404 pendant une action : toast et retour à Mes groupes`.
+- `n’a aucune violation axe`.
+
+**RED (qa)** — à venir.
+
+### Tranche 7 — inviter, modifier et supprimer (front)
+
+**Pur** — `invitation-link.spec.ts` : `invitationLink` (`/invitation#<jeton>`).
+
+**UI** — `features/groups/ui/invitation-panel.spec.ts` :
+
+- `crée un lien pour la durée choisie (7 jours par défaut) et l’affiche dans un champ en
+lecture seule`.
+- `copie le lien : toast Lien copié`.
+- `sans presse-papiers : sélectionne le lien et explique comment le copier`.
+- `montre la date d’expiration du lien actif et le révoque`.
+- `créer un nouveau lien demande confirmation`.
+
+**UI** — `group-page.spec.ts` (suite) :
+
+- `modifie nom et description depuis le dialogue : titre mis à jour, toast`.
+- `supprime le groupe après confirmation : toast, retour à Mes groupes`.
+- `n’a aucune violation axe avec le panneau d’invitation ouvert`.
+
+**RED (qa)** — à venir.
+
+### Tranche 8 — rejoindre par lien (front) et finitions
+
+**Pur** — `invitation-link.spec.ts` : `tokenFromFragment` (valide, vide, mal formé → `null`).
+`pending-invitation.storage.spec.ts` : écrit, relit, oublie après 1 h, valeur corrompue ignorée,
+stockage indisponible toléré.
+
+**UI** — `features/groups/ui/invitation-page.spec.ts` :
+
+- `retire le jeton de l’adresse dès l’arrivée`.
+- `envoie le visiteur à la connexion avec returnUrl=/invitation, sans jeton dans l’URL`.
+- `au retour de connexion, montre le nom du groupe et le nombre de membres, puis rejoint :
+toast et page du groupe` (jeton dans le corps, stockage vidé).
+- `annonce un lien invalide sans nom de groupe et vide le stockage`.
+- `annonce Vous faites déjà partie de « X » avec un lien vers le groupe`.
+- `explique le refus quand le groupe est plein ou le quota atteint`.
+- `Plus tard vide le stockage et mène à Mes groupes`.
+- `sans jeton : explique qu’aucune invitation n’est en attente`.
+- `n’a aucune violation axe`.
+- `delete-account-section` / `admin-confirmations` : mention de la transmission des groupes.
+
+**Hors suite** (consigné au journal) : parcours clavier navigateur, rendu 1280 et 375 px, chunks
+des groupes absents du chargement initial, mesure du bundle initial avant / après
+(`pnpm build`) ; puis répétition de `0010` sur branche Neon jetable, essai du chemin WebSocket
+sur la prévisualisation (création, adhésion, deux adhésions simultanées au 30ᵉ membre),
+application en production avec l'accord de l'utilisateur, **avant** fusion.
+
+**RED (qa)** — à venir.
+
+## Journal des tranches
+
+À venir.

@@ -4,7 +4,9 @@ import type {
   GroupDetail,
   GroupSummary,
   InvitationDuration,
+  InvitationPreview,
   IssuedInvitation,
+  JoinedGroup,
   LeftGroup,
   UpdateGroupInput,
 } from '../../../core/models/group.model';
@@ -22,4 +24,6 @@ export abstract class GroupsGateway {
     durationDays: InvitationDuration,
   ): Observable<IssuedInvitation>;
   abstract revokeInvitation(id: string): Observable<void>;
+  abstract preview(token: string): Observable<InvitationPreview>;
+  abstract accept(token: string): Observable<JoinedGroup>;
 }

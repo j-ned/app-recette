@@ -1,4 +1,4 @@
-import type { Provider } from '@angular/core';
+import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { HttpRequest } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -38,7 +38,7 @@ export async function openAccountApp(
   url: string,
   sessionBody: object | null = aSessionBody(),
   onArrival: readonly ExpectedRequest[] = [],
-  providers: readonly Provider[] = [],
+  providers: readonly (Provider | EnvironmentProviders)[] = [],
 ) {
   const app = await startAccountApp(url, sessionBody, providers);
   for (const expected of onArrival) await app.answer(expected);
@@ -50,7 +50,7 @@ export async function openAccountApp(
 export async function startAccountApp(
   url: string,
   sessionBody: object | null = aSessionBody(),
-  providers: readonly Provider[] = [],
+  providers: readonly (Provider | EnvironmentProviders)[] = [],
 ) {
   TestBed.configureTestingModule({
     providers: [...appConfig.providers, provideHttpClientTesting(), ...providers],

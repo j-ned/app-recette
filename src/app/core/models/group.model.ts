@@ -93,7 +93,7 @@ export const GroupDetailSchema = z
 
 export type GroupDetail = z.infer<typeof GroupDetailSchema>;
 
-const InvitationTokenSchema = z
+export const InvitationTokenSchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{43}$/, 'Lien d’invitation invalide.');
 
@@ -124,7 +124,11 @@ export const InvitationPreviewSchema = z
   ])
   .readonly();
 
+export type InvitationPreview = z.infer<typeof InvitationPreviewSchema>;
+
 export const JoinedGroupSchema = z.object({ groupId: z.uuid() }).readonly();
+
+export type JoinedGroup = z.infer<typeof JoinedGroupSchema>;
 
 export const LeftGroupSchema = z.object({ outcome: z.enum(['left', 'group-deleted']) }).readonly();
 

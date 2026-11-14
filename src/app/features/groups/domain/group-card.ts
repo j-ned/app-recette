@@ -13,12 +13,17 @@ export const ROLE_LABELS = {
   member: 'Membre',
 } as const satisfies Record<GroupRole, string>;
 
+export const groupLink = (id: string): string => `/groupes/${id}`;
+
+export const membersLabel = (memberCount: number): string =>
+  memberCount > 1 ? `${String(memberCount)} membres` : '1 membre';
+
 export function toGroupCard({ id, name, memberCount, role }: GroupSummary): GroupCard {
   return {
     id,
     name,
-    membersLabel: memberCount > 1 ? `${String(memberCount)} membres` : '1 membre',
+    membersLabel: membersLabel(memberCount),
     roleLabel: ROLE_LABELS[role],
-    link: `/groupes/${id}`,
+    link: groupLink(id),
   };
 }

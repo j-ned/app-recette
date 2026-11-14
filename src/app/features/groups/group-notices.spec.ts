@@ -24,6 +24,20 @@ describe('groupFailureNotice (échec d’une action de groupe)', () => {
     });
   });
 
+  it('explique le refus d’un groupe déjà complet', () => {
+    expect(groupFailureNotice(problem(409, 'GROUP_FULL'))).toEqual({
+      kind: 'warning',
+      text: 'Ce groupe a atteint 30 membres.',
+    });
+  });
+
+  it('explique un lien d’invitation inconnu, expiré ou révoqué', () => {
+    expect(groupFailureNotice(problem(404, 'INVITATION_INVALID'))).toEqual({
+      kind: 'warning',
+      text: 'Ce lien d’invitation n’est plus valide. Demandez-en un nouveau.',
+    });
+  });
+
   it.each([
     ['un conflit sans code de groupe', problem(409)],
     ['un refus sans code de groupe', problem(403)],

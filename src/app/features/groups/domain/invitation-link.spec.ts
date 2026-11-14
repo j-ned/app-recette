@@ -1,5 +1,5 @@
 import { anIssuedInvitation } from '../testing/groups-http';
-import { invitationLink } from './invitation-link';
+import { invitationLink, tokenFromFragment } from './invitation-link';
 
 const TOKEN = anIssuedInvitation().token;
 
@@ -15,5 +15,22 @@ describe('invitationLink (lien à partager)', () => {
     const url = new URL(invitationLink('https://recetteflix.example', TOKEN));
 
     expect([url.pathname, url.search, url.hash]).toEqual(['/invitation', '', `#${TOKEN}`]);
+  });
+});
+
+describe('tokenFromFragment (jeton lu dans le fragment de /invitation)', () => {
+  it('rend le jeton d’un fragment bien formé', () => {
+    expect(tokenFromFragment(TOKEN)).toBe(TOKEN);
+  });
+
+  it.each([
+    ['aucun fragment', null],
+    ['un fragment vide', ''],
+    ['42 caractères', TOKEN.slice(1)],
+    ['44 caractères', `${TOKEN}A`],
+    ['un caractère base64 non sûr pour une URL', `+${TOKEN.slice(1)}`],
+    ['des espaces autour du jeton', ` ${TOKEN} `],
+  ])('ne rend aucun jeton pour %s', (_case, fragment) => {
+    expect(tokenFromFragment(fragment)).toBeNull();
   });
 });

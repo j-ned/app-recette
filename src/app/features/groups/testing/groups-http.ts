@@ -7,7 +7,9 @@ import {
   GroupDetailSchema,
   type GroupRole,
   GroupSummarySchema,
+  InvitationPreviewSchema,
   IssuedInvitationSchema,
+  JoinedGroupSchema,
 } from '../../../core/models/group.model';
 import type { ExpectedRequest } from '../../account/testing/account-app.harness';
 import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
@@ -59,6 +61,14 @@ export const isInvitationRevocation =
   (id: string) =>
   (req: HttpRequest<unknown>): boolean =>
     req.method === 'DELETE' && urlOf(req).pathname === `${groupPath(id)}/invitation`;
+
+const INVITATIONS_PATH = '/api/invitations';
+
+export const isInvitationPreview = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'POST' && urlOf(req).pathname === `${INVITATIONS_PATH}/preview`;
+
+export const isInvitationAccept = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'POST' && urlOf(req).pathname === `${INVITATIONS_PATH}/accept`;
 
 export type GroupSummaryBody = z.infer<typeof GroupSummarySchema>;
 export type GroupMemberBody = GroupDetail['members'][number];
@@ -117,6 +127,37 @@ export const anIssuedInvitation = (
     expiresAt: '2026-11-21T10:16:22.896Z',
     ...overrides,
   });
+
+const DEFAULT_GROUP_ID = '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d';
+
+export type InvitationPreviewBody = z.infer<typeof InvitationPreviewSchema>;
+type InvitedPreview = Extract<InvitationPreviewBody, { status: 'invited' }>;
+type MemberPreview = Extract<InvitationPreviewBody, { status: 'member' }>;
+
+export const anInvitationPreview = (
+  overrides: Partial<Omit<InvitedPreview, 'status'>> = {},
+): InvitationPreviewBody =>
+  InvitationPreviewSchema.parse({
+    status: 'invited',
+    groupName: 'Famille Martin',
+    memberCount: 3,
+    ...overrides,
+  });
+
+export const aMembershipPreview = (
+  overrides: Partial<Omit<MemberPreview, 'status'>> = {},
+): InvitationPreviewBody =>
+  InvitationPreviewSchema.parse({
+    status: 'member',
+    groupId: DEFAULT_GROUP_ID,
+    groupName: 'Famille Martin',
+    ...overrides,
+  });
+
+export type JoinedGroupBody = z.infer<typeof JoinedGroupSchema>;
+
+export const aJoinedGroup = (groupId: string = DEFAULT_GROUP_ID): JoinedGroupBody =>
+  JoinedGroupSchema.parse({ groupId });
 
 export const aCreateGroupInput = (overrides: Partial<CreateGroupInput> = {}): CreateGroupInput =>
   CreateGroupSchema.parse({

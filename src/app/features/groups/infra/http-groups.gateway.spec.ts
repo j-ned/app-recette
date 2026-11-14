@@ -8,6 +8,9 @@ import {
   aGroupDetail,
   aGroupMember,
   aGroupSummary,
+  aJoinedGroup,
+  aMembershipPreview,
+  anInvitationPreview,
   anIssuedInvitation,
   isGroupCreation,
   isGroupDeletion,
@@ -15,7 +18,9 @@ import {
   isGroupRead,
   isGroupUpdate,
   isGroupsRead,
+  isInvitationAccept,
   isInvitationIssue,
+  isInvitationPreview,
   isInvitationRevocation,
   isMemberRemoval,
 } from '../testing/groups-http';
@@ -239,6 +244,54 @@ describe('HttpGroupsGateway', () => {
       expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/invitation`);
       expect(req.request.body).toBeNull();
       await expect(revoked).resolves.toBeUndefined();
+    });
+  });
+
+  describe('une invitation', () => {
+    const TOKEN = anIssuedInvitation().token;
+
+    it.each([
+      ['une invitation', anInvitationPreview()],
+      ['un groupe dont on est déjà membre', aMembershipPreview()],
+    ])(
+      'lit l’aperçu en POST avec le jeton dans le corps seulement, et rend %s',
+      async (_case, served) => {
+        const preview = firstValueFrom(gateway.preview(TOKEN));
+
+        const req = httpMock.expectOne(isInvitationPreview);
+        req.flush(served);
+
+        expect(req.request.urlWithParams).toBe('/api/invitations/preview');
+        expect(req.request.body).toEqual({ token: TOKEN });
+        await expect(preview).resolves.toEqual(served);
+      },
+    );
+
+    it('rejette un aperçu qui ne respecte pas le schéma', async () => {
+      const preview = firstValueFrom(gateway.preview(TOKEN));
+
+      httpMock.expectOne(isInvitationPreview).flush({ status: 'invited', groupName: 'Famille' });
+
+      await expect(preview).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it('rejoint en POST avec le jeton dans le corps seulement, et rend le groupe rejoint', async () => {
+      const joined = firstValueFrom(gateway.accept(TOKEN));
+
+      const req = httpMock.expectOne(isInvitationAccept);
+      req.flush(aJoinedGroup());
+
+      expect(req.request.urlWithParams).toBe('/api/invitations/accept');
+      expect(req.request.body).toEqual({ token: TOKEN });
+      await expect(joined).resolves.toEqual(aJoinedGroup());
+    });
+
+    it('rejette une adhésion dont le groupe ne respecte pas le schéma', async () => {
+      const joined = firstValueFrom(gateway.accept(TOKEN));
+
+      httpMock.expectOne(isInvitationAccept).flush({ groupId: 'pas-un-uuid' });
+
+      await expect(joined).rejects.toBeInstanceOf(ZodError);
     });
   });
 });

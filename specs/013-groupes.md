@@ -1556,7 +1556,165 @@ des groupes absents du chargement initial, mesure du bundle initial avant / apr�
 sur la prévisualisation (création, adhésion, deux adhésions simultanées au 30ᵉ membre),
 application en production avec l'accord de l'utilisateur, **avant** fusion.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 60 tests neufs (front seul), 7 tests existants recalibrés par une seule constante (texte de
+confirmation de suppression par l'admin, rouges par assertion).
+
+- `src/app/features/groups/domain/invitation-link.spec.ts` (+7) : `tokenFromFragment(fragment: string | null)` rend
+  le jeton d'un fragment de 43 caractères base64url ; `null` pour aucun fragment, vide, 42 et 44 caractères, `+`,
+  espaces autour (`it.each`).
+- `src/app/features/groups/infra/pending-invitation.storage.spec.ts` (+14, `Clock` figée, classe fournie dans le
+  module de test) : `write(token)` garde `{ token, savedAt }` (`savedAt` = `clock.now()`, ms), `read()` le relit ;
+  un second `write` remplace ; relu à `savedAt + 1 h − 1 ms`, oublié et clé effacée à `savedAt + 1 h` (même
+  convention stricte que le serveur) ; valeur corrompue ignorée **et effacée** (non-JSON, tableau, jeton mal
+  formé, `savedAt` absent, en texte, à venir) ; `clear()` n'efface que sa clé ; `getItem` / `setItem` /
+  `removeItem` qui lèvent → aucune exception, aucun jeton relu.
+- `src/app/features/groups/infra/http-groups.gateway.spec.ts` (+5) : `preview(token)` en `POST
+/api/invitations/preview` (aucune chaîne de requête), corps `{ token }`, variantes `invited` et `member` rendues,
+  aperçu non conforme → `ZodError` ; `accept(token)` en `POST /api/invitations/accept`, corps `{ token }`,
+  `{ groupId }` rendu, `groupId` non UUID → `ZodError`.
+- `src/app/features/groups/group-notices.spec.ts` (+2) : `groupFailureNotice` sur 409 `GROUP_FULL` → `warning`
+  « Ce groupe a atteint 30 membres. » ; 404 `INVITATION_INVALID` → `warning` « Ce lien d’invitation n’est plus
+  valide. Demandez-en un nouveau. ».
+- `src/app/app.routes.spec.ts` (+2) : `invitation` en `loadComponent`, sans `component` / `loadChildren`, sans
+  `canActivate` ni `canMatch`, déclarée avant `**`.
+- `src/app/features/groups/ui/invitation-page.spec.ts` (+29, application complète par `openAccountApp`, `Clock`
+  figée à `2026-11-14T10:00Z`, Bob invité, état de stockage posé **avant** la navigation) :
+  - arrivée : `/invitation#<jeton>` → `router.url` `/invitation`, `Location.path(true)` sans fragment,
+    `Location.getState()` et **toutes** les entrées de `PlatformNavigation.entries()` sans jeton (recalibré, cf.
+    ci-dessous) ; jeton gardé `{ token, savedAt: NOW }` ; statut
+    `role="status"` « Lecture de l’invitation… » pendant l'aperçu, seul `h1` « Invitation » ; un nouveau lien
+    remplace le jeton gardé (aperçu avec le nouveau) ; fragment mal formé → adresse nettoyée, rien gardé, aucun
+    aperçu, « Aucune invitation en attente : ouvrez le lien d’invitation reçu pour rejoindre un groupe. ».
+  - visiteur : `/connexion?returnUrl=%2Finvitation`, jeton gardé, aucun aperçu ; après `signInAs`, retour sur
+    `/invitation`, aperçu `{ token }` ; jeton gardé depuis `1 h − 1 ms` (autre onglet) → aperçu ; depuis 1 h →
+    « Aucune invitation… », aucun aperçu, clé effacée ; visiteur sans jeton → reste sur `/invitation`, message,
+    aucun bouton ; `localStorage` qui lève partout → aperçu et adhésion avec le jeton du fragment, page du groupe,
+    toast.
+  - aperçu : `h2` « Rejoindre « Famille Martin » ? », « 1 membre » / « 3 membres », boutons exactement
+    `['Rejoindre le groupe', 'Plus tard']`, aucune adhésion ; rejoindre → `POST /api/invitations/accept` corps
+    `{ token }`, `/groupes/<id>` (détail relu), toast « Succès : Vous avez rejoint « Famille Martin ». », `h1`
+    du groupe, clé effacée ; bouton `aria-busy="true"` pendant la requête, second clic → un seul `POST` ; déjà
+    membre → « Vous faites déjà partie de « Famille Martin ». », lien « Voir le groupe » (`/groupes/<id>`, suivi),
+    aucun bouton, aucune adhésion, clé effacée ; « Plus tard » → `/groupes` (`h1` « Mes groupes »), clé effacée.
+  - refus : 404 `INVITATION_INVALID` à l'aperçu → message `INVITATION_INVALID` dans la page, seul `h1`
+    « Invitation », aucun bouton, aucun toast, clé effacée ; 404 à l'adhésion après un aperçu → message, **aucun**
+    « Famille Martin » dans `main` (invariant : ne rien révéler), reste sur `/invitation`, clé effacée ; 409
+    `GROUP_FULL` / `GROUP_QUOTA_REACHED` → message de `groupFailureNotice`, plus de « Rejoindre le groupe » ; aperçu
+    en 429 (`Retry-After: 30`) ou coupure réseau → message de `failureNotice`, seul bouton « Réessayer », jeton
+    gardé, « Réessayer » relit l'aperçu `{ token }` ; adhésion en 429 → message, seul « Réessayer », jeton gardé,
+    « Réessayer » relit l'aperçu et rend `['Rejoindre le groupe', 'Plus tard']`.
+  - secret (bout en bout visiteur → connexion → aperçu → adhésion → page du groupe) : espion passant sur
+    `HttpBackend.handle` posé par `provideAppInitializer` **avant** la première requête ; les seules requêtes dont
+    l'URL ou le corps contiennent le jeton sont exactement `POST /api/invitations/preview` et `POST
+/api/invitations/accept`, corps `{ token }` (connexion, `callbackURL`, lectures : sans jeton) ; adresse,
+    `history.state`, entrées d'historique sans jeton ; clé effacée.
+  - axe : aperçu, déjà membre, lien invalide, aucune invitation en attente.
+- `src/app/features/account/ui/security-page.spec.ts` (+1) : la région « Supprimer mon compte » affiche dès
+  l'arrivée « Vos groupes passent à leur membre le plus ancien. ».
+- Harnais (qa) : `testing/groups-http.ts` — `isInvitationPreview`, `isInvitationAccept`, `anInvitationPreview`,
+  `aMembershipPreview` (validés par `InvitationPreviewSchema`), `aJoinedGroup` (`JoinedGroupSchema`), type
+  `InvitationPreviewBody` ; `account-app.harness.ts` : `providers` accepte aussi `EnvironmentProviders` (type seul,
+  pour `provideAppInitializer`).
+
+Sweep de contrat (texte de la suppression par l'admin) : balayage de « Ses recettes, photos, favoris »,
+`accountDeletionRequest` et `DELETE_MESSAGE` dans `src/**` : seul `admin-page.spec.ts` le fige (constante
+`DELETE_MESSAGE`, nom accessible de description de l'`alertdialog`, utilisée par 7 tests), recalibrée en
+« Ses recettes, photos, favoris, commentaires et votes seront supprimés. Ses groupes passent à leur membre le plus
+ancien. Cette action est définitive. ». Écran du compte : « Vos informations, vos favoris », « Zone de danger » —
+aucun test ne fige le texte complet de la région (`security-page.spec.ts` cible des textes par `getByText`,
+inchangés). Sweep d'état seedé : aucun test existant ne pose `recetteflix_pending_invitation_v1` ni n'ouvre
+`/invitation` (avant cette tranche, `**` y renvoyait vers `/`) ; le `Clock` figé n'est fourni qu'à cette page.
+
+Écarts au plan, justifiés :
+
+- `refused` et `failed` sont affichés **dans la page**, pas en toast (plan § 4 : états de la facade) ; seul
+  `joined` produit un toast.
+- `failed` couvre aussi l'échec de l'**adhésion** (429, réseau) : « Réessayer » relit l'aperçu (une seule action
+  de reprise), plutôt que de renvoyer l'adhésion sans nouvelle confirmation.
+- État `member` : le jeton est oublié (usage du lien, comme `invalid`, l'adhésion et « Plus tard ») ; `refused`
+  et `failed` le gardent (non figé pour `refused`).
+- Une heure d'enregistrement **future** est traitée comme corrompue (sinon une valeur forgée garderait le jeton
+  au-delà d'une heure).
+- Clavier / 1280 et 375 px / chunks / bundle : hors suite (verify navigateur, CA10).
+
+Choix figés par les tests, absents du plan (à confirmer, sinon adapter avant le GREEN) : clé
+`recetteflix_pending_invitation_v1` au format `{ token, savedAt }` (ms) ; API `write` / `read` / `clear` (comme
+`LocalFavoritesStorage`) ; `read()` efface une valeur expirée ou corrompue ; textes « Lecture de l’invitation… »,
+« Aucune invitation en attente : ouvrez le lien d’invitation reçu pour rejoindre un groupe. », `h2` « Rejoindre
+« X » ? » et paragraphe « n membre(s) », lien « Voir le groupe » ; boutons exactement `['Rejoindre le groupe',
+'Plus tard']`, `['Réessayer']` en échec, aucun bouton en `none` / `invalid` / `member` ; visiteur **sans** jeton
+non redirigé ; phrases « Vos groupes passent à leur membre le plus ancien. » (affichée dès l'arrivée, avant
+« Supprimer mon compte ») et, côté admin, phrase insérée avant « Cette action est définitive. ».
+
+À faire au GREEN :
+
+- `core/models/group.model.ts` : exporter `InvitationTokenSchema` (lecture du fragment et du stockage) et les types
+  `InvitationPreview`, `JoinedGroup` (`z.infer`).
+- `domain/invitation-link.ts` : `tokenFromFragment(fragment: string | null): string | null` (schéma partagé ; aucun
+  `@angular/*` ni `core/http` dans `domain/**`).
+- `infra/pending-invitation.storage.ts` : `PendingInvitationStorage` (`@Injectable`, `inject(Clock)`), clé et
+  format ci-dessus, valeur `unknown` validée par Zod (`{ token: InvitationTokenSchema, savedAt: number }`), valide
+  si `savedAt <= now < savedAt + 3 600 000`, chaque accès au stockage sous `try` (précédent
+  `LocalFavoritesStorage`).
+- `GroupsGateway` + `HttpGroupsGateway` : `preview(token)` (`InvitationPreviewSchema`), `accept(token)`
+  (`JoinedGroupSchema`), corps `{ token }`, jamais de paramètre.
+- `group-notices.ts` : `GROUP_FULL` (409) et `INVITATION_INVALID` (404) dans `groupFailureNotice` ; toast « Vous
+  avez rejoint « X ». » (`success`).
+- `invitation.facade.ts` (état unique en union discriminée, séquence du plan § 4 ; jeton du fragment gardé
+  **en mémoire** même si le stockage refuse ; fragment retiré par `navigate([], { fragment: undefined, replaceUrl:
+true })` ; redirection du visiteur `replaceUrl` ; adhésion exclusive dans une tâche `PendingTasks`) et
+  `ui/invitation-page.ts` (`export default`, fournisseurs de composant `GroupsGateway` → `HttpGroupsGateway` et la
+  facade) ; `app.routes.ts` : `{ path: 'invitation', loadComponent: () => import('./features/groups/ui/invitation-page') }`
+  avant `**`. Pas de `@defer` (blocs `Manual` en test) ; aucune requête laissée en vol à l'arrivée hors l'aperçu.
+- `account/ui/delete-account-section.ts` : paragraphe « Vos groupes passent à leur membre le plus ancien. » ;
+  `admin/domain/admin-confirmations.ts` : message `accountDeletionRequest` recalibré ci-dessus.
+- Typecheck attendu sans scaffold : `tsconfig.spec.json` 6 erreurs — `TS2307` `./pending-invitation.storage`,
+  `TS2305` `tokenFromFragment`, `TS2339` `preview` × 2, `accept` × 2 ; `tsconfig.app.json` vert. Lint : 53
+  `no-unsafe-*` en cascade dans ces trois specs ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-14 15:06 après
+`pnpm ng cache clean` : échec de construction attendu — `Could not resolve "./pending-invitation.storage"`,
+`TS2305` `tokenFromFragment`, `TS2339` `preview` / `accept` sur `HttpGroupsGateway`, 26 tests neufs non
+collectés ; puis `pnpm run test --exclude` de `invitation-link.spec.ts`, `http-groups.gateway.spec.ts` et
+`pending-invitation.storage.spec.ts` le 2026-11-14 15:06 : 41 failed / 2328 total, 5 fichiers en échec —
+`invitation-page.spec.ts` 29, `admin-page.spec.ts` 7, `app.routes.spec.ts` 2, `group-notices.spec.ts` 2,
+`security-page.spec.ts` 1). Nature des 41 échecs : `AssertionError` (`expected '/#q39H…' to be
+'/connexion?returnUrl=%2Finvitation'`, `expected '/#pas-un-jeton' to be '/invitation'`, `expected 'undefined' to
+be 'function'`, notices `error` / générique au lieu de `warning`), `TestingLibraryElementError` (`alertdialog`
+« Supprimer le compte de Bob Martin ? » de description recalibrée, « Vos groupes passent… », « Aucune invitation
+en attente… », `heading` « Invitation », `heading` « Connexion » absent puisque la route manque) et `Expected one
+matching request for criteria "Match by function: isInvitationPreview", found none` (route `/invitation` absente,
+l'adresse retombe sur `/`) ; aucune erreur de harnais. Les 2287 autres passent. Serveur non relancé (aucun
+fichier serveur touché).
+
+Recalibrage (après le GREEN, signalé par la session principale) — `invitation-page.spec.ts`, 3 tests : « retire le
+jeton de l’adresse dès l’arrivée… », « envoie le visiteur à la connexion… » et « le jeton reste secret ». Ils lisaient
+`window.location` / `window.history` ; sous `TestBed`, `BrowserTestingModule` fournit
+`ɵprovideFakePlatformNavigation()` et le routeur n’écrit jamais dans `window.history` : ces assertions passaient sans
+rien prouver (test défectueux, pas contrat changé). Elles lisent désormais l’adresse et l’historique **réellement
+gérés par le routeur sous test** : `Location.path(true)`, `Location.getState()`, `PlatformNavigation.entries()` (la
+dernière entrée doit valoir l’adresse attendue, preuve que l’historique lu est le bon). Valeurs attendues
+inchangées sur le fond (`/invitation`, `/connexion?returnUrl=%2Finvitation`, `/groupes/<id>`, aucun jeton) ;
+l’espion `pushState` / `replaceState` est retiré. Discriminance prouvée sur `invitation.facade.ts` (non suivi par
+git, SHA-256 `7252d0b2…11ae6` avant et après, restauré à l’identique) via `pnpm run test --include` de la spec le
+2026-11-14 15:35 :
+
+- retrait du fragment supprimé : 6 failed / 30 total, `AssertionError: expected '/invitation#q39H…' to be
+'/invitation'` (arrivée, nouveau lien, fragment mal formé, lien révoqué, 409 × 2) ;
+- retrait **sans** `replaceUrl` : 30 passed — mutant équivalent : le routeur remplace de lui-même l’entrée quand
+  seul le fragment change (`isCurrentPathEqualTo(path)` compare sans le fragment,
+  `@angular/router/fesm2022/_router-chunk.mjs`), aucune entrée ne garde le jeton ; le `replaceUrl` explicite est
+  redondant mais sans effet.
+
+Régression (comportement corrigé au GREEN sans test : un nouveau lien ouvert sur `/invitation` déjà affichée ne
+faisait rien, le composant étant réutilisé) — `invitation-page.spec.ts` (+1) : `un nouveau lien ouvert sur la page
+d’invitation déjà affichée montre son propre aperçu` (arrivée par un premier lien, aperçu « Amis du jeudi » ;
+`navigateByUrl('/invitation#<jeton>')` → nouvel aperçu `{ token: <jeton> }`, seul `h2` « Rejoindre « Famille
+Martin » ? », adresse `/invitation`, jeton gardé remplacé). RED confirmé via `pnpm run test --include` de la spec le
+2026-11-14 15:35, écoute des fragments suivants neutralisée temporairement (`filter(() => false)`) : 1 failed / 30
+total, `Expected one matching request for criteria "Match by function: isInvitationPreview", found none` ; facade
+restaurée (même empreinte). Vert : `pnpm run test` complet le 2026-11-14 15:37 après `pnpm ng cache clean`, 2379
+passed / 2379 total (102 fichiers).
 
 ## Verify
 
@@ -1764,6 +1922,55 @@ groupes » après suppression). Bundle initial 669,49 kB (±0,00 kB ; `main` ide
 de même hachage) ; chunk lazy `groups-routes` 30,50 kB (+9,21 kB). Serveurs arrêtés (groupe de processus), `ss -ltnp` :
 3000, 3001, 4200, 4201 sans écouteur.
 
+### Tranche 8 — PASS (angular-expert, 2026-11-14 ; test recalibré par qa ensuite)
+
+Build de production (`pnpm run build`, 0 avertissement) servi en statique sur 4201 (repli SPA, `/api` relayé), API sur 3001
+(script du bloc-notes de session, même montage qu’en T6/T7 : PGlite en mémoire migré `0000 → 0010`, stores Drizzle, groupes
+par `createDrizzleGroupStore(db, (work) => db.transaction(work))`, `DATABASE_URL` retirée, aucune base distante). Ana et Bob
+inscrits et vérifiés ; par l’API, Ana crée « Famille Martin » et émet un lien de 7 jours. Navigateur intégré, axe-core 4.14
+injecté dans la page (WCAG 2.2 AA, **contraste compris**).
+
+1. Visiteur sur `/` : chunks chargés = les 8 fichiers initiaux seulement ; ni `groups-routes`, ni `invitation-page`, ni le
+   chunk partagé des groupes.
+2. Visiteur ouvre `/invitation#<jeton>` → `/connexion?returnUrl=%2Finvitation`, `h1` « Connexion » ; adresse et
+   `history.state` (`{"navigationId":3}`) sans jeton ; `recetteflix_pending_invitation_v1` = `{ token, savedAt }`.
+3. Connexion de Bob → retour sur `/invitation`, `h1` « Invitation » focalisé, `h2` « Rejoindre « Famille Martin » ? »,
+   « 1 membre », « Rejoindre le groupe » / « Plus tard » ; axe : 0 violation, pas de défilement horizontal.
+4. Clavier : Tab depuis le titre → « Rejoindre le groupe », Entrée → `POST /api/invitations/accept` 200 →
+   `/groupes/<id>`, focus sur `h1` « Famille Martin », « Membres (2 sur 30) », toast « Vous avez rejoint « Famille
+   Martin ». », clé effacée ; axe : 0 violation. Réseau : `POST …/preview` et `POST …/accept` seuls, sans chaîne de
+   requête. Les 4 entrées d’historique parcourues (retour puis avance) : aucune ne porte le jeton.
+5. Bob rouvre le même lien → « Vous faites déjà partie de « Famille Martin ». », lien « Voir le groupe »
+   (`/groupes/<id>`), aucun bouton, clé effacée ; axe : 0 violation.
+6. Lien inconnu (`Q × 43`) ouvert **sur la page déjà affichée** (navigation de fragment dans le même document) → adresse
+   nettoyée, « Ce lien d’invitation n’est plus valide. Demandez-en un nouveau. » focalisé, aucun bouton, aucun nom de
+   groupe ; axe : 0 violation. Défaut trouvé ici puis corrigé : avant correction, la page réutilisée par le routeur
+   ignorait le nouveau fragment (jeton laissé dans l’adresse, ancien aperçu affiché) ; la facade écoute désormais les
+   fragments suivants.
+7. 375 px : Bob (10 groupes, 9 créés par l’API) ouvre le lien d’Ana pour « Voisins » → aperçu, `scrollWidth` = 375, axe :
+   0 violation ; « Rejoindre le groupe » → 409 → « Vous faites déjà partie de 10 groupes. » dans la page, focalisé, plus
+   de « Rejoindre le groupe », jeton gardé. Groupe plein non joué au navigateur (même branche `refused`, couverte par la
+   suite).
+8. `/groupes` et `/groupes/<id>` à 375 et 1280 px, `/invitation` à 1280 px : axe 0 violation, aucun défilement horizontal.
+   Clavier à 1280 px : Tab, Tab → « Plus tard » (contour visible), Entrée → `/groupes`, `h1` « Mes groupes », clé effacée.
+9. `/compte/securite` : « Vos groupes passent à leur membre le plus ancien. » entre la phrase d’effacement et « Cette
+   action est définitive… ».
+
+Console : deux lignes réseau attendues seulement (404 de l’aperçu du lien inconnu, 409 du quota). Journal de l’API
+(142 lignes) : 0 ligne `error` / `unhandled` ; aucun des trois jetons sur aucune ligne de l’API ni du serveur statique
+(`grep -c` → 0) ; les requêtes d’invitation y figurent sans jeton. Captures au navigateur intégré (aperçu après connexion,
+page du groupe et toast, lien invalide, refus à 375 px, focus sur « Plus tard »). Bundle initial 669,63 kB (+0,14 kB :
+entrée de route dans `main` +0,10 kB, opérateur `skip` de RxJS dans le chunk partagé +0,04 kB ; `styles.css` identique) ;
+lazy : `invitation-page` 6,6 kB, chunk partagé des groupes (gateway, notices, `group-card`) 4,9 kB, `groups-routes`
+26,7 kB (30,5 kB avant, le partagé en sort). Serveurs arrêtés (groupe de processus), `ss -ltnp` : 3000, 3001, 4200, 4201
+sans écouteur.
+
+**Test RED recalibré par `qa` après ce Verify** : trois tests de `invitation-page.spec.ts` lisaient `window.location` /
+`window.history`, que le routeur sous `TestBed` (`ɵprovideFakePlatformNavigation()`) ne modifie jamais. Ils lisent
+désormais `Location.path(true)`, `Location.getState()` et `PlatformNavigation.entries()`, valeurs attendues inchangées,
+discriminance prouvée par mutation (cf. bloc « RED (qa) » de la Tranche 8). Un test de régression couvre le nouveau lien
+ouvert sur la page déjà affichée. Suite front : 2379 / 2379.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
@@ -1773,3 +1980,4 @@ de même hachage) ; chunk lazy `groups-routes` 30,50 kB (+9,21 kB). Serveurs arr
 - **Tranche 5 — « Mes groupes » et création (front)** : GREEN 2201 passed / 2201 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,23 kB (+0,33 kB : entrée de route et hachage du sprite ; code des groupes dans le chunk lazy `groups-routes`, 12,63 kB) · refactor : erreur affichée et `aria-describedby` des champs du dialogue extraits en `shownError` / `describedBy` (nom, description) ; tests inchangés
 - **Tranche 6 — consulter, quitter et retirer (front)** : GREEN 2261 passed / 2261 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (+0,26 kB, `styles.css` seul) ; chunk lazy `groups-routes` 21,29 kB · refactor : classes du titre et des boutons secondaires des trois états de la page (introuvable, erreur, groupe) factorisées en `TITLE_CLASS` / `SECONDARY_CLASS`, paragraphe hors spécification retiré de « Groupe introuvable » ; tests inchangés
 - **Tranche 7 — inviter, modifier et supprimer (front)** : GREEN 2317 passed / 2317 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (±0,00 kB) ; chunk lazy `groups-routes` 30,50 kB · refactor : traitement d’échec commun de la facade extrait en `fail` (départ, modification, suppression, émission, révocation), classe des boutons secondaires partagée en `SECONDARY_BUTTON_CLASS` (`group-actions`, `group-members`, `invitation-panel`, `group-page`) ; tests inchangés · hors test, constaté au verify : le message de repli de copie est retiré quand une nouvelle copie est demandée (`InvitationPanel.copy`), sans test dédié (à couvrir par `qa`)
+- **Tranche 8 — rejoindre par lien (front) et finitions** : GREEN 2377 passed / 2378 total (front ; 1 échec = test RED défectueux, cf. `## Verify` T8), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,63 kB (+0,14 kB) ; chunks lazy `invitation-page` 6,6 kB et partagé des groupes 4,9 kB · refactor : chemin d’un groupe et libellé « n membres » extraits de `toGroupCard` en `groupLink` / `membersLabel` (carte, aperçu, adhésion, déjà membre), texte `INVITATION_INVALID` partagé par `groupFailureNotice` et l’état `invalid` (`GROUP_NOTICES.invitationInvalid`), lien et libellé calculés dans la facade (page sans dérivation), `[routerLink]` en tableau remplacé par une chaîne (évite `ɵɵpureFunction1` dans le chunk initial partagé) ; tests inchangés · hors test, constaté au verify : nouveau lien ouvert sur `/invitation` déjà affichée (fragment seul) traité par la facade, sans test dédié (à couvrir par `qa`)

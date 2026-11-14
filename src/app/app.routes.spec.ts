@@ -44,3 +44,25 @@ describe('routes de l’application — groupes', () => {
     );
   });
 });
+
+describe('routes de l’application — invitation', () => {
+  const invitationRoute = () => routes.find((route) => route.path === 'invitation');
+
+  it('charge la page d’invitation à la demande, sans garde, pour qu’un visiteur la lise', () => {
+    const invitation = invitationRoute();
+
+    expect(typeof invitation?.loadComponent).toBe('function');
+    expect(invitation?.component).toBeUndefined();
+    expect(invitation?.loadChildren).toBeUndefined();
+    expect([invitation?.canActivate, invitation?.canMatch]).toEqual([undefined, undefined]);
+  });
+
+  it('déclare l’invitation avant la route de repli', () => {
+    const invitation = invitationRoute();
+
+    expect(invitation).toBeDefined();
+    expect(routes.indexOf(invitation ?? {})).toBeLessThan(
+      routes.findIndex((route) => route.path === '**'),
+    );
+  });
+});

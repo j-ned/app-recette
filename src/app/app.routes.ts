@@ -75,5 +75,9 @@ export const routes: Routes = [
     canActivate: [requireSession],
     loadChildren: () => import('./features/groups/groups.routes').then((m) => m.groupsRoutes),
   },
+  {
+    path: 'invitation',
+    loadComponent: () => import('./features/groups/ui/invitation-page'),
+  },
   { path: '**', redirectTo: '' },
 ];

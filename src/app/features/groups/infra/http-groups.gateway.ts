@@ -9,8 +9,12 @@ import {
   type GroupSummary,
   GroupSummarySchema,
   type InvitationDuration,
+  type InvitationPreview,
+  InvitationPreviewSchema,
   type IssuedInvitation,
   IssuedInvitationSchema,
+  type JoinedGroup,
+  JoinedGroupSchema,
   type LeftGroup,
   LeftGroupSchema,
   type UpdateGroupInput,
@@ -18,6 +22,7 @@ import {
 import { GroupsGateway } from '../domain/groups.gateway';
 
 const GROUPS_PATH = '/api/groups';
+const INVITATIONS_PATH = '/api/invitations';
 
 const GroupSummariesSchema = z.array(GroupSummarySchema).readonly();
 
@@ -75,5 +80,18 @@ export class HttpGroupsGateway implements GroupsGateway {
 
   revokeInvitation(id: string): Observable<void> {
     return this.http.delete(invitationPath(id)).pipe(map(() => undefined));
+  }
+
+  // Le jeton voyage dans le corps seulement : une URL finit dans les journaux du serveur.
+  preview(token: string): Observable<InvitationPreview> {
+    return this.http
+      .post<unknown>(`${INVITATIONS_PATH}/preview`, { token })
+      .pipe(map((body) => InvitationPreviewSchema.parse(body)));
+  }
+
+  accept(token: string): Observable<JoinedGroup> {
+    return this.http
+      .post<unknown>(`${INVITATIONS_PATH}/accept`, { token })
+      .pipe(map((body) => JoinedGroupSchema.parse(body)));
   }
 }

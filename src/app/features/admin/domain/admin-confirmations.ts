@@ -16,6 +16,6 @@ export const twoFactorRemovalRequest = (name: string): ConfirmationRequest => ({
 export const accountDeletionRequest = (name: string): ConfirmationRequest => ({
   title: `Supprimer le compte de ${name} ?`,
   message:
-    'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Cette action est définitive.',
+    'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Ses groupes passent à leur membre le plus ancien. Cette action est définitive.',
   confirmLabel: 'Supprimer',
 });

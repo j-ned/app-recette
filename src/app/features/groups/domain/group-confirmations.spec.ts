@@ -1,5 +1,11 @@
 import { aGroupDetail, aGroupMember } from '../testing/groups-http';
-import { groupDeletionRequest, leaveRequest, memberRemovalRequest } from './group-confirmations';
+import {
+  groupDeletionRequest,
+  leaveRequest,
+  linkReplacementRequest,
+  linkRevocationRequest,
+  memberRemovalRequest,
+} from './group-confirmations';
 
 const ana = (isViewer: boolean) =>
   aGroupMember({ id: 'user-ana', name: 'Ana Lefèvre', role: 'owner', isViewer });
@@ -75,4 +81,24 @@ describe('groupDeletionRequest (supprimer un groupe)', () => {
       });
     },
   );
+});
+
+describe('linkReplacementRequest (remplacer le lien d’invitation)', () => {
+  it('prévient que le lien actuel cessera de fonctionner et confirme par Remplacer le lien', () => {
+    expect(linkReplacementRequest()).toEqual({
+      title: 'Remplacer le lien d’invitation ?',
+      message: 'Le lien actuel cessera de fonctionner.',
+      confirmLabel: 'Remplacer le lien',
+    });
+  });
+});
+
+describe('linkRevocationRequest (révoquer le lien d’invitation)', () => {
+  it('prévient que le lien actuel cessera de fonctionner et confirme par Révoquer', () => {
+    expect(linkRevocationRequest()).toEqual({
+      title: 'Révoquer le lien d’invitation ?',
+      message: 'Le lien actuel cessera de fonctionner.',
+      confirmLabel: 'Révoquer',
+    });
+  });
 });

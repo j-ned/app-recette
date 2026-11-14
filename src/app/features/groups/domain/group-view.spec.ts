@@ -1,5 +1,5 @@
 import { aGroupDetail, aGroupMember } from '../testing/groups-http';
-import { successorOf, toGroupView, toMemberRow } from './group-view';
+import { invitationStatus, successorOf, toGroupView, toMemberRow } from './group-view';
 
 const ANA_FIELDS = {
   id: 'user-ana',
@@ -136,5 +136,20 @@ describe('successorOf (membre qui recevrait la propriété)', () => {
 
   it('ne désigne personne quand le partant est seul', () => {
     expect(successorOf([ANA], 'user-ana')).toBeNull();
+  });
+});
+
+describe('invitationStatus (lien d’invitation actif)', () => {
+  it('ne dit rien quand aucun lien n’est actif', () => {
+    expect(invitationStatus(null)).toBeNull();
+  });
+
+  it.each([
+    ['2026-11-21T10:16:22.896Z', 'Un lien est actif jusqu’au 21 novembre 2026.'],
+    ['2026-11-21T22:59:59.999Z', 'Un lien est actif jusqu’au 21 novembre 2026.'],
+    ['2026-11-21T23:00:00.000Z', 'Un lien est actif jusqu’au 22 novembre 2026.'],
+    ['2026-06-30T22:00:00.000Z', 'Un lien est actif jusqu’au 1 juillet 2026.'],
+  ])('date le lien qui expire le %s à l’heure de Paris', (expiresAt, status) => {
+    expect(invitationStatus({ expiresAt })).toBe(status);
   });
 });

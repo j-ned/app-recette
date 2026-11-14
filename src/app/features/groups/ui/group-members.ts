@@ -1,5 +1,6 @@
 import { Component, type ElementRef, input, output, viewChild } from '@angular/core';
 import type { MemberRow } from '../domain/group-view';
+import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-group-members',
@@ -36,7 +37,7 @@ import type { MemberRow } from '../domain/group-view';
               type="button"
               [attr.aria-describedby]="'group-member-' + row.id"
               (click)="removeRequested.emit(row)"
-              class="cursor-pointer rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              [class]="removeClass"
             >
               Retirer
             </button>
@@ -50,6 +51,8 @@ export class GroupMembers {
   readonly heading = input.required<string>();
   readonly members = input.required<readonly MemberRow[]>();
   readonly removeRequested = output<MemberRow>();
+
+  protected readonly removeClass = SECONDARY_BUTTON_CLASS;
 
   private readonly titleRef = viewChild.required<ElementRef<HTMLElement>>('title');
 

@@ -8,8 +8,12 @@ import {
   GroupDetailSchema,
   type GroupSummary,
   GroupSummarySchema,
+  type InvitationDuration,
+  type IssuedInvitation,
+  IssuedInvitationSchema,
   type LeftGroup,
   LeftGroupSchema,
+  type UpdateGroupInput,
 } from '../../../core/models/group.model';
 import { GroupsGateway } from '../domain/groups.gateway';
 
@@ -18,6 +22,8 @@ const GROUPS_PATH = '/api/groups';
 const GroupSummariesSchema = z.array(GroupSummarySchema).readonly();
 
 const groupPath = (id: string): string => `${GROUPS_PATH}/${encodeURIComponent(id)}`;
+
+const invitationPath = (id: string): string => `${groupPath(id)}/invitation`;
 
 @Injectable()
 export class HttpGroupsGateway implements GroupsGateway {
@@ -39,6 +45,16 @@ export class HttpGroupsGateway implements GroupsGateway {
     return this.http.get<unknown>(groupPath(id)).pipe(map((body) => GroupDetailSchema.parse(body)));
   }
 
+  update(id: string, patch: UpdateGroupInput): Observable<GroupDetail> {
+    return this.http
+      .patch<unknown>(groupPath(id), patch)
+      .pipe(map((body) => GroupDetailSchema.parse(body)));
+  }
+
+  remove(id: string): Observable<void> {
+    return this.http.delete(groupPath(id)).pipe(map(() => undefined));
+  }
+
   leave(id: string): Observable<LeftGroup> {
     return this.http
       .delete<unknown>(`${groupPath(id)}/membership`)
@@ -49,5 +65,15 @@ export class HttpGroupsGateway implements GroupsGateway {
     return this.http
       .delete(`${groupPath(id)}/members/${encodeURIComponent(memberId)}`)
       .pipe(map(() => undefined));
+  }
+
+  issueInvitation(id: string, durationDays: InvitationDuration): Observable<IssuedInvitation> {
+    return this.http
+      .put<unknown>(invitationPath(id), { durationDays })
+      .pipe(map((body) => IssuedInvitationSchema.parse(body)));
+  }
+
+  revokeInvitation(id: string): Observable<void> {
+    return this.http.delete(invitationPath(id)).pipe(map(() => undefined));
   }
 }

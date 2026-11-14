@@ -7,6 +7,7 @@ import {
   GroupDetailSchema,
   type GroupRole,
   GroupSummarySchema,
+  IssuedInvitationSchema,
 } from '../../../core/models/group.model';
 import type { ExpectedRequest } from '../../account/testing/account-app.harness';
 import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
@@ -39,6 +40,26 @@ export const isMemberRemoval =
     req.method === 'DELETE' &&
     urlOf(req).pathname === `${groupPath(id)}/members/${encodeURIComponent(memberId)}`;
 
+export const isGroupUpdate =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'PATCH' && urlOf(req).pathname === groupPath(id);
+
+export const isGroupDeletion =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === groupPath(id);
+
+export const isInvitationIssue =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'PUT' && urlOf(req).pathname === `${groupPath(id)}/invitation`;
+
+export const isInvitationRevocation =
+  (id: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' && urlOf(req).pathname === `${groupPath(id)}/invitation`;
+
 export type GroupSummaryBody = z.infer<typeof GroupSummarySchema>;
 export type GroupMemberBody = GroupDetail['members'][number];
 type GroupFields = Readonly<{
@@ -66,11 +87,15 @@ export const aGroupMember = (overrides: Partial<GroupMemberBody> = {}): GroupMem
   ...overrides,
 });
 
-type GroupDetailOverrides = Partial<GroupFields> & Readonly<{ viewerRole?: GroupRole }>;
+export type ActiveInvitationBody = Readonly<{ expiresAt: string }>;
 
-/** Par défaut, détail tel que la propriétaire le reçoit, sans lien d'invitation actif. */
+type GroupDetailOverrides = Partial<GroupFields> &
+  Readonly<{ viewerRole?: GroupRole; invitation?: ActiveInvitationBody | null }>;
+
+/** Par défaut, détail tel que la propriétaire le reçoit, sans lien d'invitation actif ; un membre n'en reçoit jamais. */
 export const aGroupDetail = ({
   viewerRole = 'owner',
+  invitation = null,
   ...overrides
 }: GroupDetailOverrides = {}): GroupDetail =>
   GroupDetailSchema.parse({
@@ -79,7 +104,18 @@ export const aGroupDetail = ({
     description: null,
     members: [aGroupMember()],
     ...overrides,
-    ...(viewerRole === 'owner' ? { viewerRole, invitation: null } : { viewerRole }),
+    ...(viewerRole === 'owner' ? { viewerRole, invitation } : { viewerRole }),
+  });
+
+export type IssuedInvitationBody = z.infer<typeof IssuedInvitationSchema>;
+
+export const anIssuedInvitation = (
+  overrides: Partial<IssuedInvitationBody> = {},
+): IssuedInvitationBody =>
+  IssuedInvitationSchema.parse({
+    token: 'q39HkT2vX8pLm4Rz7Wc1Nb6Ys0Df5Gh3Jk9Qe_A-Ckc',
+    expiresAt: '2026-11-21T10:16:22.896Z',
+    ...overrides,
   });
 
 export const aCreateGroupInput = (overrides: Partial<CreateGroupInput> = {}): CreateGroupInput =>

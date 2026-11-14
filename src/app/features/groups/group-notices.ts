@@ -9,6 +9,11 @@ export const GROUP_NOTICES = {
     text: 'Ce groupe n’existe plus ou vous n’en faites plus partie.',
   },
   memberGone: { kind: 'info', text: 'Cette personne ne fait plus partie du groupe.' },
+  updated: { kind: 'success', text: 'Groupe modifié.' },
+  deleted: { kind: 'success', text: 'Groupe supprimé.' },
+  linkIssued: { kind: 'success', text: 'Lien d’invitation créé.' },
+  linkCopied: { kind: 'success', text: 'Lien copié.' },
+  linkRevoked: { kind: 'success', text: 'Lien révoqué.' },
 } as const satisfies Record<string, NoticeMessage>;
 
 export const leftNotice = (name: string, { outcome }: LeftGroup): NoticeMessage => ({

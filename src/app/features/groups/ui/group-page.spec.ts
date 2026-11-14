@@ -2,70 +2,40 @@ import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
-import type { GroupDetail } from '../../../core/models/group.model';
 import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 import { openAccountApp } from '../../account/testing/account-app.harness';
 import { refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { asDialog, openedAsModal } from '../../../../testing/dialog-polyfill';
 import {
-  type GroupMemberBody,
+  ANA,
+  ANA_SESSION,
+  AXE_OPTIONS,
+  BOB,
+  BOB_SESSION,
+  CLEO,
+  GROUP_ID,
+  GROUP_URL,
+  compact,
+  familleSeenBy,
+  normalized,
+  notFound,
+  openGroup,
+} from '../testing/group-page.harness';
+import {
   aGroupDetail,
-  aGroupMember,
   aGroupSummary,
   groupLeft,
   groupProblem,
   groupsList,
+  isGroupDeletion,
   isGroupLeave,
   isGroupRead,
+  isGroupUpdate,
   isMemberRemoval,
   noContent,
   serveJson,
 } from '../testing/groups-http';
-
-const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-// jsdom ne calcule pas le contraste : règle coupée ici, vérifiée au navigateur.
-const AXE_OPTIONS = {
-  runOnly: { type: 'tag', values: WCAG_22_AA },
-  rules: { 'color-contrast': { enabled: false } },
-} as const;
-
-const GROUP_ID = '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d';
-const GROUP_URL = `/groupes/${GROUP_ID}`;
-
-const ANA = {
-  id: 'user-ana',
-  name: 'Ana Lefèvre',
-  role: 'owner',
-  joinedAt: '2026-10-03T08:00:00.000Z',
-} as const;
-const BOB = {
-  id: 'user-bob',
-  name: 'Bob Martin',
-  role: 'member',
-  joinedAt: '2026-11-01T10:00:00.000Z',
-} as const;
-const CLEO = {
-  id: 'user-cleo',
-  name: 'Cléo Durand',
-  role: 'member',
-  joinedAt: '2026-11-14T23:30:00.000Z',
-} as const;
-type Person = typeof ANA | typeof BOB | typeof CLEO;
-
-const ANA_SESSION = aSessionBody({ id: ANA.id, name: ANA.name });
-const BOB_SESSION = aSessionBody({ id: BOB.id, name: BOB.name });
-
-const familleSeenBy = (viewer: Person, people: readonly Person[] = [ANA, BOB, CLEO]) =>
-  aGroupDetail({
-    viewerRole: viewer.role,
-    id: GROUP_ID,
-    name: 'Famille Martin',
-    description: 'Les recettes du dimanche',
-    members: people.map((person): GroupMemberBody =>
-      aGroupMember({ ...person, isViewer: person.id === viewer.id }),
-    ),
-  });
 
 const JEUDI_SUMMARY = aGroupSummary({
   id: '0b7d3c1a-5e6f-4a7b-9c8d-1e2f3a4b5c6d',
@@ -75,46 +45,36 @@ const JEUDI_SUMMARY = aGroupSummary({
 
 const GONE = 'Avertissement : Ce groupe n’existe plus ou vous n’en faites plus partie.';
 const READ_FAILURE = 'Ce groupe n’a pas pu être chargé.';
-const notFound = refuse(404, { type: 'about:blank', title: 'Ressource introuvable', status: 404 });
+const OWNER_ONLY = 'Avertissement : Action réservée au propriétaire du groupe.';
+const TOO_MANY = 'Avertissement : Trop de requêtes. Réessayez dans quelques instants.';
+const NAME_REQUIRED = 'Saisissez le nom du groupe.';
+const DESCRIPTION_TOO_LONG = 'La description ne doit pas dépasser 280 caractères.';
+const tooManyRequests = refuse(429, {
+  type: 'about:blank',
+  title: 'Trop de requêtes',
+  status: 429,
+});
 
-const normalized = (element: Element): string => element.textContent.replace(/\s+/g, ' ').trim();
-const compact = (text: string): string => text.replace(/\s+/g, '');
+type GroupApp = Awaited<ReturnType<typeof openGroup>>;
 
-const openGroup = async (detail: GroupDetail, session: object = ANA_SESSION) => {
-  const app = await openAccountApp(GROUP_URL, session, [
-    { request: isGroupRead(GROUP_ID), reply: serveJson(detail) },
-  ]);
-  const rows = () => within(app.main().getByRole('list')).getAllByRole('listitem');
-  const rowTexts = () => rows().map((row) => compact(row.textContent));
-  const toasts = (): string[] => {
-    const list = toastStackOf(app.root).queryByRole('list', { name: 'Notifications' });
-    return list === null ? [] : within(list).getAllByRole('listitem').map(normalized);
-  };
-  const confirmations = () => app.view.queryAllByRole('alertdialog');
-  const leaveButton = () => app.main().getByRole('button', { name: 'Quitter le groupe' });
-  const removeButton = (name: string) =>
-    app.main().getByRole('button', { name: 'Retirer', description: name });
-  const confirmation = async (opener: HTMLElement) => {
-    await userEvent.click(opener);
-    await app.settle();
-    const dialog = asDialog(app.view.getByRole('alertdialog'));
-    return { opener, dialog, inside: within(dialog) };
-  };
-  const askToLeave = () => confirmation(leaveButton());
-  const askToRemove = (name: string) => confirmation(removeButton(name));
-  return {
-    ...app,
-    rows,
-    rowTexts,
-    toasts,
-    confirmations,
-    leaveButton,
-    removeButton,
-    askToLeave,
-    askToRemove,
-  };
+const openEdition = async (app: GroupApp) => {
+  await userEvent.click(app.main().getByRole('button', { name: 'Modifier' }));
+  await app.settle();
+  const dialog = asDialog(app.view.getByRole('dialog', { name: 'Modifier le groupe' }));
+  const inside = within(dialog);
+  const name = () => inside.getByRole('textbox', { name: 'Nom' });
+  const description = () => inside.getByRole('textbox', { name: 'Description' });
+  const submit = () => inside.getByRole('button', { name: 'Enregistrer' });
+  return { dialog, inside, name, description, submit };
 };
 
+const updateRequests = (app: GroupApp) => {
+  TestBed.tick();
+  return app.httpMock.match(isGroupUpdate(GROUP_ID));
+};
+
+const valueOf = (element: HTMLElement): string =>
+  element instanceof HTMLInputElement ? element.value : '';
 describe('GroupPage — /groupes/:id', () => {
   afterEach(() => {
     localStorage.clear();
@@ -440,6 +400,244 @@ describe('GroupPage — /groupes/:id', () => {
     });
   });
 
+  describe('modifier le groupe', () => {
+    it('la propriétaire peut modifier, supprimer ou quitter le groupe', async () => {
+      const { main } = await openGroup(familleSeenBy(ANA));
+
+      expect(main().getByRole('button', { name: 'Modifier' })).toBeTruthy();
+      expect(main().getByRole('button', { name: 'Supprimer le groupe' })).toBeTruthy();
+      expect(main().getByRole('button', { name: 'Quitter le groupe' })).toBeTruthy();
+    });
+
+    it('ouvre Modifier le groupe en modale, pré-rempli, focus sur le nom, compteurs à jour', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+
+      const { dialog, inside, name, description } = await openEdition(app);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(document.activeElement).toBe(name());
+      expect(valueOf(name())).toBe('Famille Martin');
+      expect(valueOf(description())).toBe('Les recettes du dimanche');
+      expect(inside.getByRole('textbox', { name: 'Nom', description: /14\/60/ })).toBe(name());
+      expect(inside.getByRole('textbox', { name: 'Description', description: /24\/280/ })).toBe(
+        description(),
+      );
+      expect(inside.getAllByRole('button').map(normalized)).toEqual(['Enregistrer', 'Annuler']);
+    });
+
+    it('enregistre le nom rogné et la description vidée : titre mis à jour, toast, focus rendu à Modifier', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const opener = app.main().getByRole('button', { name: 'Modifier' });
+      const { name, description, submit } = await openEdition(app);
+
+      await userEvent.clear(name());
+      await userEvent.type(name(), '  Famille Martin-Durand  ');
+      await userEvent.clear(description());
+      await userEvent.click(submit());
+      const update = await app.pending(isGroupUpdate(GROUP_ID));
+
+      expect(update.request.body).toEqual({ name: 'Famille Martin-Durand', description: null });
+      serveJson(
+        aGroupDetail({ ...familleSeenBy(ANA), name: 'Famille Martin-Durand', description: null }),
+      )(update);
+      await app.settle();
+
+      expect(app.view.queryAllByRole('dialog')).toEqual([]);
+      expect(app.main().getAllByRole('heading', { level: 1 }).map(normalized)).toEqual([
+        'Famille Martin-Durand',
+      ]);
+      expect(app.main().queryByText('Les recettes du dimanche')).toBeNull();
+      expect(app.rows()).toHaveLength(3);
+      expect(app.router.url).toBe(GROUP_URL);
+      expect(app.toasts()).toEqual(['Succès : Groupe modifié.']);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it.each([
+      ['un nom vide', 'Nom', '', NAME_REQUIRED],
+      ['une description de 281 caractères', 'Description', 'a'.repeat(281), DESCRIPTION_TOO_LONG],
+    ])('refuse %s sans envoyer de requête', async (_case, field, typed, message) => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { dialog, inside, submit } = await openEdition(app);
+
+      await userEvent.clear(inside.getByRole('textbox', { name: field }));
+      if (typed !== '') await userEvent.paste(typed);
+      await userEvent.click(submit());
+      await app.settle();
+
+      const invalid = inside.getByRole('textbox', { name: field });
+      expect(invalid.getAttribute('aria-invalid')).toBe('true');
+      expect(inside.getByRole('textbox', { name: field, description: new RegExp(message) })).toBe(
+        invalid,
+      );
+      expect(document.activeElement).toBe(invalid);
+      expect(updateRequests(app)).toEqual([]);
+      expect(app.view.queryAllByRole('dialog')).toEqual([dialog]);
+    });
+
+    it.each([
+      [
+        'Annuler',
+        async (dialog: HTMLDialogElement) => {
+          await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+        },
+      ],
+      [
+        'Échap',
+        async () => {
+          await userEvent.keyboard('{Escape}');
+        },
+      ],
+    ])(
+      'annule la modification par %s sans requête, focus rendu à Modifier',
+      async (_way, dismiss) => {
+        const app = await openGroup(familleSeenBy(ANA));
+        const opener = app.main().getByRole('button', { name: 'Modifier' });
+        const { dialog, name } = await openEdition(app);
+        await userEvent.type(name(), ' bis');
+
+        await dismiss(dialog);
+        await app.settle();
+
+        expect(app.view.queryAllByRole('dialog')).toEqual([]);
+        expect(updateRequests(app)).toEqual([]);
+        expect(app.main().getAllByRole('heading', { level: 1 }).map(normalized)).toEqual([
+          'Famille Martin',
+        ]);
+        expect(app.toasts()).toEqual([]);
+        expect(document.activeElement).toBe(opener);
+      },
+    );
+
+    it.each([
+      [
+        '403 : la personne n’est plus propriétaire',
+        groupProblem(403, 'GROUP_OWNER_ONLY'),
+        OWNER_ONLY,
+      ],
+      ['429 : trop de requêtes', tooManyRequests, TOO_MANY],
+    ])('refus %s : dialogue fermé, toast, groupe inchangé', async (_case, reply, toast) => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { name, submit } = await openEdition(app);
+      await userEvent.type(name(), ' bis');
+      await userEvent.click(submit());
+
+      await app.respond({ request: isGroupUpdate(GROUP_ID), reply });
+
+      expect(app.view.queryAllByRole('dialog')).toEqual([]);
+      expect(app.router.url).toBe(GROUP_URL);
+      expect(app.main().getAllByRole('heading', { level: 1 }).map(normalized)).toEqual([
+        'Famille Martin',
+      ]);
+      expect(app.toasts()).toEqual([toast]);
+    });
+
+    it('404 pendant la modification : toast et retour à Mes groupes', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { name, submit } = await openEdition(app);
+      await userEvent.type(name(), ' bis');
+      await userEvent.click(submit());
+
+      await app.respond(
+        { request: isGroupUpdate(GROUP_ID), reply: notFound },
+        groupsList([JEUDI_SUMMARY]),
+      );
+
+      expect(app.router.url).toBe('/groupes');
+      expect(app.toasts()).toEqual([GONE]);
+    });
+  });
+
+  describe('supprimer le groupe', () => {
+    const askToDelete = (app: GroupApp) =>
+      app.confirmation(app.main().getByRole('button', { name: 'Supprimer le groupe' }));
+
+    it('supprime le groupe après confirmation : toast, retour à Mes groupes, focus sur le titre', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { dialog, inside } = await askToDelete(app);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(
+        app.view.getByRole('alertdialog', {
+          name: 'Supprimer « Famille Martin » ?',
+          description: 'Ses membres en perdront l’accès. Cette action est définitive.',
+        }),
+      ).toBe(dialog);
+
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      const deletion = await app.pending(isGroupDeletion(GROUP_ID));
+      expect(deletion.request.body).toBeNull();
+      noContent(deletion);
+      await app.respond(groupsList([JEUDI_SUMMARY]));
+
+      expect(app.confirmations()).toEqual([]);
+      expect(app.router.url).toBe('/groupes');
+      expect(app.toasts()).toEqual(['Succès : Groupe supprimé.']);
+      expect(document.activeElement).toBe(
+        app.main().getByRole('heading', { level: 1, name: 'Mes groupes' }),
+      );
+    });
+
+    it('annuler la suppression ne supprime rien et rend le focus au bouton', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { opener, dialog } = await askToDelete(app);
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+      await app.settle();
+
+      app.httpMock.expectNone(isGroupDeletion(GROUP_ID));
+      expect(app.confirmations()).toEqual([]);
+      expect(app.router.url).toBe(GROUP_URL);
+      expect(app.toasts()).toEqual([]);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it('404 pendant la suppression : toast et retour à Mes groupes', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { inside } = await askToDelete(app);
+
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      await app.respond(
+        { request: isGroupDeletion(GROUP_ID), reply: notFound },
+        groupsList([JEUDI_SUMMARY]),
+      );
+
+      expect(app.router.url).toBe('/groupes');
+      expect(app.toasts()).toEqual([GONE]);
+    });
+
+    it('403 pendant la suppression : toast, la page reste en l’état', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { inside } = await askToDelete(app);
+
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      await app.respond({
+        request: isGroupDeletion(GROUP_ID),
+        reply: groupProblem(403, 'GROUP_OWNER_ONLY'),
+      });
+
+      expect(app.router.url).toBe(GROUP_URL);
+      expect(app.toasts()).toEqual([OWNER_ONLY]);
+      expect(app.rows()).toHaveLength(3);
+    });
+
+    it('n’envoie qu’une suppression quand on insiste pendant la requête', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { opener, inside } = await askToDelete(app);
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      const deleting = await app.pending(isGroupDeletion(GROUP_ID));
+
+      await userEvent.click(opener);
+      TestBed.tick();
+
+      expect(app.confirmations()).toEqual([]);
+      expect(app.httpMock.match(isGroupDeletion(GROUP_ID))).toEqual([]);
+      noContent(deleting);
+      await app.respond(groupsList([JEUDI_SUMMARY]));
+      expect(app.router.url).toBe('/groupes');
+    });
+  });
+
   describe('accessibilité', () => {
     it.each([
       ['de la propriétaire', ANA, ANA_SESSION],
@@ -478,6 +676,20 @@ describe('GroupPage — /groupes/:id', () => {
 
       expect(openedAsModal(dialog)).toBe(true);
       expect(results.violations.map((v) => v.id)).toEqual([]);
+    });
+
+    it('n’a aucune violation axe, dialogue de modification ouvert', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+      const { dialog } = await openEdition(app);
+
+      const results = await axe.run(app.root, AXE_OPTIONS);
+
+      expect(openedAsModal(dialog)).toBe(true);
+      expect(
+        results.violations.map(
+          (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        ),
+      ).toEqual([]);
     });
   });
 });

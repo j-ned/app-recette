@@ -28,3 +28,17 @@ export const groupDeletionRequest = (name: string): ConfirmationRequest => ({
   message: 'Ses membres en perdront l’accès. Cette action est définitive.',
   confirmLabel: 'Supprimer',
 });
+
+const LINK_STOPS_WORKING = 'Le lien actuel cessera de fonctionner.';
+
+export const linkReplacementRequest = (): ConfirmationRequest => ({
+  title: 'Remplacer le lien d’invitation ?',
+  message: LINK_STOPS_WORKING,
+  confirmLabel: 'Remplacer le lien',
+});
+
+export const linkRevocationRequest = (): ConfirmationRequest => ({
+  title: 'Révoquer le lien d’invitation ?',
+  message: LINK_STOPS_WORKING,
+  confirmLabel: 'Révoquer',
+});

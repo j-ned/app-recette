@@ -101,6 +101,8 @@ export const InvitationRequestSchema = z.object({ token: InvitationTokenSchema }
 
 const InvitationDurationSchema = z.union([z.literal(1), z.literal(7), z.literal(30)]);
 
+export type InvitationDuration = z.infer<typeof InvitationDurationSchema>;
+
 export const IssueInvitationSchema = z
   .object({ durationDays: InvitationDurationSchema })
   .readonly();
@@ -108,6 +110,8 @@ export const IssueInvitationSchema = z
 export const IssuedInvitationSchema = z
   .object({ token: InvitationTokenSchema, expiresAt: z.iso.datetime() })
   .readonly();
+
+export type IssuedInvitation = z.infer<typeof IssuedInvitationSchema>;
 
 export const InvitationPreviewSchema = z
   .discriminatedUnion('status', [

@@ -57,3 +57,11 @@ export function toGroupView({
 export function successorOf(members: readonly GroupMember[], viewerId: string): GroupMember | null {
   return members.find((member) => member.id !== viewerId) ?? null;
 }
+
+export function invitationStatus(
+  invitation: Readonly<{ expiresAt: string }> | null,
+): string | null {
+  return invitation === null
+    ? null
+    : `Un lien est actif jusqu’au ${formatLongDate(invitation.expiresAt)}.`;
+}

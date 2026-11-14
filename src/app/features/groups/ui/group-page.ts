@@ -1,19 +1,29 @@
-import { Component, Injector, afterNextRender, inject, viewChild } from '@angular/core';
+import { Component, Injector, afterNextRender, inject, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import type { CreateGroupInput, InvitationDuration } from '../../../core/models/group.model';
 import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import type { MemberRow } from '../domain/group-view';
 import { GroupFacade } from '../group.facade';
 import { GroupActions } from './group-actions';
+import { GroupFormDialog } from './group-form-dialog';
 import { GroupMembers } from './group-members';
+import { InvitationPanel } from './invitation-panel';
+import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 const TITLE_CLASS =
   'text-3xl font-black tracking-tight break-words text-white focus:outline-none sm:text-4xl';
-const SECONDARY_CLASS =
-  'inline-block cursor-pointer rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
+const SECONDARY_CLASS = `inline-block ${SECONDARY_BUTTON_CLASS}`;
 
 @Component({
   selector: 'app-group-page',
-  imports: [FocusOnArrival, GroupActions, GroupMembers, RouterLink],
+  imports: [
+    FocusOnArrival,
+    GroupActions,
+    GroupFormDialog,
+    GroupMembers,
+    InvitationPanel,
+    RouterLink,
+  ],
   providers: [GroupFacade],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
@@ -46,8 +56,29 @@ const SECONDARY_CLASS =
           [members]="view.members"
           (removeRequested)="remove($event)"
         />
-        <app-group-actions (leaveRequested)="leave()" />
+        @if (view.isOwner) {
+          <app-invitation-panel
+            [status]="group.invitationStatus()"
+            [link]="group.link()"
+            (issueRequested)="issueLink($event)"
+            (revokeRequested)="revokeLink()"
+            (copyRequested)="copyLink()"
+          />
+        }
+        <app-group-actions
+          [isOwner]="view.isOwner"
+          (editRequested)="editing.set(true)"
+          (deleteRequested)="deleteGroup()"
+          (leaveRequested)="leave()"
+        />
       </section>
+      @if (editing()) {
+        <app-group-form-dialog
+          [group]="view"
+          (confirmed)="rename($event)"
+          (dismissed)="editing.set(false)"
+        />
+      }
     }
   `,
 })
@@ -57,6 +88,8 @@ export default class GroupPage {
   protected readonly secondaryClass = SECONDARY_CLASS;
   private readonly injector = inject(Injector);
   private readonly members = viewChild(GroupMembers);
+  private readonly invitations = viewChild(InvitationPanel);
+  protected readonly editing = signal(false);
 
   protected leave(): void {
     void this.group.leave();
@@ -65,5 +98,29 @@ export default class GroupPage {
   protected async remove(row: MemberRow): Promise<void> {
     if (!(await this.group.removeMember(row))) return;
     afterNextRender(() => this.members()?.focusHeading(), { injector: this.injector });
+  }
+
+  // La modale quitte le top layer avant l'envoi : le toast qui suit reste visible et annoncé.
+  protected rename(input: CreateGroupInput): void {
+    this.editing.set(false);
+    void this.group.rename(input);
+  }
+
+  protected deleteGroup(): void {
+    void this.group.deleteGroup();
+  }
+
+  protected issueLink(durationDays: InvitationDuration): void {
+    void this.group.issueLink(durationDays);
+  }
+
+  protected async revokeLink(): Promise<void> {
+    if (!(await this.group.revokeLink())) return;
+    afterNextRender(() => this.invitations()?.focusHeading(), { injector: this.injector });
+  }
+
+  protected async copyLink(): Promise<void> {
+    if (await this.group.copyLink()) return;
+    this.invitations()?.selectLinkForManualCopy();
   }
 }

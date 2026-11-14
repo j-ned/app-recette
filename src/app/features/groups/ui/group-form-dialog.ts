@@ -1,4 +1,4 @@
-import { Component, computed, output, signal } from '@angular/core';
+import { Component, computed, input, linkedSignal, output } from '@angular/core';
 import {
   type FieldState,
   FormField,
@@ -39,7 +39,9 @@ const describedBy = (field: string, error: string | null): string =>
         [formRoot]="groupForm"
         class="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6 text-sm text-zinc-300"
       >
-        <h2 id="group-form-title" class="text-lg font-bold text-white">Créer un groupe</h2>
+        <h2 id="group-form-title" class="text-lg font-bold text-white">
+          {{ editing() ? 'Modifier le groupe' : 'Créer un groupe' }}
+        </h2>
         <div class="space-y-1">
           <label for="group-name" class="block font-semibold text-zinc-300">Nom</label>
           <input
@@ -82,7 +84,7 @@ const describedBy = (field: string, error: string | null): string =>
             type="submit"
             class="cursor-pointer rounded-lg bg-red-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-red-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            Créer le groupe
+            {{ editing() ? 'Enregistrer' : 'Créer le groupe' }}
           </button>
           <button
             type="button"
@@ -97,13 +99,19 @@ const describedBy = (field: string, error: string | null): string =>
   `,
 })
 export class GroupFormDialog {
+  readonly group = input<CreateGroupInput | null>(null);
   readonly confirmed = output<CreateGroupInput>();
   readonly dismissed = output();
 
   protected readonly nameMax = GROUP_NAME_MAX;
   protected readonly descriptionMax = GROUP_DESCRIPTION_MAX;
 
-  private readonly draft = signal({ name: '', description: '' });
+  protected readonly editing = computed(() => this.group() !== null);
+
+  private readonly draft = linkedSignal(() => {
+    const group = this.group();
+    return { name: group?.name ?? '', description: group?.description ?? '' };
+  });
   protected readonly groupForm = form(
     this.draft,
     (path) => {

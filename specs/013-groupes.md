@@ -1381,7 +1381,154 @@ lecture seule`.
 - `supprime le groupe après confirmation : toast, retour à Mes groupes`.
 - `n’a aucune violation axe avec le panneau d’invitation ouvert`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 56 tests neufs (front seul), aucun test existant recalibré.
+
+- `src/app/features/groups/domain/invitation-link.spec.ts` (+3) : `invitationLink(origin, token)` rend
+  `<origine>/invitation#<jeton>` pour deux origines ; l'URL obtenue a pour chemin `/invitation`, une chaîne de
+  requête vide et le jeton en fragment seulement.
+- `src/app/features/groups/domain/group-view.spec.ts` (+5) : `invitationStatus(null)` → `null` ;
+  `invitationStatus({ expiresAt })` → « Un lien est actif jusqu’au 21 novembre 2026. », à l'heure de Paris
+  (`…21T22:59:59.999Z` → 21, `…21T23:00:00.000Z` → 22 novembre, `06-30T22:00Z` → 1 juillet).
+- `src/app/features/groups/domain/group-confirmations.spec.ts` (+2) : `linkReplacementRequest()` (« Remplacer le
+  lien d’invitation ? », « Le lien actuel cessera de fonctionner. », « Remplacer le lien ») ;
+  `linkRevocationRequest()` (« Révoquer le lien d’invitation ? », même message, « Révoquer »).
+- `src/app/features/groups/infra/http-groups.gateway.spec.ts` (+8) : `update(id, patch)` en `PATCH /api/groups/<id>`
+  (corps = patch, détail servi rendu, détail non conforme → `ZodError`) ; `remove(id)` en `DELETE` sur le chemin
+  encodé (`a/b?c` → `/api/groups/a%2Fb%3Fc`), sans corps, 204 → `undefined` ; `issueInvitation(id, d)` en `PUT
+/api/groups/<id>/invitation` corps `{ durationDays }` (`it.each` 1 / 7 / 30), lien servi rendu, jeton non conforme
+  → `ZodError` ; `revokeInvitation(id)` en `DELETE …/invitation`, sans corps, 204 → `undefined`.
+- `src/app/features/groups/ui/invitation-panel.spec.ts` (+22, application complète par `openAccountApp`, comme
+  `group-page.spec.ts`) : région « Inviter » (`h2`) de la propriétaire ; sans lien : radios « 1 jour » / « 7 jours »
+  / « 30 jours » du groupe « Durée du lien », 7 cochée, seul bouton « Créer le lien », aucun champ de lien ;
+  création → `PUT` `{ durationDays: 7 }` (puis 1 et 30 choisis), champ `readonly` « Lien d’invitation » valant
+  `${location.origin}/invitation#<jeton>`, mention « Ce lien ne sera plus affiché après avoir quitté la page. »,
+  « Un lien est actif jusqu’au 21 novembre 2026. », « Copier le lien », « Révoquer le lien », toast « Succès : Lien
+  d’invitation créé. », adresse inchangée ; second clic pendant l'émission → un seul `PUT` ; 403 `GROUP_OWNER_ONLY`
+  / 429 → toast, aucun lien, seul « Créer le lien » ; 404 → toast « Ce groupe n’existe plus… » et `/groupes`.
+  Secret : espion sur `HttpBackend.handle` posé avant l'émission (passant, rien n'est doublé) — `PUT` et `DELETE`
+  d'invitation envoyés, **aucune** requête (URL ou corps) ne contient le jeton, ni `router.url`,
+  `location.href`, `history.state` ; après `/groupes` puis retour, plus de champ ni de jeton dans le DOM ni dans
+  une valeur d'`input`, seule la date reste. Copie : presse-papiers de `userEvent.setup()` → toast « Succès : Lien
+  copié. » et lien relu par `navigator.clipboard.readText()` ; presse-papiers absent (propriété retirée, état
+  natif de jsdom) ou écriture refusée (`writeText` rejeté `NotAllowedError`) → champ focalisé, texte entier
+  sélectionné, décrit par « Copie impossible : le lien est sélectionné, copiez-le avec Ctrl+C ou un appui long. »,
+  aucun toast de copie. Lien actif (détail `invitation`) : « Un lien est actif jusqu’au 22 novembre 2026. »
+  (`…21T23:30Z`), aucun champ, boutons « Créer un nouveau lien », « Révoquer le lien » ; révoquer → `alertdialog`
+  modal « Révoquer le lien d’invitation ? » décrit par « Le lien actuel cessera de fonctionner. », « Révoquer » →
+  `DELETE` sans corps, toast « Succès : Lien révoqué. », seul « Créer le lien », focus sur `h2` « Inviter » ;
+  Annuler → aucune requête, focus rendu ; révoquer un lien tout juste créé efface le champ et la mention ; 404 →
+  `/groupes` ; nouveau lien → `alertdialog` « Remplacer le lien d’invitation ? », « Remplacer le lien » → `PUT`
+  `{ durationDays: 30 }`, nouveau lien et « … jusqu’au 14 décembre 2026. » ; Échap → aucun `PUT`, focus rendu.
+  Axe : lien tout juste créé, lien actif.
+- `src/app/features/groups/ui/group-page.spec.ts` (+16) : la propriétaire voit « Modifier », « Supprimer le
+  groupe », « Quitter le groupe ». Modifier : dialogue modal « Modifier le groupe », pré-rempli (« Famille Martin »,
+  « Les recettes du dimanche »), focus sur « Nom », compteurs `14/60` et `24/280`, boutons « Enregistrer » /
+  « Annuler » ; nom `  Famille Martin-Durand  ` et description vidée → `PATCH` `{ name: 'Famille Martin-Durand',
+description: null }`, détail servi → dialogue fermé, seul `h1` « Famille Martin-Durand », description retirée,
+  toast « Succès : Groupe modifié. », focus rendu à « Modifier » ; nom vide / description de 281 → erreur du schéma,
+  `aria-invalid`, focus, aucun `PATCH` ; Annuler / Échap → aucun `PATCH`, titre inchangé, focus rendu ; 403 / 429
+  → dialogue fermé, toast, titre inchangé ; 404 → `/groupes`. Supprimer : `alertdialog` modal « Supprimer « Famille
+  Martin » ? » décrit par « Ses membres en perdront l’accès. Cette action est définitive. », « Supprimer » →
+  `DELETE /api/groups/<id>` sans corps, `/groupes`, toast « Succès : Groupe supprimé. », focus sur « Mes groupes » ;
+  Annuler → aucune requête, focus rendu ; 404 → toast « Ce groupe n’existe plus… » et `/groupes` ; 403 → toast,
+  page inchangée ; second clic pendant la requête → un seul `DELETE`. Axe : dialogue de modification ouvert.
+- Harnais (qa) : `testing/groups-http.ts` — `isGroupUpdate`, `isGroupDeletion`, `isInvitationIssue`,
+  `isInvitationRevocation` (chemins encodés), `anIssuedInvitation` (validé par `IssuedInvitationSchema`), type
+  `ActiveInvitationBody` ; `aGroupDetail` accepte `invitation` (propriétaire seulement, `null` par défaut : appels
+  existants inchangés). Nouveau `testing/group-page.harness.ts` : personnes, sessions, `familleSeenBy` (lien actif
+  en 3ᵉ paramètre), `notFound`, `AXE_OPTIONS`, `openGroup` (+ `confirmation(opener)`), extraits **tels quels** de
+  `group-page.spec.ts` pour être partagés avec `invitation-panel.spec.ts`.
+
+Adaptation mécanique : `src/app/features/groups/ui/group-page.spec.ts` — en-tête (constantes, personnes, `openGroup`)
+déplacé dans `testing/group-page.harness.ts` et importé, 0 site d'appel modifié, aucune valeur attendue modifiée
+(diff des 23 tests existants : en-tête seulement, lignes 1 à 116).
+
+Sweep de contrat : `aGroupDetail` gagne `invitation` (défaut `null` inchangé) ; balayage de `aGroupDetail(`,
+`invitation` et `familleSeenBy(` dans `src/**` : `http-groups.gateway.spec.ts`, `group-card.spec.ts`,
+`group-view.spec.ts`, `group-confirmations.spec.ts`, `groups-page.spec.ts`, `group-page.spec.ts` appellent sans
+`invitation` → détail inchangé ; les mentions « invitation » de `groups-page.ts` / `.spec.ts` (aide pour rejoindre),
+`sign-up-page.spec.ts` et `recipe-feedback.spec.ts` sont étrangères aux groupes. Comportement modifié de la page
+(nouveaux boutons, panneau) : `group-page.spec.ts` « un membre ne voit … que Quitter le groupe » reste vrai (vue
+membre) ; « propose à la propriétaire de retirer… » compte les boutons nommés exactement « Retirer » (« Révoquer
+le lien » ne correspond pas) ; `rows()` exige **une seule** `<ul>` dans `main` (le panneau n'en ajoute pas).
+
+Écarts au plan, justifiés :
+
+- `invitation-panel.spec.ts` monte l'application entière (comme `group-page.spec.ts`), pas le panneau seul : ses
+  comportements traversent facade, confirmation, toasts et HTTP ; un montage isolé exigerait de doubler la facade.
+- Repli du presse-papiers (risque § 9) : **pas de renvoi**. L'absence est l'état natif de jsdom (`navigator.clipboard`
+  non défini ; la propriété est retirée en `afterEach` car `userEvent.setup()` y pose son presse-papiers) ; la copie
+  réussie passe par le presse-papiers de `userEvent.setup()` (relu, non doublé par nous) ; seul le refus double la
+  frontière, au plus près : `vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(NotAllowedError)` sur ce
+  presse-papiers. `clipboard.ts` n'a pas de spec isolé : ses trois issues sont prouvées par la page.
+- Révocation **confirmée** (brief de la session principale) alors que le plan ne prévoit de confirmation que pour
+  « Créer un nouveau lien » : `linkRevocationRequest` ajouté aux confirmations.
+- « Remplace le lien précédent » (brief) lu comme la confirmation du remplacement : titre « Remplacer le lien
+  d’invitation ? », message du plan § 6 « Le lien actuel cessera de fonctionner. ».
+- `invitation-duration.ts` sans spec (plan) : libellés, ordre et défaut prouvés par la page.
+
+Choix figés par les tests, absents du plan (à confirmer, sinon adapter avant le GREEN) : panneau en
+`<section aria-labelledby>` (région « Inviter ») ; `invitationStatus` rend `string | null` (aucun texte sans lien
+actif) ; boutons du panneau exactement `['Créer le lien']` sans lien, `['Créer un nouveau lien', 'Révoquer le lien']`
+avec lien actif ; libellé de confirmation « Remplacer le lien » ; après émission, la date affichée vient de la
+réponse (aucune relecture du détail) ; message de repli relié au champ par `aria-describedby` ; focus sur `h2`
+« Inviter » après révocation, rendu à « Modifier » après modification ; la modification envoie toujours nom **et**
+description ; 403 / 429 à la modification ferment le dialogue (comme le 409 de création) ; bouton « Enregistrer ».
+
+À faire au GREEN :
+
+- `core/models/group.model.ts` : exporter les types `IssuedInvitation` (`z.infer<typeof IssuedInvitationSchema>`) et
+  la durée (`1 | 7 | 30`, depuis `InvitationDurationSchema`) pour le port.
+- `domain/invitation-link.ts` (`invitationLink(origin, token)`, `tokenFromFragment` attendra T8),
+  `domain/invitation-duration.ts` (`INVITATION_DURATIONS`, forme de `ban-duration.ts`, défaut `'7'`),
+  `domain/group-view.ts` (`invitationStatus`, `formatLongDate`), `domain/group-confirmations.ts`
+  (`linkReplacementRequest()`, `linkRevocationRequest()`) — aucun `@angular/*` ni `core/http` dans `domain/**`.
+- `GroupsGateway` + `HttpGroupsGateway` : `update(id, patch: UpdateGroupInput)` (`GroupDetailSchema`),
+  `remove(id)` et `revokeInvitation(id)` (`map(() => undefined)`), `issueInvitation(id, durationDays)`
+  (`IssuedInvitationSchema`), ids par `encodeURIComponent`.
+- `infra/clipboard.ts` : `copyText(text): Promise<boolean>` (`navigator.clipboard?.writeText`, `false` si absent ou
+  rejeté, jamais `document.execCommand`).
+- `group-notices.ts` : « Groupe modifié. », « Groupe supprimé. », « Lien d’invitation créé. », « Lien copié. »,
+  « Lien révoqué. » (`success`).
+- `GroupFacade` : `rename`, `deleteGroup`, `issueLink(days)`, `revokeLink()`, `copyLink()` ; `issued` (lien affiché,
+  effacé à la révocation, perdu au départ de la page) ; détail mis à jour **localement** après modification,
+  émission et révocation (une relecture en vol bloque `settle`) ; confirmation avant la tâche `PendingTasks`,
+  navigation `/groupes` dans la tâche ; 404 → `GROUP_NOTICES.groupGone` + `/groupes` ; origine du lien lue par
+  `DOCUMENT` (`location.origin`).
+- `ui/invitation-panel.ts` (nouveau), `ui/group-actions.ts` (« Modifier », « Supprimer le groupe » pour la
+  propriétaire), `ui/group-form-dialog.ts` (mode modification : titre « Modifier le groupe », valeurs initiales,
+  bouton « Enregistrer » ; la création garde « Créer un groupe » / « Créer le groupe »), `ui/group-page.ts`. Pas de
+  `@defer` (blocs `Manual` en test) ; une seule `<ul>` dans `main` ; `h2` « Inviter » `tabindex="-1"` ; champ
+  `readonly` ; repli : `focus()` + `select()` du champ, message `id` référencé par son `aria-describedby`.
+- Icône `copy` (`icons.manifest.json` + `pnpm icons:build`) si le bouton en porte une ; son nom accessible reste
+  « Copier le lien ».
+- Typecheck attendu sans scaffold : `tsconfig.spec.json` 10 erreurs — `TS2307` `./invitation-link`, `TS2305`
+  `linkReplacementRequest` / `linkRevocationRequest` / `invitationStatus`, `TS2339` `update` × 2, `remove`,
+  `issueInvitation` × 2, `revokeInvitation` ; `tsconfig.app.json` et `tsconfig.server.json` verts. Lint : 19
+  `no-unsafe-*` en cascade dans ces quatre specs ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-14 14:06 après
+`pnpm ng cache clean` : échec de construction attendu — `Could not resolve "./invitation-link"`, `TS2305`
+`linkReplacementRequest` / `linkRevocationRequest` / `invitationStatus`, `TS2339` `update` / `remove` /
+`issueInvitation` / `revokeInvitation` sur `HttpGroupsGateway`, 18 tests neufs non collectés ; puis `pnpm run test
+--exclude` de `invitation-link.spec.ts`, `group-view.spec.ts`, `group-confirmations.spec.ts` et
+`http-groups.gateway.spec.ts` le 2026-11-14 14:06 : 38 failed / 2259 total, 2 fichiers en échec —
+`invitation-panel.spec.ts` 22, `group-page.spec.ts` 16). Nature des 38 échecs : `TestingLibraryElementError`
+uniquement — `Unable to find an accessible element with the role "region" and name "Inviter"` (20), `"button" and
+name "Modifier"` (11), `"button" and name "Supprimer le groupe"` (5), `"heading" and name "Inviter"` (2) ; aucune
+erreur de harnais. Les 2221 autres passent : la référence GREEN de T6 (2261) moins les 40 tests existants des quatre
+specs exclues, dont les 23 tests existants de `group-page.spec.ts` après déplacement de leur en-tête. Serveur non
+relancé (aucun fichier serveur touché).
+
+Régression (vérification au navigateur du GREEN, correctif hors test dans `ui/invitation-panel.ts` : `copy()` remet
+`copyFailed` à `false` avant d'émettre) — `invitation-panel.spec.ts` (+1) : `une copie réussie après un échec efface
+le message de repli` (premier « Copier le lien » avec `writeText` rejeté une fois → message de repli ; second clic
+accepté → toast « Succès : Lien copié. », message absent, champ sans `aria-describedby`, lien relu dans le
+presse-papiers). RED confirmé via `pnpm run test --include src/app/features/groups/ui/invitation-panel.spec.ts` le
+2026-11-14 14:49, ligne `this.copyFailed.set(false);` retirée temporairement : 1 failed / 23 total, `AssertionError:
+expected <p …(2)></p> to be null` (message de repli resté affiché) ; fichier restauré à l'identique (SHA-256
+`7213fe76…57b0` avant et après, fichier non suivi par git). Vert : `pnpm run test` complet le 2026-11-14 14:49 après
+`pnpm ng cache clean`, 2318 passed / 2318 total (100 fichiers).
 
 ### Tranche 8 — rejoindre par lien (front) et finitions
 
@@ -1575,6 +1722,48 @@ départ). Bundle initial 669,49 kB (+0,26 kB, uniquement `styles.css` : nouvelle
 initiaux identiques octet pour octet à HEAD) ; chunk lazy `groups-routes` 21,29 kB (+8,66 kB). Serveurs arrêtés (groupe
 de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
 
+### Tranche 7 — PASS (angular-expert, 2026-11-14)
+
+Build de production (`pnpm run build`, 0 avertissement) servi en statique sur 4201 (repli SPA, `/api` relayé), API sur 3001
+(script du bloc-notes de session, même montage qu’en T6 : PGlite en mémoire migré `0000 → 0010`, stores Drizzle, groupes par
+`createDrizzleGroupStore(db, (work) => db.transaction(work))`, `DATABASE_URL` retirée, aucune base distante). Ana et Bob
+inscrits et vérifiés ; par l’API, Ana crée « Famille Martin », Bob rejoint par un lien d’1 jour, puis Ana révoque ce lien.
+Navigateur intégré, Ana connectée, 800 px puis 375 px.
+
+1. Panneau sans lien : `h2` « Inviter », « Durée du lien » 1 / 7 / 30 jours (7 coché), seul bouton « Créer le lien ».
+2. Créer le lien → `PUT …/invitation` 200 ; champ `readonly` « Lien d’invitation » valant
+   `http://localhost:4201/invitation#<jeton>`, « Un lien est actif jusqu’au 21 novembre 2026. », « Ce lien ne sera plus
+   affiché après avoir quitté la page. », « Copier le lien », toast « Succès : Lien d’invitation créé. » ; `location.href`
+   inchangé (`/groupes/<id>`), `history.state` = `{"navigationId":1}` (sans jeton).
+3. Copier : le presse-papiers du navigateur intégré refuse l’écriture (`NotAllowedError: Write permission denied`, constaté
+   par un appel direct) → repli observé tel quel : champ focalisé, sélection `[0, 76]` (lien entier), `aria-describedby` →
+   « Copie impossible : le lien est sélectionné, copiez-le avec Ctrl+C ou un appui long. », aucun toast de copie. Branche de
+   succès : `writeText` remplacé dans la page par une fonction qui résout (doublure de la console, le navigateur intégré
+   n’accorde pas la permission) → toast « Succès : Lien copié. », lien reçu identique, message de repli retiré.
+4. Rechargement de la page : aucun champ de lien, jeton absent du DOM (`innerHTML`), seule « Un lien est actif jusqu’au
+   21 novembre 2026. » reste ; boutons « Créer un nouveau lien », « Révoquer le lien ».
+5. Remplacer : « 30 jours » puis « Créer un nouveau lien » → `alertdialog` « Remplacer le lien d’invitation ? » / « Le lien
+   actuel cessera de fonctionner. » → « Remplacer le lien » → `PUT` 200, nouveau lien affiché, « … jusqu’au 14 décembre 2026. », toast « Lien d’invitation créé. ».
+6. Révoquer : `alertdialog` « Révoquer le lien d’invitation ? » → « Révoquer » → `DELETE …/invitation` 204 ; champ et
+   mention retirés, seul « Créer le lien », focus sur `h2` « Inviter », toast « Succès : Lien révoqué. ».
+7. Modifier : dialogue « Modifier le groupe » pré-rempli (« Famille Martin » `14/60`, « Les recettes du dimanche » `24/280`),
+   focus sur « Nom », boutons « Enregistrer » / « Annuler » ; `  Famille Martin-Durand  ` → `PATCH` 200, dialogue fermé,
+   `h1` « Famille Martin-Durand », toast « Succès : Groupe modifié. », focus rendu à « Modifier ».
+8. 375 px : création d’un lien, refus puis succès de copie (le message de repli disparaît à la copie réussie),
+   `scrollWidth` = 375 (pas de défilement horizontal) ; « Supprimer le groupe » → `alertdialog` « Supprimer « Famille
+   Martin-Durand » ? » / « Ses membres en perdront l’accès. Cette action est définitive. » → « Supprimer » → `DELETE
+/api/groups/<id>` 204, `/groupes`, focus sur « Mes groupes », statut « Vous ne faites partie d’aucun groupe. », toast
+   « Succès : Groupe supprimé. », aucun `/invitation#` dans le DOM, `scrollWidth` = 375.
+
+Console : seules deux lignes `404` réseau, issues de la vérification de T6 dans le même onglet (les requêtes de cette tranche
+répondent toutes 2xx : `PUT` × 3, `DELETE …/invitation`, `PATCH`, `DELETE` du groupe). Journal de l’API (82 lignes) : 0 ligne
+`error` / `unhandled` ; les deux jetons émis dans la page aux étapes 2 et 5 n’apparaissent sur aucune ligne (`grep -c` → 0),
+les requêtes d’invitation sont journalisées sans jeton. Captures prises au navigateur intégré (lien émis, repli de copie,
+confirmation de remplacement, révocation, dialogue de modification, 375 px avec lien, confirmation de suppression, « Mes
+groupes » après suppression). Bundle initial 669,49 kB (±0,00 kB ; `main` identique à T6 hors noms de chunks, `styles.css`
+de même hachage) ; chunk lazy `groups-routes` 30,50 kB (+9,21 kB). Serveurs arrêtés (groupe de processus), `ss -ltnp` :
+3000, 3001, 4200, 4201 sans écouteur.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
@@ -1583,3 +1772,4 @@ de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
 - **Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)** : GREEN 2089 passed / 2089 total (serveur), 2143 passed / 2143 total (front) · refactor : lecture du détail du store Drizzle extraite en `detailFor(executor, …)` (consultation sur `db`, modification relue dans `tx`), départ Drizzle sorti en `leave` local (route de départ et `leaveAll`), suppression d’un groupe mémoire partagée en `dropGroup` (dernier départ, suppression), refus du propriétaire mémoire en `ownerActionOn` (modification, suppression) ; tests inchangés
 - **Tranche 5 — « Mes groupes » et création (front)** : GREEN 2201 passed / 2201 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,23 kB (+0,33 kB : entrée de route et hachage du sprite ; code des groupes dans le chunk lazy `groups-routes`, 12,63 kB) · refactor : erreur affichée et `aria-describedby` des champs du dialogue extraits en `shownError` / `describedBy` (nom, description) ; tests inchangés
 - **Tranche 6 — consulter, quitter et retirer (front)** : GREEN 2261 passed / 2261 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (+0,26 kB, `styles.css` seul) ; chunk lazy `groups-routes` 21,29 kB · refactor : classes du titre et des boutons secondaires des trois états de la page (introuvable, erreur, groupe) factorisées en `TITLE_CLASS` / `SECONDARY_CLASS`, paragraphe hors spécification retiré de « Groupe introuvable » ; tests inchangés
+- **Tranche 7 — inviter, modifier et supprimer (front)** : GREEN 2317 passed / 2317 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (±0,00 kB) ; chunk lazy `groups-routes` 30,50 kB · refactor : traitement d’échec commun de la facade extrait en `fail` (départ, modification, suppression, émission, révocation), classe des boutons secondaires partagée en `SECONDARY_BUTTON_CLASS` (`group-actions`, `group-members`, `invitation-panel`, `group-page`) ; tests inchangés · hors test, constaté au verify : le message de repli de copie est retiré quand une nouvelle copie est demandée (`InvitationPanel.copy`), sans test dédié (à couvrir par `qa`)

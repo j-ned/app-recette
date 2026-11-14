@@ -8,10 +8,15 @@ import {
   aGroupDetail,
   aGroupMember,
   aGroupSummary,
+  anIssuedInvitation,
   isGroupCreation,
+  isGroupDeletion,
   isGroupLeave,
   isGroupRead,
+  isGroupUpdate,
   isGroupsRead,
+  isInvitationIssue,
+  isInvitationRevocation,
   isMemberRemoval,
 } from '../testing/groups-http';
 import { HttpGroupsGateway } from './http-groups.gateway';
@@ -164,6 +169,76 @@ describe('HttpGroupsGateway', () => {
       expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/members/user%2Fbob`);
       expect(req.request.body).toBeNull();
       await expect(removed).resolves.toBeUndefined();
+    });
+    it('modifie le groupe en PATCH avec le patch reçu et rend le détail servi', async () => {
+      const served = aGroupDetail({ name: 'Famille Martin-Durand', description: null });
+      const updated = firstValueFrom(
+        gateway.update(GROUP_ID, { name: 'Famille Martin-Durand', description: null }),
+      );
+
+      const req = httpMock.expectOne(isGroupUpdate(GROUP_ID));
+      req.flush(served);
+
+      expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}`);
+      expect(req.request.body).toEqual({ name: 'Famille Martin-Durand', description: null });
+      await expect(updated).resolves.toEqual(served);
+    });
+
+    it('rejette un détail modifié qui ne respecte pas le schéma', async () => {
+      const updated = firstValueFrom(gateway.update(GROUP_ID, { name: 'Famille Martin-Durand' }));
+
+      httpMock.expectOne(isGroupUpdate(GROUP_ID)).flush({ ...aGroupDetail(), viewerRole: 'admin' });
+
+      await expect(updated).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it('supprime le groupe en DELETE sur son chemin encodé, sans corps, et se termine sans valeur', async () => {
+      const removed = firstValueFrom(gateway.remove('a/b?c'), { defaultValue: 'aucune émission' });
+
+      const req = httpMock.expectOne(isGroupDeletion('a/b?c'));
+      req.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(req.request.urlWithParams).toBe('/api/groups/a%2Fb%3Fc');
+      expect(req.request.body).toBeNull();
+      await expect(removed).resolves.toBeUndefined();
+    });
+
+    it.each([1, 7, 30] as const)(
+      'crée un lien d’invitation de %i jours en PUT, durée dans le corps, et rend le jeton servi',
+      async (durationDays) => {
+        const served = anIssuedInvitation();
+        const issued = firstValueFrom(gateway.issueInvitation(GROUP_ID, durationDays));
+
+        const req = httpMock.expectOne(isInvitationIssue(GROUP_ID));
+        req.flush(served);
+
+        expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/invitation`);
+        expect(req.request.body).toEqual({ durationDays });
+        await expect(issued).resolves.toEqual(served);
+      },
+    );
+
+    it('rejette un lien émis dont le jeton ne respecte pas le schéma', async () => {
+      const issued = firstValueFrom(gateway.issueInvitation(GROUP_ID, 7));
+
+      httpMock
+        .expectOne(isInvitationIssue(GROUP_ID))
+        .flush({ ...anIssuedInvitation(), token: 'trop-court' });
+
+      await expect(issued).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it('révoque le lien en DELETE sur l’invitation du groupe, sans corps, et se termine sans valeur', async () => {
+      const revoked = firstValueFrom(gateway.revokeInvitation(GROUP_ID), {
+        defaultValue: 'aucune émission',
+      });
+
+      const req = httpMock.expectOne(isInvitationRevocation(GROUP_ID));
+      req.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/invitation`);
+      expect(req.request.body).toBeNull();
+      await expect(revoked).resolves.toBeUndefined();
     });
   });
 });

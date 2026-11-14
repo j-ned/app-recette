@@ -1,18 +1,26 @@
-import { Component, output } from '@angular/core';
+import { Component, input, output } from '@angular/core';
+import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-group-actions',
   host: { class: 'flex flex-wrap gap-3' },
   template: `
-    <button
-      type="button"
-      (click)="leaveRequested.emit()"
-      class="cursor-pointer rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-    >
+    @if (isOwner()) {
+      <button type="button" (click)="editRequested.emit()" [class]="actionClass">Modifier</button>
+      <button type="button" (click)="deleteRequested.emit()" [class]="actionClass">
+        Supprimer le groupe
+      </button>
+    }
+    <button type="button" (click)="leaveRequested.emit()" [class]="actionClass">
       Quitter le groupe
     </button>
   `,
 })
 export class GroupActions {
+  readonly isOwner = input.required<boolean>();
+  readonly editRequested = output();
+  readonly deleteRequested = output();
   readonly leaveRequested = output();
+
+  protected readonly actionClass = SECONDARY_BUTTON_CLASS;
 }

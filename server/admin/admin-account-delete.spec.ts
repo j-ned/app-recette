@@ -10,6 +10,7 @@ import { type UploadPurpose, UploadTicketSchema } from '../../src/app/core/model
 import { eraseAccountData } from '../account/account-erasure.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
+import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
@@ -21,6 +22,16 @@ import { type Clock, systemClock } from '../rate-limit.js';
 import { type AdminScene, anAdminUser, openAdminSession } from '../testing/admin.js';
 import { aCommentInput } from '../testing/comment-builder.js';
 import { CookieJar } from '../testing/cookies.js';
+import { aCreateGroupInput } from '../testing/group-builder.js';
+import {
+  createGroup,
+  groupPath,
+  groupsPath,
+  invitationPreviewPath,
+  issueLink,
+  joinWith,
+  jsonRequest,
+} from '../testing/groups.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { migratedPglite } from '../testing/pglite.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
@@ -45,6 +56,11 @@ const CARL = aTestUser({
   name: 'Carl',
   email: 'carl@famille.example',
   password: 'pain-perdu-du-matin',
+});
+const DORA = aTestUser({
+  name: 'Dora',
+  email: 'dora@famille.example',
+  password: 'radis-velo-parapluie',
 });
 const EVE = anAdminUser({ name: 'Eve', email: 'eve@famille.example' });
 
@@ -80,6 +96,7 @@ async function erasureScene(): Promise<ErasureScene> {
   const favorites = createDrizzleFavoriteStore(db);
   const comments = createDrizzleCommentStore(db);
   const votes = createDrizzleVoteStore(db);
+  const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
   const storage = new OutageImageStorage();
   const photos = createPhotoLibrary({
     storage,
@@ -88,10 +105,10 @@ async function erasureScene(): Promise<ErasureScene> {
     publicBaseUrl: TEST_PHOTOS_BASE_URL,
   });
   const testApp = buildTestApp(
-    { store: recipes, favorites, comments, votes, photos, clock: frozenClock },
+    { store: recipes, favorites, comments, votes, photos, groups, clock: frozenClock },
     {
       database: { kind: 'drizzle', db },
-      eraseAccountData: eraseAccountData({ recipes, favorites, comments, votes, photos }),
+      eraseAccountData: eraseAccountData({ recipes, favorites, comments, votes, photos, groups }),
     },
   );
   return { ...testApp, db, storage, dispose: () => client.close() };
@@ -371,6 +388,56 @@ describe('DELETE /api/admin/accounts/:id — supprimer un compte', () => {
     expect(await sessionEmailOf(scene, carl.cookie)).toBe(CARL.email);
     expect(await sessionEmailOf(scene, admin.cookie)).toBe(admin.email);
     expect(await rowsOf(scene, carl.userId)).toMatchObject({ users: 1, recipes: 1, uploads: 2 });
+  });
+
+  it('transmet les groupes du compte supprimé au plus ancien membre et supprime ceux où il était seul, sans toucher aux groupes des autres', async () => {
+    const bob = await openSession(scene, BOB);
+    const carl = await openSession(scene, CARL);
+    const dora = await openSession(scene, DORA);
+    const family = await createGroup(bob, aCreateGroupInput({ name: 'Famille Martin' }));
+    const familyLink = await issueLink(bob, family);
+    await joinWith(carl, familyLink);
+    await joinWith(dora, familyLink);
+    const aloneLink = await issueLink(
+      bob,
+      await createGroup(bob, aCreateGroupInput({ name: 'Carnet de Bob' })),
+    );
+    const carls = await createGroup(carl, aCreateGroupInput({ name: 'Amis du jeudi' }));
+    await joinWith(bob, await issueLink(carl, carls));
+
+    const res = await deleteAccount(admin, bob.userId);
+
+    expect(res.status).toBe(204);
+    const carlsList = await carl.request(groupsPath);
+    expect(await carlsList.json()).toEqual([
+      { id: carls, name: 'Amis du jeudi', memberCount: 1, role: 'owner' },
+      { id: family, name: 'Famille Martin', memberCount: 2, role: 'owner' },
+    ]);
+    const familyDetail = await dora.request(groupPath(family));
+    expect(await familyDetail.json()).toEqual({
+      viewerRole: 'member',
+      id: family,
+      name: 'Famille Martin',
+      description: 'Les recettes du dimanche',
+      members: [
+        { id: carl.userId, name: 'Carl', role: 'owner', joinedAt: AT, isViewer: false },
+        { id: dora.userId, name: 'Dora', role: 'member', joinedAt: AT, isViewer: true },
+      ],
+    });
+    const carlsDetail = await carl.request(groupPath(carls));
+    expect(await carlsDetail.json()).toMatchObject({
+      members: [{ id: carl.userId, role: 'owner' }],
+      invitation: { expiresAt: new Date(NOW + 7 * 86_400_000).toISOString() },
+    });
+    expect(
+      await scene.db
+        .select({ id: schema.groups.id })
+        .from(schema.groups)
+        .orderBy(schema.groups.name),
+    ).toEqual([{ id: carls }, { id: family }]);
+    expect(
+      (await dora.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink }))).status,
+    ).toBe(404);
   });
 
   it('déconnecte le compte supprimé, qui ne peut plus se connecter', async () => {

@@ -62,6 +62,7 @@ function publishedRecipesNotice({ recipes, hasMore }: MyRecipes): string {
       <p class="text-sm text-zinc-300">
         Vos informations, vos favoris et vos recettes publiées seront effacés.
       </p>
+      <p class="text-sm text-zinc-300">Vos groupes passent à leur membre le plus ancien.</p>
       <p class="text-sm font-semibold text-zinc-100">
         Cette action est définitive et ne peut pas être annulée.
       </p>

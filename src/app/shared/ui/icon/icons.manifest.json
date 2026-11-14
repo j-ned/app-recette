@@ -127,6 +127,14 @@
     "phosphor": "user-gear",
     "weight": "fill"
   },
+  "users-three": {
+    "phosphor": "users-three",
+    "weight": "bold"
+  },
+  "users-three-fill": {
+    "phosphor": "users-three",
+    "weight": "fill"
+  },
   "warning-fill": {
     "phosphor": "warning",
     "weight": "fill"

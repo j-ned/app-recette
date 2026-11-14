@@ -44,7 +44,7 @@ const zodNamespaceImport = {
 export default defineConfig(
   { ignores: ['dist/', '.angular/', 'coverage/', 'node_modules/', '.claude/', 'api/_bundle/'] },
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.mts'],
     extends: [
       eslint.configs.recommended,
       tseslint.configs.strictTypeChecked,

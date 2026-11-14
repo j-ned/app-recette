@@ -2,6 +2,7 @@ import type { UserId } from '../auth/auth-service.js';
 import type { CommentStore } from '../feedback/comment-store.js';
 import type { VoteStore } from '../feedback/vote-store.js';
 import type { FavoriteStore } from '../favorites/favorite-store.js';
+import type { GroupStore } from '../groups/group-store.js';
 import type { PhotoLibrary } from '../images/photo-library.js';
 import type { RecipeStore } from '../store.js';
 
@@ -10,6 +11,7 @@ interface ErasurePorts {
   readonly favorites: FavoriteStore;
   readonly comments: CommentStore;
   readonly votes: VoteStore;
+  readonly groups: Pick<GroupStore, 'leaveAll'>;
   readonly photos?: Pick<PhotoLibrary, 'eraseAllOf'> | undefined;
 }
 
@@ -17,9 +19,18 @@ interface ErasurePorts {
  * Sans transaction : chaque étape est idempotente, une demande relancée termine l'effacement.
  * Les photos partent en premier : une panne de stockage laisse le compte entier.
  */
-export function eraseAccountData({ recipes, favorites, comments, votes, photos }: ErasurePorts) {
+export function eraseAccountData({
+  recipes,
+  favorites,
+  comments,
+  votes,
+  photos,
+  groups,
+}: ErasurePorts) {
   return async (userId: UserId): Promise<void> => {
     await photos?.eraseAllOf(userId);
+    // Avant la cascade de la suppression du compte, qui effacerait ses adhésions sans transmettre la propriété.
+    await groups.leaveAll(userId);
     await favorites.clear(userId);
     await votes.clear(userId);
     await comments.clearAuthoredBy(userId);

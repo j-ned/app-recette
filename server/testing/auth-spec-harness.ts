@@ -9,6 +9,7 @@ import * as schema from '../db/schema.js';
 import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
 import { createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore } from '../feedback/vote-store.js';
+import { createInMemoryGroupStore } from '../groups/group-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import { createInMemoryStore } from '../store.js';
 import { CookieJar, setCookies, type SetCookie } from './cookies.js';
@@ -77,6 +78,7 @@ export function buildAuthApp(
     favorites: createInMemoryFavoriteStore(store),
     votes: createInMemoryVoteStore(store),
     comments: createInMemoryCommentStore(store),
+    groups: createInMemoryGroupStore(),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [config.origin],
     rateLimiter,

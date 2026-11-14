@@ -984,7 +984,7 @@ describe('AdminPage — /admin', () => {
     const PAGE = anAccountPage([ANA, BOB, CHLOE, DENIS, EMMA]);
     const DELETE_TITLE = 'Supprimer le compte de Bob Martin ?';
     const DELETE_MESSAGE =
-      'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Cette action est définitive.';
+      'Ses recettes, photos, favoris, commentaires et votes seront supprimés. Ses groupes passent à leur membre le plus ancien. Cette action est définitive.';
 
     const openForDeletion = async () => {
       const app = await openAdmin(PAGE);

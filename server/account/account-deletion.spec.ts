@@ -12,6 +12,7 @@ import { UserIdSchema } from '../auth/auth-service.js';
 import { createAuth } from '../auth/auth.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
+import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
@@ -20,6 +21,7 @@ import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
 import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
+import { createInMemoryGroupStore, type GroupStore } from '../groups/group-store.js';
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
@@ -28,6 +30,16 @@ import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCommentInput } from '../testing/comment-builder.js';
+import { aCreateGroupInput } from '../testing/group-builder.js';
+import {
+  createGroup,
+  groupPath,
+  groupsPath,
+  invitationPreviewPath,
+  issueLink,
+  joinWith,
+  jsonRequest,
+} from '../testing/groups.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -56,6 +68,12 @@ const bob = aTestUser({
   password: 'cheval-batterie-agrafe',
 });
 
+const cleo = aTestUser({
+  name: 'Cléo',
+  email: 'cleo@famille.example',
+  password: 'radis-velo-parapluie',
+});
+
 const demoIds = INITIAL_RECIPES.map((recipe) => recipe.id);
 const [demo] = demoIds;
 assert(demo, 'au moins une recette de démonstration');
@@ -79,8 +97,9 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   const recipes = createDrizzleStore(db);
   const favorites = createDrizzleFavoriteStore(db);
   const feedback = drizzleFeedback(db);
+  const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
   return {
-    ...assemble({ kind: 'drizzle', db }, { recipes, favorites, ...feedback }),
+    ...assemble({ kind: 'drizzle', db }, { recipes, favorites, groups, ...feedback }),
     db,
     dispose: () => client.close(),
   };
@@ -90,7 +109,10 @@ function memoryHarness(): Promise<DeletionHarness> {
   const recipes = createInMemoryStore();
   const favorites = createInMemoryFavoriteStore(recipes);
   return Promise.resolve({
-    ...assemble({ kind: 'memory' }, { recipes, favorites, ...memoryFeedback(recipes) }),
+    ...assemble(
+      { kind: 'memory' },
+      { recipes, favorites, groups: createInMemoryGroupStore(), ...memoryFeedback(recipes) },
+    ),
     db: null,
     dispose: () => Promise.resolve(),
   });
@@ -101,6 +123,7 @@ interface AccountData {
   readonly favorites: FavoriteStore;
   readonly comments: CommentStore;
   readonly votes: VoteStore;
+  readonly groups: GroupStore;
   readonly photos?: PhotoLibrary;
 }
 
@@ -137,6 +160,7 @@ function assemble(
     favorites: ports.favorites,
     votes: ports.votes,
     comments: ports.comments,
+    groups: ports.groups,
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,
@@ -259,6 +283,48 @@ async function enableTwoFactor({ app }: TestApp, session: TestSession): Promise<
   return jar.header();
 }
 
+/** Ana fonde un groupe que rejoignent Bob puis Cléo, en garde un pour elle seule, et a rejoint celui de Bob. */
+async function anaInThreeGroups(
+  anaSession: TestSession,
+  bobSession: TestSession,
+  cleoSession: TestSession,
+) {
+  const family = await createGroup(anaSession, aCreateGroupInput({ name: 'Famille Martin' }));
+  const familyLink = await issueLink(anaSession, family);
+  await joinWith(bobSession, familyLink);
+  await joinWith(cleoSession, familyLink);
+  const aloneLink = await issueLink(
+    anaSession,
+    await createGroup(anaSession, aCreateGroupInput({ name: 'Carnet d’Ana' })),
+  );
+  const bobs = await createGroup(bobSession, aCreateGroupInput({ name: 'Amis du jeudi' }));
+  await joinWith(anaSession, await issueLink(bobSession, bobs));
+  return { family, aloneLink, bobs };
+}
+
+async function groupsOf(session: TestSession): Promise<unknown> {
+  const res = await session.request(groupsPath);
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+const GroupDetailRolesSchema = z.object({
+  viewerRole: z.string(),
+  members: z.array(z.object({ name: z.string(), role: z.string() })),
+  invitation: z.object({ expiresAt: z.string() }).nullable().optional(),
+});
+
+async function rolesIn(session: TestSession, groupId: string) {
+  const res = await session.request(groupPath(groupId));
+  expect(res.status).toBe(200);
+  const { viewerRole, members, invitation } = GroupDetailRolesSchema.parse(await res.json());
+  return {
+    viewerRole,
+    members: members.map(({ name, role }) => [name, role]),
+    hasLink: invitation?.expiresAt !== undefined,
+  };
+}
+
 describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name, makeHarness) => {
   let harness: DeletionHarness;
 
@@ -334,6 +400,38 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
     expect((await harness.app.request(`/api/recipes/${tarte}/comments`)).status).toBe(404);
     expect(await tallyOn(other, demo)).toEqual({ up: 1, down: 0, mine: 1 });
     expect(await tallyOn(other, gratin)).toEqual({ up: 0, down: 0, mine: null });
+  });
+
+  it('supprimer son compte transmet ses groupes au plus ancien membre et supprime ceux où il était seul, sans toucher aux groupes des autres', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const third = await openSession(harness, cleo);
+    const { family, aloneLink, bobs } = await anaInThreeGroups(session, other, third);
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    expect(await groupsOf(other)).toEqual([
+      { id: bobs, name: 'Amis du jeudi', memberCount: 1, role: 'owner' },
+      { id: family, name: 'Famille Martin', memberCount: 2, role: 'owner' },
+    ]);
+    expect(await rolesIn(third, family)).toEqual({
+      viewerRole: 'member',
+      members: [
+        ['Bob', 'owner'],
+        ['Cléo', 'member'],
+      ],
+      hasLink: false,
+    });
+    expect(await rolesIn(other, bobs)).toEqual({
+      viewerRole: 'owner',
+      members: [['Bob', 'owner']],
+      hasLink: true,
+    });
+    expect(
+      (await third.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink })))
+        .status,
+    ).toBe(404);
   });
 
   it('supprime au seul mot de passe un compte protégé par la 2FA, qui ne se connecte plus', async () => {
@@ -531,6 +629,30 @@ describe('Suppression du compte — Postgres : lignes effacées en base', () => 
       .where(eq(schema.recipes.ownerId, userId)),
   });
 
+  it('efface ses adhésions et les groupes où il était seul, garde ceux qu’il transmet', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const third = await openSession(harness, cleo);
+    const { family, bobs } = await anaInThreeGroups(session, other, third);
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    expect(
+      await db.select({ id: schema.groups.id }).from(schema.groups).orderBy(schema.groups.name),
+    ).toEqual([{ id: bobs }, { id: family }]);
+    expect(
+      await db
+        .select({ groupId: schema.groupMembers.groupId, role: schema.groupMembers.role })
+        .from(schema.groupMembers)
+        .where(eq(schema.groupMembers.userId, other.userId))
+        .orderBy(schema.groupMembers.seq),
+    ).toEqual([
+      { groupId: family, role: 'owner' },
+      { groupId: bobs, role: 'owner' },
+    ]);
+  });
+
   it('efface l’utilisateur, ses sessions, ses comptes liés, sa 2FA, ses favoris et ses recettes', async () => {
     const session = await openSession(harness, ana);
     await publish(session, 'Tarte aux pommes');
@@ -604,7 +726,12 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
     return Promise.resolve({
       ...withPhotoLibrary(
         { kind: 'memory' },
-        { recipes, favorites, ...memoryFeedback(recipes) },
+        {
+          recipes,
+          favorites,
+          groups: createInMemoryGroupStore(),
+          ...memoryFeedback(recipes),
+        },
         createInMemoryUploadStore(),
       ),
       db: null,
@@ -621,6 +748,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
         {
           recipes: createDrizzleStore(db),
           favorites: createDrizzleFavoriteStore(db),
+          groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
           ...drizzleFeedback(db),
         },
         createDrizzleUploadStore(db),

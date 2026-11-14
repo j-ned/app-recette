@@ -22,6 +22,8 @@ import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
+import { groupRoutes } from './groups/group-routes.js';
+import type { GroupStore } from './groups/group-store.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
 import { readScopeOf } from './moderation/read-scope.js';
@@ -49,6 +51,7 @@ export interface AppDeps {
   readonly favorites: FavoriteStore;
   readonly votes: VoteStore;
   readonly comments: CommentStore;
+  readonly groups: GroupStore;
   readonly securityLog: SecurityLog;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;
@@ -63,6 +66,10 @@ const UPLOADS_PER_MINUTE = 20;
 const VOTES_PER_MINUTE = 30;
 const COMMENTS_PER_MINUTE = 5;
 const ADMIN_REQUESTS_PER_MINUTE = 60;
+const GROUP_CREATIONS_PER_MINUTE = 5;
+const GROUP_INVITES_PER_MINUTE = 10;
+/** Partagé par l'aperçu et l'adhésion : borne l'essai de jetons depuis une IP. */
+const GROUP_JOINS_PER_MINUTE = 10;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -149,7 +156,14 @@ export function createApp(deps: AppDeps) {
   const corsForAllowedOrigins: MiddlewareHandler = (c, next) =>
     origins.includes(c.req.header('origin') ?? '') ? corsWithCredentials(c, next) : next();
 
-  app.use('*', logger());
+  // Résolu à chaque ligne : `logger()` figerait le `console.log` présent à la construction de l'app.
+  app.use(
+    '*',
+    logger((line) => {
+      // eslint-disable-next-line no-console -- guardrail-allow: même sortie que le `logger()` par défaut ; `info` est réservé au journal de sécurité JSON.
+      console.log(line);
+    }),
+  );
   app.use('*', secureHeaders());
   app.use('*', corsForAllowedOrigins);
   app.use('/api/*', csrf({ origin: origins }));
@@ -343,6 +357,17 @@ export function createApp(deps: AppDeps) {
       ...deps,
       voteLimit: limit('vote', VOTES_PER_MINUTE),
       commentLimit: limit('comment', COMMENTS_PER_MINUTE),
+      writeLimit,
+    }),
+  );
+
+  app.route(
+    '/api',
+    groupRoutes({
+      ...deps,
+      groupCreateLimit: limit('group-create', GROUP_CREATIONS_PER_MINUTE),
+      groupInviteLimit: limit('group-invite', GROUP_INVITES_PER_MINUTE),
+      groupJoinLimit: limit('group-join', GROUP_JOINS_PER_MINUTE),
       writeLimit,
     }),
   );

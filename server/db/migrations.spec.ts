@@ -998,6 +998,309 @@ describe('migrations', () => {
     ]);
   });
 
+  it('créent les tables des groupes, des adhésions et des invitations depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnDetailsOf(client, 'groups')).toEqual([
+      {
+        column_name: 'created_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      { column_name: 'description', data_type: 'text', is_nullable: 'YES', column_default: null },
+      { column_name: 'id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'name', data_type: 'text', is_nullable: 'NO', column_default: null },
+    ]);
+    expect(await columnDetailsOf(client, 'group_members')).toEqual([
+      { column_name: 'group_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      {
+        column_name: 'joined_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      { column_name: 'role', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'seq', data_type: 'bigint', is_nullable: 'NO', column_default: null },
+      { column_name: 'user_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+    ]);
+    expect(await columnDetailsOf(client, 'group_invitations')).toEqual([
+      {
+        column_name: 'created_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      {
+        column_name: 'expires_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      { column_name: 'group_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+      { column_name: 'token_hash', data_type: 'text', is_nullable: 'NO', column_default: null },
+    ]);
+    expect(await primaryKeyOf(client, 'groups')).toEqual(['id']);
+    expect(await primaryKeyOf(client, 'group_members')).toEqual(['group_id', 'user_id']);
+    expect(await primaryKeyOf(client, 'group_invitations')).toEqual(['group_id']);
+    expect(await foreignKeysOf(client, 'group_members')).toEqual([
+      {
+        column_name: 'group_id',
+        foreign_table: 'groups',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'user_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await foreignKeysOf(client, 'group_invitations')).toEqual([
+      {
+        column_name: 'group_id',
+        foreign_table: 'groups',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    const identity = await client.query(
+      `SELECT is_identity, identity_generation FROM information_schema.columns
+       WHERE table_name = 'group_members' AND column_name = 'seq'`,
+    );
+    expect(identity.rows).toEqual([{ is_identity: 'YES', identity_generation: 'ALWAYS' }]);
+    const precisions = await client.query(
+      `SELECT table_name, column_name, datetime_precision FROM information_schema.columns
+       WHERE table_name IN ('groups', 'group_members', 'group_invitations')
+         AND data_type LIKE 'timestamp%'
+       ORDER BY table_name, column_name`,
+    );
+    expect(precisions.rows).toEqual([
+      { table_name: 'group_invitations', column_name: 'created_at', datetime_precision: 3 },
+      { table_name: 'group_invitations', column_name: 'expires_at', datetime_precision: 3 },
+      { table_name: 'group_members', column_name: 'joined_at', datetime_precision: 3 },
+      { table_name: 'groups', column_name: 'created_at', datetime_precision: 3 },
+    ]);
+    const indexes = await client.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE tablename IN ('groups', 'group_members', 'group_invitations')
+         AND indexname NOT LIKE '%_pk' AND indexname NOT LIKE '%_pkey'
+       ORDER BY indexname`,
+    );
+    expect(indexes.rows).toEqual([
+      {
+        indexname: 'group_invitations_token_hash_idx',
+        indexdef: expect.stringMatching(/^CREATE UNIQUE INDEX .* \(token_hash\)$/) as unknown,
+      },
+      {
+        indexname: 'group_members_one_owner_idx',
+        indexdef: expect.stringMatching(
+          /^CREATE UNIQUE INDEX .* \(group_id\) WHERE \(role = 'owner'::text\)$/,
+        ) as unknown,
+      },
+      {
+        indexname: 'group_members_user_id_idx',
+        indexdef: expect.stringMatching(/^CREATE INDEX .* \(user_id\)$/) as unknown,
+      },
+    ]);
+    const checks = await client.query(
+      `SELECT conname FROM pg_constraint
+       WHERE contype = 'c'
+         AND conrelid IN ('groups'::regclass, 'group_members'::regclass,
+           'group_invitations'::regclass)
+       ORDER BY conname`,
+    );
+    expect(checks.rows).toEqual([
+      { conname: 'group_invitations_token_hash_check' },
+      { conname: 'group_members_role_check' },
+      { conname: 'groups_description_check' },
+      { conname: 'groups_name_check' },
+    ]);
+  });
+
+  describe('contraintes des groupes', () => {
+    const TOKEN_HASH = 'a'.repeat(43);
+
+    const migratedWithAnaAndBob = async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(`
+        INSERT INTO users (id, name, email) VALUES
+          ('user-ana', 'Ana', 'ana@famille.example'),
+          ('user-bob', 'Bob', 'bob@famille.example');
+      `);
+    };
+    const insertGroup = (id: string, name: string, description: string | null) =>
+      client.query(
+        `INSERT INTO groups (id, name, description, created_at)
+         VALUES ($1, $2, $3, '2026-11-14T09:30:00.000Z')`,
+        [id, name, description],
+      );
+    const insertMember = (groupId: string, userId: string, role: string) =>
+      client.query(
+        `INSERT INTO group_members (group_id, user_id, role, joined_at)
+         VALUES ($1, $2, $3, '2026-11-14T09:30:00.000Z')`,
+        [groupId, userId, role],
+      );
+    const insertInvitation = (groupId: string, tokenHash: string) =>
+      client.query(
+        `INSERT INTO group_invitations (group_id, token_hash, expires_at, created_at)
+         VALUES ($1, $2, '2026-11-21T09:30:00.000Z', '2026-11-14T09:30:00.000Z')`,
+        [groupId, tokenHash],
+      );
+
+    it('acceptent un groupe au nom de 60 caractères et à la description de 280, et ses adhésions numérotées par arrivée', async () => {
+      await migratedWithAnaAndBob();
+
+      await insertGroup('g-1', 'é'.repeat(60), 'é'.repeat(280));
+      await insertMember('g-1', 'user-ana', 'owner');
+      await insertMember('g-1', 'user-bob', 'member');
+      await insertInvitation('g-1', TOKEN_HASH);
+
+      const members = await client.query(
+        `SELECT user_id, role FROM group_members ORDER BY seq DESC`,
+      );
+      expect(members.rows).toEqual([
+        { user_id: 'user-bob', role: 'member' },
+        { user_id: 'user-ana', role: 'owner' },
+      ]);
+      expect((await client.query(`SELECT group_id FROM group_invitations`)).rows).toEqual([
+        { group_id: 'g-1' },
+      ]);
+    });
+
+    it('refusent un second propriétaire et une adhésion en double dans un même groupe', async () => {
+      await migratedWithAnaAndBob();
+      await insertGroup('g-1', 'Famille Martin', null);
+      await insertMember('g-1', 'user-ana', 'owner');
+
+      await expect(insertMember('g-1', 'user-bob', 'owner')).rejects.toThrow(
+        /group_members_one_owner_idx/,
+      );
+      await expect(insertMember('g-1', 'user-ana', 'member')).rejects.toThrow(
+        /group_members_group_id_user_id_pk/,
+      );
+      await insertGroup('g-2', 'Amis du jeudi', null);
+      await insertMember('g-2', 'user-bob', 'owner');
+      expect(
+        (await client.query(`SELECT group_id, user_id, role FROM group_members ORDER BY group_id`))
+          .rows,
+      ).toEqual([
+        { group_id: 'g-1', user_id: 'user-ana', role: 'owner' },
+        { group_id: 'g-2', user_id: 'user-bob', role: 'owner' },
+      ]);
+    });
+
+    it.each([
+      ['un nom vide', '', null, /groups_name_check/],
+      ['un nom de 61 caractères', 'é'.repeat(61), null, /groups_name_check/],
+      ['une description vide', 'Famille Martin', '', /groups_description_check/],
+      [
+        'une description de 281 caractères',
+        'Famille Martin',
+        'é'.repeat(281),
+        /groups_description_check/,
+      ],
+    ])('refusent un groupe avec %s', async (_case, name, description, constraint) => {
+      await migratedWithAnaAndBob();
+
+      await expect(insertGroup('g-1', name, description)).rejects.toThrow(constraint);
+    });
+
+    it.each(['admin', 'Owner', ''])('refusent le rôle d’adhésion « %s »', async (role) => {
+      await migratedWithAnaAndBob();
+      await insertGroup('g-1', 'Famille Martin', null);
+
+      await expect(insertMember('g-1', 'user-ana', role)).rejects.toThrow(
+        /group_members_role_check/,
+      );
+    });
+
+    it.each([
+      ['de 42 caractères', 'a'.repeat(42), /group_invitations_token_hash_check/],
+      ['de 44 caractères', 'a'.repeat(44), /group_invitations_token_hash_check/],
+    ])('refusent une empreinte de lien %s', async (_case, tokenHash, constraint) => {
+      await migratedWithAnaAndBob();
+      await insertGroup('g-1', 'Famille Martin', null);
+
+      await expect(insertInvitation('g-1', tokenHash)).rejects.toThrow(constraint);
+    });
+
+    it('refusent deux liens de même empreinte', async () => {
+      await migratedWithAnaAndBob();
+      await insertGroup('g-1', 'Famille Martin', null);
+      await insertGroup('g-2', 'Amis du jeudi', null);
+      await insertInvitation('g-1', TOKEN_HASH);
+
+      await expect(insertInvitation('g-2', TOKEN_HASH)).rejects.toThrow(
+        /group_invitations_token_hash_idx/,
+      );
+    });
+
+    it('suppriment adhésions et lien avec leur groupe, et l’adhésion avec son compte', async () => {
+      await migratedWithAnaAndBob();
+      await insertGroup('g-1', 'Famille Martin', null);
+      await insertGroup('g-2', 'Amis du jeudi', null);
+      await insertMember('g-1', 'user-ana', 'owner');
+      await insertMember('g-1', 'user-bob', 'member');
+      await insertMember('g-2', 'user-bob', 'owner');
+      await insertMember('g-2', 'user-ana', 'member');
+      await insertInvitation('g-1', TOKEN_HASH);
+      await insertInvitation('g-2', 'b'.repeat(43));
+
+      await client.exec(`DELETE FROM groups WHERE id = 'g-1'`);
+      await client.exec(`DELETE FROM users WHERE id = 'user-ana'`);
+
+      expect((await client.query(`SELECT id FROM groups`)).rows).toEqual([{ id: 'g-2' }]);
+      expect(
+        (await client.query(`SELECT group_id, user_id, role FROM group_members`)).rows,
+      ).toEqual([{ group_id: 'g-2', user_id: 'user-bob', role: 'owner' }]);
+      expect((await client.query(`SELECT group_id FROM group_invitations`)).rows).toEqual([
+        { group_id: 'g-2' },
+      ]);
+    });
+  });
+
+  it('s’appliquent sur le schéma déployé (0000 → 0009) sans toucher aux données, tables des groupes vides', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0009_complete_micromacro');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana');
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'soupe');
+      INSERT INTO recipe_comments (id, recipe_id, author_id, kind, body)
+      VALUES ('c-ana', 'soupe', 'user-ana', 'avis', 'Parfaite.');
+    `);
+    expect(await publicTables(client)).not.toContain('groups');
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT id, email FROM users`)).rows).toEqual([
+      { id: 'user-ana', email: 'ana@famille.example' },
+    ]);
+    expect((await client.query(`SELECT id, owner_id, hidden_at FROM recipes`)).rows).toEqual([
+      { id: 'soupe', owner_id: 'user-ana', hidden_at: null },
+    ]);
+    expect((await client.query(`SELECT user_id, recipe_id FROM favorites`)).rows).toEqual([
+      { user_id: 'user-ana', recipe_id: 'soupe' },
+    ]);
+    expect((await client.query(`SELECT id, body FROM recipe_comments`)).rows).toEqual([
+      { id: 'c-ana', body: 'Parfaite.' },
+    ]);
+    expect(await publicTables(client)).toEqual(
+      expect.arrayContaining(['group_invitations', 'group_members', 'groups']),
+    );
+    expect((await client.query(`SELECT * FROM groups`)).rows).toEqual([]);
+    expect((await client.query(`SELECT * FROM group_members`)).rows).toEqual([]);
+    expect((await client.query(`SELECT * FROM group_invitations`)).rows).toEqual([]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

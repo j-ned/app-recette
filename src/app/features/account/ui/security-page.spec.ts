@@ -1984,6 +1984,14 @@ describe('SecurityPage — /compte/securite', () => {
       expect(httpMock.match(MY_RECIPES)).toHaveLength(0);
     });
 
+    it('annonce dès l’arrivée que mes groupes passent à leur membre le plus ancien', async () => {
+      const { deletion } = await openDeletion();
+
+      expect(
+        deletion().getByText('Vos groupes passent à leur membre le plus ancien.'),
+      ).toBeTruthy();
+    });
+
     it.each<[string, Reply, string]>([
       ['aucune recette', published([]), 'Vous n’avez publié aucune recette.'],
       [

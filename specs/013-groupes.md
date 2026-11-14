@@ -665,7 +665,100 @@ un groupe inconnu`.
 - `limite les créations à 5 par minute (429)`.
 - `ne laisse aucune lecture en cache` (`no-store`).
 
-**RED (qa)** — à venir.
+**RED (qa)** — 103 tests neufs (60 serveur, 43 front), aucun test existant modifié.
+
+- `server/db/migrations.spec.ts` (+15) : `créent les tables des groupes, des adhésions et des
+invitations depuis zéro` (colonnes, clés primaires, clés étrangères en cascade, `seq` identité
+  `ALWAYS`, précision 3, trois index dont le partiel `WHERE role = 'owner'`, exactement quatre
+  `CHECK` nommés) ; `contraintes des groupes` : acceptation aux bornes (60 / 280, ordre `seq`),
+  `refusent un second propriétaire et une adhésion en double` (`group_members_one_owner_idx`,
+  `group_members_group_id_user_id_pk`), `it.each` nom vide / 61, description vide / 281, rôle
+  `admin` / `Owner` / vide, empreinte de 42 / 44 caractères, empreinte en double ; cascades
+  (groupe → adhésions et lien ; compte → adhésion, groupe conservé) ; `0000 → 0009` sans perte,
+  tables des groupes vides.
+- `server/group-store.spec.ts` (+23 : 10 × mémoire / Postgres, + 3 Postgres seul) : création
+  (propriétaire seule membre, `joinedAt` = horloge à la milliseconde, `invitation: null`, UUID,
+  identifiants distincts, description nulle) ; liste (`{ id, name, memberCount, role }`, arrivée
+  décroissante, ex æquo départagés par création la plus récente, liste vide) ; détail aux seuls
+  membres, `null` à un étranger ou pour un groupe inconnu ; quota (10ᵉ accepté, 11ᵉ
+  `{ kind: 'quota-reached' }` sans écriture, autre personne non concernée) ; deux créations
+  simultanées au 10ᵉ → une `created`, une `quota-reached`. **Port `Transact`** : sans transaction
+  disponible la création échoue sans trace ; transaction annulée après le travail → aucune ligne
+  dans `groups` ni `group_members` (groupe et adhésion dans la même transaction, aucune écriture
+  sur `db`) ; liste et détail répondent avec un `Transact` qui refuse tout (lectures hors
+  transaction).
+- `server/groups/group-rules.spec.ts` (+4) : `decideCreation` à 0 / 9 → `{ kind: 'create' }`,
+  10 / 11 → `{ kind: 'quota-reached' }`.
+- `server/groups/group-routes.spec.ts` (+18, `groupScene`, horloge figée) : 201 détail
+  propriétaire (`viewerRole`, membre `isViewer`, `joinedAt`, `invitation: null`) puis liste ; nom
+  rogné, description vide → `null` ; `ownerId` glissé dans le corps ignoré ; détail 200 ; 409
+  `GROUP_QUOTA_REACHED` sans création (10 groupes posés par le store) ; 400 × 7 sans création ;
+  404 identiques (statut, type, corps octet pour octet, sans nom du groupe) pour un étranger, un
+  UUID inconnu et `pas-un-uuid` ; `no-store` sur liste et détail ; 401 × 3 sans création ; 429 au
+  6ᵉ envoi depuis une IP (`Retry-After: 30`), autre IP acceptée.
+- `src/app/core/models/group.model.spec.ts` (+43) : plafonds épinglés ; nom rogné, vide / espaces
+  / 61 / saut de ligne (milieu et bord, avant rognage) / tabulation / NUL refusés, 60 acceptés ;
+  description rognée, vide ou espaces → `null`, 280 / 281, saut de ligne et NUL refusés ;
+  `CreateGroupSchema` (champs étrangers ôtés, nom requis) ; `GroupRoleSchema` ;
+  `GroupSummarySchema` (1 et 30 acceptés, 0, 31, 2,5, rôle absent refusés) ; `GroupDetailSchema`
+  (propriétaire avec lien `null` ou actif, membre **sans** champ `invitation` même s’il est
+  envoyé, propriétaire sans champ refusé, date invalide, `isViewer` absent, 31 membres refusés).
+- Harnais (qa) : `server/testing/groups.ts` (`groupScene(clock)`, `groupsPath`, `groupPath`,
+  `jsonRequest`, `createGroup`) et `server/testing/group-builder.ts` (`aCreateGroupInput`, validé
+  par `CreateGroupSchema`). `issueLink` / `joinWith` viendront avec la tranche 2.
+
+Écarts au plan, justifiés : « membres par ordre d’arrivée » et « nombre de membres / rôle
+`member` » ne sont observables qu’avec l’adhésion (tranche 2) ; ici l’ordre d’arrivée est prouvé
+par la base (`seq`) et la liste par l’ordre de création. Le port `Transact` est prouvé par le
+store Drizzle ; `neonTransactions` n’est pas exerçable sans Neon (essai sur la prévisualisation,
+hors suite).
+
+Sweep des signatures : `AppDeps` gagne `groups` → `createApp(` appelé hors du store par
+`server/testing/test-app.ts`, `server/testing/auth-spec-harness.ts`,
+`server/account/account-deletion.spec.ts` (et `server/compose.ts`, applicatif). Ces trois
+adaptations mécaniques (`groups: createInMemoryGroupStore()`, aucune valeur attendue touchée) ne
+peuvent précéder le module : l’import casserait les 67 fichiers serveur existants. Elles sont
+dues au GREEN, dès `group-store.ts` créé. `server/db/migrations.spec.ts` : aucun test existant ne
+fige la liste des tables ni le dernier tag (balayage `0009`, `publicTables`, `toEqual` sur index) ;
+aucune adaptation.
+
+À faire au GREEN :
+
+- `src/app/core/models/group.model.ts` : constantes, `GroupNameSchema`, `GroupDescriptionSchema`,
+  `CreateGroupSchema` / `CreateGroupInput`, `GroupRoleSchema`, `GroupSummarySchema`,
+  `GroupMemberSchema`, `GroupDetailSchema` (plan § 3).
+- `0010` par `pnpm db:generate` après `schema.ts` (noms de contraintes figés par les tests :
+  `groups_name_check`, `groups_description_check`, `group_members_role_check`,
+  `group_invitations_token_hash_check`, `group_members_one_owner_idx`,
+  `group_members_user_id_idx`, `group_invitations_token_hash_idx`, clé
+  `group_members_group_id_user_id_pk` par défaut de drizzle-kit).
+- `server/db/transactions.ts` : `Transact` ; `neonTransactions`.
+- `server/groups/group-store.ts` : `GroupIdSchema`, `GroupId`, `GroupMemberIdentity`, `GroupStore`
+  (`create`, `listFor`, `getForMember`), `createInMemoryGroupStore()`. Formes figées : résumé
+  `{ id, name, memberCount, role }` ; détail `{ id, name, description, members, invitation }` avec
+  membre `{ id, name, role, joinedAt }` (`joinedAt` ISO) ; `CreationOutcome` du plan.
+- `server/groups/group-rules.ts` : `decideCreation(n)` → `{ kind: 'create' }` |
+  `{ kind: 'quota-reached' }`.
+- `server/db/drizzle-group-store.ts` : `createDrizzleGroupStore(db, transact)`.
+- `group-view.ts`, `group-routes.ts` (GET / POST `/api/groups`, GET `/api/groups/:id`, problème 409
+  avec `code: 'GROUP_QUOTA_REACHED'`), `AppDeps.groups`, budget `group-create` 5/min, `compose.ts`,
+  puis les trois adaptations mécaniques ci-dessus.
+- Typecheck attendu sans scaffold : `tsconfig.server.json` 17 erreurs (`TS2307` des modules
+  ci-dessus, `TS2353` `groups` absent d’`AppDeps` dans `groups.ts`, 7 `TS7006` en cascade) ;
+  `tsconfig.spec.json` 1 `TS2307` (`./group.model`) ; `tsconfig.app.json` vert. Lint : 218
+  `no-unsafe-*` en cascade dans les fichiers neufs, `migrations.spec.ts` propre ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-14 10:24, 15 failed / 1851 total, plus 3 fichiers en échec d’import attendu —
+`group-store.spec.ts`, `groups/group-rules.spec.ts`, `groups/group-routes.spec.ts`, modules de la
+tranche absents, 45 tests non collectés —, et `pnpm run test` le 2026-11-14 10:24 après
+`pnpm ng cache clean` : échec de construction attendu, `Could not resolve "./group.model"`, 43 tests
+non collectés). Nature des 15 échecs : `AssertionError` (`expected [Function] to throw error
+matching /groups_name_check/ but got 'relation "groups" does not exist'`, `expected [ 'accounts',
+… ] to deeply equal ArrayContaining{…}`, `expected [] to deeply equal [ { …(4) }, … ]`) et, pour
+l’acceptation aux bornes, l’erreur SQL `relation "groups" does not exist` (table absente) ; aucune
+erreur de harnais. Les 1836 tests serveur existants restent verts (référence avant RED : 1836 / 1836) ; front sans le nouveau fichier (`pnpm run test --exclude
+src/app/core/models/group.model.spec.ts`, 10:26) : 2100 passed / 2100.
 
 ### Tranche 2 — inviter et rejoindre par lien (serveur)
 
@@ -846,6 +939,29 @@ application en production avec l'accord de l'utilisateur, **avant** fusion.
 
 **RED (qa)** — à venir.
 
+## Verify
+
+**Tranche 1 — PASS** (2026-11-14, API seule, aucune surface front : la capture est la sortie `curl`).
+
+Steps : `PORT=3001 DATABASE_URL= ALLOWED_ORIGINS=http://localhost:4201 BETTER_AUTH_URL=http://localhost:3001 pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; inscription d’Ana et de Dan (`POST /api/auth/sign-up/email`), liens de vérification lus sur la
+sortie du serveur et suivis (302, cookie de session) ; puis :
+
+1. `POST /api/groups` (Ana, `{"name":"  Famille Martin  ","description":"Les recettes du dimanche"}`) → `201`,
+   `{"viewerRole":"owner","id":"9b11bef1-…","name":"Famille Martin","description":"Les recettes du dimanche","members":[{"id":"E1pH…","name":"Ana","role":"owner","joinedAt":"2026-11-14T09:41:28.271Z","isViewer":true}],"invitation":null}`.
+2. `GET /api/groups` (Ana) → `200`, `cache-control: no-store`,
+   `[{"id":"9b11bef1-…","name":"Famille Martin","memberCount":1,"role":"owner"}]`.
+3. `GET /api/groups/9b11bef1-…` (Ana) → `200`, `no-store`, même détail qu’en 1.
+4. `GET /api/groups/:id` (Dan) pour le groupe d’Ana, un UUID inconnu et `pas-un-uuid` → trois `404` au corps identique
+   `{"type":"about:blank","title":"Ressource introuvable","status":404}`, sans nom de groupe.
+5. `GET /api/groups` sans session → `401` `Authentification requise`.
+6. Créations 2 à 11 d’Ana : `201` × 9 (le budget `group-create` répond `429` au 6ᵉ envoi de la minute, réessayé après
+   attente), 11ᵉ → `409` `{"…","title":"Nombre maximal de groupes atteint","status":409,"code":"GROUP_QUOTA_REACHED"}` ;
+   la liste compte 10 groupes.
+
+Console du serveur : aucune ligne `error` / `unhandled` (`grep -ci` → 0). Serveur arrêté (groupe de processus),
+`ss -ltnp` : 3001 libre.
+
 ## Journal des tranches
 
-À venir.
+- **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés

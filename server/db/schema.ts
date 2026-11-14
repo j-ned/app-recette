@@ -23,6 +23,7 @@ import type { UploadContentType, UploadPurpose } from '../../src/app/core/models
 import type { CommentKind } from '../../src/app/core/models/recipe-comment.model.js';
 import type { VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 import type { UserRole } from '../../src/app/core/models/user-role.model.js';
+import type { GroupRole } from '../../src/app/core/models/group.model.js';
 
 export const recipes = pgTable(
   'recipes',
@@ -262,5 +263,61 @@ export const recipeVotes = pgTable(
     primaryKey({ columns: [t.userId, t.recipeId] }),
     index('recipe_votes_recipe_id_idx').on(t.recipeId),
     check('recipe_votes_value_check', sql`${t.value} IN (-1, 1)`),
+  ],
+);
+
+export const groups = pgTable(
+  'groups',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    description: text('description'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    check('groups_name_check', sql`char_length(${t.name}) BETWEEN 1 AND 60`),
+    check(
+      'groups_description_check',
+      sql`${t.description} IS NULL OR char_length(${t.description}) BETWEEN 1 AND 280`,
+    ),
+  ],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    groupId: text('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').$type<GroupRole>().notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true, precision: 3 }).notNull(),
+    seq: bigint('seq', { mode: 'number' }).generatedAlwaysAsIdentity().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.userId] }),
+    index('group_members_user_id_idx').on(t.userId),
+    uniqueIndex('group_members_one_owner_idx')
+      .on(t.groupId)
+      .where(sql`${t.role} = 'owner'`),
+    check('group_members_role_check', sql`${t.role} IN ('owner', 'member')`),
+  ],
+);
+
+export const groupInvitations = pgTable(
+  'group_invitations',
+  {
+    groupId: text('group_id')
+      .primaryKey()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, precision: 3 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('group_invitations_token_hash_idx').on(t.tokenHash),
+    check('group_invitations_token_hash_check', sql`char_length(${t.tokenHash}) = 43`),
   ],
 );

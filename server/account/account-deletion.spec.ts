@@ -20,6 +20,7 @@ import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
 import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
+import { createInMemoryGroupStore } from '../groups/group-store.js';
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
@@ -137,6 +138,7 @@ function assemble(
     favorites: ports.favorites,
     votes: ports.votes,
     comments: ports.comments,
+    groups: createInMemoryGroupStore(),
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,

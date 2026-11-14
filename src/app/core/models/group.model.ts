@@ -1,0 +1,80 @@
+import * as z from 'zod';
+
+export const GROUP_MAX_MEMBERS = 30;
+export const MAX_GROUPS_PER_USER = 10;
+export const GROUP_NAME_MAX = 60;
+export const GROUP_DESCRIPTION_MAX = 280;
+
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+// `max` compte en unités UTF-16, `char_length` en points de code : l'API n'accepte jamais ce que la base refuse.
+export const GroupNameSchema = z
+  .string()
+  // Avant le trim : un saut de ligne en bord serait sinon rogné au lieu d'être refusé.
+  .refine((name) => !CONTROL_CHARACTER.test(name), 'Le nom tient sur une seule ligne.')
+  .trim()
+  .min(1, 'Saisissez le nom du groupe.')
+  .max(GROUP_NAME_MAX, `Le nom ne doit pas dépasser ${String(GROUP_NAME_MAX)} caractères.`);
+
+export const GroupDescriptionSchema = z
+  .string()
+  .refine(
+    (description) => !CONTROL_CHARACTER.test(description),
+    'La description tient sur une seule ligne.',
+  )
+  .trim()
+  .max(
+    GROUP_DESCRIPTION_MAX,
+    `La description ne doit pas dépasser ${String(GROUP_DESCRIPTION_MAX)} caractères.`,
+  )
+  .transform((description) => (description === '' ? null : description));
+
+export const CreateGroupSchema = z
+  .object({ name: GroupNameSchema, description: GroupDescriptionSchema.nullable() })
+  .readonly();
+
+export type CreateGroupInput = z.infer<typeof CreateGroupSchema>;
+
+export const GroupRoleSchema = z.enum(['owner', 'member']);
+
+export type GroupRole = z.infer<typeof GroupRoleSchema>;
+
+export const GroupSummarySchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    memberCount: z.number().int().min(1).max(GROUP_MAX_MEMBERS),
+    role: GroupRoleSchema,
+  })
+  .readonly();
+
+const GroupMemberSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string(),
+    role: GroupRoleSchema,
+    joinedAt: z.iso.datetime(),
+    isViewer: z.boolean(),
+  })
+  .readonly();
+
+const groupDetailFields = {
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  members: z.array(GroupMemberSchema).max(GROUP_MAX_MEMBERS).readonly(),
+};
+
+/** Seule la propriétaire reçoit le lien actif : un membre n'a aucun champ de lien. */
+export const GroupDetailSchema = z
+  .discriminatedUnion('viewerRole', [
+    z.object({
+      viewerRole: z.literal('owner'),
+      ...groupDetailFields,
+      invitation: z.object({ expiresAt: z.iso.datetime() }).readonly().nullable(),
+    }),
+    z.object({ viewerRole: z.literal('member'), ...groupDetailFields }),
+  ])
+  .readonly();
+
+export type GroupDetail = z.infer<typeof GroupDetailSchema>;

@@ -50,6 +50,11 @@ jobs:
         run: pnpm db:migrate
         env:
           DATABASE_URL: ${{ steps.branch.outputs.db_url }}
+      # Seule occasion d'exercer le pool WebSocket Neon sur un vrai Postgres : la CI tourne sur PGlite.
+      - name: Éprouver les transactions des groupes (WebSocket Neon)
+        run: pnpm exec tsx scripts/groups-transactions-smoke.mts
+        env:
+          DATABASE_URL: ${{ steps.branch.outputs.db_url }}
       - name: Supprimer la branche jetable
         if: always() && steps.branch.outputs.branch_id != ''
         # v3.2.1

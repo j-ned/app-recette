@@ -6,7 +6,7 @@ import {
   GroupRoleSchema,
 } from '../../src/app/core/models/group.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
-import { decideCreation } from './group-rules.js';
+import { decideCreation, decideJoin, decideOwnerAction } from './group-rules.js';
 
 export const GroupIdSchema = z.uuid().brand<'GroupId'>();
 
@@ -52,6 +52,36 @@ type CreationOutcome =
   | { readonly kind: 'created'; readonly group: StoredGroupDetail }
   | { readonly kind: 'quota-reached' };
 
+type OwnerActionOutcome = Readonly<{ kind: 'done' | 'not-found' | 'not-owner' }>;
+
+type PreviewOutcome =
+  | Readonly<{ kind: 'invited'; groupName: string; memberCount: number }>
+  | Readonly<{ kind: 'member'; groupId: GroupId; groupName: string }>
+  | Readonly<{ kind: 'invalid' }>;
+
+type JoinOutcome =
+  | Readonly<{ kind: 'joined' | 'already-member'; groupId: GroupId }>
+  | Readonly<{ kind: 'invalid' | 'group-full' | 'quota-reached' }>;
+
+/** Rend l'issue d'une adhésion décidée, écrite au préalable si la décision l'a permise. */
+export function joinOutcomeOf(
+  decision: ReturnType<typeof decideJoin>['kind'],
+  groupId: GroupId,
+): JoinOutcome {
+  switch (decision) {
+    case 'join':
+      return { kind: 'joined', groupId };
+    case 'already-member':
+      return { kind: 'already-member', groupId };
+    case 'invalid':
+    case 'group-full':
+    case 'quota-reached':
+      return { kind: decision };
+  }
+}
+
+type InvitationIssue = Readonly<{ tokenHash: string; expiresAt: Date; at: Date }>;
+
 export interface GroupStore {
   /** Du plus récemment rejoint au plus ancien. */
   listFor(userId: UserId): Promise<readonly StoredGroupSummary[]>;
@@ -59,6 +89,18 @@ export interface GroupStore {
   getForMember(id: GroupId, userId: UserId): Promise<StoredGroupDetail | null>;
   /** Refuse au-delà du quota de groupes de `owner`, décidé sous verrou. */
   create(owner: GroupMemberIdentity, input: CreateGroupInput, at: Date): Promise<CreationOutcome>;
+  /** Remplace le lien actif du groupe : un seul lien à la fois. */
+  issueInvitation(
+    id: GroupId,
+    actor: UserId,
+    invitation: InvitationIssue,
+  ): Promise<OwnerActionOutcome>;
+  /** Idempotent : un groupe sans lien répond `done`. */
+  revokeInvitation(id: GroupId, actor: UserId): Promise<OwnerActionOutcome>;
+  /** Un lien est valide tant que `at` précède strictement son expiration. */
+  previewInvitation(tokenHash: string, userId: UserId, at: Date): Promise<PreviewOutcome>;
+  /** Plafonds de membres et de groupes décidés sous verrou. */
+  join(tokenHash: string, member: GroupMemberIdentity, at: Date): Promise<JoinOutcome>;
 }
 
 type Membership = Readonly<{
@@ -71,6 +113,8 @@ type Membership = Readonly<{
 
 type GroupRecord = Readonly<{ id: GroupId; name: string; description: string | null }>;
 
+type InvitationRecord = Readonly<{ groupId: GroupId; tokenHash: string; expiresAt: Date }>;
+
 const lastJoinedFirst = (a: Membership, b: Membership): number =>
   a.joinedAt === b.joinedAt ? b.seq - a.seq : a.joinedAt < b.joinedAt ? 1 : -1;
 
@@ -78,18 +122,44 @@ const lastJoinedFirst = (a: Membership, b: Membership): number =>
 export function createInMemoryGroupStore(): GroupStore {
   let groups: readonly GroupRecord[] = [];
   let memberships: readonly Membership[] = [];
+  let invitations: readonly InvitationRecord[] = [];
   let nextSeq = 1;
 
   const membershipsOf = (userId: UserId) => memberships.filter((m) => m.member.id === userId);
   const membersOf = (groupId: GroupId) => memberships.filter((m) => m.groupId === groupId);
+  const roleOf = (groupId: GroupId, userId: UserId) =>
+    membersOf(groupId).find((m) => m.member.id === userId)?.role;
+  const activeInvitation = (tokenHash: string, at: Date) =>
+    invitations.find((i) => i.tokenHash === tokenHash && i.expiresAt.getTime() > at.getTime());
 
-  const detailOf = (group: GroupRecord): StoredGroupDetail => ({
-    ...group,
-    members: [...membersOf(group.id)]
-      .sort((a, b) => a.seq - b.seq)
-      .map(({ member, role, joinedAt }) => ({ id: member.id, name: member.name, role, joinedAt })),
-    invitation: null,
-  });
+  const addMembership = (
+    groupId: GroupId,
+    member: GroupMemberIdentity,
+    role: GroupRole,
+    at: Date,
+  ) => {
+    memberships = [
+      ...memberships,
+      { groupId, member, role, joinedAt: at.toISOString(), seq: nextSeq },
+    ];
+    nextSeq += 1;
+  };
+
+  const detailOf = (group: GroupRecord): StoredGroupDetail => {
+    const invitation = invitations.find((i) => i.groupId === group.id);
+    return {
+      ...group,
+      members: [...membersOf(group.id)]
+        .sort((a, b) => a.seq - b.seq)
+        .map(({ member, role, joinedAt }) => ({
+          id: member.id,
+          name: member.name,
+          role,
+          joinedAt,
+        })),
+      invitation: invitation ? { expiresAt: invitation.expiresAt.toISOString() } : null,
+    };
+  };
 
   // Aucun `await` entre lecture et écriture : chaque opération est atomique dans la boucle d'événements.
   return {
@@ -116,18 +186,50 @@ export function createInMemoryGroupStore(): GroupStore {
       }
       const group: GroupRecord = { id: GroupIdSchema.parse(randomUUID()), name, description };
       groups = [...groups, group];
-      memberships = [
-        ...memberships,
-        {
-          groupId: group.id,
-          member: owner,
-          role: 'owner',
-          joinedAt: at.toISOString(),
-          seq: nextSeq,
-        },
-      ];
-      nextSeq += 1;
+      addMembership(group.id, owner, 'owner', at);
       return Promise.resolve({ kind: 'created', group: detailOf(group) });
+    },
+
+    issueInvitation(id, actor, { tokenHash, expiresAt }) {
+      const decision = decideOwnerAction(roleOf(id, actor));
+      if (decision.kind !== 'allowed') return Promise.resolve(decision);
+      invitations = [
+        ...invitations.filter((i) => i.groupId !== id),
+        { groupId: id, tokenHash, expiresAt },
+      ];
+      return Promise.resolve({ kind: 'done' });
+    },
+
+    revokeInvitation(id, actor) {
+      const decision = decideOwnerAction(roleOf(id, actor));
+      if (decision.kind !== 'allowed') return Promise.resolve(decision);
+      invitations = invitations.filter((i) => i.groupId !== id);
+      return Promise.resolve({ kind: 'done' });
+    },
+
+    previewInvitation(tokenHash, userId, at) {
+      const invitation = activeInvitation(tokenHash, at);
+      const group = groups.find((candidate) => candidate.id === invitation?.groupId);
+      if (!group) return Promise.resolve({ kind: 'invalid' });
+      return Promise.resolve(
+        roleOf(group.id, userId)
+          ? { kind: 'member', groupId: group.id, groupName: group.name }
+          : { kind: 'invited', groupName: group.name, memberCount: membersOf(group.id).length },
+      );
+    },
+
+    join(tokenHash, member, at) {
+      const invitation = activeInvitation(tokenHash, at);
+      if (!invitation) return Promise.resolve({ kind: 'invalid' });
+      const { groupId } = invitation;
+      const decision = decideJoin({
+        invitationValid: true,
+        alreadyMember: roleOf(groupId, member.id) !== undefined,
+        memberCount: membersOf(groupId).length,
+        groupsOfUser: membershipsOf(member.id).length,
+      });
+      if (decision.kind === 'join') addMembership(groupId, member, 'member', at);
+      return Promise.resolve(joinOutcomeOf(decision.kind, groupId));
     },
   };
 }

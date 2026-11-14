@@ -78,3 +78,32 @@ export const GroupDetailSchema = z
   .readonly();
 
 export type GroupDetail = z.infer<typeof GroupDetailSchema>;
+
+const InvitationTokenSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/, 'Lien d’invitation invalide.');
+
+export const InvitationRequestSchema = z.object({ token: InvitationTokenSchema }).readonly();
+
+const InvitationDurationSchema = z.union([z.literal(1), z.literal(7), z.literal(30)]);
+
+export const IssueInvitationSchema = z
+  .object({ durationDays: InvitationDurationSchema })
+  .readonly();
+
+export const IssuedInvitationSchema = z
+  .object({ token: InvitationTokenSchema, expiresAt: z.iso.datetime() })
+  .readonly();
+
+export const InvitationPreviewSchema = z
+  .discriminatedUnion('status', [
+    z.object({
+      status: z.literal('invited'),
+      groupName: z.string(),
+      memberCount: z.number().int().min(1).max(GROUP_MAX_MEMBERS),
+    }),
+    z.object({ status: z.literal('member'), groupId: z.uuid(), groupName: z.string() }),
+  ])
+  .readonly();
+
+export const JoinedGroupSchema = z.object({ groupId: z.uuid() }).readonly();

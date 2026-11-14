@@ -19,6 +19,15 @@ import { migratedPglite } from './testing/pglite.js';
 const ana: GroupMemberIdentity = { id: UserIdSchema.parse('user-ana'), name: 'Ana' };
 const bob: GroupMemberIdentity = { id: UserIdSchema.parse('user-bob'), name: 'Bob' };
 const dan: GroupMemberIdentity = { id: UserIdSchema.parse('user-dan'), name: 'Dan' };
+const cleo: GroupMemberIdentity = { id: UserIdSchema.parse('user-cleo'), name: 'Cléo' };
+const crowd: readonly GroupMemberIdentity[] = Array.from({ length: 28 }, (_, index) => ({
+  id: UserIdSchema.parse(`user-crowd-${String(index + 1)}`),
+  name: `Membre ${String(index + 1)}`,
+}));
+const latecomer: GroupMemberIdentity = {
+  id: UserIdSchema.parse('user-crowd-29'),
+  name: 'Membre 29',
+};
 
 const UNKNOWN_GROUP: GroupId = GroupIdSchema.parse('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d');
 
@@ -27,6 +36,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const atMinute = (minute: number) => new Date(Date.UTC(2026, 10, 14, 9, minute, 0, 123));
 
 const isoAtMinute = (minute: number) => atMinute(minute).toISOString();
+
+const DAY_MS = 86_400_000;
+
+// Empreintes fictives de 43 caractères : le store ne reçoit jamais le jeton brut.
+const LINK_A = 'A'.repeat(43);
+const LINK_B = 'B'.repeat(43);
+const UNKNOWN_LINK = 'Z'.repeat(43);
+
+const linkAt = (tokenHash: string, minute: number, days = 7) => ({
+  tokenHash,
+  at: atMinute(minute),
+  expiresAt: new Date(atMinute(minute).getTime() + days * DAY_MS),
+});
+
+const expiryOf = (minute: number, days = 7) =>
+  new Date(atMinute(minute).getTime() + days * DAY_MS).toISOString();
 
 interface GroupHarness {
   readonly groups: GroupStore;
@@ -40,6 +65,12 @@ async function seededPglite(): Promise<{ client: PGlite; db: AppDatabase }> {
     { id: ana.id, name: ana.name, email: 'ana@famille.example' },
     { id: bob.id, name: bob.name, email: 'bob@famille.example' },
     { id: dan.id, name: dan.name, email: 'dan@famille.example' },
+    { id: cleo.id, name: cleo.name, email: 'cleo@famille.example' },
+    ...[...crowd, latecomer].map(({ id, name }) => ({
+      id,
+      name,
+      email: `${id}@famille.example`,
+    })),
   ]);
   return { client, db };
 }
@@ -73,6 +104,27 @@ describe.each(Object.entries(harnesses))('GroupStore — %s', (_name, makeHarnes
   const createMany = async (owner: GroupMemberIdentity, count: number) => {
     for (let index = 0; index < count; index++) {
       await createAt(owner, index, `Groupe ${String(index + 1)}`);
+    }
+  };
+
+  const issue = async (
+    groupId: GroupId,
+    owner: GroupMemberIdentity,
+    tokenHash: string,
+    minute: number,
+    days = 7,
+  ) => {
+    expect(
+      await groups.issueInvitation(groupId, owner.id, linkAt(tokenHash, minute, days)),
+    ).toEqual({ kind: 'done' });
+  };
+
+  const joinAt = (tokenHash: string, member: GroupMemberIdentity, minute: number) =>
+    groups.join(tokenHash, member, atMinute(minute));
+
+  const fillWith = async (tokenHash: string, members: readonly GroupMemberIdentity[]) => {
+    for (const member of members) {
+      expect((await joinAt(tokenHash, member, 5)).kind).toBe('joined');
     }
   };
 
@@ -172,6 +224,249 @@ describe.each(Object.entries(harnesses))('GroupStore — %s', (_name, makeHarnes
     expect(outcome.kind).toBe('created');
   });
 
+  it('émet un lien dont l’expiration figure au détail du groupe', async () => {
+    const group = await createAt(ana, 0);
+
+    const outcome = await groups.issueInvitation(group.id, ana.id, linkAt(LINK_A, 10, 30));
+
+    expect(outcome).toEqual({ kind: 'done' });
+    expect((await groups.getForMember(group.id, ana.id))?.invitation).toEqual({
+      expiresAt: expiryOf(10, 30),
+    });
+  });
+
+  it('refuse d’émettre ou de révoquer un lien à un membre, à un étranger et pour un groupe inconnu, sans toucher au lien', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+    await joinAt(LINK_A, bob, 2);
+
+    const outcomes = [
+      await groups.issueInvitation(group.id, bob.id, linkAt(LINK_B, 3)),
+      await groups.revokeInvitation(group.id, bob.id),
+      await groups.issueInvitation(group.id, dan.id, linkAt(LINK_B, 3)),
+      await groups.revokeInvitation(group.id, dan.id),
+      await groups.issueInvitation(UNKNOWN_GROUP, ana.id, linkAt(LINK_B, 3)),
+      await groups.revokeInvitation(UNKNOWN_GROUP, ana.id),
+    ];
+
+    expect(outcomes).toEqual([
+      { kind: 'not-owner' },
+      { kind: 'not-owner' },
+      { kind: 'not-found' },
+      { kind: 'not-found' },
+      { kind: 'not-found' },
+      { kind: 'not-found' },
+    ]);
+    expect(await groups.previewInvitation(LINK_A, dan.id, atMinute(4))).toEqual({
+      kind: 'invited',
+      groupName: 'Famille Martin',
+      memberCount: 2,
+    });
+    expect(await groups.previewInvitation(LINK_B, dan.id, atMinute(4))).toEqual({
+      kind: 'invalid',
+    });
+  });
+
+  it('remplace le lien actif par un nouveau : l’ancien ne permet plus d’adhérer', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+
+    await issue(group.id, ana, LINK_B, 2, 1);
+
+    expect(await groups.previewInvitation(LINK_A, bob.id, atMinute(3))).toEqual({
+      kind: 'invalid',
+    });
+    expect(await joinAt(LINK_A, bob, 3)).toEqual({ kind: 'invalid' });
+    expect(await joinAt(LINK_B, cleo, 3)).toEqual({ kind: 'joined', groupId: group.id });
+    expect((await groups.getForMember(group.id, ana.id))?.invitation).toEqual({
+      expiresAt: expiryOf(2, 1),
+    });
+  });
+
+  it('révoque le lien, qui ne permet plus d’adhérer, et révoque sans effet un groupe sans lien', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+
+    const revoked = await groups.revokeInvitation(group.id, ana.id);
+    const revokedAgain = await groups.revokeInvitation(group.id, ana.id);
+
+    expect([revoked, revokedAgain]).toEqual([{ kind: 'done' }, { kind: 'done' }]);
+    expect(await joinAt(LINK_A, bob, 2)).toEqual({ kind: 'invalid' });
+    expect((await groups.getForMember(group.id, ana.id))?.invitation).toBeNull();
+  });
+
+  it('refuse un lien à l’instant exact de son expiration et l’accepte une milliseconde avant', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 0, 1);
+    const expiry = new Date(atMinute(0).getTime() + DAY_MS);
+    const justBefore = new Date(expiry.getTime() - 1);
+
+    expect(await groups.previewInvitation(LINK_A, bob.id, expiry)).toEqual({ kind: 'invalid' });
+    expect(await groups.join(LINK_A, bob, expiry)).toEqual({ kind: 'invalid' });
+    expect(await groups.previewInvitation(LINK_A, bob.id, justBefore)).toEqual({
+      kind: 'invited',
+      groupName: 'Famille Martin',
+      memberCount: 1,
+    });
+    expect(await groups.join(LINK_A, bob, justBefore)).toEqual({
+      kind: 'joined',
+      groupId: group.id,
+    });
+  });
+
+  it('refuse un lien inconnu', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+
+    expect(await groups.previewInvitation(UNKNOWN_LINK, bob.id, atMinute(2))).toEqual({
+      kind: 'invalid',
+    });
+    expect(await joinAt(UNKNOWN_LINK, bob, 2)).toEqual({ kind: 'invalid' });
+    expect(await groups.listFor(bob.id)).toEqual([]);
+  });
+
+  it('montre le groupe à une personne invitée sans la faire adhérer, et signale à un membre qu’il en fait partie', async () => {
+    const group = await createAt(ana, 0, 'Famille Martin');
+    await issue(group.id, ana, LINK_A, 1);
+
+    const forDan = await groups.previewInvitation(LINK_A, dan.id, atMinute(2));
+    const forAna = await groups.previewInvitation(LINK_A, ana.id, atMinute(2));
+
+    expect(forDan).toEqual({ kind: 'invited', groupName: 'Famille Martin', memberCount: 1 });
+    expect(forAna).toEqual({ kind: 'member', groupId: group.id, groupName: 'Famille Martin' });
+    expect(await groups.listFor(dan.id)).toEqual([]);
+  });
+
+  it('fait adhérer une personne par un lien valide, après les membres existants', async () => {
+    const group = await createAt(ana, 0, 'Famille Martin');
+    await issue(group.id, ana, LINK_A, 1);
+
+    const bobJoined = await joinAt(LINK_A, bob, 10);
+    const cleoJoined = await joinAt(LINK_A, cleo, 20);
+
+    expect([bobJoined, cleoJoined]).toEqual([
+      { kind: 'joined', groupId: group.id },
+      { kind: 'joined', groupId: group.id },
+    ]);
+    expect(await groups.getForMember(group.id, cleo.id)).toEqual({
+      id: group.id,
+      name: 'Famille Martin',
+      description: 'Les recettes du dimanche',
+      members: [
+        { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+        { id: bob.id, name: 'Bob', role: 'member', joinedAt: isoAtMinute(10) },
+        { id: cleo.id, name: 'Cléo', role: 'member', joinedAt: isoAtMinute(20) },
+      ],
+      invitation: { expiresAt: expiryOf(1) },
+    });
+    expect(await groups.listFor(bob.id)).toEqual([
+      { id: group.id, name: 'Famille Martin', memberCount: 3, role: 'member' },
+    ]);
+  });
+
+  it('range les membres par ordre d’arrivée, même arrivés à la même milliseconde', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+
+    await joinAt(LINK_A, cleo, 10);
+    await joinAt(LINK_A, bob, 10);
+
+    expect((await groups.getForMember(group.id, ana.id))?.members.map((m) => m.name)).toEqual([
+      'Ana',
+      'Cléo',
+      'Bob',
+    ]);
+  });
+
+  it('ne crée aucun doublon pour un membre qui rouvre le lien', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+    await joinAt(LINK_A, bob, 10);
+
+    const bobAgain = await joinAt(LINK_A, bob, 20);
+    const anaOwnLink = await joinAt(LINK_A, ana, 20);
+
+    expect([bobAgain, anaOwnLink]).toEqual([
+      { kind: 'already-member', groupId: group.id },
+      { kind: 'already-member', groupId: group.id },
+    ]);
+    expect((await groups.getForMember(group.id, ana.id))?.members).toEqual([
+      { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+      { id: bob.id, name: 'Bob', role: 'member', joinedAt: isoAtMinute(10) },
+    ]);
+  });
+
+  it('accepte le 30ᵉ membre et refuse le 31ᵉ, sans refuser un membre qui rouvre le lien', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+    await fillWith(LINK_A, crowd);
+
+    const thirtieth = await joinAt(LINK_A, latecomer, 30);
+    const thirtyFirst = await joinAt(LINK_A, dan, 31);
+    const returning = await joinAt(LINK_A, latecomer, 32);
+
+    expect([thirtieth, thirtyFirst, returning]).toEqual([
+      { kind: 'joined', groupId: group.id },
+      { kind: 'group-full' },
+      { kind: 'already-member', groupId: group.id },
+    ]);
+    expect((await groups.getForMember(group.id, ana.id))?.members).toHaveLength(30);
+    expect(await groups.listFor(dan.id)).toEqual([]);
+  });
+
+  it('accepte le 10ᵉ groupe d’une personne par un lien et refuse le 11ᵉ', async () => {
+    await createMany(dan, 9);
+    const anaGroup = await createAt(ana, 20, 'Famille Martin');
+    const bobGroup = await createAt(bob, 20, 'Amis du jeudi');
+    await issue(anaGroup.id, ana, LINK_A, 21);
+    await issue(bobGroup.id, bob, LINK_B, 21);
+
+    const tenth = await joinAt(LINK_A, dan, 22);
+    const eleventh = await joinAt(LINK_B, dan, 23);
+
+    expect([tenth, eleventh]).toEqual([
+      { kind: 'joined', groupId: anaGroup.id },
+      { kind: 'quota-reached' },
+    ]);
+    expect(await groups.listFor(dan.id)).toHaveLength(10);
+    expect((await groups.getForMember(bobGroup.id, bob.id))?.members).toHaveLength(1);
+  });
+
+  it('compte les groupes rejoints dans le quota de création', async () => {
+    await createMany(dan, 9);
+    const group = await createAt(ana, 20);
+    await issue(group.id, ana, LINK_A, 21);
+    await joinAt(LINK_A, dan, 22);
+
+    const outcome = await groups.create(dan, aCreateGroupInput({ name: 'Onzième' }), atMinute(23));
+
+    expect(outcome).toEqual({ kind: 'quota-reached' });
+  });
+
+  it('n’accepte qu’une adhésion sur deux simultanées au 30ᵉ membre', async () => {
+    const group = await createAt(ana, 0);
+    await issue(group.id, ana, LINK_A, 1);
+    await fillWith(LINK_A, crowd);
+
+    const outcomes = await Promise.all([joinAt(LINK_A, latecomer, 30), joinAt(LINK_A, dan, 30)]);
+
+    expect(outcomes.map((outcome) => outcome.kind).sort()).toEqual(['group-full', 'joined']);
+    expect((await groups.getForMember(group.id, ana.id))?.members).toHaveLength(30);
+  });
+
+  it('n’accepte qu’une adhésion sur deux simultanées au 10ᵉ groupe d’une personne', async () => {
+    await createMany(dan, 9);
+    const anaGroup = await createAt(ana, 20, 'Famille Martin');
+    const bobGroup = await createAt(bob, 20, 'Amis du jeudi');
+    await issue(anaGroup.id, ana, LINK_A, 21);
+    await issue(bobGroup.id, bob, LINK_B, 21);
+
+    const outcomes = await Promise.all([joinAt(LINK_A, dan, 22), joinAt(LINK_B, dan, 22)]);
+
+    expect(outcomes.map((outcome) => outcome.kind).sort()).toEqual(['joined', 'quota-reached']);
+    expect(await groups.listFor(dan.id)).toHaveLength(10);
+  });
+
   it('n’accepte qu’une création sur deux simultanées au 10ᵉ groupe', async () => {
     await createMany(ana, 9);
 
@@ -195,6 +490,22 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
               (SELECT count(*)::int FROM group_members) AS members`,
     );
     return rows;
+  };
+
+  const invitationHashes = async () =>
+    (await client.query('SELECT token_hash FROM group_invitations')).rows;
+
+  const memberCount = async () =>
+    (await client.query('SELECT count(*)::int AS members FROM group_members')).rows;
+
+  const groupWithLink = async () => {
+    const writer = createDrizzleGroupStore(db, (work) => db.transaction(work));
+    const created = await writer.create(ana, aCreateGroupInput(), atMinute(0));
+    assert(created.kind === 'created', `création refusée (${created.kind})`);
+    expect(await writer.issueInvitation(created.group.id, ana.id, linkAt(LINK_A, 1))).toEqual({
+      kind: 'done',
+    });
+    return created.group.id;
   };
 
   beforeEach(async () => {
@@ -244,5 +555,51 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
       { id: created.group.id, name: 'Famille Martin', memberCount: 1, role: 'owner' },
     ]);
     expect(await readOnly.getForMember(created.group.id, ana.id)).toEqual(created.group);
+  });
+
+  it('n’émet, ne révoque ni ne fait adhérer hors transaction : sans transaction disponible, rien ne change', async () => {
+    const groupId = await groupWithLink();
+    const unavailable: Transact = () => Promise.reject(new Error('transaction indisponible'));
+    const groups = createDrizzleGroupStore(db, unavailable);
+
+    await expect(groups.issueInvitation(groupId, ana.id, linkAt(LINK_B, 2))).rejects.toThrow(
+      'transaction indisponible',
+    );
+    await expect(groups.revokeInvitation(groupId, ana.id)).rejects.toThrow(
+      'transaction indisponible',
+    );
+    await expect(groups.join(LINK_A, bob, atMinute(2))).rejects.toThrow('transaction indisponible');
+    expect(await invitationHashes()).toEqual([{ token_hash: LINK_A }]);
+    expect(await memberCount()).toEqual([{ members: 1 }]);
+  });
+
+  it('une adhésion ou une émission annulée après le travail ne laisse aucune trace', async () => {
+    const groupId = await groupWithLink();
+    const rolledBack: Transact = (work) =>
+      db.transaction(async (tx) => {
+        await work(tx);
+        throw new Error('annulée après le travail');
+      });
+    const groups = createDrizzleGroupStore(db, rolledBack);
+
+    await expect(groups.join(LINK_A, bob, atMinute(2))).rejects.toThrow('annulée après le travail');
+    await expect(groups.issueInvitation(groupId, ana.id, linkAt(LINK_B, 2))).rejects.toThrow(
+      'annulée après le travail',
+    );
+    expect(await invitationHashes()).toEqual([{ token_hash: LINK_A }]);
+    expect(await memberCount()).toEqual([{ members: 1 }]);
+  });
+
+  it('lit l’aperçu d’un lien sans ouvrir de transaction', async () => {
+    await groupWithLink();
+    const readOnly = createDrizzleGroupStore(db, () =>
+      Promise.reject(new Error('aucune transaction attendue pour une lecture')),
+    );
+
+    expect(await readOnly.previewInvitation(LINK_A, bob.id, atMinute(2))).toEqual({
+      kind: 'invited',
+      groupName: 'Famille Martin',
+      memberCount: 1,
+    });
   });
 });

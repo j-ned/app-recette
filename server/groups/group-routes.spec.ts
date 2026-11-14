@@ -9,6 +9,10 @@ import {
   groupsPath,
   type GroupScene,
   jsonRequest,
+  mediaTypeOf,
+  problemResponse,
+  received,
+  receivedProblem,
 } from '../testing/groups.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import type { GroupMemberIdentity } from './group-store.js';
@@ -21,31 +25,6 @@ const UNKNOWN_GROUP_ID = '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d';
 const uuid: unknown = expect.stringMatching(
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
 );
-
-const ProblemSchema = z.object({
-  type: z.string(),
-  status: z.number(),
-  code: z.string().optional(),
-});
-
-const mediaTypeOf = (res: Response) => res.headers.get('content-type')?.split(';')[0] ?? null;
-
-async function received(res: Response) {
-  const body: unknown = await res.json();
-  return { status: res.status, mediaType: mediaTypeOf(res), body };
-}
-
-async function receivedProblem(res: Response) {
-  const body: unknown = await res.json();
-  const parsed = ProblemSchema.safeParse(body);
-  return { status: res.status, mediaType: mediaTypeOf(res), body: parsed.data ?? body };
-}
-
-const problemResponse = (status: number, code?: string) => ({
-  status,
-  mediaType: 'application/problem+json',
-  body: { type: 'about:blank', status, ...(code === undefined ? {} : { code }) },
-});
 
 const identityOf = (session: TestSession, name: string): GroupMemberIdentity => ({
   id: UserIdSchema.parse(session.userId),

@@ -794,7 +794,100 @@ jetons distincts ; empreinte de 43 caractères, stable pour un jeton, différent
 - `n’écrit le jeton dans aucun journal` (`console` espionné pendant émission, aperçu,
   adhésion, adhésion refusée).
 
-**RED (qa)** — à venir.
+**RED (qa)** — 85 tests neufs, serveur seul (aucun fichier front touché).
+
+- `server/groups/invitation-token.spec.ts` (+5) : jeton de 43 caractères base64url décodé en
+  32 octets ; 50 jetons distincts ; empreinte de 43 caractères, ≠ jeton, égale à
+  `invitationTokenHash(token)` ; vecteur connu (SHA-256 de `'a' × 43` en base64url) ; stable et
+  distincte pour deux jetons.
+- `server/groups/group-rules.spec.ts` (+9) : `decideJoin` (`it.each`) → `{ kind: 'join' }` à 1 / 0
+  et 29 / 9 ; `invalid` avant tout autre motif ; `already-member` avant les plafonds (groupe plein
+  et quota atteint) ; `group-full` à 30 et 31 ; `quota-reached` à 10 et 11 ; groupe plein signalé
+  avant le quota.
+- `server/group-store.spec.ts` (+33 : 15 × mémoire / Postgres, + 3 Postgres seul ; empreintes
+  fictives de 43 caractères, Cléo et 29 comptes de foule ajoutés à la base semée) : émission
+  (`{ kind: 'done' }`, expiration au détail) ; `not-owner` pour un membre, `not-found` pour un
+  étranger et un groupe inconnu, à l’émission comme à la révocation, lien intact ; remplacement
+  (ancien `invalid` à l’aperçu et à l’adhésion, nouveau `joined`) ; révocation idempotente ;
+  expiration stricte (refus à l’instant exact, accord 1 ms avant) ; lien inconnu ; aperçu
+  `invited` (sans adhésion) et `member` ; adhésion après les membres existants (détail complet,
+  liste de Bob `memberCount: 3`, `role: 'member'`) ; ordre d’arrivée à la même milliseconde
+  (Cléo puis Bob : ni nom ni identifiant) ; aucun doublon (`already-member`, date d’arrivée
+  conservée, propriétaire compris) ; 30ᵉ accepté, 31ᵉ `group-full`, membre qui rouvre un groupe
+  plein `already-member` ; 10ᵉ groupe par lien accepté, 11ᵉ `quota-reached` ; groupes rejoints
+  comptés dans le quota de **création** ; deux adhésions simultanées au 30ᵉ membre puis au 10ᵉ
+  groupe → une `joined`, un refus. **Port `Transact`** : sans transaction, émission, révocation et
+  adhésion échouent sans rien changer ; adhésion et émission annulées après le travail ne
+  laissent rien ; l’aperçu se lit sans transaction.
+- `server/groups/invitation-routes.spec.ts` (+38, `groupScene`, horloge mobile) : `PUT` 1 / 7 /
+  30 jours → 200 `{ token, expiresAt }`, jeton absent du détail du propriétaire qui porte
+  `invitation.expiresAt` ; ligne en base `{ groupId, tokenHash: SHA-256(jeton), expiresAt,
+createdAt }` sans le jeton ; remplacement ; `DELETE` 204 corps vide, idempotent ; lien expiré
+  absent du détail du propriétaire (présent 1 ms avant) ; 403 `GROUP_OWNER_ONLY` au membre et
+  404 identiques (étranger, UUID inconnu, `pas-un-uuid`) à l’émission et à la révocation, lien
+  intact ; 400 × 4 durées (2, 0, `'7'`, absente) ; aperçu `invited` sans adhésion et `member`
+  avec `groupId` ; même 404 `INVITATION_INVALID` (octet pour octet, sans nom de groupe) à
+  l’aperçu et à l’adhésion pour un jeton inconnu, expiré et révoqué ; adhésion 200 `{ groupId }`
+  puis listes de Bob (`member`, 2) et d’Ana (`owner`, 2) ; détail d’un membre par ordre
+  d’arrivée, sans champ `invitation` ; adhésion répétée sans doublon ; 409 `GROUP_FULL` et
+  `GROUP_QUOTA_REACHED` ; 401 × 4 sans rien changer ; 400 × 8 jetons mal formés ; jeton refusé
+  dans la chaîne de requête (400) et le chemin (404) ; `no-store` sur l’émission et l’aperçu ;
+  429 au 11ᵉ envoi (`Retry-After: 30`) pour `group-invite` (`PUT`/`DELETE` alternés) et
+  `group-join` (aperçu / adhésion alternés), autre IP acceptée ; `console.log|info|warn|error|debug`
+  espionnés pendant émission, aperçu, adhésion, révocation et adhésion refusée : le journal de
+  requêtes est bien capté, aucune ligne ne contient le jeton.
+- Harnais (qa) : `server/testing/groups.ts` gagne `invitationPath`, `invitationPreviewPath`,
+  `invitationAcceptPath`, `fingerprintOf`, `issueLink`, `joinWith`, `addMembers` (comptes en base
+  puis `groups.join`), et reçoit `mediaTypeOf`, `received`, `receivedProblem`, `problemResponse`
+  déplacés de `group-routes.spec.ts` (imports seuls, aucune valeur attendue modifiée).
+
+Reportés de T1, désormais observables : « membres par ordre d’arrivée » (contrat et route) et
+« nombre de membres / rôle `member` » (liste du contrat et `GET /api/groups`).
+
+Précisions fixées au RED (le plan les laissait ouvertes) : `decideJoin` rend `{ kind: 'join' }`
+(symétrique de `decideCreation`) ; l’empreinte est le SHA-256 de la **chaîne** du jeton
+(UTF-8), pas de ses 32 octets décodés ; `OwnerActionOutcome<void>` vaut `{ kind: 'done' }` (sans
+`value` défini) ; le 403 des routes d’invitation porte `code: 'GROUP_OWNER_ONLY'` (le tableau § 4
+ne donne que « 403 », le front l’attend par `groupFailureNotice`) ; les réponses d’émission et
+d’aperçu sont `no-store` (le tableau ne l’impose qu’aux lectures ; l’une porte le jeton) ;
+`IssueInvitationSchema` exige `durationDays` (le « 7 par défaut » est un défaut du front).
+
+Sweep des signatures : `GroupStore` gagne quatre méthodes — aucune doublure partielle du port
+dans les specs (seuls consommateurs : `createInMemoryGroupStore` / `createDrizzleGroupStore`) ;
+`toGroupDetailView` (gagne `now`) et les dépendances de `groupRoutes` (deux budgets) n’ont aucun
+appelant de test. Aucune adaptation d’un test existant.
+
+À faire au GREEN :
+
+- `server/groups/invitation-token.ts` : `newInvitationToken(): { token; hash }`,
+  `invitationTokenHash(token)`.
+- `server/groups/group-rules.ts` : `decideJoin({ invitationValid, alreadyMember, memberCount,
+groupsOfUser })`.
+- `group.model.ts` : `InvitationTokenSchema`, `InvitationRequestSchema`, `InvitationDurationSchema`,
+  `IssueInvitationSchema`, `IssuedInvitationSchema`, `InvitationPreviewSchema`, `JoinedGroupSchema`
+  (§ 3 ; aperçu en `status: 'invited' | 'member'`).
+- `GroupStore` : `issueInvitation`, `revokeInvitation`, `previewInvitation`, `join` et leurs issues
+  (`OwnerActionOutcome`, `PreviewOutcome`, `JoinOutcome`) ; mémoire (lien par groupe, `detailOf`
+  qui rend le lien brut) et Drizzle (verrous § 4, `ON CONFLICT (group_id) DO UPDATE`, relecture
+  du lien sous verrou, aperçu sur `db`).
+- `toGroupDetailView(stored, viewerId, now)` (lien actif seulement) ; `PUT` / `DELETE
+/api/groups/:id/invitation`, `POST /api/invitations/preview|accept` ; problèmes 403
+  `GROUP_OWNER_ONLY`, 404 `INVITATION_INVALID`, 409 `GROUP_FULL` / `GROUP_QUOTA_REACHED` ;
+  budgets `group-invite` et `group-join` à 10/min.
+- Typecheck attendu sans scaffold : `tsconfig.server.json` 33 erreurs (29 `TS2339` des quatre
+  méthodes dans `group-store.spec.ts` et `testing/groups.ts`, 2 `TS7006` en cascade, `TS2307`
+  `./invitation-token.js`, `TS2305` `decideJoin`) ; `tsconfig.spec.json` et `tsconfig.app.json`
+  inchangés. Lint : 76 `no-unsafe-*` en cascade dans les fichiers de la tranche ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-14 11:00, 80 failed / 1976 total, plus 1 fichier en échec d’import attendu —
+`groups/invitation-token.spec.ts`, module absent, 5 tests non collectés). Nature des 80 échecs :
+`AssertionError` côté routes (`émission de lien refusée (404)` du harnais, `expected { status:
+404 … } to deeply equal { status: 400 | 200 … }` : routes absentes) ; `TypeError:
+groups.issueInvitation is not a function` côté contrat et `decideJoin is not a function` côté
+règles (méthodes et règle absentes du code applicatif) ; aucune erreur de harnais. Les 1896 tests
+existants restent verts (référence GREEN de T1 : 1896 / 1896) ; `pnpm run test` non relancé
+(aucun fichier front touché).
 
 ### Tranche 3 — quitter, retirer, transmettre la propriété (serveur)
 
@@ -962,6 +1055,42 @@ sortie du serveur et suivis (302, cookie de session) ; puis :
 Console du serveur : aucune ligne `error` / `unhandled` (`grep -ci` → 0). Serveur arrêté (groupe de processus),
 `ss -ltnp` : 3001 libre.
 
+**Tranche 2 — PASS** (2026-11-14, API seule, aucune surface front : la capture est la sortie `curl`).
+
+Steps : serveur de vérification hors dépôt (script du bloc-notes de session) sur le port 3001 : PGlite en mémoire migré
+`0000 → 0010`, `createDrizzleGroupStore(db, (work) => db.transaction(work))`, authentification sur la même base
+(`buildTestApp`), horloge système décalée par un fichier lu à chaque `now()`. Inscriptions d’Ana, Bob, Dan, Cléo et
+27 comptes de foule (`POST /api/auth/sign-up/email`, lien de vérification suivi, 302 + cookie) ; puis, `Origin`
+autorisée :
+
+1. Ana crée « Famille Martin », `PUT /api/groups/:id/invitation {"durationDays":7}` → `200`, `cache-control: no-store`,
+   `{"token":"q39H…Ckc","expiresAt":"2026-11-21T10:16:22.896Z"}` ; `GET /api/groups/:id` (Ana) → `"invitation":
+{"expiresAt":"2026-11-21T10:16:22.896Z"}`, sans le jeton.
+2. Bob : aperçu → `200` `{"status":"invited","groupName":"Famille Martin","memberCount":1}` ; adhésion → `200`
+   `{"groupId":"1ffaf63a-…"}` ; adhésion répétée → `200` même `groupId` ; aperçu → `{"status":"member",…}` ; sa liste
+   `[{…,"memberCount":2,"role":"member"}]` ; son détail `viewerRole: "member"`, Ana puis Bob, **sans** champ `invitation`.
+3. Bob `PUT …/invitation` → `403` `GROUP_OWNER_ONLY` ; Dan `DELETE …/invitation` → `404` `Ressource introuvable`.
+4. Révocation : Ana `DELETE …/invitation` → `204` ; Dan, aperçu et adhésion avec l’ancien jeton → `404`
+   `{"type":"about:blank","title":"Ce lien d’invitation n’est plus valide","status":404,"code":"INVITATION_INVALID"}` ;
+   détail d’Ana `"invitation":null`.
+5. Expiration : nouveau lien d’1 jour ; aperçu de Dan → `200` ; horloge avancée de 86 400 000 ms → aperçu et adhésion
+   `404 INVITATION_INVALID` (corps identique), détail d’Ana `"invitation":null`. Jeton inconnu (`Q × 43`) → même `404` ;
+   jeton de 5 caractères → `400` ; jeton en chaîne de requête avec corps `{}` → `400`.
+6. Plafond de membres : lien de 30 jours, Cléo et 27 comptes rejoignent (28 × `200`), liste d’Ana `memberCount: 30` ;
+   Dan → `409` `{"…","title":"Groupe complet","status":409,"code":"GROUP_FULL"}` ; un membre qui rouvre le lien du
+   groupe plein → `200` (`groupId`).
+7. Quota : Dan crée 9 groupes (`201` × 9), rejoint « Amis du jeudi » (10ᵉ, `200`), puis « Voisins » → `409`
+   `GROUP_QUOTA_REACHED` ; sa liste compte 10 groupes.
+8. Débit, une IP : 11 aperçus → `200` × 10 puis `429` ; 11 révocations → `204` × 10 puis `429`.
+
+Journal du serveur (342 lignes) : aucune ligne `error` / `unhandled` (`grep -ci` → 0) ; les jetons émis aux étapes 1 et
+6 n’apparaissent sur **aucune** ligne (`grep -c` → 0) ; les requêtes d’invitation sont journalisées sans jeton
+(`--> POST /api/invitations/accept 200 11ms`). Seul le jeton glissé volontairement dans la chaîne de requête à l’étape 5
+y figure (2 lignes `<--` / `-->` du `logger()`, qui journalise l’URL complète) : l’API le refuse (`400`), mais un client
+qui l’y mettrait le ferait journaliser — le front ne l’envoie que dans un corps JSON. Serveur arrêté (groupe de
+processus), `ss -ltnp` : 3000, 3001, 4200, 4201 libres.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
+- **Tranche 2 — inviter et rejoindre par lien (serveur)** : GREEN 1981 passed / 1981 total (serveur), 2143 passed / 2143 total (front) · refactor : verrou de quota et verrou du groupe du store Drizzle extraits en `lockQuotaOf` / `lockGroup` (création, émission, révocation, adhésion), écriture d’adhésion mémoire extraite en `addMembership` (création, adhésion), problème `GROUP_QUOTA_REACHED` partagé par création et adhésion ; tests inchangés

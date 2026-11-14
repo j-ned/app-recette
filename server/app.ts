@@ -67,6 +67,9 @@ const VOTES_PER_MINUTE = 30;
 const COMMENTS_PER_MINUTE = 5;
 const ADMIN_REQUESTS_PER_MINUTE = 60;
 const GROUP_CREATIONS_PER_MINUTE = 5;
+const GROUP_INVITES_PER_MINUTE = 10;
+/** Partagé par l'aperçu et l'adhésion : borne l'essai de jetons depuis une IP. */
+const GROUP_JOINS_PER_MINUTE = 10;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -153,7 +156,14 @@ export function createApp(deps: AppDeps) {
   const corsForAllowedOrigins: MiddlewareHandler = (c, next) =>
     origins.includes(c.req.header('origin') ?? '') ? corsWithCredentials(c, next) : next();
 
-  app.use('*', logger());
+  // Résolu à chaque ligne : `logger()` figerait le `console.log` présent à la construction de l'app.
+  app.use(
+    '*',
+    logger((line) => {
+      // eslint-disable-next-line no-console -- guardrail-allow: même sortie que le `logger()` par défaut ; `info` est réservé au journal de sécurité JSON.
+      console.log(line);
+    }),
+  );
   app.use('*', secureHeaders());
   app.use('*', corsForAllowedOrigins);
   app.use('/api/*', csrf({ origin: origins }));
@@ -353,7 +363,12 @@ export function createApp(deps: AppDeps) {
 
   app.route(
     '/api',
-    groupRoutes({ ...deps, groupCreateLimit: limit('group-create', GROUP_CREATIONS_PER_MINUTE) }),
+    groupRoutes({
+      ...deps,
+      groupCreateLimit: limit('group-create', GROUP_CREATIONS_PER_MINUTE),
+      groupInviteLimit: limit('group-invite', GROUP_INVITES_PER_MINUTE),
+      groupJoinLimit: limit('group-join', GROUP_JOINS_PER_MINUTE),
+    }),
   );
 
   const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);

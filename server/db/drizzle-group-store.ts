@@ -1,9 +1,13 @@
-import { and, asc, count, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
-import { decideCreation } from '../groups/group-rules.js';
+import type { UserId } from '../auth/auth-service.js';
+import { decideCreation, decideJoin, decideOwnerAction } from '../groups/group-rules.js';
 import {
+  type GroupId,
+  GroupIdSchema,
   type GroupStore,
+  joinOutcomeOf,
   StoredGroupDetailSchema,
   StoredGroupSummarySchema,
 } from '../groups/group-store.js';
@@ -12,6 +16,30 @@ import { groupInvitations, groupMembers, groups, users } from './schema.js';
 import type { Transact } from './transactions.js';
 
 const everyMember = alias(groupMembers, 'every_member');
+
+/** Sérialise les créations et adhésions d'une même personne : son compte est relu après l'attente. */
+async function lockQuotaOf(tx: AppDatabase, userId: UserId): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended('group-quota:' || ${userId}, 0))`,
+  );
+}
+
+async function lockGroup(tx: AppDatabase, id: GroupId): Promise<void> {
+  await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, id)).for('update');
+}
+
+/** Verrouille le groupe puis lit le rôle de `userId` : `undefined` pour un groupe inconnu ou un non-membre. */
+async function lockGroupForRoleOf(tx: AppDatabase, id: GroupId, userId: UserId) {
+  await lockGroup(tx, id);
+  const [membership] = await tx
+    .select({ role: groupMembers.role })
+    .from(groupMembers)
+    .where(and(eq(groupMembers.groupId, id), eq(groupMembers.userId, userId)));
+  return membership?.role;
+}
+
+const isActiveInvitation = (tokenHash: string, at: Date) =>
+  and(eq(groupInvitations.tokenHash, tokenHash), gt(groupInvitations.expiresAt, at));
 
 /** Lectures sur `db`, écritures dans `transact` : jamais `db` à l'intérieur d'une transaction. */
 export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): GroupStore {
@@ -73,10 +101,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
 
     create(owner, { name, description }, at) {
       return transact(async (tx) => {
-        // Sérialise les créations et adhésions d'une même personne : le compte est relu après l'attente.
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtextextended('group-quota:' || ${owner.id}, 0))`,
-        );
+        await lockQuotaOf(tx, owner.id);
         const groupsOfOwner = await tx.$count(groupMembers, eq(groupMembers.userId, owner.id));
         if (decideCreation(groupsOfOwner).kind === 'quota-reached') {
           return { kind: 'quota-reached' } as const;
@@ -98,6 +123,81 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
             invitation: null,
           }),
         } as const;
+      });
+    },
+
+    issueInvitation(id, actor, { tokenHash, expiresAt, at }) {
+      return transact(async (tx) => {
+        const decision = decideOwnerAction(await lockGroupForRoleOf(tx, id, actor));
+        if (decision.kind !== 'allowed') return decision;
+        await tx
+          .insert(groupInvitations)
+          .values({ groupId: id, tokenHash, expiresAt, createdAt: at })
+          .onConflictDoUpdate({
+            target: groupInvitations.groupId,
+            set: { tokenHash, expiresAt, createdAt: at },
+          });
+        return { kind: 'done' } as const;
+      });
+    },
+
+    revokeInvitation(id, actor) {
+      return transact(async (tx) => {
+        const decision = decideOwnerAction(await lockGroupForRoleOf(tx, id, actor));
+        if (decision.kind !== 'allowed') return decision;
+        await tx.delete(groupInvitations).where(eq(groupInvitations.groupId, id));
+        return { kind: 'done' } as const;
+      });
+    },
+
+    async previewInvitation(tokenHash, userId, at) {
+      const [invitation] = await db
+        .select({ groupId: groupInvitations.groupId, groupName: groups.name })
+        .from(groupInvitations)
+        .innerJoin(groups, eq(groups.id, groupInvitations.groupId))
+        .where(isActiveInvitation(tokenHash, at));
+      if (!invitation) return { kind: 'invalid' };
+      const members = await db
+        .select({ userId: groupMembers.userId })
+        .from(groupMembers)
+        .where(eq(groupMembers.groupId, invitation.groupId));
+      const { groupName } = invitation;
+      return members.some((member) => member.userId === userId)
+        ? { kind: 'member', groupId: GroupIdSchema.parse(invitation.groupId), groupName }
+        : { kind: 'invited', groupName, memberCount: members.length };
+    },
+
+    join(tokenHash, member, at) {
+      return transact(async (tx) => {
+        const [link] = await tx
+          .select({ groupId: groupInvitations.groupId })
+          .from(groupInvitations)
+          .where(eq(groupInvitations.tokenHash, tokenHash));
+        if (!link) return { kind: 'invalid' } as const;
+        const groupId = GroupIdSchema.parse(link.groupId);
+        await lockQuotaOf(tx, member.id);
+        await lockGroup(tx, groupId);
+        // Relu sous verrou : un lien révoqué ou remplacé entre-temps ne fait plus adhérer.
+        const [stillActive] = await tx
+          .select({ groupId: groupInvitations.groupId })
+          .from(groupInvitations)
+          .where(and(isActiveInvitation(tokenHash, at), eq(groupInvitations.groupId, groupId)));
+        const members = await tx
+          .select({ userId: groupMembers.userId })
+          .from(groupMembers)
+          .where(eq(groupMembers.groupId, groupId));
+        const decision = decideJoin({
+          invitationValid: stillActive !== undefined,
+          alreadyMember: members.some(({ userId }) => userId === member.id),
+          memberCount: members.length,
+          groupsOfUser: await tx.$count(groupMembers, eq(groupMembers.userId, member.id)),
+        });
+        if (decision.kind === 'join') {
+          await tx
+            .insert(groupMembers)
+            .values({ groupId, userId: member.id, role: 'member', joinedAt: at });
+        }
+        return joinOutcomeOf(decision.kind, groupId);
       });
     },
   };

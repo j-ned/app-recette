@@ -1,8 +1,12 @@
-import { assert } from 'vitest';
+import { createHash } from 'node:crypto';
+import { assert, expect } from 'vitest';
+import { z } from 'zod';
 import type { CreateGroupInput } from '../../src/app/core/models/group.model.js';
+import { UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
-import type { GroupStore } from '../groups/group-store.js';
+import { users } from '../db/schema.js';
+import type { GroupMemberIdentity, GroupStore } from '../groups/group-store.js';
 import type { Clock } from '../rate-limit.js';
 import { pgliteHarness } from './auth-spec-harness.js';
 import { aCreateGroupInput } from './group-builder.js';
@@ -29,10 +33,42 @@ export const groupsPath = '/api/groups';
 
 export const groupPath = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
 
+export const invitationPath = (groupId: string) => `${groupPath(groupId)}/invitation`;
+
+export const invitationPreviewPath = '/api/invitations/preview';
+
+export const invitationAcceptPath = '/api/invitations/accept';
+
 export const jsonRequest = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
+});
+
+const ProblemSchema = z.object({
+  type: z.string(),
+  status: z.number(),
+  code: z.string().optional(),
+});
+
+export const mediaTypeOf = (res: Response) =>
+  res.headers.get('content-type')?.split(';')[0] ?? null;
+
+export async function received(res: Response) {
+  const body: unknown = await res.json();
+  return { status: res.status, mediaType: mediaTypeOf(res), body };
+}
+
+export async function receivedProblem(res: Response) {
+  const body: unknown = await res.json();
+  const parsed = ProblemSchema.safeParse(body);
+  return { status: res.status, mediaType: mediaTypeOf(res), body: parsed.data ?? body };
+}
+
+export const problemResponse = (status: number, code?: string) => ({
+  status,
+  mediaType: 'application/problem+json',
+  body: { type: 'about:blank', status, ...(code === undefined ? {} : { code }) },
 });
 
 export async function createGroup(
@@ -47,4 +83,45 @@ export async function createGroup(
     'identifiant de groupe attendu',
   );
   return body.id;
+}
+
+/** Empreinte attendue en base : SHA-256 du jeton, encodée en base64url. */
+export const fingerprintOf = (token: string) =>
+  createHash('sha256').update(token).digest('base64url');
+
+/** Rend le jeton brut, que seule la réponse d'émission contient. */
+export async function issueLink(
+  session: TestSession,
+  groupId: string,
+  durationDays = 7,
+): Promise<string> {
+  const res = await session.request(invitationPath(groupId), jsonRequest('PUT', { durationDays }));
+  assert(res.status === 200, `émission de lien refusée (${String(res.status)})`);
+  return z.object({ token: z.string() }).parse(await res.json()).token;
+}
+
+export async function joinWith(session: TestSession, token: string): Promise<string> {
+  const res = await session.request(invitationAcceptPath, jsonRequest('POST', { token }));
+  assert(res.status === 200, `adhésion refusée (${String(res.status)})`);
+  return z.object({ groupId: z.string() }).parse(await res.json()).groupId;
+}
+
+/** Comptes créés en base sans session : seul le nombre de membres compte pour ces scènes. */
+export async function addMembers(
+  scene: GroupScene,
+  token: string,
+  count: number,
+  at: Date,
+): Promise<void> {
+  const crowd: GroupMemberIdentity[] = Array.from({ length: count }, (_, index) => ({
+    id: UserIdSchema.parse(`user-crowd-${String(index + 1)}`),
+    name: `Membre ${String(index + 1)}`,
+  }));
+  await scene.db
+    .insert(users)
+    .values(crowd.map(({ id, name }) => ({ id, name, email: `${id}@famille.example` })));
+  for (const member of crowd) {
+    const outcome = await scene.groups.join(fingerprintOf(token), member, at);
+    expect(outcome.kind).toBe('joined');
+  }
 }

@@ -29,7 +29,17 @@ Le chantier est découpé en trois specs :
 - Les groupes vivent sur une **page `/groupes`** (« Mes groupes ») et une page par groupe,
   chargées à la demande, avec un lien dans le menu du compte.
 - Un groupe a un **nom** (obligatoire, 60 caractères au plus) et une **description** courte
-  facultative ; pas d'image.
+  facultative ; pas d’image.
+- 2026-11-14, après le plan technique :
+  - les écritures de groupe passent par une **transaction sur une connexion WebSocket Neon**
+    (le pilote HTTP de prod n’en offre pas), essayée sur une preview avant la production ;
+  - le lien d’invitation n’est **affiché qu’à sa création** (seule son empreinte est stockée) ;
+    pour le repartager, le propriétaire en crée un nouveau, qui invalide l’ancien ;
+  - le jeton traverse la connexion par **localStorage, une heure au plus** ;
+  - réglages validés : description d’une ligne, 280 caractères au plus ; lien révoqué quand la
+    propriété change de main ; les 10 groupes comptent ceux possédés et rejoints ; « Mes
+    groupes » trié du plus récemment rejoint ; lien valable 7 jours par défaut ; phrase « vos
+    groupes passent à leur membre le plus ancien » sur l’écran de suppression de compte.
 
 ### Critères d'acceptation
 

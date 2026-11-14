@@ -47,6 +47,12 @@ const MEMBER_SECTIONS: readonly AccountSection[] = [
     icon: 'heart',
     activeIcon: 'heart-fill',
   },
+  {
+    path: '/groupes',
+    label: 'Mes groupes',
+    icon: 'users-three',
+    activeIcon: 'users-three-fill',
+  },
 ];
 
 const ADMIN_SECTION: AccountSection = {

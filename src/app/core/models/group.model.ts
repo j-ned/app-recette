@@ -60,6 +60,8 @@ export const GroupSummarySchema = z
   })
   .readonly();
 
+export type GroupSummary = z.infer<typeof GroupSummarySchema>;
+
 const GroupMemberSchema = z
   .object({
     id: z.string().min(1),

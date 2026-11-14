@@ -32,7 +32,9 @@ export type IconName =
   | 'user-fill'
   | 'user-gear'
   | 'user-gear-fill'
+  | 'users-three'
+  | 'users-three-fill'
   | 'warning-fill'
   | 'warning-octagon-fill'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.aba489f2ffd9.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.eeb4de20dc17.svg';

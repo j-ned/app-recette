@@ -8,7 +8,9 @@ import {
   GroupNameSchema,
   GroupRoleSchema,
   GroupSummarySchema,
+  LeftGroupSchema,
   MAX_GROUPS_PER_USER,
+  UpdateGroupSchema,
 } from './group.model';
 
 describe('Plafonds des groupes', () => {
@@ -209,5 +211,43 @@ describe('GroupDetailSchema (page d’un groupe)', () => {
     ],
   ])('refuse un détail avec %s', (_case, detail) => {
     expect(GroupDetailSchema.safeParse(detail).success).toBe(false);
+  });
+});
+
+describe('UpdateGroupSchema (modification d’un groupe)', () => {
+  it('rend le seul nom, rogné', () => {
+    expect(UpdateGroupSchema.parse({ name: '  Famille Martin  ' })).toEqual({
+      name: 'Famille Martin',
+    });
+  });
+
+  it('rend une description vidée absente', () => {
+    expect(UpdateGroupSchema.parse({ description: '  ' })).toEqual({ description: null });
+  });
+
+  it('ne garde aucun champ hors du nom et de la description', () => {
+    expect(UpdateGroupSchema.parse({ name: 'Famille Martin', ownerId: 'user-bob' })).toEqual({
+      name: 'Famille Martin',
+    });
+  });
+
+  it.each([
+    ['vide', {}],
+    ['sans champ connu', { ownerId: 'user-bob' }],
+    ['au nom de 61 caractères', { name: 'a'.repeat(61) }],
+    ['au nom sur deux lignes', { name: 'Famille\nMartin' }],
+    ['à la description de 281 caractères', { description: 'a'.repeat(281) }],
+  ])('refuse une modification %s', (_case, patch) => {
+    expect(UpdateGroupSchema.safeParse(patch).success).toBe(false);
+  });
+});
+
+describe('LeftGroupSchema (issue d’un départ)', () => {
+  it.each(['left', 'group-deleted'])('accepte l’issue %s', (outcome) => {
+    expect(LeftGroupSchema.parse({ outcome })).toEqual({ outcome });
+  });
+
+  it.each([['transferred'], [''], [undefined]])('refuse l’issue %s', (outcome) => {
+    expect(LeftGroupSchema.safeParse({ outcome }).success).toBe(false);
   });
 });

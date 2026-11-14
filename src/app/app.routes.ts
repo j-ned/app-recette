@@ -70,5 +70,10 @@ export const routes: Routes = [
     canMatch: [requireAdmin],
     loadChildren: () => import('./features/admin/admin.routes').then((m) => m.adminRoutes),
   },
+  {
+    path: 'groupes',
+    canActivate: [requireSession],
+    loadChildren: () => import('./features/groups/groups.routes').then((m) => m.groupsRoutes),
+  },
   { path: '**', redirectTo: '' },
 ];

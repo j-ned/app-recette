@@ -186,7 +186,7 @@ Front :
 | `src/app/features/groups/domain/invitation-link.ts` (+ spec)                                                    | créer      | `invitationLink(origin, token)`, `tokenFromFragment(fragment)` (Zod, `null` si invalide).                                                                                                                                |
 | `src/app/features/groups/domain/invitation-duration.ts`                                                         | créer      | `INVITATION_DURATIONS` (1, 7, 30 jours ; défaut 7), même forme que `ban-duration.ts`.                                                                                                                                    |
 | `src/app/features/groups/domain/group-confirmations.ts` (+ spec)                                                | créer      | `leaveRequest`, `memberRemovalRequest`, `groupDeletionRequest`, `linkReplacementRequest`.                                                                                                                                |
-| `src/app/features/groups/domain/group-notices.ts` (+ spec)                                                      | créer      | Toasts de succès, `groupFailureNotice(cause)` (codes § 4, puis `failureNotice`).                                                                                                                                         |
+| `src/app/features/groups/group-notices.ts` (+ spec)                                                             | créer      | Toasts de succès, `groupFailureNotice(cause)` (codes § 4, puis `failureNotice`).                                                                                                                                         |
 | `src/app/features/groups/groups.facade.ts`                                                                      | créer      | `GroupsFacade` (liste, création).                                                                                                                                                                                        |
 | `src/app/features/groups/group.facade.ts`                                                                       | créer      | `GroupFacade` (détail, actions, lien émis).                                                                                                                                                                              |
 | `src/app/features/groups/invitation.facade.ts`                                                                  | créer      | `InvitationFacade` (jeton, aperçu, adhésion).                                                                                                                                                                            |
@@ -1137,7 +1137,105 @@ quota`.
 - `account-page.spec.ts` : rubrique « Mes groupes » vers `/groupes`.
 - `n’a aucune violation axe`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 58 tests neufs (front seul), 4 tests existants recalibrés sur le nouveau contrat de
+navigation du compte (valeurs attendues changées, rouges par assertion).
+
+- `src/app/features/groups/domain/group-card.spec.ts` (+6) : `toGroupCard` rend
+  `{ id, name, membersLabel, roleLabel, link }` (`link` = `/groupes/<id>`) ; « 1 membre », « 2 membres »,
+  « 30 membres » ; `owner` → « Propriétaire », `member` → « Membre ».
+- `src/app/features/groups/group-notices.spec.ts` (+5) : `groupFailureNotice` sur 409
+  `GROUP_QUOTA_REACHED` → `{ kind: 'warning', text: 'Vous faites déjà partie de 10 groupes.' }` ;
+  conflit sans code, code inconnu, 500, réseau → `failureNotice(cause)`. Les autres codes viendront
+  avec les tranches qui les rencontrent.
+- `src/app/features/groups/infra/http-groups.gateway.spec.ts` (+6) : `list()` en `GET /api/groups`
+  sans paramètre, ordre servi conservé, liste vide, réponse non conforme → `ZodError` ; `create(input)`
+  en `POST /api/groups` (corps `{ name, description }`, description nulle transmise), détail servi
+  rendu, détail non conforme → `ZodError`.
+- `src/app/features/groups/ui/groups-page.spec.ts` (+25, application complète par
+  `openAccountApp`, `ToastStack` du shell, polyfill `<dialog>`) : visiteur → `/connexion?returnUrl=%2Fgroupes`
+  puis retour sur `/groupes` après connexion ; seul `h1` « Mes groupes », focus d'arrivée sur lui ;
+  cartes dans l'ordre reçu (lien `/groupes/<id>`, nom, « n membres », « Propriétaire » / « Membre ») ;
+  clic sur le lien nommé par le groupe → `/groupes/<id>` ; statut « 1 groupe » / « 3 groupes » ;
+  état vide (statut « Vous ne faites partie d’aucun groupe. », aucune liste, un seul « Créer un
+  groupe », aide « Pour rejoindre un groupe, ouvrez le lien d’invitation reçu. ») ; un seul « Créer un
+  groupe » avec une liste ; erreur de lecture inline « La liste de vos groupes n’a pas pu être
+  chargée. » sans toast, « Réessayer » relit et affiche la liste ; axe (liste, vide, dialogue ouvert).
+  Dialogue « Créer un groupe » : modale, focus sur « Nom », compteurs `0/60` et `0/280` en description
+  des champs, boutons « Créer le groupe » / « Annuler » ; compteurs mis à jour ; nom requis, nom
+  d'espaces, 61 caractères, description de 281 → message du schéma en description du champ,
+  `aria-invalid`, focus sur le champ fautif, aucune requête, dialogue ouvert ; 60 / 280 acceptés ;
+  nom rogné et description vide → `{ name: 'Les Dupont', description: null }` ; 201 → toast « Succès :
+  Groupe « Les Dupont » créé. » et `/groupes/<id>` ; 409 `GROUP_QUOTA_REACHED` → dialogue fermé,
+  toast « Avertissement : Vous faites déjà partie de 10 groupes. », reste sur `/groupes`, focus
+  rendu à « Créer un groupe » ; Annuler / Échap → aucune requête, aucun toast, focus rendu.
+- `src/app/app.routes.spec.ts` (+2) : `groupes` en `loadChildren`, sans `component` ni
+  `loadComponent`, `canActivate` égal à `[requireSession]`, déclarée avant `**`.
+- `src/app/features/account/ui/account-page.spec.ts` (+1, 2 recalibrés) : lien « Mes groupes »
+  (icône `users-three`) qui mène à `/groupes` et à son `h1` ; recalibrés : liste des rubriques admin
+  (`… 'Mes favoris', 'Mes groupes', 'Administration'`) et rubriques décorées (5 liens, `/groupes`).
+- `src/app/app-icons.spec.ts` (2 recalibrés) : icônes de la navigation du compte avec
+  `['users-three']` en cinquième rubrique (repos et après clic sur « Mes favoris »).
+- `src/app/core/models/group.model.spec.ts` (+13, **verts dès l'écriture**, rattrapage des tranches
+  serveur) : `UpdateGroupSchema` (nom seul rogné, description vidée → `null`, champs étrangers ôtés ;
+  vide, sans champ connu, nom de 61, nom sur deux lignes, description de 281 refusés) ;
+  `LeftGroupSchema` (`left`, `group-deleted` acceptés ; `transferred`, vide, absent refusés).
+- Harnais (qa) : `src/app/features/groups/testing/groups-http.ts` (`isGroupsRead`, `isGroupCreation`,
+  `aGroupSummary`, `aGroupMember`, `aGroupDetail`, `aCreateGroupInput` — validés par les schémas
+  partagés —, `serveJson`, `groupsList`, `groupCreated`, `groupProblem`).
+
+Sweep de contrat : la rubrique ajoutée change la liste des liens de « Rubriques du compte » ; balayage
+de `Rubriques du compte`, `'Mes favoris'`, `/compte/favoris`, `toHaveLength(4)` dans `src/**` :
+seuls `account-page.spec.ts` (2 tests) et `app-icons.spec.ts` (2 tests) figent la liste complète,
+recalibrés ci-dessus ; `my-favorites-page.spec.ts`, `security-page.spec.ts` ciblent un lien par son nom,
+non concernés.
+
+Écarts au plan, justifiés :
+
+- `GroupFormDialog` n'a pas de spec isolé (plan § 2 « + spec ») : comme `BanDialog`, il est couvert
+  par sa page (création ici, modification en T7) ; sa validation est celle des schémas partagés.
+- `group-notices.spec.ts` entre en T5 (le plan le liste sans tranche) : le toast du 409 en dépend.
+- « La liste se met à jour » après création (brief) est inobservable : le plan mène à `/groupes/:id`.
+  Le test de création s'arrête donc à l'URL et au toast (sans `settle`, pour rester vert quand
+  `GroupPage` lira le détail en T6).
+- `atQuota` (« information seule ») n'a pas de rendu spécifié : non testé.
+
+Choix figés par les tests, absents du plan (à confirmer, sinon adapter avant le GREEN) : message
+d'erreur de lecture « La liste de vos groupes n’a pas pu être chargée. » (calqué sur l'admin) ;
+statut au singulier « 1 groupe » ; titre du dialogue « Créer un groupe », champs « Nom » et
+« Description », bouton « Créer le groupe » ; toast du quota de nature `warning` ; un seul bouton
+« Créer un groupe » quel que soit l'état ; focus rendu à l'ouvreur après un 409 (retour de
+`ModalDialog`), focus d'arrivée sur le `h1`.
+
+À faire au GREEN :
+
+- `src/app/app.routes.ts` : `{ path: 'groupes', canActivate: [requireSession], loadChildren: () =>
+import('./features/groups/groups.routes').then((m) => m.groupsRoutes) }` avant `**`.
+- `features/groups/groups.routes.ts` : `''` → `GroupsPage`, `':id'` → page du groupe (au minimum
+  une route résolue : les tests de création et de lien attendent `router.url` = `/groupes/<id>`),
+  fournisseur `{ provide: GroupsGateway, useClass: HttpGroupsGateway }`.
+- `domain/groups.gateway.ts` (`list()`, `create(input)`), `infra/http-groups.gateway.ts`
+  (`@Injectable()`, Zod sur chaque réponse), `domain/group-card.ts` (`toGroupCard`),
+  `group-notices.ts` (racine de la feature : dépend de `core/http`) (`groupFailureNotice`), `groups.facade.ts`, `ui/groups-page.ts`
+  (`export default`), `ui/group-list.ts`, `ui/group-form-dialog.ts`.
+- `account-page.ts` : rubrique « Mes groupes » (`/groupes`, `users-three` / `users-three-fill`)
+  après « Mes favoris » ; `icons.manifest.json` + `pnpm icons:build` (`users-three`,
+  `users-three-fill` ; `copy` attendra T7).
+- Typecheck attendu sans scaffold : `tsconfig.spec.json` 3 `TS2307` (`./group-card`,
+  `./group-notices`, `./http-groups.gateway`) ; `tsconfig.app.json` et `tsconfig.server.json` verts.
+  Lint : 27 `no-unsafe-*` en cascade dans ces trois specs ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-14
+12:49 après `pnpm ng cache clean` : échec de construction attendu, `Could not resolve "./group-card"`,
+`"./group-notices"`, `"./http-groups.gateway"`, 17 tests non collectés ; puis `pnpm run test --exclude`
+de ces trois specs le 2026-11-14 12:49 : 32 failed / 2184 total, 4 fichiers en échec —
+`groups-page.spec.ts` 25, `account-page.spec.ts` 3, `app.routes.spec.ts` 2, `app-icons.spec.ts` 2).
+Nature des 32 échecs : `AssertionError` (`expected '/' to be '/connexion?returnUrl=%2Fgroupes'`,
+`expected 'undefined' to be 'function'`, `expected [ Array(4) ] to deeply equal [ Array(5) ]`),
+`TestingLibraryElementError` (`Unable to find an accessible element with the role "link" and name
+"Mes groupes"`) et `Expected one matching request for criteria "Match by function: isGroupsRead",
+found none` (route `/groupes` absente, l'adresse retombe sur `/`) ; aucune erreur de harnais. Les
+2152 autres passent : les 2139 tests front existants non recalibrés (référence GREEN de T4 : 2143 / 2143) et les 13 tests de rattrapage de `group.model.spec.ts`. Serveur non relancé (aucun fichier
+serveur touché).
 
 ### Tranche 6 — consulter, quitter et retirer (front)
 
@@ -1315,9 +1413,31 @@ member],"invitation":{"expiresAt":"2026-11-21T11:30:22.930Z"}}` ; liste de Bob �
 Journal du serveur (79 lignes) : aucune ligne `error` / `unhandled` (`grep -ci` → 0), aucun des trois jetons émis
 (`grep -c` → 0). Serveur arrêté (groupe de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
 
+### Tranche 5 — PASS (angular-expert, 2026-11-14 ; reporté par la session principale)
+
+Build de production servi en statique sur 4201 (repli SPA, `/api` relayé), API sur 3001 (PGlite en mémoire migré, stores
+Drizzle, `DATABASE_URL` retirée, aucune base distante) ; comptes Ana et Dan inscrits et vérifiés.
+
+1. Visiteur sur `/` : seuls les chunks initiaux ; le chunk `groups-routes` n’est pas chargé.
+2. Visiteur sur `/groupes` → `/connexion?returnUrl=%2Fgroupes` ; après connexion d’Ana, retour sur `/groupes`, focus sur le
+   `h1` « Mes groupes », statut « Vous ne faites partie d’aucun groupe. » et aide pour rejoindre.
+3. Création : envoi vide → « Saisissez le nom du groupe. », `aria-invalid`, focus sur « Nom » ; « Famille Martin » (rogné)
+   → `/groupes/<id>`, toast « Groupe « Famille Martin » créé. », page provisoire de la tranche 6.
+4. Après 9 créations par l’API : statut « 10 groupes », 10 cartes, la plus récente en premier ; 1280 px sans défilement
+   horizontal.
+5. 375 px : 11ᵉ création → 409, dialogue fermé, toast « Vous faites déjà partie de 10 groupes. », focus rendu à « Créer un
+   groupe » ; Échap ferme le dialogue et rend le focus ; pas de défilement horizontal.
+6. Compte : 5ᵉ rubrique « Mes groupes » (`/groupes`, icône `users-three`).
+
+Console : seules les lignes réseau attendues (2 × 429, 1 × 409). Journal de l’API : 0 erreur. Bundle initial 669,23 kB
+(+0,33 kB) ; chunk lazy `groups-routes` 12,63 kB. Un visiteur qui ouvre **directement** `/groupes` télécharge ce chunk
+avant la redirection (`canActivate` charge les enfants avant la garde) : dette notée. Serveurs arrêtés, `ss -ltnp` : 3000,
+3001, 4200, 4201 sans écouteur.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
 - **Tranche 2 — inviter et rejoindre par lien (serveur)** : GREEN 1981 passed / 1981 total (serveur), 2143 passed / 2143 total (front) · refactor : verrou de quota et verrou du groupe du store Drizzle extraits en `lockQuotaOf` / `lockGroup` (création, émission, révocation, adhésion), écriture d’adhésion mémoire extraite en `addMembership` (création, adhésion), problème `GROUP_QUOTA_REACHED` partagé par création et adhésion ; tests inchangés
 - **Tranche 3 — quitter, retirer, transmettre la propriété (serveur)** : GREEN 2038 passed / 2038 total (serveur), 2143 passed / 2143 total (front) · assertion `Retry-After` de `membership-routes.spec.ts` corrigée de `'60'` en `'30'` par la session principale (fenêtre fixe à la minute, `NOW` à :30, comme les deux autres specs de groupes) · refactor : condition d’adhésion du store Drizzle extraite en `membershipOf` (départ, transfert, retrait, et `lockGroupForRoleOf`), membres mémoire triés par `seq` dans `membersOf` (détail, départ, retrait), retrait du lien mémoire partagé en `dropInvitationOf` (révocation, transfert, suppression) ; tests inchangés
 - **Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)** : GREEN 2089 passed / 2089 total (serveur), 2143 passed / 2143 total (front) · refactor : lecture du détail du store Drizzle extraite en `detailFor(executor, …)` (consultation sur `db`, modification relue dans `tx`), départ Drizzle sorti en `leave` local (route de départ et `leaveAll`), suppression d’un groupe mémoire partagée en `dropGroup` (dernier départ, suppression), refus du propriétaire mémoire en `ownerActionOn` (modification, suppression) ; tests inchangés
+- **Tranche 5 — « Mes groupes » et création (front)** : GREEN 2201 passed / 2201 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,23 kB (+0,33 kB : entrée de route et hachage du sprite ; code des groupes dans le chunk lazy `groups-routes`, 12,63 kB) · refactor : erreur affichée et `aria-describedby` des champs du dialogue extraits en `shownError` / `describedBy` (nom, description) ; tests inchangés

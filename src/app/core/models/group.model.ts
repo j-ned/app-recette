@@ -29,11 +29,23 @@ export const GroupDescriptionSchema = z
   )
   .transform((description) => (description === '' ? null : description));
 
-export const CreateGroupSchema = z
-  .object({ name: GroupNameSchema, description: GroupDescriptionSchema.nullable() })
-  .readonly();
+const GroupFieldsSchema = z.object({
+  name: GroupNameSchema,
+  description: GroupDescriptionSchema.nullable(),
+});
+
+export const CreateGroupSchema = GroupFieldsSchema.readonly();
 
 export type CreateGroupInput = z.infer<typeof CreateGroupSchema>;
+
+export const UpdateGroupSchema = GroupFieldsSchema.partial()
+  .refine(
+    (patch) => patch.name !== undefined || patch.description !== undefined,
+    'Rien à modifier.',
+  )
+  .readonly();
+
+export type UpdateGroupInput = z.infer<typeof UpdateGroupSchema>;
 
 export const GroupRoleSchema = z.enum(['owner', 'member']);
 

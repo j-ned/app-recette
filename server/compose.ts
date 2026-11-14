@@ -70,7 +70,14 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     google: env.google,
     rateLimiter,
     clock: systemClock,
-    eraseAccountData: eraseAccountData({ recipes: store, favorites, comments, votes, photos }),
+    eraseAccountData: eraseAccountData({
+      recipes: store,
+      favorites,
+      comments,
+      votes,
+      photos,
+      groups,
+    }),
   });
 
   return createApp({

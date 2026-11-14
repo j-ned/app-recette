@@ -7,6 +7,7 @@ import {
   IssueInvitationSchema,
   JoinedGroupSchema,
   LeftGroupSchema,
+  UpdateGroupSchema,
 } from '../../src/app/core/models/group.model.js';
 import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
@@ -92,6 +93,33 @@ export function groupRoutes({
       const id = GroupIdSchema.safeParse(c.req.param('id'));
       const group = id.success ? await groups.getForMember(id.data, c.var.viewer.id) : null;
       return group ? c.json(toGroupDetailView(group, c.var.viewer.id, now())) : notFound(c);
+    })
+    .patch('/groups/:id', writeLimit, signedIn, validate('json', UpdateGroupSchema), async (c) => {
+      const { viewer } = c.var;
+      const id = GroupIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) return notFound(c);
+      const outcome = await groups.update(id.data, viewer.id, c.req.valid('json'));
+      switch (outcome.kind) {
+        case 'not-found':
+          return notFound(c);
+        case 'not-owner':
+          return ownerOnly(c);
+        case 'done':
+          return c.json(toGroupDetailView(outcome.value, viewer.id, now()));
+      }
+    })
+    .delete('/groups/:id', writeLimit, signedIn, async (c) => {
+      const id = GroupIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) return notFound(c);
+      const outcome = await groups.remove(id.data, c.var.viewer.id);
+      switch (outcome.kind) {
+        case 'not-found':
+          return notFound(c);
+        case 'not-owner':
+          return ownerOnly(c);
+        case 'done':
+          return c.body(null, 204);
+      }
     })
     .delete('/groups/:id/membership', writeLimit, signedIn, async (c) => {
       const id = GroupIdSchema.safeParse(c.req.param('id'));

@@ -60,11 +60,75 @@ async function lockGroupForMembersOf(tx: AppDatabase, id: GroupId) {
   return rows.map(({ id: userId, role }) => ({ id: UserIdSchema.parse(userId), role }));
 }
 
+/** Membres par ordre d'arrivée ; `null` pour un groupe inconnu ou dont `userId` n'est pas membre. */
+async function detailFor(executor: AppDatabase, id: GroupId, userId: UserId) {
+  const [group] = await executor
+    .select({
+      id: groups.id,
+      name: groups.name,
+      description: groups.description,
+      invitationExpiresAt: groupInvitations.expiresAt,
+    })
+    .from(groups)
+    .innerJoin(
+      groupMembers,
+      and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)),
+    )
+    .leftJoin(groupInvitations, eq(groupInvitations.groupId, groups.id))
+    .where(eq(groups.id, id));
+  if (!group) return null;
+  const members = await executor
+    .select({
+      id: groupMembers.userId,
+      name: users.name,
+      role: groupMembers.role,
+      joinedAt: groupMembers.joinedAt,
+    })
+    .from(groupMembers)
+    .innerJoin(users, eq(users.id, groupMembers.userId))
+    .where(eq(groupMembers.groupId, id))
+    .orderBy(asc(groupMembers.seq));
+  const { invitationExpiresAt, ...fields } = group;
+  return StoredGroupDetailSchema.parse({
+    ...fields,
+    members: members.map((member) => ({
+      ...member,
+      joinedAt: member.joinedAt.toISOString(),
+    })),
+    invitation: invitationExpiresAt ? { expiresAt: invitationExpiresAt.toISOString() } : null,
+  });
+}
+
 const isActiveInvitation = (tokenHash: string, at: Date) =>
   and(eq(groupInvitations.tokenHash, tokenHash), gt(groupInvitations.expiresAt, at));
 
 /** Lectures sur `db`, écritures dans `transact` : jamais `db` à l'intérieur d'une transaction. */
 export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): GroupStore {
+  const leave: GroupStore['leave'] = (id, userId) =>
+    transact(async (tx) => {
+      const decision = decideLeave(await lockGroupForMembersOf(tx, id), userId);
+      switch (decision.kind) {
+        case 'delete-group':
+          await tx.delete(groups).where(eq(groups.id, id));
+          break;
+        case 'transfer':
+          // Le partant d'abord : l'index unique partiel n'admet jamais deux propriétaires.
+          await tx.delete(groupMembers).where(membershipOf(id, userId));
+          await tx
+            .update(groupMembers)
+            .set({ role: 'owner' })
+            .where(membershipOf(id, decision.heir));
+          await tx.delete(groupInvitations).where(eq(groupInvitations.groupId, id));
+          break;
+        case 'leave':
+          await tx.delete(groupMembers).where(membershipOf(id, userId));
+          break;
+        case 'not-member':
+          break;
+      }
+      return leaveOutcomeOf(decision);
+    });
+
   return {
     async listFor(userId) {
       const rows = await db
@@ -83,42 +147,8 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
       return rows.map((row) => StoredGroupSummarySchema.parse(row));
     },
 
-    async getForMember(id, userId) {
-      const [group] = await db
-        .select({
-          id: groups.id,
-          name: groups.name,
-          description: groups.description,
-          invitationExpiresAt: groupInvitations.expiresAt,
-        })
-        .from(groups)
-        .innerJoin(
-          groupMembers,
-          and(eq(groupMembers.groupId, groups.id), eq(groupMembers.userId, userId)),
-        )
-        .leftJoin(groupInvitations, eq(groupInvitations.groupId, groups.id))
-        .where(eq(groups.id, id));
-      if (!group) return null;
-      const members = await db
-        .select({
-          id: groupMembers.userId,
-          name: users.name,
-          role: groupMembers.role,
-          joinedAt: groupMembers.joinedAt,
-        })
-        .from(groupMembers)
-        .innerJoin(users, eq(users.id, groupMembers.userId))
-        .where(eq(groupMembers.groupId, id))
-        .orderBy(asc(groupMembers.seq));
-      const { invitationExpiresAt, ...fields } = group;
-      return StoredGroupDetailSchema.parse({
-        ...fields,
-        members: members.map((member) => ({
-          ...member,
-          joinedAt: member.joinedAt.toISOString(),
-        })),
-        invitation: invitationExpiresAt ? { expiresAt: invitationExpiresAt.toISOString() } : null,
-      });
+    getForMember(id, userId) {
+      return detailFor(db, id, userId);
     },
 
     create(owner, { name, description }, at) {
@@ -223,30 +253,44 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
       });
     },
 
-    leave(id, userId) {
+    update(id, actor, { name, description }) {
       return transact(async (tx) => {
-        const decision = decideLeave(await lockGroupForMembersOf(tx, id), userId);
-        switch (decision.kind) {
-          case 'delete-group':
-            await tx.delete(groups).where(eq(groups.id, id));
-            break;
-          case 'transfer':
-            // Le partant d'abord : l'index unique partiel n'admet jamais deux propriétaires.
-            await tx.delete(groupMembers).where(membershipOf(id, userId));
-            await tx
-              .update(groupMembers)
-              .set({ role: 'owner' })
-              .where(membershipOf(id, decision.heir));
-            await tx.delete(groupInvitations).where(eq(groupInvitations.groupId, id));
-            break;
-          case 'leave':
-            await tx.delete(groupMembers).where(membershipOf(id, userId));
-            break;
-          case 'not-member':
-            break;
-        }
-        return leaveOutcomeOf(decision);
+        const decision = decideOwnerAction(await lockGroupForRoleOf(tx, id, actor));
+        if (decision.kind !== 'allowed') return decision;
+        await tx
+          .update(groups)
+          .set({
+            ...(name === undefined ? {} : { name }),
+            ...(description === undefined ? {} : { description }),
+          })
+          .where(eq(groups.id, id));
+        const value = await detailFor(tx, id, actor);
+        return value ? ({ kind: 'done', value } as const) : ({ kind: 'not-found' } as const);
       });
+    },
+
+    remove(id, actor) {
+      return transact(async (tx) => {
+        const decision = decideOwnerAction(await lockGroupForRoleOf(tx, id, actor));
+        if (decision.kind !== 'allowed') return decision;
+        // Adhésions et lien partent par cascade.
+        await tx.delete(groups).where(eq(groups.id, id));
+        return { kind: 'done' } as const;
+      });
+    },
+
+    leave,
+
+    async leaveAll(userId) {
+      const memberships = await db
+        .select({ groupId: groupMembers.groupId })
+        .from(groupMembers)
+        .where(eq(groupMembers.userId, userId))
+        .orderBy(asc(groupMembers.groupId));
+      // Une transaction par groupe : un effacement interrompu reprend où il s'est arrêté.
+      for (const { groupId } of memberships) {
+        await leave(GroupIdSchema.parse(groupId), userId);
+      }
     },
 
     removeMember(id, actor, member) {

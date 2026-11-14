@@ -4,6 +4,7 @@ import {
   type CreateGroupInput,
   type GroupRole,
   GroupRoleSchema,
+  type UpdateGroupInput,
 } from '../../src/app/core/models/group.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 import {
@@ -58,7 +59,10 @@ type CreationOutcome =
   | { readonly kind: 'created'; readonly group: StoredGroupDetail }
   | { readonly kind: 'quota-reached' };
 
-type OwnerActionOutcome = Readonly<{ kind: 'done' | 'not-found' | 'not-owner' }>;
+/** Sans `T`, l'action ne rend rien : `done` n'a pas de `value`. */
+type OwnerActionOutcome<T = never> =
+  | Readonly<[T] extends [never] ? { kind: 'done' } : { kind: 'done'; value: T }>
+  | Readonly<{ kind: 'not-found' | 'not-owner' }>;
 
 type PreviewOutcome =
   | Readonly<{ kind: 'invited'; groupName: string; memberCount: number }>
@@ -121,6 +125,14 @@ export interface GroupStore {
   getForMember(id: GroupId, userId: UserId): Promise<StoredGroupDetail | null>;
   /** Refuse au-delà du quota de groupes de `owner`, décidé sous verrou. */
   create(owner: GroupMemberIdentity, input: CreateGroupInput, at: Date): Promise<CreationOutcome>;
+  /** Réservé au propriétaire ; ne touche qu'aux champs présents dans `patch`. */
+  update(
+    id: GroupId,
+    actor: UserId,
+    patch: UpdateGroupInput,
+  ): Promise<OwnerActionOutcome<StoredGroupDetail>>;
+  /** Réservé au propriétaire ; emporte adhésions et lien. */
+  remove(id: GroupId, actor: UserId): Promise<OwnerActionOutcome>;
   /** Remplace le lien actif du groupe : un seul lien à la fois. */
   issueInvitation(
     id: GroupId,
@@ -137,6 +149,8 @@ export interface GroupStore {
   leave(id: GroupId, userId: UserId): Promise<LeaveOutcome>;
   /** Réservé au propriétaire, qui ne se retire pas lui-même ; le lien reste actif. */
   removeMember(id: GroupId, actor: UserId, member: UserId): Promise<RemovalOutcome>;
+  /** Quitte chaque groupe de `userId` comme `leave` ; idempotent, relançable après une interruption. */
+  leaveAll(userId: UserId): Promise<void>;
 }
 
 type Membership = Readonly<{
@@ -191,6 +205,42 @@ export function createInMemoryGroupStore(): GroupStore {
 
   const dropInvitationOf = (groupId: GroupId) => {
     invitations = invitations.filter((i) => i.groupId !== groupId);
+  };
+
+  const dropGroup = (groupId: GroupId) => {
+    groups = groups.filter((group) => group.id !== groupId);
+    memberships = memberships.filter((m) => m.groupId !== groupId);
+    dropInvitationOf(groupId);
+  };
+
+  /** Le groupe si `actor` en est le propriétaire, sinon le refus décidé. */
+  const ownerActionOn = (groupId: GroupId, actor: UserId) => {
+    const group = groups.find((candidate) => candidate.id === groupId);
+    if (!group) return { kind: 'not-found' } as const;
+    const decision = decideOwnerAction(roleOf(groupId, actor));
+    return decision.kind === 'allowed' ? ({ kind: 'allowed', group } as const) : decision;
+  };
+
+  const leaveGroup = (groupId: GroupId, userId: UserId) => {
+    const decision = decideLeave(rolesByArrival(groupId), userId);
+    switch (decision.kind) {
+      case 'delete-group':
+        dropGroup(groupId);
+        break;
+      case 'transfer':
+        dropMembership(groupId, userId);
+        memberships = memberships.map((m) =>
+          m.groupId === groupId && m.member.id === decision.heir ? { ...m, role: 'owner' } : m,
+        );
+        dropInvitationOf(groupId);
+        break;
+      case 'leave':
+        dropMembership(groupId, userId);
+        break;
+      case 'not-member':
+        break;
+    }
+    return leaveOutcomeOf(decision);
   };
 
   const detailOf = (group: GroupRecord): StoredGroupDetail => {
@@ -278,28 +328,32 @@ export function createInMemoryGroupStore(): GroupStore {
       return Promise.resolve(joinOutcomeOf(decision.kind, groupId));
     },
 
+    update(id, actor, { name, description }) {
+      const action = ownerActionOn(id, actor);
+      if (action.kind !== 'allowed') return Promise.resolve(action);
+      const updated: GroupRecord = {
+        ...action.group,
+        ...(name === undefined ? {} : { name }),
+        ...(description === undefined ? {} : { description }),
+      };
+      groups = groups.map((group) => (group.id === id ? updated : group));
+      return Promise.resolve({ kind: 'done', value: detailOf(updated) });
+    },
+
+    remove(id, actor) {
+      const action = ownerActionOn(id, actor);
+      if (action.kind !== 'allowed') return Promise.resolve(action);
+      dropGroup(id);
+      return Promise.resolve({ kind: 'done' });
+    },
+
     leave(id, userId) {
-      const decision = decideLeave(rolesByArrival(id), userId);
-      switch (decision.kind) {
-        case 'delete-group':
-          groups = groups.filter((group) => group.id !== id);
-          memberships = memberships.filter((m) => m.groupId !== id);
-          dropInvitationOf(id);
-          break;
-        case 'transfer':
-          dropMembership(id, userId);
-          memberships = memberships.map((m) =>
-            m.groupId === id && m.member.id === decision.heir ? { ...m, role: 'owner' } : m,
-          );
-          dropInvitationOf(id);
-          break;
-        case 'leave':
-          dropMembership(id, userId);
-          break;
-        case 'not-member':
-          break;
-      }
-      return Promise.resolve(leaveOutcomeOf(decision));
+      return Promise.resolve(leaveGroup(id, userId));
+    },
+
+    leaveAll(userId) {
+      for (const { groupId } of membershipsOf(userId)) leaveGroup(groupId, userId);
+      return Promise.resolve();
     },
 
     removeMember(id, actor, member) {

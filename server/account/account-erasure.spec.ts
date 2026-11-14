@@ -4,6 +4,7 @@ import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
+import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
@@ -11,8 +12,14 @@ import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
 import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
+import {
+  createInMemoryGroupStore,
+  type GroupMemberIdentity,
+  type GroupStore,
+} from '../groups/group-store.js';
 import { createInMemoryStore, type RecipeStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
+import { aCreateGroupInput } from '../testing/group-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { eraseAccountData } from './account-erasure.js';
 import { migratedPglite } from '../testing/pglite.js';
@@ -20,6 +27,7 @@ import { unrestrictedScope } from '../testing/read-scopes.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
+const cleo = UserIdSchema.parse('user-cleo');
 
 const [demo] = INITIAL_RECIPES.map((recipe) => recipe.id);
 assert(demo, 'au moins une recette de démonstration');
@@ -34,6 +42,7 @@ interface ErasureHarness {
   readonly favorites: FavoriteStore;
   readonly comments: CommentStore;
   readonly votes: VoteStore;
+  readonly groups: GroupStore;
   readonly dispose: () => Promise<void>;
 }
 
@@ -44,12 +53,14 @@ async function pgliteHarness(): Promise<ErasureHarness> {
   await db.insert(schema.users).values([
     { id: ana, name: 'Ana', email: 'ana@famille.example' },
     { id: bob, name: 'Bob', email: 'bob@famille.example' },
+    { id: cleo, name: 'Cléo', email: 'cleo@famille.example' },
   ]);
   return {
     recipes: createDrizzleStore(db),
     favorites: createDrizzleFavoriteStore(db),
     comments: createDrizzleCommentStore(db),
     votes: createDrizzleVoteStore(db),
+    groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
     dispose: () => client.close(),
   };
 }
@@ -61,6 +72,7 @@ function memoryHarness(): Promise<ErasureHarness> {
     favorites: createInMemoryFavoriteStore(recipes),
     comments: createInMemoryCommentStore(recipes),
     votes: createInMemoryVoteStore(recipes),
+    groups: createInMemoryGroupStore(),
     dispose: () => Promise.resolve(),
   });
 }
@@ -172,5 +184,51 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
 
     expect(await harness.favorites.list(ana, unrestrictedScope)).toEqual([]);
     expect(await harness.recipes.listOwnedBy(ana, 10)).toEqual([]);
+  });
+
+  it('quitte les groupes du compte effacé : transmis au plus ancien membre, supprimés s’il y était seul, sans toucher aux groupes des autres', async () => {
+    const { groups } = harness;
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 14, 9, minute, 0));
+    const identity = (id: UserId, name: string): GroupMemberIdentity => ({ id, name });
+    const link = (tokenHash: string, minute: number) => ({
+      tokenHash,
+      at: at(minute),
+      expiresAt: new Date(at(minute).getTime() + 7 * 86_400_000),
+    });
+    const createdBy = async (owner: GroupMemberIdentity, name: string, minute: number) => {
+      const outcome = await groups.create(owner, aCreateGroupInput({ name }), at(minute));
+      assert(outcome.kind === 'created', `création refusée (${outcome.kind})`);
+      return outcome.group.id;
+    };
+    const family = await createdBy(identity(ana, 'Ana'), 'Famille Martin', 0);
+    await groups.issueInvitation(family, ana, link('A'.repeat(43), 1));
+    await groups.join('A'.repeat(43), identity(bob, 'Bob'), at(2));
+    await groups.join('A'.repeat(43), identity(cleo, 'Cléo'), at(3));
+    const alone = await createdBy(identity(ana, 'Ana'), 'Carnet d’Ana', 4);
+    await groups.issueInvitation(alone, ana, link('C'.repeat(43), 5));
+    const bobs = await createdBy(identity(bob, 'Bob'), 'Amis du jeudi', 6);
+    await groups.issueInvitation(bobs, bob, link('B'.repeat(43), 7));
+    await groups.join('B'.repeat(43), identity(ana, 'Ana'), at(8));
+
+    await eraseAccountData(harness)(ana);
+
+    expect(await groups.listFor(ana)).toEqual([]);
+    expect(await groups.listFor(bob)).toEqual([
+      { id: bobs, name: 'Amis du jeudi', memberCount: 1, role: 'owner' },
+      { id: family, name: 'Famille Martin', memberCount: 2, role: 'owner' },
+    ]);
+    expect(await groups.getForMember(family, cleo)).toMatchObject({
+      members: [
+        { id: bob, role: 'owner' },
+        { id: cleo, role: 'member' },
+      ],
+      invitation: null,
+    });
+    expect((await groups.getForMember(bobs, bob))?.invitation).toEqual({
+      expiresAt: '2026-11-21T09:07:00.000Z',
+    });
+    expect(await groups.previewInvitation('C'.repeat(43), cleo, at(9))).toEqual({
+      kind: 'invalid',
+    });
   });
 });

@@ -1025,7 +1025,98 @@ seule`.
 - `supprimer un compte depuis l’administration fait de même`.
 - `server/account/account-erasure.spec.ts` : `quitte les groupes du compte effacé` (stores mémoire).
 
-**RED (qa)** — à venir.
+**RED (qa)** — 51 tests neufs, serveur seul (aucun fichier front touché), aucune valeur attendue d’un test
+existant modifiée.
+
+- `server/group-store.spec.ts` (+22 : 9 × mémoire / Postgres, + 4 Postgres seul) : `update` par la
+  propriétaire → `{ kind: 'done', value: <détail complet> }` (nom et description changés, membres par
+  arrivée et lien **intacts**), relu au détail de Bob et dans la liste de Cléo ; patch partiel (`it.each` :
+  nom seul, description seule, `description: null`) qui ne touche que ses champs ; `not-owner` (Bob),
+  `not-found` (Dan, groupe inconnu), rien ne change ; `remove` → `{ kind: 'done' }`, détail `null` et
+  listes vides pour les trois membres, lien `invalid` à l’aperçu et à l’adhésion, second `remove` →
+  `not-found` ; `not-owner` / `not-found` × 2 à la suppression, groupe intact ; `leaveAll(ana)` (Ana
+  propriétaire d’un groupe à trois avec lien, seule dans un second avec lien, membre de celui de Bob) :
+  sa liste vide, groupe à trois transmis à Bob **sans** lien, groupe de Bob intact (Bob propriétaire, Dan,
+  lien actif), lien du groupe solitaire `invalid` (groupe supprimé) ; relance sans effet (même état,
+  `undefined`) et appel pour un compte sans groupe. **Port `Transact`** : sans transaction, `update`,
+  `remove` et `leaveAll` échouent sans rien changer ; modification et suppression annulées après le
+  travail laissent nom, description, adhésions et lien ; suppression → trois tables vides ; `leaveAll`
+  dont la 2ᵉ transaction échoue laisse exactement une adhésion d’Ana (une transaction par groupe), puis
+  la relance termine (Bob propriétaire, Cléo, aucun lien).
+- `server/groups/group-routes.spec.ts` (+23, describe `Groupes — modifier et supprimer`, horloge mobile ;
+  Ana, Bob +1 min, Cléo +2 min, lien de 7 jours) : `PATCH` → 200 détail propriétaire complet (nom et
+  description rognés, `invitation.expiresAt` = `NOW` + 7 j), vu de Bob et dans la liste de Cléo ; nom
+  seul ; description retirée (`it.each` : `null`, `''`, espaces) ; 400 × 9 sans rien changer (patch vide,
+  seul champ inconnu, nom vide / espaces / `null` / 61 / deux lignes, description 281 / deux lignes) ;
+  bornes 60 / 280 acceptées ; 403 `GROUP_OWNER_ONLY` à Bob ; 404 identiques (Dan, UUID inconnu,
+  `pas-un-uuid`) avec témoin positif ; `DELETE` → 204 corps vide, 404 aux trois membres, listes vides,
+  ancien jeton `INVITATION_INVALID`, trois tables vides ; 403 à Bob, groupe intact ; 404 identiques
+  (Dan, UUID inconnu, `pas-un-uuid`, groupe déjà supprimé) avec témoin 204 ; 401 × 2 sans rien changer ;
+  budget `write` : 60 × 404 alternant `PATCH` / `DELETE`, 61ᵉ → 429, `Retry-After` calculé depuis
+  l’instant figé, autre IP 404.
+- `server/account/account-erasure.spec.ts` (+2, mémoire / Postgres) : effacement d’Ana → sa liste vide,
+  liste de Bob (`Amis du jeudi` 1, `Famille Martin` 2, `owner`), Bob propriétaire et Cléo membre sans
+  lien, lien du groupe de Bob conservé (date exacte), lien du groupe solitaire `invalid`.
+- `server/account/account-deletion.spec.ts` (+3) : suppression par l’utilisateur (mémoire / Postgres,
+  HTTP de bout en bout) → listes et détails de Bob et Cléo (rôles, lien retiré du groupe transmis,
+  conservé dans celui de Bob), aperçu du lien du groupe solitaire 404 ; Postgres seul : table `groups`
+  réduite aux deux groupes conservés, adhésions de Bob `owner` × 2.
+- `server/admin/admin-account-delete.spec.ts` (+1) : suppression par l’admin (Bob dans trois groupes) →
+  204, liste de Carl, détail complet de Dora (Carl `owner`, Dora `member`, sans champ `invitation`), lien
+  du groupe de Carl conservé, table `groups` réduite, lien du groupe solitaire 404.
+
+Adaptation mécanique : `account-erasure.spec.ts`, `account-deletion.spec.ts`,
+`admin-account-delete.spec.ts` — 9 sites repointés (le port `groups` rejoint les harnais et l’appel
+d’`eraseAccountData` ; dans `account-deletion.spec.ts`, `createApp` reçoit le **même** store que
+l’effacement au lieu d’un store mémoire isolé), et `familyWithLink` remonté d’un niveau dans
+`group-store.spec.ts` pour servir les deux `describe` ; aucune valeur attendue modifiée.
+
+Sweep des signatures : `eraseAccountData(` → `compose.ts` (applicatif, GREEN), `account-erasure.spec.ts`
+(harnais passé entier), `account-deletion.spec.ts` (`AccountData`, `assemble`, harnais photo × 2),
+`admin-account-delete.spec.ts` ; `CreateAuthOptions['eraseAccountData']` (`auth.ts`, `test-app.ts`,
+`better-auth-administration.ts`) inchangé (`(userId) => Promise<void>`). `GroupStore` gagne `update`,
+`remove`, `leaveAll` — toujours aucune doublure partielle du port. `OwnerActionOutcome` : ses
+consommateurs de test (`issueInvitation`, `revokeInvitation`) attendent `{ kind: 'done' }` sans `value`,
+inchangé.
+
+Précisions fixées au RED (le plan les laissait ouvertes) : `update` rend le détail **brut** du store
+dans `value` (lien compris) ; une description faite d’espaces vaut `null` ; un patch dont tous les champs
+sont inconnus est vide (400) ; `name: null` est refusé (400) ; un groupe déjà supprimé répond 404 ;
+`leaveAll` résout `undefined`. Écarts au plan : `UpdateGroupSchema` est prouvé par les 400 / 200 des
+routes, pas par `group.model.spec.ts` (tranche serveur, aucun fichier front touché ; le dialogue de
+modification de T7 l’exercera côté front) ; `account-erasure.spec.ts` court sur mémoire **et** Postgres
+(la suite y est déjà paramétrée) ; l’ordre « photos puis groupes » n’est pas épinglé (seul l’effet l’est).
+
+À faire au GREEN :
+
+- `group.model.ts` : `UpdateGroupSchema` (champs de `CreateGroupSchema` partiels, refus d’un patch
+  vide, précédent `UpdateCommentSchema`) et `UpdateGroupInput`. `CreateGroupSchema` est `.readonly()` :
+  dériver le partiel de l’objet **avant** `.readonly()`.
+- `group-store.ts` : `OwnerActionOutcome<T>` générique (`done` porte `value` seulement pour un `T` non
+  `void`) ; `update(id, actor, patch): Promise<OwnerActionOutcome<StoredGroupDetail>>`,
+  `remove(id, actor): Promise<OwnerActionOutcome<void>>`, `leaveAll(userId): Promise<void>` ; mémoire
+  (`decideOwnerAction`, suppression du groupe, des adhésions et du lien).
+- `drizzle-group-store.ts` : `update` / `remove` dans `transact` (`lockGroup` → rôle → décision →
+  écriture ; suppression par cascade) ; `leaveAll` : identifiants des groupes lus sur `db`, puis `leave`
+  par groupe, par identifiant croissant, **une** transaction chacun.
+- `account-erasure.ts` : port `groups: Pick<GroupStore, 'leaveAll'>`, étape après les photos ;
+  `compose.ts` passe `groups` à `eraseAccountData`.
+- `group-routes.ts` : `PATCH /groups/:id` (`writeLimit`, `signedIn`, `validate('json',
+UpdateGroupSchema)`, 200 `toGroupDetailView`, 403 `GROUP_OWNER_ONLY`, 404) et `DELETE /groups/:id`
+  (204, 403, 404).
+- Typecheck attendu sans scaffold : `tsconfig.server.json` 24 erreurs (22 `TS2339` `update` / `remove` /
+  `leaveAll` dans `group-store.spec.ts`, `TS2724` `UpdateGroupInput`, `TS2353` `groups` absent
+  d’`ErasurePorts` dans `admin-account-delete.spec.ts`) ; `tsconfig.spec.json` et `tsconfig.app.json`
+  verts. Lint : 25 `no-unsafe-*` en cascade (`group-store.spec.ts`) ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-14 12:14, 51 failed / 2089 total). Nature des 51 échecs : `TypeError: groups.update | remove |
+leaveAll is not a function` et `createDrizzleGroupStore(...).leaveAll is not a function` côté contrat
+(méthodes absentes du code applicatif) ; `AssertionError` côté routes (`expected { status: 404 … } to
+deeply equal { status: 200 | 400 | 403 | 401 … }`, routes absentes) et côté effacement (`expected [ …(3) ]
+to deeply equal []`, liste de Bob `member` au lieu d’`owner`, trois groupes au lieu de deux : aucune
+étape de groupes dans `eraseAccountData`) ; aucune erreur de harnais. Les 2038 tests existants restent
+verts (référence GREEN de T3 : 2038 / 2038) ; `pnpm run test` non relancé (aucun fichier front touché).
 
 ### Tranche 5 — « Mes groupes » et création (front)
 
@@ -1199,8 +1290,34 @@ introuvable`, sa liste `[]` ; détail d’Ana : Ana `owner`, Bob `member`, lien 
 Journal du serveur (79 lignes) : aucune ligne `error` / `unhandled` (`grep -ci` → 0), aucun des deux jetons émis
 (`grep -c` → 0). Serveur arrêté (groupe de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
 
+**Tranche 4 — PASS** (2026-11-14, API seule, aucune surface front : la capture est la sortie `curl`).
+
+Steps : serveur de vérification hors dépôt (script du bloc-notes de session) sur le port 3001 : PGlite en mémoire migré
+`0000 → 0010`, stores Drizzle des recettes, favoris, commentaires, votes et groupes
+(`createDrizzleGroupStore(db, (work) => db.transaction(work))`), `eraseAccountData` composé de ces stores et branché sur
+l’authentification de la même base (`buildTestApp`). Inscriptions d’Ana, Bob, Cleo et Dan (lien de vérification suivi,
+302 + cookie) ; puis, `Origin` autorisée :
+
+1. Ana crée « Famille Martin » et émet un lien de 7 jours ; Bob puis Cleo rejoignent.
+2. Ana `PATCH /api/groups/:id {"name":"  Famille Martin-Durand  ","description":"   "}` → `200`, détail propriétaire
+   `{"viewerRole":"owner",…,"name":"Famille Martin-Durand","description":null,"members":[Ana owner, Bob member, Cleo
+member],"invitation":{"expiresAt":"2026-11-21T11:30:22.930Z"}}` ; liste de Bob → `"name":"Famille Martin-Durand",
+"memberCount":3,"role":"member"`. Bob → `403 GROUP_OWNER_ONLY` ; Dan → `404 Ressource introuvable` ; `{}` → `400`
+   `Rien à modifier.` ; nom sur deux lignes → `400` (`path: name`).
+3. Bob `DELETE /api/groups/:id` → `403 GROUP_OWNER_ONLY` ; Ana → `204` corps vide ; `GET` de Bob → `404` ; liste de Cleo
+   `[]` ; aperçu de Dan avec l’ancien jeton → `404 INVITATION_INVALID` ; second `DELETE` d’Ana → `404`.
+4. Ana crée « Cousins » (lien, Bob puis Cleo rejoignent) et « Carnet d’Ana » (seule, lien), puis
+   `POST /api/auth/delete-user {"password":…}` → `200` `{"success":true}` ; sa session → `401` ; liste de Bob
+   `[{"name":"Cousins","memberCount":2,"role":"owner"}]` ; détail de Cleo : Bob `owner`, Cleo `member`, **sans** champ
+   `invitation` ; aperçu de Dan avec le lien du groupe solitaire → `404 INVITATION_INVALID` (groupe supprimé).
+5. `PATCH` et `DELETE` sans session → `401` × 2.
+
+Journal du serveur (79 lignes) : aucune ligne `error` / `unhandled` (`grep -ci` → 0), aucun des trois jetons émis
+(`grep -c` → 0). Serveur arrêté (groupe de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
 - **Tranche 2 — inviter et rejoindre par lien (serveur)** : GREEN 1981 passed / 1981 total (serveur), 2143 passed / 2143 total (front) · refactor : verrou de quota et verrou du groupe du store Drizzle extraits en `lockQuotaOf` / `lockGroup` (création, émission, révocation, adhésion), écriture d’adhésion mémoire extraite en `addMembership` (création, adhésion), problème `GROUP_QUOTA_REACHED` partagé par création et adhésion ; tests inchangés
 - **Tranche 3 — quitter, retirer, transmettre la propriété (serveur)** : GREEN 2038 passed / 2038 total (serveur), 2143 passed / 2143 total (front) · assertion `Retry-After` de `membership-routes.spec.ts` corrigée de `'60'` en `'30'` par la session principale (fenêtre fixe à la minute, `NOW` à :30, comme les deux autres specs de groupes) · refactor : condition d’adhésion du store Drizzle extraite en `membershipOf` (départ, transfert, retrait, et `lockGroupForRoleOf`), membres mémoire triés par `seq` dans `membersOf` (détail, départ, retrait), retrait du lien mémoire partagé en `dropInvitationOf` (révocation, transfert, suppression) ; tests inchangés
+- **Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)** : GREEN 2089 passed / 2089 total (serveur), 2143 passed / 2143 total (front) · refactor : lecture du détail du store Drizzle extraite en `detailFor(executor, …)` (consultation sur `db`, modification relue dans `tx`), départ Drizzle sorti en `leave` local (route de départ et `leaveAll`), suppression d’un groupe mémoire partagée en `dropGroup` (dernier départ, suppression), refus du propriétaire mémoire en `ownerActionOn` (modification, suppression) ; tests inchangés

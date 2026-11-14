@@ -1,13 +1,21 @@
 import { and, asc, count, desc, eq, gt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
-import type { UserId } from '../auth/auth-service.js';
-import { decideCreation, decideJoin, decideOwnerAction } from '../groups/group-rules.js';
+import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+import {
+  decideCreation,
+  decideJoin,
+  decideLeave,
+  decideOwnerAction,
+  decideRemoval,
+} from '../groups/group-rules.js';
 import {
   type GroupId,
   GroupIdSchema,
   type GroupStore,
   joinOutcomeOf,
+  leaveOutcomeOf,
+  removalOutcomeOf,
   StoredGroupDetailSchema,
   StoredGroupSummarySchema,
 } from '../groups/group-store.js';
@@ -24,6 +32,9 @@ async function lockQuotaOf(tx: AppDatabase, userId: UserId): Promise<void> {
   );
 }
 
+const membershipOf = (id: GroupId, userId: UserId) =>
+  and(eq(groupMembers.groupId, id), eq(groupMembers.userId, userId));
+
 async function lockGroup(tx: AppDatabase, id: GroupId): Promise<void> {
   await tx.select({ id: groups.id }).from(groups).where(eq(groups.id, id)).for('update');
 }
@@ -34,8 +45,19 @@ async function lockGroupForRoleOf(tx: AppDatabase, id: GroupId, userId: UserId) 
   const [membership] = await tx
     .select({ role: groupMembers.role })
     .from(groupMembers)
-    .where(and(eq(groupMembers.groupId, id), eq(groupMembers.userId, userId)));
+    .where(membershipOf(id, userId));
   return membership?.role;
+}
+
+/** Verrouille le groupe puis lit ses membres par ordre d'arrivée : vide pour un groupe inconnu. */
+async function lockGroupForMembersOf(tx: AppDatabase, id: GroupId) {
+  await lockGroup(tx, id);
+  const rows = await tx
+    .select({ id: groupMembers.userId, role: groupMembers.role })
+    .from(groupMembers)
+    .where(eq(groupMembers.groupId, id))
+    .orderBy(asc(groupMembers.seq));
+  return rows.map(({ id: userId, role }) => ({ id: UserIdSchema.parse(userId), role }));
 }
 
 const isActiveInvitation = (tokenHash: string, at: Date) =>
@@ -198,6 +220,42 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
             .values({ groupId, userId: member.id, role: 'member', joinedAt: at });
         }
         return joinOutcomeOf(decision.kind, groupId);
+      });
+    },
+
+    leave(id, userId) {
+      return transact(async (tx) => {
+        const decision = decideLeave(await lockGroupForMembersOf(tx, id), userId);
+        switch (decision.kind) {
+          case 'delete-group':
+            await tx.delete(groups).where(eq(groups.id, id));
+            break;
+          case 'transfer':
+            // Le partant d'abord : l'index unique partiel n'admet jamais deux propriétaires.
+            await tx.delete(groupMembers).where(membershipOf(id, userId));
+            await tx
+              .update(groupMembers)
+              .set({ role: 'owner' })
+              .where(membershipOf(id, decision.heir));
+            await tx.delete(groupInvitations).where(eq(groupInvitations.groupId, id));
+            break;
+          case 'leave':
+            await tx.delete(groupMembers).where(membershipOf(id, userId));
+            break;
+          case 'not-member':
+            break;
+        }
+        return leaveOutcomeOf(decision);
+      });
+    },
+
+    removeMember(id, actor, member) {
+      return transact(async (tx) => {
+        const decision = decideRemoval(await lockGroupForMembersOf(tx, id), actor, member);
+        if (decision.kind === 'remove') {
+          await tx.delete(groupMembers).where(membershipOf(id, member));
+        }
+        return removalOutcomeOf(decision);
       });
     },
   };

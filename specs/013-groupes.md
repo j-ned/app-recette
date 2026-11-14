@@ -915,7 +915,92 @@ membre du groupe` (`Promise.all`).
 membre ; 409 OWNER_NOT_REMOVABLE pour soi`.
 - `refuse 401 sans session` (`it.each` × 2 routes).
 
-**RED (qa)** — à venir.
+**RED (qa)** — 57 tests neufs, serveur seul (aucun fichier front touché), aucun test existant modifié.
+
+- `server/groups/group-rules.spec.ts` (+16) : `decideLeave(membersByArrival, leaver)` (`it.each`) →
+  `{ kind: 'not-member' }` pour un étranger et un groupe vide, `{ kind: 'delete-group' }` pour la seule
+  membre, `{ kind: 'leave' }` pour un membre (dernier arrivé compris), `{ kind: 'transfer', heir }` :
+  premier par arrivée autre que le partant (Cléo arrivée avant Bob → Cléo ; seul autre membre ;
+  propriétaire rangée au milieu → le premier de la liste) ; `decideRemoval(members, actor, target)` →
+  `remove` ; `not-found` pour un acteur étranger (même visant la propriétaire), une cible étrangère, et
+  une cible étrangère visée par un membre (`not-found` avant `not-owner`) ; `not-owner` pour un membre
+  visant un membre, la propriétaire ou lui-même ; `owner-target` pour la propriétaire qui se vise.
+- `server/group-store.spec.ts` (+28 : 12 × mémoire / Postgres, + 4 Postgres seul) : départ d’un
+  membre (`{ kind: 'left' }`, détail complet sans lui, lien **intact**, sa liste vide) ; départ de la
+  propriétaire → `{ kind: 'transferred', to: bob.id }`, Bob `owner` avec sa date d’arrivée conservée,
+  liste de Bob `owner` / 2, liste d’Ana vide ; succession par `seq` à la même milliseconde (Cléo puis
+  Bob → Cléo) ; lien supprimé au transfert (détail `invitation: null`, aperçu et adhésion `invalid`) ;
+  le nouveau propriétaire émet un lien et retire un membre ; dernier membre → `{ kind: 'group-deleted' }`,
+  lien invalide ; `not-found` pour un étranger, un groupe inconnu et un second départ, rien ne change ;
+  un départ libère une place de quota ; retrait par la propriétaire (`removed`, détail complet, lien
+  intact) ; refus `not-owner` × 2, `owner-target`, `not-found` × 3, membres inchangés ; deux départs
+  simultanés (Ana, Bob) → issues dans l’un des deux ordres sérialisés, Cléo seule et propriétaire,
+  `invitation: null` ; deux départs simultanés des deux seuls membres → groupe supprimé, lien invalide.
+  **Port `Transact`** : sans transaction, `leave` et `removeMember` échouent sans rien changer ;
+  transfert et retrait annulés après le travail → adhésions (`user_id`, `role` par `seq`) et lien
+  intacts (retrait, promotion et suppression du lien dans **une** transaction) ; suppression du groupe
+  annulée → groupe, adhésion et lien intacts ; dernier départ → `groups`, `group_members`,
+  `group_invitations` vides.
+- `server/groups/membership-routes.spec.ts` (+13, `groupScene`, horloge mobile ; Ana, Bob +1 min,
+  Cléo +2 min) : `DELETE …/membership` → 200 `{ outcome: 'left' }`, puis 404 à Bob, sa liste vide ;
+  dernier membre → 200 `{ outcome: 'group-deleted' }`, 404, liste vide, aperçu de l’ancien jeton 404
+  `INVITATION_INVALID`, trois tables vides ; départ d’Ana → 200 `{ outcome: 'left' }`, détail de Bob
+  `viewerRole: 'owner'` (Bob `owner`, Cléo `member`, `invitation: null`), 404 à Ana, ancien jeton
+  `INVITATION_INVALID`, Bob émet un lien (200) ; 404 identiques (étranger, UUID inconnu, `pas-un-uuid`)
+  avec témoin positif (Cléo part, 200) ; `DELETE …/members/:memberId` → 204 corps vide, 404 à Bob ;
+  403 `GROUP_OWNER_ONLY` (`it.each` : Bob retire Cléo, Ana, lui-même), membres inchangés ; 404
+  identiques (étranger acteur, cible étrangère, cible inconnue, groupe inconnu, `pas-un-uuid`) avec
+  témoin positif (Ana retire Cléo, 204) ; 409 `OWNER_NOT_REMOVABLE` pour Ana qui se retire ; 401 × 2
+  sans rien changer ; budget `write` : 60 × 404 alternant les deux routes, 61ᵉ → 429
+  (`Retry-After: 60`), autre IP 404.
+
+Précisions fixées au RED (le plan les laissait ouvertes) : `decideLeave` / `decideRemoval` prennent
+des membres `{ id: UserId; role: GroupRole }` (ordre d’arrivée) et rendent les `kind` du § 3 (`transfer`
+porte `heir`) ; un membre qui se vise par la route de retrait reçoit 403 (`not-owner` précède
+`owner-target`), la propriétaire 409 `OWNER_NOT_REMOVABLE` ; la route de départ rend `left` pour un
+transfert (`LeftGroupSchema` n’a que `left | group-deleted`) ; un retrait **ne** révoque **pas** le lien
+(seul un changement de propriétaire le fait) ; un second départ rend `not-found` (404). Les 404 sans
+fuite de ces deux routes passeraient seuls sur la route absente (même corps que `app.notFound`) : chaque
+test de 404 porte un témoin positif dans le même scénario.
+
+Écarts au plan : la concurrence (`Promise.all`) prouve, comme en T1–T2, la relecture sous verrou et
+l’issue sérialisée, pas l’entrelacement (PGlite mono-connexion) ; elle accepte les deux ordres de
+sérialisation, état final exact.
+
+Sweep des signatures : `GroupStore` gagne `leave` et `removeMember` — aucune doublure partielle du
+port (seuls `createInMemoryGroupStore` / `createDrizzleGroupStore`, consommés par `test-app.ts`,
+`auth-spec-harness.ts`, `account-deletion.spec.ts` via la fabrique) ; `groupRoutes` gagne
+vraisemblablement `writeLimit` (aucun appelant de test, `app.ts` seul). Aucune adaptation d’un test
+existant.
+
+À faire au GREEN :
+
+- `server/groups/group-rules.ts` : `decideLeave(members, leaver)` → `not-member` | `delete-group` |
+  `leave` | `{ kind: 'transfer'; heir: UserId }` ; `decideRemoval(members, actor, target)` →
+  `not-found` | `not-owner` | `owner-target` | `remove`, dans cet ordre.
+- `GroupStore` : `leave(id, userId): Promise<LeaveOutcome>` et `removeMember(id, actor, member):
+Promise<RemovalOutcome>` (issues du § 3) ; mémoire (synchrone, lien supprimé au transfert et avec
+  le groupe) et Drizzle (`lockGroup` → adhésions par `seq` → décision ; transfert : `DELETE` du
+  partant, `UPDATE … role = 'owner'` de l’héritier, `DELETE` du lien ; groupe seul : `DELETE` du
+  groupe, cascades), tout dans `transact`.
+- `group.model.ts` : `LeftGroupSchema` (`{ outcome: 'left' | 'group-deleted' }`, § 3).
+- `group-routes.ts` : `DELETE /groups/:id/membership` (200 `{ outcome }`) et `DELETE
+/groups/:id/members/:memberId` (204, 403 `GROUP_OWNER_ONLY`, 404, 409 `OWNER_NOT_REMOVABLE`),
+  `writeLimit` puis `signedIn` ; `app.ts` passe `writeLimit` à `groupRoutes`.
+- Typecheck attendu sans scaffold : `tsconfig.server.json` 31 erreurs (29 `TS2339` `leave` /
+  `removeMember` dans `group-store.spec.ts`, 2 `TS2305` `decideLeave` / `decideRemoval`) ;
+  `tsconfig.spec.json` et `tsconfig.app.json` inchangés. Lint : 38 `no-unsafe-*` en cascade
+  (`group-store.spec.ts`, `group-rules.spec.ts`), `membership-routes.spec.ts` propre ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-14 11:39, 57 failed / 2038 total). Nature des 57 échecs : `TypeError: groups.leave is not a
+function` / `groups.removeMember is not a function` / `createDrizzleGroupStore(...).leave is not a
+function` côté contrat, `decideLeave is not a function` / `decideRemoval is not a function` côté règles
+(méthodes et règles absentes du code applicatif) ; `AssertionError` côté routes (`expected { status:
+404 … } to deeply equal { status: 200 | 401 | 403 | 409 … }`, `expected 404 to be 204 | 200`,
+`expected null to be '60'` : routes absentes) ; aucune erreur de harnais. Les 1981 tests existants
+restent verts (référence GREEN de T2 : 1981 / 1981) ; `pnpm run test` non relancé (aucun fichier
+front touché).
 
 ### Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)
 
@@ -1090,7 +1175,32 @@ y figure (2 lignes `<--` / `-->` du `logger()`, qui journalise l’URL complète
 qui l’y mettrait le ferait journaliser — le front ne l’envoie que dans un corps JSON. Serveur arrêté (groupe de
 processus), `ss -ltnp` : 3000, 3001, 4200, 4201 libres.
 
+**Tranche 3 — PASS** (2026-11-14, API seule, aucune surface front : la capture est la sortie `curl`).
+
+Steps : serveur de vérification hors dépôt (script du bloc-notes de session, même montage qu’en T2) sur le port 3001 :
+PGlite en mémoire migré `0000 → 0010`, `createDrizzleGroupStore(db, (work) => db.transaction(work))`, authentification sur
+la même base (`buildTestApp`). Inscriptions d’Ana, Bob, Cléo et Dan (lien de vérification suivi, 302 + cookie) ; puis,
+`Origin` autorisée :
+
+1. Ana crée « Famille Martin » et émet un lien de 7 jours ; Bob puis Cléo rejoignent (`200` × 2).
+2. Cléo `DELETE /api/groups/:id/membership` → `200` `{"outcome":"left"}` ; son `GET` du groupe → `404` `Ressource
+introuvable`, sa liste `[]` ; détail d’Ana : Ana `owner`, Bob `member`, lien **intact** (`"invitation":{"expiresAt":…}`).
+3. Cléo rejoint à nouveau ; Ana part → `200` `{"outcome":"left"}` ; détail de Bob : `viewerRole: "owner"`, Bob `owner`
+   (date d’arrivée conservée), Cléo `member`, `"invitation":null` ; `GET` d’Ana → `404`.
+4. Ancien lien, aperçu et adhésion de Dan → `404` `{"…","title":"Ce lien d’invitation n’est plus valide","status":404,
+"code":"INVITATION_INVALID"}`.
+5. Retrait : Cléo retire Bob → `403` `GROUP_OWNER_ONLY` ; Dan retire Cléo → `404` `Ressource introuvable` ; Bob se retire →
+   `409` `{"…","title":"Le propriétaire ne peut pas se retirer du groupe","status":409,"code":"OWNER_NOT_REMOVABLE"}` ;
+   Bob retire Cléo → `204` corps vide ; `GET` de Cléo → `404` ; détail de Bob : lui seul.
+6. Dernier membre : Bob émet un lien d’1 jour puis part → `200` `{"outcome":"group-deleted"}` ; `GET` → `404`, liste `[]` ;
+   aperçu de Dan avec ce lien → `404 INVITATION_INVALID` ; second départ → `404`.
+7. Départ sans session → `401` `Authentification requise`.
+
+Journal du serveur (79 lignes) : aucune ligne `error` / `unhandled` (`grep -ci` → 0), aucun des deux jetons émis
+(`grep -c` → 0). Serveur arrêté (groupe de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
 - **Tranche 2 — inviter et rejoindre par lien (serveur)** : GREEN 1981 passed / 1981 total (serveur), 2143 passed / 2143 total (front) · refactor : verrou de quota et verrou du groupe du store Drizzle extraits en `lockQuotaOf` / `lockGroup` (création, émission, révocation, adhésion), écriture d’adhésion mémoire extraite en `addMembership` (création, adhésion), problème `GROUP_QUOTA_REACHED` partagé par création et adhésion ; tests inchangés
+- **Tranche 3 — quitter, retirer, transmettre la propriété (serveur)** : GREEN 2038 passed / 2038 total (serveur), 2143 passed / 2143 total (front) · assertion `Retry-After` de `membership-routes.spec.ts` corrigée de `'60'` en `'30'` par la session principale (fenêtre fixe à la minute, `NOW` à :30, comme les deux autres specs de groupes) · refactor : condition d’adhésion du store Drizzle extraite en `membershipOf` (départ, transfert, retrait, et `lockGroupForRoleOf`), membres mémoire triés par `seq` dans `membersOf` (détail, départ, retrait), retrait du lien mémoire partagé en `dropInvitationOf` (révocation, transfert, suppression) ; tests inchangés

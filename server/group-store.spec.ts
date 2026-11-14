@@ -478,6 +478,237 @@ describe.each(Object.entries(harnesses))('GroupStore — %s', (_name, makeHarnes
     expect(outcomes.map((outcome) => outcome.kind).sort()).toEqual(['created', 'quota-reached']);
     expect(await groups.listFor(ana.id)).toHaveLength(10);
   });
+
+  describe('quitter, retirer, transmettre la propriété', () => {
+    const familyWithLink = async () => {
+      const group = await createAt(ana, 0, 'Famille Martin');
+      await issue(group.id, ana, LINK_A, 1);
+      expect(await joinAt(LINK_A, bob, 10)).toEqual({ kind: 'joined', groupId: group.id });
+      expect(await joinAt(LINK_A, cleo, 20)).toEqual({ kind: 'joined', groupId: group.id });
+      return group.id;
+    };
+
+    it('un membre quitte le groupe ; les autres restent, le lien aussi', async () => {
+      const groupId = await familyWithLink();
+
+      const outcome = await groups.leave(groupId, bob.id);
+
+      expect(outcome).toEqual({ kind: 'left' });
+      expect(await groups.getForMember(groupId, bob.id)).toBeNull();
+      expect(await groups.listFor(bob.id)).toEqual([]);
+      expect(await groups.getForMember(groupId, ana.id)).toEqual({
+        id: groupId,
+        name: 'Famille Martin',
+        description: 'Les recettes du dimanche',
+        members: [
+          { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+          { id: cleo.id, name: 'Cléo', role: 'member', joinedAt: isoAtMinute(20) },
+        ],
+        invitation: { expiresAt: expiryOf(1) },
+      });
+    });
+
+    it('la propriétaire qui part transmet la propriété au plus ancien membre restant', async () => {
+      const groupId = await familyWithLink();
+
+      const outcome = await groups.leave(groupId, ana.id);
+
+      expect(outcome).toEqual({ kind: 'transferred', to: bob.id });
+      expect((await groups.getForMember(groupId, bob.id))?.members).toEqual([
+        { id: bob.id, name: 'Bob', role: 'owner', joinedAt: isoAtMinute(10) },
+        { id: cleo.id, name: 'Cléo', role: 'member', joinedAt: isoAtMinute(20) },
+      ]);
+      expect(await groups.listFor(bob.id)).toEqual([
+        { id: groupId, name: 'Famille Martin', memberCount: 2, role: 'owner' },
+      ]);
+      expect(await groups.listFor(ana.id)).toEqual([]);
+    });
+
+    it('transmet la propriété par ordre d’arrivée, même arrivés à la même milliseconde', async () => {
+      const group = await createAt(ana, 0);
+      await issue(group.id, ana, LINK_A, 1);
+      await joinAt(LINK_A, cleo, 10);
+      await joinAt(LINK_A, bob, 10);
+
+      const outcome = await groups.leave(group.id, ana.id);
+
+      expect(outcome).toEqual({ kind: 'transferred', to: cleo.id });
+      expect(
+        (await groups.getForMember(group.id, bob.id))?.members.map((m) => [m.name, m.role]),
+      ).toEqual([
+        ['Cléo', 'owner'],
+        ['Bob', 'member'],
+      ]);
+    });
+
+    it('supprime le lien d’invitation quand la propriété change de main', async () => {
+      const groupId = await familyWithLink();
+
+      await groups.leave(groupId, ana.id);
+
+      expect((await groups.getForMember(groupId, bob.id))?.invitation).toBeNull();
+      expect(await groups.previewInvitation(LINK_A, dan.id, atMinute(30))).toEqual({
+        kind: 'invalid',
+      });
+      expect(await joinAt(LINK_A, dan, 30)).toEqual({ kind: 'invalid' });
+      expect(await groups.listFor(dan.id)).toEqual([]);
+    });
+
+    it('laisse le nouveau propriétaire inviter et retirer', async () => {
+      const groupId = await familyWithLink();
+      await groups.leave(groupId, ana.id);
+
+      const outcomes = [
+        await groups.issueInvitation(groupId, bob.id, linkAt(LINK_B, 30)),
+        await groups.removeMember(groupId, bob.id, cleo.id),
+      ];
+
+      expect(outcomes).toEqual([{ kind: 'done' }, { kind: 'removed' }]);
+      expect(await joinAt(LINK_B, dan, 31)).toEqual({ kind: 'joined', groupId });
+    });
+
+    it('supprime le groupe quand son dernier membre part, avec son lien', async () => {
+      const group = await createAt(ana, 0);
+      await issue(group.id, ana, LINK_A, 1);
+
+      const outcome = await groups.leave(group.id, ana.id);
+
+      expect(outcome).toEqual({ kind: 'group-deleted' });
+      expect(await groups.getForMember(group.id, ana.id)).toBeNull();
+      expect(await groups.listFor(ana.id)).toEqual([]);
+      expect(await groups.previewInvitation(LINK_A, dan.id, atMinute(2))).toEqual({
+        kind: 'invalid',
+      });
+      expect(await joinAt(LINK_A, dan, 2)).toEqual({ kind: 'invalid' });
+    });
+
+    it('rend not-found à un étranger, pour un groupe inconnu et à qui est déjà parti, sans rien changer', async () => {
+      const groupId = await familyWithLink();
+      expect(await groups.leave(groupId, cleo.id)).toEqual({ kind: 'left' });
+
+      const outcomes = [
+        await groups.leave(groupId, dan.id),
+        await groups.leave(UNKNOWN_GROUP, ana.id),
+        await groups.leave(groupId, cleo.id),
+      ];
+
+      expect(outcomes).toEqual([
+        { kind: 'not-found' },
+        { kind: 'not-found' },
+        { kind: 'not-found' },
+      ]);
+      expect((await groups.getForMember(groupId, ana.id))?.members.map((m) => m.name)).toEqual([
+        'Ana',
+        'Bob',
+      ]);
+    });
+
+    it('libère une place dans le quota de qui quitte un groupe', async () => {
+      await createMany(dan, 9);
+      const group = await createAt(ana, 20);
+      await issue(group.id, ana, LINK_A, 21);
+      await joinAt(LINK_A, dan, 22);
+      expect(await groups.leave(group.id, dan.id)).toEqual({ kind: 'left' });
+
+      const outcome = await groups.create(
+        dan,
+        aCreateGroupInput({ name: 'Dixième' }),
+        atMinute(23),
+      );
+
+      expect(outcome.kind).toBe('created');
+    });
+
+    it('le propriétaire retire un membre, qui perd l’accès ; le lien reste actif', async () => {
+      const groupId = await familyWithLink();
+
+      const outcome = await groups.removeMember(groupId, ana.id, bob.id);
+
+      expect(outcome).toEqual({ kind: 'removed' });
+      expect(await groups.getForMember(groupId, bob.id)).toBeNull();
+      expect(await groups.listFor(bob.id)).toEqual([]);
+      expect(await groups.getForMember(groupId, ana.id)).toEqual({
+        id: groupId,
+        name: 'Famille Martin',
+        description: 'Les recettes du dimanche',
+        members: [
+          { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+          { id: cleo.id, name: 'Cléo', role: 'member', joinedAt: isoAtMinute(20) },
+        ],
+        invitation: { expiresAt: expiryOf(1) },
+      });
+    });
+
+    it('un membre ne retire personne, le propriétaire ne se retire pas lui-même, et un étranger ou une cible hors du groupe rendent not-found', async () => {
+      const groupId = await familyWithLink();
+
+      const outcomes = [
+        await groups.removeMember(groupId, bob.id, cleo.id),
+        await groups.removeMember(groupId, bob.id, ana.id),
+        await groups.removeMember(groupId, ana.id, ana.id),
+        await groups.removeMember(groupId, dan.id, bob.id),
+        await groups.removeMember(groupId, ana.id, dan.id),
+        await groups.removeMember(UNKNOWN_GROUP, ana.id, bob.id),
+      ];
+
+      expect(outcomes).toEqual([
+        { kind: 'not-owner' },
+        { kind: 'not-owner' },
+        { kind: 'owner-target' },
+        { kind: 'not-found' },
+        { kind: 'not-found' },
+        { kind: 'not-found' },
+      ]);
+      expect((await groups.getForMember(groupId, ana.id))?.members).toEqual([
+        { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+        { id: bob.id, name: 'Bob', role: 'member', joinedAt: isoAtMinute(10) },
+        { id: cleo.id, name: 'Cléo', role: 'member', joinedAt: isoAtMinute(20) },
+      ]);
+    });
+
+    it('deux départs simultanés (propriétaire et plus ancien membre) laissent un seul propriétaire, membre du groupe', async () => {
+      const groupId = await familyWithLink();
+
+      const outcomes = await Promise.all([
+        groups.leave(groupId, ana.id),
+        groups.leave(groupId, bob.id),
+      ]);
+
+      expect([
+        [
+          { kind: 'transferred', to: bob.id },
+          { kind: 'transferred', to: cleo.id },
+        ],
+        [{ kind: 'transferred', to: cleo.id }, { kind: 'left' }],
+      ]).toContainEqual(outcomes);
+      expect(await groups.getForMember(groupId, cleo.id)).toEqual({
+        id: groupId,
+        name: 'Famille Martin',
+        description: 'Les recettes du dimanche',
+        members: [{ id: cleo.id, name: 'Cléo', role: 'owner', joinedAt: isoAtMinute(20) }],
+        invitation: null,
+      });
+    });
+
+    it('deux départs simultanés des deux seuls membres suppriment le groupe', async () => {
+      const group = await createAt(ana, 0);
+      await issue(group.id, ana, LINK_A, 1);
+      await joinAt(LINK_A, bob, 10);
+
+      const outcomes = await Promise.all([
+        groups.leave(group.id, ana.id),
+        groups.leave(group.id, bob.id),
+      ]);
+
+      expect([
+        [{ kind: 'transferred', to: bob.id }, { kind: 'group-deleted' }],
+        [{ kind: 'group-deleted' }, { kind: 'left' }],
+      ]).toContainEqual(outcomes);
+      expect(await groups.listFor(ana.id)).toEqual([]);
+      expect(await groups.listFor(bob.id)).toEqual([]);
+      expect(await joinAt(LINK_A, dan, 20)).toEqual({ kind: 'invalid' });
+    });
+  });
 });
 
 describe('GroupStore — Postgres : écritures en transaction', () => {
@@ -588,6 +819,84 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
     );
     expect(await invitationHashes()).toEqual([{ token_hash: LINK_A }]);
     expect(await memberCount()).toEqual([{ members: 1 }]);
+  });
+
+  const familyOfThree = async () => {
+    const writer = createDrizzleGroupStore(db, (work) => db.transaction(work));
+    const groupId = await groupWithLink();
+    expect((await writer.join(LINK_A, bob, atMinute(10))).kind).toBe('joined');
+    expect((await writer.join(LINK_A, cleo, atMinute(20))).kind).toBe('joined');
+    return groupId;
+  };
+
+  const membersByArrival = async () =>
+    (await client.query('SELECT user_id, role FROM group_members ORDER BY seq')).rows;
+
+  const groupTables = async () => {
+    const { rows } = await client.query(
+      `SELECT (SELECT count(*)::int FROM groups) AS groups,
+              (SELECT count(*)::int FROM group_members) AS members,
+              (SELECT count(*)::int FROM group_invitations) AS invitations`,
+    );
+    return rows;
+  };
+
+  const familyRows = [
+    { user_id: ana.id, role: 'owner' },
+    { user_id: bob.id, role: 'member' },
+    { user_id: cleo.id, role: 'member' },
+  ];
+
+  it('ne quitte ni ne retire hors transaction : sans transaction disponible, rien ne change', async () => {
+    const groupId = await familyOfThree();
+    const unavailable: Transact = () => Promise.reject(new Error('transaction indisponible'));
+    const groups = createDrizzleGroupStore(db, unavailable);
+
+    await expect(groups.leave(groupId, ana.id)).rejects.toThrow('transaction indisponible');
+    await expect(groups.removeMember(groupId, ana.id, bob.id)).rejects.toThrow(
+      'transaction indisponible',
+    );
+    expect(await membersByArrival()).toEqual(familyRows);
+    expect(await invitationHashes()).toEqual([{ token_hash: LINK_A }]);
+  });
+
+  it('transmet la propriété en une seule transaction : une annulation laisse propriétaire, membres et lien intacts', async () => {
+    const groupId = await familyOfThree();
+    const rolledBack: Transact = (work) =>
+      db.transaction(async (tx) => {
+        await work(tx);
+        throw new Error('annulée après le travail');
+      });
+    const groups = createDrizzleGroupStore(db, rolledBack);
+
+    await expect(groups.leave(groupId, ana.id)).rejects.toThrow('annulée après le travail');
+    await expect(groups.removeMember(groupId, ana.id, bob.id)).rejects.toThrow(
+      'annulée après le travail',
+    );
+    expect(await membersByArrival()).toEqual(familyRows);
+    expect(await invitationHashes()).toEqual([{ token_hash: LINK_A }]);
+  });
+
+  it('supprime le groupe du dernier membre en une seule transaction : une annulation le laisse entier', async () => {
+    const groupId = await groupWithLink();
+    const rolledBack: Transact = (work) =>
+      db.transaction(async (tx) => {
+        await work(tx);
+        throw new Error('annulée après le travail');
+      });
+
+    await expect(createDrizzleGroupStore(db, rolledBack).leave(groupId, ana.id)).rejects.toThrow(
+      'annulée après le travail',
+    );
+    expect(await groupTables()).toEqual([{ groups: 1, members: 1, invitations: 1 }]);
+  });
+
+  it('efface le groupe, ses adhésions et son lien quand le dernier membre part', async () => {
+    const groupId = await groupWithLink();
+    const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
+
+    expect(await groups.leave(groupId, ana.id)).toEqual({ kind: 'group-deleted' });
+    expect(await groupTables()).toEqual([{ groups: 0, members: 0, invitations: 0 }]);
   });
 
   it('lit l’aperçu d’un lien sans ouvrir de transaction', async () => {

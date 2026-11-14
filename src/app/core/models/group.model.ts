@@ -107,3 +107,5 @@ export const InvitationPreviewSchema = z
   .readonly();
 
 export const JoinedGroupSchema = z.object({ groupId: z.uuid() }).readonly();
+
+export const LeftGroupSchema = z.object({ outcome: z.enum(['left', 'group-deleted']) }).readonly();

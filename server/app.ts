@@ -368,6 +368,7 @@ export function createApp(deps: AppDeps) {
       groupCreateLimit: limit('group-create', GROUP_CREATIONS_PER_MINUTE),
       groupInviteLimit: limit('group-invite', GROUP_INVITES_PER_MINUTE),
       groupJoinLimit: limit('group-join', GROUP_JOINS_PER_MINUTE),
+      writeLimit,
     }),
   );
 

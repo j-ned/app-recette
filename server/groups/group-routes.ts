@@ -6,8 +6,9 @@ import {
   IssuedInvitationSchema,
   IssueInvitationSchema,
   JoinedGroupSchema,
+  LeftGroupSchema,
 } from '../../src/app/core/models/group.model.js';
-import type { AuthService } from '../auth/auth-service.js';
+import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
@@ -23,6 +24,7 @@ interface GroupRoutesDeps {
   readonly groupCreateLimit: MiddlewareHandler;
   readonly groupInviteLimit: MiddlewareHandler;
   readonly groupJoinLimit: MiddlewareHandler;
+  readonly writeLimit: MiddlewareHandler;
 }
 
 const DAY_MS = 86_400_000;
@@ -60,6 +62,7 @@ export function groupRoutes({
   groupCreateLimit,
   groupInviteLimit,
   groupJoinLimit,
+  writeLimit,
 }: GroupRoutesDeps) {
   const signedIn = requireUser(auth);
   const now = () => new Date(clock.now());
@@ -89,6 +92,40 @@ export function groupRoutes({
       const id = GroupIdSchema.safeParse(c.req.param('id'));
       const group = id.success ? await groups.getForMember(id.data, c.var.viewer.id) : null;
       return group ? c.json(toGroupDetailView(group, c.var.viewer.id, now())) : notFound(c);
+    })
+    .delete('/groups/:id/membership', writeLimit, signedIn, async (c) => {
+      const id = GroupIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) return notFound(c);
+      const outcome = await groups.leave(id.data, c.var.viewer.id);
+      switch (outcome.kind) {
+        case 'not-found':
+          return notFound(c);
+        case 'left':
+        case 'transferred':
+          return c.json(LeftGroupSchema.parse({ outcome: 'left' }));
+        case 'group-deleted':
+          return c.json(LeftGroupSchema.parse({ outcome: 'group-deleted' }));
+      }
+    })
+    .delete('/groups/:id/members/:memberId', writeLimit, signedIn, async (c) => {
+      const id = GroupIdSchema.safeParse(c.req.param('id'));
+      const member = UserIdSchema.safeParse(c.req.param('memberId'));
+      if (!id.success || !member.success) return notFound(c);
+      const outcome = await groups.removeMember(id.data, c.var.viewer.id, member.data);
+      switch (outcome.kind) {
+        case 'not-found':
+          return notFound(c);
+        case 'not-owner':
+          return ownerOnly(c);
+        case 'owner-target':
+          return problem(c, {
+            title: 'Le propriétaire ne peut pas se retirer du groupe',
+            status: 409,
+            code: 'OWNER_NOT_REMOVABLE',
+          });
+        case 'removed':
+          return c.body(null, 204);
+      }
     })
     .put(
       '/groups/:id/invitation',

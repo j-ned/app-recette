@@ -1981,3 +1981,104 @@ ouvert sur la page déjà affichée. Suite front : 2379 / 2379.
 - **Tranche 6 — consulter, quitter et retirer (front)** : GREEN 2261 passed / 2261 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (+0,26 kB, `styles.css` seul) ; chunk lazy `groups-routes` 21,29 kB · refactor : classes du titre et des boutons secondaires des trois états de la page (introuvable, erreur, groupe) factorisées en `TITLE_CLASS` / `SECONDARY_CLASS`, paragraphe hors spécification retiré de « Groupe introuvable » ; tests inchangés
 - **Tranche 7 — inviter, modifier et supprimer (front)** : GREEN 2317 passed / 2317 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (±0,00 kB) ; chunk lazy `groups-routes` 30,50 kB · refactor : traitement d’échec commun de la facade extrait en `fail` (départ, modification, suppression, émission, révocation), classe des boutons secondaires partagée en `SECONDARY_BUTTON_CLASS` (`group-actions`, `group-members`, `invitation-panel`, `group-page`) ; tests inchangés · hors test, constaté au verify : le message de repli de copie est retiré quand une nouvelle copie est demandée (`InvitationPanel.copy`), sans test dédié (à couvrir par `qa`)
 - **Tranche 8 — rejoindre par lien (front) et finitions** : GREEN 2377 passed / 2378 total (front ; 1 échec = test RED défectueux, cf. `## Verify` T8), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,63 kB (+0,14 kB) ; chunks lazy `invitation-page` 6,6 kB et partagé des groupes 4,9 kB · refactor : chemin d’un groupe et libellé « n membres » extraits de `toGroupCard` en `groupLink` / `membersLabel` (carte, aperçu, adhésion, déjà membre), texte `INVITATION_INVALID` partagé par `groupFailureNotice` et l’état `invalid` (`GROUP_NOTICES.invitationInvalid`), lien et libellé calculés dans la facade (page sans dérivation), `[routerLink]` en tableau remplacé par une chaîne (évite `ɵɵpureFunction1` dans le chunk initial partagé) ; tests inchangés · hors test, constaté au verify : nouveau lien ouvert sur `/invitation` déjà affichée (fragment seul) traité par la facade, sans test dédié (à couvrir par `qa`)
+
+## Review code
+
+**Verdict** : APPROVED (revue complète de `main...815c4ba`, 11 commits, 81 fichiers). La fusion reste soumise aux conditions d'exploitation listées dans « Risque résiduel ».
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les commandes sont en `pnpm run`, le 2026-11-14 à partir de 15:46 :
+
+- `icons:check` : exit 0 ;
+- `format:check` : exit 0 ;
+- `typecheck` : exit 0. C'est la source de vérité : `tsconfig.app`, `spec` (specs incluses) et `server` ;
+- `lint` : exit 0, aucune sortie ;
+- `test:server` : exit 0, 73 fichiers, 2089 / 2089, PGlite inclus ;
+- `test` : exit 0, 102 fichiers, 2379 / 2379 ;
+- `build` : exit 0, bundle initial 669,63 kB. En lazy : `groups-routes` 26,69 kB et `invitation-page` 6,79 kB ;
+- `check:vercel-function` : exit 0, bundle ESM chargé, `/api/health` → 200.
+
+Le diff ne touche aucun système de cache des gates : aucune invalidation n'était requise.
+**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology '<motif du profil>' --page-suffix '-page.ts'`. Résumé : « 7 hit(s) — securite immutabilite presenter irreversible ». Tri :
+
+- `securite` : `server/app.ts:164`, `console.log(line)`. C'est le puits du `logger()` Hono, justifié par `guardrail-allow`. La sortie est identique au défaut, et la résolution à chaque ligne permet l'espion des tests « jeton jamais journalisé ». Hit levé.
+- `immutabilite` × 4 : chaque `.sort` porte sur un tableau neuf (`filter(...)`, `[...x]`, `Object.keys`, `map`). Les deux hits du harnais sont hors diff. Aucune mutation partagée ; faux positifs.
+- `presenter` : `account-page.ts` (advisory). Hit préexistant ; le diff n'ajoute qu'une rubrique.
+- `irreversible` : `pending-invitation.storage.ts:56`, `removeItem` de la clé éphémère propre à la feature. Rien à restaurer.
+- `archeologie`, `effect-nu`, `export-default`, `zoneless-helpers`, `tests-interdits`, `alias-nu`, `altitude` : aucun hit.
+
+**Warnings de gate** : aucun. Les sorties test, test:server et build ne contiennent aucune ligne `warn`. Le build n'émet aucun avertissement de budget (669,63 kB pour un seuil de 750 kB).
+**Rendu compilé** : ✅. Aucun composant à sélecteur attribut n'est ajouté. Les pages sont en chunks lazy, et le bundle initial ne prend que +0,73 kB depuis la base (668,90 kB), soit l'entrée de route et le hachage du sprite.
+**Preuve de verify runtime** : ✅. La section `## Verify` porte T1 à T8, toutes PASS : steps, captures du navigateur intégré, console et journal API statués, axe à 0 violation, 375 et 1280 px. Elle est cohérente avec HEAD : après le Verify de T8, seuls des tests et la régression du fragment, couverte, ont bougé.
+**Score de mutation** : N/A (profil sans outil — « Commande de mutation : <à câbler> », étape sautée)
+**Conventions Angular 20+** : ✅
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ✅
+**Alignement spec** : ✅
+
+Constats, par point du brief :
+
+1. **Jeton d'invitation** : conforme.
+   - Le jeton est tiré par `randomBytes(32)` en base64url ; seule l'empreinte SHA-256 (43 caractères, index unique, `CHECK`) est écrite. La recherche se fait par égalité sur l'empreinte.
+   - Le jeton n'apparaît que dans la réponse du `PUT` et dans les corps des deux `POST`. Le front l'envoie en corps JSON seulement, retire le fragment, et ne le met ni dans `returnUrl` ni dans l'historique (preuves `PlatformNavigation.entries()`, `HttpBackend` espionné, Verify T8).
+   - `localStorage` est borné à une heure : stricte, une date future est rejetée, la valeur est validée par Zod et effacée si elle est corrompue.
+   - La même 404 `INVITATION_INVALID` répond pour un lien inconnu, expiré ou révoqué. Le lien est supprimé au transfert de propriété.
+   - **`logger()` et chaîne de requête** : vérifié dans `node_modules/hono/dist/middleware/logger/index.js` (`url.slice(...)`), le journal écrit l'URL complète, query comprise. C'est **acceptable** : aucune route ne lit le jeton en query (400), le front ne l'y met jamais, et un client qui l'y glisse divulgue son propre secret. Vercel journalise de toute façon les chaînes de requête. Durcissement possible, non bloquant : journaliser `c.req.path` sans query dans le puits du logger.
+2. **Autorisation et fuites** : conforme.
+   - Une 404 unique (`notFound`) répond pour un non-membre, un groupe inconnu, un id non UUID ou une cible non membre. Les tests comparent les corps octet pour octet, avec témoin positif.
+   - Le 403 `GROUP_OWNER_ONLY` n'est rendu qu'à un membre.
+   - Chaque écriture relit le rôle sous `FOR UPDATE` ; chaque lecture passe par la jointure d'adhésion.
+   - Le budget précède `signedIn` : 5/min pour la création, 10/min pour l'invitation, 10/min partagés par l'aperçu et l'adhésion, `write` pour le reste. Les 429 sont testés.
+   - L'exhaustivité des `switch` est garantie par `noImplicitReturns`, équivalent du `assertNever` prévu au plan.
+3. **Concurrence et transactions** : conforme.
+   - `neonTransactions` ouvre un `Pool` par appel et le ferme par `pool.end()` en `finally`, donc sans fuite de connexion. Un écouteur `error` journalise le message seul.
+   - Le WebSocket global est résolu par `@neondatabase/serverless@1.2.0` (`new WebSocket(l)`, vérifié). Il existe sur Node 22 et 24 (`engines`, cible `node24`).
+   - L'ordre des verrous est fixe : quota consultatif, puis `FOR UPDATE` du groupe (`join`). `create` ne prend que le quota, les autres écritures que le groupe, et aucune transaction ne verrouille deux groupes : pas de cycle, donc pas d'interblocage.
+   - La relecture du lien et des comptes se fait après le verrou, avec des instantanés neufs en `READ COMMITTED`. Les plafonds 30 et 10 sont relus sous verrou.
+   - Succession : `DELETE` du partant, puis promotion du plus petit `seq`, puis suppression du lien ; l'index partiel est respecté à chaque instruction.
+   - Mineur, non bloquant : si `pool.end()` levait, son erreur masquerait celle de la transaction.
+4. **Suppression de compte** : conforme.
+   - `groups.leaveAll` est la première étape métier après les photos, dans `eraseAccountData`, donc pour l'utilisateur comme pour l'admin, et avant la cascade `users`.
+   - L'étape est idempotente, avec une transaction par groupe, et la relance a été testée après échec de la 2ᵉ.
+   - Fenêtre résiduelle (cf. « Risque résiduel ») : l'ADR-0018 ne couvre que le contournement d'`eraseAccountData`, pas la course de session décrite plus bas.
+5. **Migration 0010** : purement additive. Elle crée trois `CREATE TABLE`, trois clés étrangères `CASCADE`, une PK composite, l'identité `seq`, deux index uniques dont le partiel, un index simple et quatre `CHECK`. Aucun `ALTER` ni `DROP` sur l'existant, donc compatible en avant avec le code en production, qui ignore ces tables.
+6. **Front** : conforme.
+   - Chunks lazy (`loadChildren` / `loadComponent`) ; route par défaut inchangée.
+   - `returnUrl` passe par `requireSession` et `safeReturnUrl`, déjà en place ; il vaut `/invitation` sans jeton.
+   - `domain/` n'importe ni `@angular/*` ni `core/http` (imports relus).
+   - Aucun `changeDetection`, `NgModule` ou `@Service`. Les formulaires sont en Signal Forms : `[formRoot]`, `validateStandardSchema`, sans collision d'attributs (le `[value]` des radios est la valeur d'option).
+   - Facades instance-scopées, exposées en `asReadonly` ou `computed`. Le seul `subscribe` (fragments) est fermé par `takeUntilDestroyed`.
+   - Copie : `navigator.clipboard`, avec repli par sélection, `aria-describedby` et message ; régression couverte.
+   - a11y : axe sur toutes les vues, focus testé.
+7. **Corrections hors plan** : justifiées et testées.
+   - Le puits du `logger` : la sortie est inchangée et les tests d'absence de jeton le captent.
+   - `Retry-After` 30 s : il s'agit d'une erreur de calcul du test. Fenêtre fixe à la minute et `NOW` à :30, comme les deux autres specs.
+   - La régression de copie : RED tracé.
+   - La régression du fragment sur la page réutilisée : RED tracé. Le recalibrage `window.history` → `PlatformNavigation` est prouvé discriminant par mutation.
+
+**Tests notables** (§ 4bis) :
+
+- ✨ `server/groups/invitation-routes.spec.ts` — `console.*` espionnés pendant émission, aperçu, adhésion et refus, avec témoin que le journal de requêtes est bien capté. Le test épingle un invariant de sécurité, pas une implémentation.
+- ✨ `server/group-store.spec.ts` — le contrat mémoire + PGlite prouve l'atomicité par un `Transact` qui refuse ou annule. C'est la seule preuve possible en CI de « aucune écriture hors transaction ».
+- ⚠️ La concurrence (`Promise.all`) ne prouve que la sérialisation sous PGlite mono-connexion, pas l'entrelacement. L'essai sur une branche Neon reste la seule preuve réelle (cf. conditions).
+
+**Risque résiduel** (§ 8) :
+
+- Réversibilité : code `continu` (rollback Vercel), migration `irréversible` en production. Monitoring : Vercel Observability (« à mettre en place »). Une 500 du chemin WebSocket ne serait donc vue que par un utilisateur ou par les journaux.
+- **Conditions avant fusion** (étape d'exploitation, hors agents, accord de l'utilisateur), non faites à ce jour :
+  1. purger les branches `preview/*` des PR fusionnées ;
+  2. répéter `0010` sur une branche Neon jetable ;
+  3. essayer le chemin WebSocket sur la prévisualisation Vercel (création, adhésion, deux adhésions simultanées au 30ᵉ membre) ;
+  4. appliquer `0010` en production **avant** la fusion.
+- ⚠️ `server/db/migrations/0010_groups.sql` : trois tables créées en production. Un revert du code les laisse en place, sans effet ; les retirer exige une migration destructive.
+- ⚠️ **Fenêtre de suppression de compte** : entre `leaveAll` et la suppression de la ligne `users`, une requête concurrente de la même session peut agir.
+  - Une **création** de groupe laisserait, après la cascade, une ligne `groups` sans membre : invisible et jamais purgée.
+  - Une **adhésion** suivie d'un départ du propriétaire pourrait faire hériter la propriété au compte en cours d'effacement, puis laisser un groupe **sans propriétaire** après la cascade.
+
+  La course est très étroite et sans fuite de données. À consigner dans l'ADR-0018 ou à traiter dans une spec ultérieure, par exemple en purgeant les groupes sans membre et en exigeant un propriétaire à la lecture.
+
+- Mineur : `GroupFacade.issuedLink` n'est pas indexé par groupe. Si le routeur réutilisait `GroupPage` de `/groupes/A` vers `/groupes/B`, le lien émis pour A resterait affiché. Aucun chemin de l'interface ne fait aujourd'hui cette navigation directe.
+- Non couvert par les gates : l'entrelacement réel des verrous sur Neon et le chemin WebSocket en production (cf. conditions).
+- Dettes connues, acceptées par le brief :
+  - un visiteur qui ouvre directement `/groupes` télécharge le chunk avant la redirection (`canActivate`) ;
+  - la saisie est perdue si la création échoue autrement qu'en 409 ;
+  - `aak-spec-lint.sh` est instable (vendoré, hors CI).

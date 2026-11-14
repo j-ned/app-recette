@@ -1,0 +1,618 @@
+# 014 — Recettes de groupe
+
+## Description
+
+### Contexte
+
+Depuis la spec 013, des personnes peuvent se regrouper (famille, amis) par lien d'invitation.
+Toutes les recettes restent pourtant publiques : un groupe n'a encore rien à partager. Cette spec
+permet à un auteur de réserver une recette aux membres d'un de ses groupes, puis de la rendre
+publique quand il le décide. Elle étend la visibilité par lecteur posée par la spec 004 bis
+(`ReadScope`, ADR-0017) et s'appuie sur les adhésions de la spec 013 (ADR-0018). Le chat de
+groupe reste l'objet de la spec 015.
+
+### Décisions de l'utilisateur (2026-11-14)
+
+- Une recette est visible de **tout le monde**, d'**un seul groupe** de son auteur, ou de son
+  **seul auteur** (cas où elle a perdu son groupe). Pour la partager à un autre groupe, on la
+  rend publique.
+- Le **formulaire de création** propose « Visible par » : Tout le monde (par défaut) ou l'un de
+  mes groupes. Les recettes existantes restent publiques.
+- **Publier est définitif** : une recette publique ne redevient pas réservée à un groupe. La
+  publication demande une confirmation.
+- Quand l'auteur **quitte** le groupe ou en est **retiré**, et quand le groupe est **supprimé**,
+  la recette redevient **privée à son auteur** : plus aucun membre ne la voit, l'auteur la garde
+  et peut la publier ou la réserver à un autre de ses groupes.
+- Les recettes d'un groupe apparaissent sur **la page du groupe** et **dans le catalogue** de
+  chaque membre, avec un badge au nom du groupe.
+- **Commentaires et votes** sont ouverts aux membres, avec les règles de la spec 012 ; ils
+  restent visibles après publication.
+- **Photo** : l'adresse R2 non devinable suffit, comme aujourd'hui ; le risque (une adresse
+  transmise reste lisible, cache long) est accepté et documenté.
+- 2026-11-14, après le plan technique :
+  - **retour arrière** : la procédure d'ADR-0019 s'applique (verrouiller d'abord les recettes non
+    publiques) ; aucun retour arrière instantané Vercel vers un déploiement antérieur à cette
+    spec ;
+  - **formulaire de création** : pas de migration vers Signal Forms dans cette spec (dette notée) ;
+  - **administration** (précise CA2) : ses **listes** (catalogue, recherche, similaires, page
+    d'accueil, favoris) se comportent comme celles d'un membre ordinaire — les recettes de groupe
+    et privées des autres n'y figurent pas, seules celles de ses propres groupes ; elle garde
+    l'accès complet dans les écrans de modération et sur la fiche par identifiant (portée sans
+    restriction), pour pouvoir modérer ;
+  - réglages validés : 12 recettes par page sur la page du groupe, 10 changements de visibilité
+    par minute.
+
+### Critères d'acceptation
+
+- **CA1 — Créer pour un groupe** : le formulaire de création propose « Visible par » avec Tout
+  le monde (par défaut) et les groupes de la personne connectée ; le serveur refuse un groupe
+  dont elle n'est pas membre (sans révéler son existence).
+- **CA2 — Lire** : une recette de groupe n'est visible (fiche, catalogue, recherche, recettes
+  similaires, commentaires, votes) que de son auteur et des membres du groupe ; une recette
+  privée de son seul auteur. Pour tout autre lecteur, visiteur compris, la fiche répond 404 et
+  la recette n'apparaît nulle part. L'administration voit tout (portée `unrestricted`).
+- **CA3 — Catalogue et page du groupe** : le catalogue d'un membre mêle les recettes publiques
+  et celles de ses groupes, ces dernières avec un badge au nom du groupe ; la page du groupe
+  liste ses recettes (paginées), avec un état vide.
+- **CA4 — Mes recettes** : `/compte/recettes` indique la visibilité de chaque recette de
+  l'auteur (publique, nom du groupe, privée).
+- **CA5 — Rendre publique** : depuis la fiche, l'auteur d'une recette de groupe ou privée la
+  rend publique après confirmation (modale maison, spec 011) et toast (spec 009) ; l'action est
+  définitive et n'est offerte qu'à l'auteur.
+- **CA6 — Réserver à un groupe** : depuis la fiche, l'auteur d'une recette **privée** la
+  réserve à l'un de ses groupes ; une recette publique ne le peut pas (refus serveur).
+- **CA7 — Départ, retrait, suppression** : quitter un groupe, en être retiré, la suppression du
+  groupe ou celle du compte d'un membre (spec 013, CA6 à CA8) rend privées à leur auteur les
+  recettes concernées, dans la même transaction que le changement d'adhésion.
+- **CA8 — Modération** : masquage et rétablissement (spec 004 bis) s'appliquent aussi aux
+  recettes de groupe et à leurs commentaires ; les règles de visibilité se cumulent.
+- **CA9 — Serveur et base** :
+  - la portée de lecture tient compte des groupes du lecteur sur **toutes** les lectures de
+    recettes et de commentaires (pas de N+1, index adaptés) ;
+  - routes Hono validées par Zod, erreurs RFC 9457, autorisation vérifiée à chaque requête,
+    limite de débit sur les changements de visibilité ;
+  - migration **additive** (les recettes existantes restent publiques), répétée sur une branche
+    Neon jetable puis appliquée en production **avant** la fusion, avec l'accord de
+    l'utilisateur.
+- **CA10 — Accessibilité, rendu, poids** : aucune violation axe, contraste AA, parcours clavier,
+  rendu à 1280 et 375 px ; le bundle initial (669,49 kB, avertissement à 750 kB) n'augmente que
+  du strict nécessaire.
+
+### Hors périmètre
+
+- Partage d'une recette avec plusieurs groupes, ou d'une recette publique avec un groupe.
+- Retour d'une recette publique vers un groupe.
+- Écran « Modifier une recette » (spec dédiée) ; seule la visibilité change ici.
+- Photos servies par l'API après contrôle d'accès.
+- Chat de groupe (spec 015), modération des groupes par l'administration.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0019 (`docs/adr/0019-recettes-de-groupe-audience-portee-par-la-recette.md`).
+S'appuie sur ADR-0004 (404 avant 403), ADR-0009 (`eraseAccountData`), ADR-0010/0011 (photos R2),
+ADR-0014 (`ModalDialog`, `ConfirmationFacade`), ADR-0015 (existence vérifiée par l'écriture),
+ADR-0017 (`ReadScope`, prédicat unique par table, paramètre obligatoire), ADR-0018 (adhésions,
+`Transact`, ordre des verrous). ADR-0018 passe au statut « accepté » (spec 013 en production).
+
+### 1. Architecture
+
+```
+Front
+  /recettes/nouvelle (lazy, nouveau) ── AddRecipeModalComponent ── VisibleToField ─┐
+  Fiche (RecipeDetailModal, shell) ── VisibilityBadge                               │
+      └─ @defer RecipeVisibilityPanel ── RecipeVisibilityFacade ── ReserveDialog    ├─ MyGroupOptions ── GroupsGateway.list()
+  Catalogue (CatalogResults, RowSlider) ── VisibilityBadge                           │
+  /compte/recettes ── VisibilityBadge (publique incluse)                             │
+  /groupes/:id ── GroupPage ── GroupRecipes ── GroupRecipesFacade ── GroupsGateway.recipes(id, cursor)
+                  GroupFacade / InvitationFacade : RecipeService.reloadCatalogue() après chaque changement d'adhésion
+
+API Hono
+  POST /api/recipes            { …contenu, visibleTo }      → store.create | store.createInGroup
+  PUT  /api/recipes/:id/visibility  { kind: 'public' } | { kind: 'group', groupId }
+                               → writeAsAuthor → store.publish | store.reserveForGroup
+  GET  /api/groups/:id/recipes ?cursor&limit → groups.getForMember → store.pageInGroup(scope)
+  toutes les lectures existantes : inchangées, la portée étendue s'applique d'elle-même
+     ▼
+RecipeStore (mémoire | Drizzle)   recipeVisibleTo(scope) / canReadRecipe(scope, recette, isMember)
+                                  listes : ListScope (listScopeOf) · par identifiant : ReadScope (readScopeOf)
+GroupStore  (mémoire | Drizzle)   leave · removeMember · remove · leaveAll : privatisation DANS la transaction
+     ▼
+recipes + visibility, group_id ; FK composite (group_id, owner_id) → group_members (0011, additive)
+```
+
+- **Une seule règle, deux traductions** (ADR-0017 inchangé dans son principe) : la portée de lecture
+  gagne l'axe « audience ». Le prédicat de recette devient :
+  - `unrestricted` : tout ;
+  - `public` : `hidden_at IS NULL AND visibility = 'public'` ;
+  - `member(u)` : `owner_id = u OR (hidden_at IS NULL AND (visibility = 'public' OR (visibility =
+'group' AND group_id IN (SELECT group_id FROM group_members WHERE user_id = u))))` ;
+  - `moderator(u)` (nouveau, listes de l'admin) : `owner_id = u OR visibility = 'public' OR
+(visibility = 'group' AND group_id IN (…même sous-requête…))` — l'audience d'un membre, le
+    masquage ignoré (l'admin continue de voir les recettes **publiques** masquées dans son
+    catalogue, comportement de la 004 bis conservé).
+    L'auteur voit toujours sa recette (masquée, privée ou de groupe) ; un membre ne voit une recette
+    de groupe que non masquée (cumul CA8) ; une recette privée n'est vue que de son auteur et de
+    l'admin **par identifiant**. Le prédicat de commentaire reste `commentVisibleTo ∧
+recipeVisibleTo` : les commentaires, votes et favoris héritent sans changement de leurs stores
+    Drizzle.
+- **Portée de liste distincte de la portée par identifiant** (décision de l'utilisateur sur
+  l'admin, encodée dans les types, pas dans un `if`) :
+  - `AudienceScope = public | member(u)` ; `ReadScope = AudienceScope | unrestricted` (lectures
+    **par identifiant** : fiche, commentaires, votes, existence pour écrire, `writeAsAuthor`,
+    modération) ; `ListScope = AudienceScope | moderator(u)` (lectures **de liste** :
+    `RecipeStore.getAll`, `pageInGroup`, `FavoriteStore.list` et `merge`).
+  - `readScopeOf(viewer)` inchangé (admin → `unrestricted`) ; nouveau `listScopeOf(viewer)` (admin
+    → `moderator(viewer.id)`, sinon comme `readScopeOf`).
+  - Les signatures de liste prennent `ListScope` : passer `UNRESTRICTED_SCOPE` ou `readScopeOf(…)` à
+    `getAll` **ne compile pas** ; un futur port de liste doit choisir `ListScope` (test de type).
+    Les écrans de modération gardent leurs lectures dédiées (`listHidden`, `getById` en
+    `UNRESTRICTED_SCOPE`).
+  - Conséquences : catalogue, recherche, « Titres similaires », héros et « Mes favoris » (tous
+    dérivés de `GET /api/recipes` côté front) n'exposent à l'admin que les recettes de ses propres
+    groupes ; `GET /api/recipes/:id` et les retours d'une recette restent sans restriction pour lui.
+    Un favori posé par l'admin sur une recette de groupe ouverte par identifiant n'apparaît pas
+    dans « Mes favoris » s'il n'est pas membre (liste), ce qui est voulu.
+  - Aucune route front n'ouvre aujourd'hui une fiche par URL : l'accès « par lien direct » de l'admin
+    est celui de l'API et des écrans de modération ; une route de fiche reste hors périmètre.
+- **Groupes du lecteur** (point 2 du brief, tranché) : **sous-requête non corrélée** `group_id IN
+(SELECT group_id FROM group_members WHERE user_id = $u)` dans la même instruction. Postgres
+  l'évalue une fois par instruction (sous-plan haché, ≤ 10 lignes par le quota, index
+  `group_members_user_id_idx`) : aucun aller-retour supplémentaire, aucun N+1, exacte à l'instant de
+  l'instruction (y compris dans les `INSERT … SELECT` d'ADR-0015). Rejeté : liste d'ids chargée par
+  requête dans `ReadScope` (un aller-retour Neon de plus sur **chaque** requête connectée,
+  `readScopeOf` deviendrait asynchrone, liste périmée face aux écritures transactionnelles) ;
+  `EXISTS` corrélé (équivalent sur une fiche, moins bon sur le balayage du catalogue).
+- **Mémoire** : le store mémoire des recettes reçoit un port synchrone `GroupDirectory`
+  (`isMember(groupId, userId)`, `nameOf(groupId)`) ; le store mémoire des groupes reçoit un port
+  synchrone `GroupRecipeRelease` (`privatize(groupId, author: UserId | 'every-author')`). Les deux
+  sont câblés par une fabrique unique `createInMemoryRecipesAndGroups()` (compose, `test-app`) ;
+  `createInMemoryStore()` / `createInMemoryGroupStore()` seuls gardent leur signature (défauts :
+  personne n'est membre de rien / aucune recette à libérer) — aucun test existant ne casse.
+  Les stores mémoire de commentaires, votes et favoris passent déjà par `recipes.getById(scope)` /
+  `getAll(scope)` : ils héritent.
+- **Privatisation transactionnelle** (CA7, point 3) : dans le store Drizzle des groupes, chaque
+  transaction qui retire une adhésion exécute, **après** le verrou du groupe et **avant** le
+  `DELETE`, `privatizeGroupRecipes(tx, groupId, auteur | 'every-author')` (`server/db/visibility.ts`) :
+  `UPDATE recipes SET visibility = 'private', group_id = NULL WHERE group_id = $g [AND owner_id = $u]`.
+  Ordre des verrous inchangé et étendu : (a) verrou consultatif de quota, (b) groupe `FOR UPDATE`,
+  (c) lignes de `recipes`, (d) adhésions / groupe. Cas :
+  - `leave` → `leave` : recettes du partant ; `transfer` : recettes du partant ; `delete-group` :
+    `every-author` ;
+  - `removeMember` → recettes du membre retiré ; `remove` (suppression du groupe) → `every-author` ;
+  - `leaveAll` (effacement de compte, utilisateur et admin) hérite de `leave`.
+- **Invariant tenu par la base** : clé étrangère composite `recipes(group_id, owner_id) →
+group_members(group_id, user_id)` (`MATCH SIMPLE`, `ON DELETE NO ACTION`). Une recette de groupe
+  dont l'auteur n'est pas membre est **non représentable** : un chemin qui retirerait une adhésion
+  sans privatiser échoue (violation de clé, 500) au lieu de fuiter. C'est la défense en profondeur
+  qui rend un oubli de CA7 bruyant, pas silencieux. La cascade `users → recipes` et `users →
+group_members` d'une même suppression passe (contrôle en fin d'instruction).
+- **Écritures vers un groupe** (création pour un groupe, réservation) : `transact` → groupe
+  `FOR UPDATE` → relecture de l'adhésion de l'auteur → écriture conditionnelle. Même ordre (groupe
+  avant recettes) que les départs : aucune course « je réserve pendant que je quitte », aucun
+  interblocage. **Publier** est une instruction unique sur le driver HTTP (`UPDATE … WHERE id AND
+owner_id`), sans verrou de groupe : sortir d'un groupe ne viole aucun invariant.
+- **Front** : badge et formulaire touchent du code initial ; tout le reste est lazy. La route
+  `recettes/nouvelle` passe en `loadComponent` (aujourd'hui importée statiquement par
+  `app.routes.ts`) : le champ « Visible par » et le gateway des groupes qu'il tire ne pèsent pas sur
+  le bundle initial, qui **baisse** (le formulaire de 669 lignes en sort). Les actions de la fiche
+  sont un composant `@defer (on immediate)` à fournisseurs locaux (précédent `RecipeModeration`).
+- **Frontière presenter / view-model** : fonctions pures (précédent specs 004, 012, 013, pas de
+  classe presenter) — `visibilityLabel` (`shared/ui`), `toGroupOptions`, `publicationRequest`
+  (`features/recipe-visibility/domain`), `toGroupRecipeCard` (`features/groups/domain`) ; les facades
+  portent les `computed` d'écran ; les composants ne gardent que la glue DOM (focus, dialogue).
+- **Décomposition** : `VisibilityBadge` (présentationnel) ; `VisibleToField` (contrôle) ;
+  `RecipeVisibilityPanel` (statut + 2 boutons) + `ReserveDialog` ; `GroupRecipes` (titre, liste,
+  état vide, « Afficher plus »). Aucun composant ne mêle dérivation et interaction DOM.
+- **Landmarks** : aucun nouveau landmark ; `GroupRecipes` est une `<section aria-labelledby>` avec
+  `h2` dans la section de `GroupPage` ; le panneau de la fiche est un `role="group"` nommé
+  (précédent `RecipeModeration`).
+
+### 2. Fichiers à créer / modifier
+
+Serveur :
+
+| Fichier                                                                                      | Action              | Rôle                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/db/schema.ts`                                                                        | modifier            | `recipes.visibility`, `recipes.groupId`, 3 `CHECK`, FK composite, index de page de groupe (§ 3).                                                                                                                                                                                                                                      |
+| `server/db/migrations/0011_*.sql` + `meta/0011_snapshot.json` + `meta/_journal.json`         | générer             | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre le contrat § 3.                                                                                                                                                                                                                                                         |
+| `server/db/migrations.spec.ts`                                                               | modifier (qa)       | Colonnes, défaut, contraintes, FK, index, 0000 → 0011 sans perte, recettes existantes publiques.                                                                                                                                                                                                                                      |
+| `server/recipes/recipe-audience.ts`                                                          | créer               | `StoredAudienceSchema` (union discriminée), `VisibilityChange`, `canReadRecipe(scope, recette, isMember)` (pur), `GroupDirectory`, `GroupRecipeRelease`, constantes `NO_GROUPS`, `NO_GROUP_RECIPES`.                                                                                                                                  |
+| `server/moderation/read-scope.ts`                                                            | modifier            | `AudienceScope`, `ReadScope` (par identifiant), `ListScope` (listes, variante `moderator(u)`), `listScopeOf(viewer)` ; `readScopeOf` et `isVisibleTo` inchangés.                                                                                                                                                                      |
+| `server/db/visibility.ts`                                                                    | modifier            | `recipeVisibleTo(scope: ReadScope \| ListScope)` étendu (§ 1, variante `moderator`) ; `privatizeGroupRecipes(tx, groupId, author)`.                                                                                                                                                                                                   |
+| `server/store.ts`                                                                            | modifier            | `StoredRecipeSchema.audience` ; port : `getAll(scope: ListScope)`, `createInGroup`, `publish`, `reserveForGroup`, `pageInGroup` (§ 3) ; `InMemoryStore(directory = NO_GROUPS)` ; `privatize` interne.                                                                                                                                 |
+| `server/db/drizzle-store.ts`                                                                 | modifier            | `createDrizzleStore(db, transact)` ; sélection commune avec `LEFT JOIN groups` (nom du groupe) ; écritures relues par `getById(id, UNRESTRICTED_SCOPE)` (précédent store de commentaires) ; `toRow` traduit `audience`.                                                                                                               |
+| `server/db/seed-data.ts`                                                                     | modifier            | `audience: { kind: 'public' }` pour les recettes de démonstration.                                                                                                                                                                                                                                                                    |
+| `server/pagination/keyset-cursor.ts`                                                         | créer (`git mv`)    | Déplacement de `server/feedback/comment-cursor.ts` (type `KeysetCursor`) : second consommateur, même forme `{ createdAt, id }` ; imports du flux de commentaires mis à jour, aucun changement de comportement.                                                                                                                        |
+| `server/groups/group-store.ts`                                                               | modifier            | `createInMemoryGroupStore(release = NO_GROUP_RECIPES)` : privatisation synchrone avant chaque retrait d'adhésion ; l'implémentation mémoire expose `GroupDirectory`.                                                                                                                                                                  |
+| `server/groups/in-memory-recipes-and-groups.ts`                                              | créer               | `createInMemoryRecipesAndGroups(): { store; groups }` (câblage croisé des deux ports).                                                                                                                                                                                                                                                |
+| `server/db/drizzle-group-store.ts`                                                           | modifier            | `privatizeGroupRecipes` dans `leave`, `removeMember`, `remove` (§ 1, ordre des verrous).                                                                                                                                                                                                                                              |
+| `server/recipes/visibility-routes.ts`                                                        | créer               | `PUT /api/recipes/:id/visibility` (§ 4), monté par `app.ts` ; réutilise `writeAsAuthor` (exporté depuis `app.ts` vers `server/recipes/write-as-author.ts`, déplacement sans changement).                                                                                                                                              |
+| `server/favorites/favorite-store.ts`, `server/db/drizzle-favorite-store.ts`                  | modifier            | `list` et `merge` prennent `ListScope` (`add` garde `ReadScope`).                                                                                                                                                                                                                                                                     |
+| `server/recipes/write-as-author.ts`                                                          | créer (déplacement) | `writeAsAuthor` sorti de `app.ts` : second consommateur.                                                                                                                                                                                                                                                                              |
+| `server/recipes/recipe-view.ts`                                                              | modifier            | `visibility` de la vue dérivée de `audience`.                                                                                                                                                                                                                                                                                         |
+| `server/groups/group-routes.ts`                                                              | modifier            | `GET /groups/:id/recipes` (dépendance `store` déjà dans `deps`), portée `listScopeOf`.                                                                                                                                                                                                                                                |
+| `server/app.ts`                                                                              | modifier            | `POST /api/recipes` valide `NewRecipeRequestSchema`, aiguille `visibleTo` (`assertNever`) ; `GET /api/recipes`, `GET /api/me/favorites` et `POST /api/me/favorites/merge` passent à `listScopeOf` ; budget `recipe-visibility` ; montage des routes de visibilité.                                                                    |
+| `server/compose.ts`                                                                          | modifier            | Drizzle : `transact` partagé entre `createDrizzleStore` et `createDrizzleGroupStore` ; mémoire : `createInMemoryRecipesAndGroups()`.                                                                                                                                                                                                  |
+| `server/testing/test-app.ts`, `server/testing/groups.ts`, `server/testing/recipe-builder.ts` | modifier (qa)       | Paire mémoire par défaut ; scène PGlite avec store de recettes Drizzle ; builders `aGroupRecipe`, `aPrivateRecipe`.                                                                                                                                                                                                                   |
+| Specs (qa)                                                                                   | créer/modifier      | `server/store.spec.ts` (matrice), `server/comment-store.spec.ts`, `server/vote-store.spec.ts`, `server/favorite-store.spec.ts`, `server/group-store.spec.ts`, `server/recipes/group-recipe-reads.spec.ts` (balayage + inventaire), `server/recipes/visibility-routes.spec.ts`, `server/moderation/read-scope.spec.ts` (test de type). |
+
+Partagé :
+
+| Fichier                                                         | Action        | Rôle                                                                                                      |
+| --------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------- |
+| `src/app/core/models/recipe-visibility.model.ts` (+ `.spec.ts`) | créer         | `RecipeVisibilitySchema`, `VisibleToSchema`, `GroupRecipePageSchema`, `GroupRecipePageQuerySchema` (§ 3). |
+| `src/app/core/models/recipe.model.ts`                           | modifier      | `RecipeSchema.visibility` ; `NewRecipeRequestSchema`.                                                     |
+| `src/app/features/recipes/testing/recipe.builder.ts`            | modifier (qa) | `visibility: { kind: 'public' }` par défaut ; `aGroupRecipe(group)`, `aPrivateRecipe()`.                  |
+
+Front :
+
+| Fichier                                                                                                           | Action                | Rôle                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/app.routes.ts`                                                                                           | modifier              | `recettes/nouvelle` en `loadComponent` (plus d'import statique).                                                                                         |
+| `src/app/shared/ui/visibility-label.ts` (+ spec)                                                                  | créer                 | Pur : `visibilityLabel(visibility, { showPublic })` → `{ icon, text } \| null`.                                                                          |
+| `src/app/shared/ui/visibility-badge.ts`                                                                           | créer                 | `VisibilityBadge` présentationnel (précédent `HiddenNotice`) : `users-three` + « Groupe X », `lock` + « Privée », « Publique » si `showPublic`.          |
+| `src/app/features/recipes/ui/catalog-results.ts`, `src/app/components/row-slider/row-slider.ts`                   | modifier              | Badge sur les cartes (CA3).                                                                                                                              |
+| `src/app/components/recipe-detail-modal/recipe-detail-modal.ts`                                                   | modifier              | Badge sous le titre ; `@defer (on immediate)` `RecipeVisibilityPanel` si `canEdit && visibility.kind !== 'public'`.                                      |
+| `src/app/features/account/ui/my-recipes-page.ts`                                                                  | modifier              | Badge `showPublic` par recette (CA4).                                                                                                                    |
+| `src/app/core/services/recipe.service.ts`                                                                         | modifier              | `createRecipe(request: NewRecipeRequest)` ; toast « partagée avec « X » » pour un groupe.                                                                |
+| `src/app/features/recipes/domain/gateways/recipe.gateway.ts`, `infra/http-recipe.gateway.ts`                      | modifier              | `create(request: NewRecipeRequest)`.                                                                                                                     |
+| `src/app/components/add-recipe-modal/add-recipe-modal.ts`                                                         | modifier              | `visibleTo = signal<VisibleTo>({ kind: 'public' })`, `<app-visible-to-field [(value)]>`, envoi de `visibleTo`, export par défaut pour `loadComponent`.   |
+| `src/app/features/recipe-visibility/domain/recipe-visibility.gateway.ts`                                          | créer                 | Port `RecipeVisibilityGateway.change(id, target: VisibleTo): Observable<Recipe>`.                                                                        |
+| `src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.ts` (+ spec)                             | créer                 | `PUT /api/recipes/:id/visibility`, Zod sur la réponse, id par `encodeURIComponent`.                                                                      |
+| `src/app/features/recipe-visibility/domain/group-options.ts` (+ spec)                                             | créer                 | `toGroupOptions(summaries)` : `{ id, name }` triés par nom (`localeCompare('fr')`).                                                                      |
+| `src/app/features/recipe-visibility/domain/visibility-confirmations.ts` (+ spec)                                  | créer                 | `publicationRequest(recipe)` (`ConfirmationRequest`).                                                                                                    |
+| `src/app/features/recipe-visibility/visibility-notices.ts` (+ spec)                                               | créer                 | Toasts, `visibilityFailureNotice(cause)` (codes § 4, puis `failureNotice`) — à la racine de la feature (dépend de `core/http`).                          |
+| `src/app/features/recipe-visibility/my-group-options.ts`                                                          | créer                 | `MyGroupOptions` (`@Injectable()`, fourni par composant) : `rxResource(GroupsGateway.list)` → `options`, `status`.                                       |
+| `src/app/features/recipe-visibility/recipe-visibility.facade.ts`                                                  | créer                 | `RecipeVisibilityFacade` : `publish(recipe)`, `reserve(recipe, groupId)` (mécanique `perform` de `ModerationFacade`).                                    |
+| `src/app/features/recipe-visibility/ui/visible-to-field.ts` (+ spec)                                              | créer                 | `VisibleToField` : `FormValueControl<VisibleTo>` (`value = model()`), `<select>` natif ; fournit `MyGroupOptions` + `GroupsGateway → HttpGroupsGateway`. |
+| `src/app/features/recipe-visibility/ui/recipe-visibility-panel.ts` (+ spec)                                       | créer                 | Statut + « Rendre publique » + « Réserver à un groupe » (privée) ; fournisseurs locaux.                                                                  |
+| `src/app/features/recipe-visibility/ui/reserve-dialog.ts` (+ spec)                                                | créer                 | `dialog[appModalDialog]`, Signal Forms (`form`, `[formRoot]`, `[formField]`, groupe requis), précédent `GroupFormDialog`.                                |
+| `src/app/features/groups/domain/groups.gateway.ts`, `infra/http-groups.gateway.ts`                                | modifier              | `recipes(id, cursor: string \| null): Observable<GroupRecipePage>`.                                                                                      |
+| `src/app/features/groups/domain/group-recipe-card.ts` (+ spec)                                                    | créer                 | `toGroupRecipeCard(recipe)` : `{ id, title, imageUrl, category, minutesLabel, hidden }` (réutilise `totalMinutes`).                                      |
+| `src/app/features/groups/group-recipes.facade.ts`                                                                 | créer                 | `GroupRecipesFacade` (`@Injectable()`, fournie par `GroupRecipes`) : pages cumulées, `loadMore()`, état (précédent `RecipeCommentsFacade`).              |
+| `src/app/features/groups/ui/group-recipes.ts` (+ spec)                                                            | créer                 | Section « Recettes du groupe » dans `GroupPage`.                                                                                                         |
+| `src/app/features/groups/ui/group-page.ts`                                                                        | modifier              | `<app-group-recipes [groupId]>` après la description.                                                                                                    |
+| `src/app/features/groups/group.facade.ts`, `invitation.facade.ts`                                                 | modifier              | `RecipeService.reloadCatalogue()` après départ, retrait, suppression, adhésion réussis.                                                                  |
+| `src/app/features/groups/testing/groups-http.ts`, `src/app/features/recipe-visibility/testing/visibility-http.ts` | modifier / créer (qa) | `aGroupRecipePage`, matchers de requêtes.                                                                                                                |
+
+### 3. Modèles de données
+
+**Base (`server/db/schema.ts`, table `recipes`)** :
+
+```ts
+groupId: text('group_id'),
+visibility: text('visibility').$type<RecipeVisibilityKind>().notNull().default('public'),
+// extra config
+check('recipes_visibility_check', sql`${t.visibility} IN ('public', 'group', 'private')`),
+check('recipes_group_visibility_check', sql`(${t.visibility} = 'group') = (${t.groupId} IS NOT NULL)`),
+check('recipes_restricted_owner_check', sql`${t.visibility} = 'public' OR ${t.ownerId} IS NOT NULL`),
+foreignKey({
+  name: 'recipes_group_author_membership_fk',
+  columns: [t.groupId, t.ownerId],
+  foreignColumns: [groupMembers.groupId, groupMembers.userId],
+}), // ON DELETE NO ACTION (défaut) : voulu
+index('recipes_group_page_idx')
+  .on(t.groupId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+  .where(sql`${t.groupId} IS NOT NULL`),
+```
+
+- États représentables, et seulement eux : `public` (pas de groupe), `group` (groupe **dont l'auteur
+  est membre**), `private` (pas de groupe, auteur obligatoire). Une recette de démonstration
+  (`owner_id NULL`) ne peut être que publique.
+- `groupMembers` est déclaré après `recipes` : la config étendue est évaluée paresseusement par
+  Drizzle ; si l'ordre gêne le typecheck ou le lint, déplacer `groups` / `groupMembers` avant
+  `recipes` (aucun effet SQL).
+- **Contrat SQL attendu de `0011`** : `ADD COLUMN "group_id" text`, `ADD COLUMN "visibility" text
+DEFAULT 'public' NOT NULL` (défaut constant : métadonnée seule, aucune réécriture), une FK
+  composite, un index partiel, trois `CHECK`. **Aucun** `DROP`, aucun changement de colonne
+  existante. Le défaut reste (l'ancien code insère des recettes publiques).
+- **Index** : `recipes_group_page_idx` sert la page du groupe (lecture par clé, sans tri) **et** la
+  vérification de la FK à chaque retrait d'adhésion (préfixe `group_id`). Le catalogue n'a pas
+  d'index nouveau : il balaie déjà toutes les recettes (dette existante, non paginé) ; le filtre
+  d'audience y ajoute une comparaison par ligne et un sous-plan haché unique.
+
+**Schémas partagés** (`src/app/core/models/recipe-visibility.model.ts`, `.readonly()` sur les sorties) :
+
+- `RecipeVisibilitySchema = z.discriminatedUnion('kind', [{ kind: 'public' }, { kind: 'group',
+groupId: z.uuid(), groupName: z.string().min(1).max(GROUP_NAME_MAX) }, { kind: 'private' }])`.
+- `VisibleToSchema = z.discriminatedUnion('kind', [{ kind: 'public' }, { kind: 'group', groupId:
+z.uuid() }])` — sert à la création **et** au changement de visibilité. La cible « privée » n'existe
+  pas dans le type : on ne rend pas une recette privée à la main (contrainte structurelle encodée,
+  pas de garde runtime).
+- `RecipeSchema` (`recipe.model.ts`) : `+ visibility: RecipeVisibilitySchema` (requis).
+- `NewRecipeRequestSchema = CreateRecipeSchema.extend({ visibleTo: VisibleToSchema.default({ kind:
+'public' }) })` : `CreateRecipeSchema` / `CreateRecipeInput` restent le contenu seul (l'importer et
+  `parseRecipeHtml` ne changent pas) ; un client sans `visibleTo` crée une recette publique.
+- `GroupRecipePageSchema = { items: array(RecipeSchema).readonly(), nextCursor: string | null }` ;
+  `GroupRecipePageQuerySchema = { cursor?: string 1..200, limit: coerce int 1..48, défaut 12 }`
+  (calque de `CommentPageQuerySchema`).
+
+**Serveur** :
+
+- `StoredAudienceSchema = z.discriminatedUnion('kind', [{ kind: 'public' }, { kind: 'group',
+groupId: GroupIdSchema, groupName }, { kind: 'private' }])` ; `StoredRecipeSchema = … .extend({
+audience })`. Drizzle : `visibility`, `group_id`, `groups.name` (jointure gauche) → revalidés par Zod
+  (une incohérence lève, elle ne sort pas).
+- `canReadRecipe(scope: ReadScope | ListScope, { hiddenAt, authorId, audience }, isMember: (groupId) => boolean)` (pur,
+  mémoire) : traduction exacte du prédicat SQL du § 1 ; s'appuie sur `isVisibleTo` pour le masquage.
+- Port `RecipeStore` (ajouts ; aucune méthode existante ne change de signature) :
+
+```ts
+/** `null` : groupe inconnu ou dont l'auteur n'est pas membre — rien n'est créé. */
+createInGroup(data: CreateRecipeInput, ownerId: UserId, groupId: GroupId): Promise<StoredRecipe | null>;
+/** Idempotent ; `null` si la recette n'existe plus ou n'est pas à `ownerId`. */
+publish(id: string, ownerId: UserId): Promise<StoredRecipe | null>;
+reserveForGroup(id: string, ownerId: UserId, groupId: GroupId): Promise<ReservationOutcome>;
+pageInGroup(groupId: GroupId, request: Readonly<{ after: KeysetCursor | null; limit: number }>, scope: ListScope): Promise<StoredRecipePage>;
+// et : getAll(scope: ListScope) (seule signature existante qui change de type de portée)
+```
+
+- `ReservationOutcome = { kind: 'reserved'; recipe } | { kind: 'not-private' } | { kind:
+'group-unavailable' } | { kind: 'not-found' }` (`assertNever` dans le handler).
+- `createInGroup` renvoie `null` plutôt qu'une issue : c'est le contrat de
+  `withPhotoReleasedOnFailure` (un `null` libère la photo associée), réutilisé tel quel.
+- `create(data, ownerId)` reste la création **publique** (signature inchangée : pas de paramètre
+  d'audience optionnel qui ferait d'un oubli une recette publique ; la route aiguille explicitement).
+- `pageInGroup` : `group_id = $g AND recipeVisibleTo(scope)`, `ORDER BY created_at DESC, id DESC`,
+  `limit + 1`, curseur `(created_at, id) < (…)` (précédent `page` des commentaires). Les dates de
+  recette sont écrites par le store en millisecondes : le curseur JSON les reproduit exactement.
+
+**Immutabilité** : `readonly` partout ; facades exposées en `Signal<T>` (`computed` /
+`.asReadonly()`) ; pages cumulées par nouvelle valeur (`[...items, ...page.items]`).
+
+### 4. API, réactivité et comportements
+
+Chaîne : débit → `signedIn` → `validate(param)` → `validate(json)` → `writeAsAuthor` (404 avant 403,
+portée du lecteur) → store. Lectures en `cache-control: no-store`. Erreurs RFC 9457.
+
+| Route                             | Débit                      | Réponses                                                                                                                                                                          |
+| --------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/recipes`               | `write` (inchangé)         | 201 `Recipe` ; 400 ; 401 ; 422 `GROUP_UNAVAILABLE` (groupe inconnu ou non-membre, corps identique) ; 422 photo (inchangé) ; 429.                                                  |
+| `PUT /api/recipes/:id/visibility` | `recipe-visibility` 10/min | 200 `Recipe` ; 400 ; 401 ; 403 (auteur seul, titre existant) ; 404 ; 409 `RECIPE_NOT_PRIVATE` (cible groupe, recette publique ou déjà de groupe) ; 422 `GROUP_UNAVAILABLE` ; 429. |
+| `GET /api/groups/:id/recipes`     | —                          | 200 `GroupRecipePage` ; 400 (curseur invalide, `INVALID_CURSOR` comme les commentaires) ; 401 ; 404 (inconnu, non-membre, id non UUID).                                           |
+
+- **Publier** : corps `{ kind: 'public' }` ; idempotent (200 sur une recette déjà publique). Définitif
+  par construction : aucune transition `public → group` n'est acceptée (409).
+- **Réserver** : corps `{ kind: 'group', groupId }` ; seulement depuis `private`. Dans `transact` :
+  groupe `FOR UPDATE` → adhésion de l'auteur relue → `UPDATE recipes SET visibility = 'group',
+group_id = $g WHERE id = $id AND owner_id = $u AND visibility = 'private'` → issue.
+- **Créer pour un groupe** : photo associée d'abord (inchangé), puis `createInGroup` dans
+  `withPhotoReleasedOnFailure` ; `null` → photo libérée, 422 `GROUP_UNAVAILABLE`.
+- **Sans fuite d'existence d'un groupe** : un `groupId` inconnu, d'un groupe dont la personne n'est
+  pas membre, ou d'un groupe supprimé entre-temps donne **le même** 422 (corps comparés en test) ;
+  un `groupId` mal formé donne le 400 de validation, sans rien révéler.
+- **Débit** : `recipe-visibility` 10/min par IP (un changement de visibilité est rare ; borne le
+  sondage de `groupId`). La création garde `write`.
+- **Vues** : `toRecipeView` dérive `visibility` de `audience` ; `GET /api/me/recipes` l'expose donc
+  sans changement de route (CA4).
+- **Journaux** : aucun événement d'audit (action d'auteur, pas d'administration).
+
+**Inventaire exhaustif des lectures** (base du test transverse, § 8) :
+
+| #   | Chemin                                                                                       | Lecture                                       | Portée                               |
+| --- | -------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------ |
+| 1   | `GET /api/recipes` (catalogue, `q`, `category` ; front : similaires, « Mes favoris », héros) | `store.getAll`                                | **liste**                            |
+| 2   | `GET /api/recipes/:id`                                                                       | `store.getById`                               | lecteur                              |
+| 3   | `PUT` / `DELETE /api/recipes/:id`, `PUT /api/recipes/:id/visibility`                         | `writeAsAuthor` → `store.getById`             | lecteur (404 avant 403)              |
+| 4   | `GET /api/recipes/:id/comments`                                                              | `store.getById` + `comments.page`             | lecteur                              |
+| 5   | `POST /api/recipes/:id/comments`                                                             | `comments.create` (`INSERT … SELECT … WHERE`) | lecteur                              |
+| 6   | `PATCH` / `DELETE /api/comments/:id`                                                         | `comments.getById` + `store.getById`          | lecteur                              |
+| 7   | `GET /api/recipes/:id/votes`, `PUT` / `DELETE …/vote`                                        | `votes.tally` / `votes.cast`                  | lecteur                              |
+| 8   | `GET /api/me/favorites`, `PUT /api/me/favorites/:id`, `POST …/merge`                         | `favorites.list` / `merge` ; `add`            | **liste** ; lecteur                  |
+| 9   | `GET /api/groups/:id/recipes`                                                                | `groups.getForMember` + `store.pageInGroup`   | adhésion puis **liste**              |
+| 10  | `GET /api/me/recipes`                                                                        | `store.listOwnedBy`                           | auteur par construction              |
+| 11  | `/api/admin/**` (modération, contenus masqués)                                               | `UNRESTRICTED_SCOPE`                          | admin                                |
+| 12  | `DELETE /api/me/favorites/:id`, retrait de vote                                              | aucune lecture rendue (204 constant)          | sans oracle                          |
+| 13  | `/photos/:folder/:file`                                                                      | aucune                                        | **non filtré** (risque accepté, § 9) |
+
+**Front — réactivité et comportements** (signals d'abord ; `rxResource` + `firstValueFrom`) :
+
+- `VisibleToField` : `value = model<VisibleTo>({ kind: 'public' })` ; options « Tout le monde » puis
+  les groupes (`MyGroupOptions.options`) ; sélection d'un groupe → `{ kind: 'group', groupId }`.
+  Lecture des groupes en échec : seule « Tout le monde » reste, message inline « Vos groupes n’ont
+  pas pu être chargés. » ; aucun groupe : aide « Rejoignez ou créez un groupe pour partager une
+  recette en privé. » (lien `/groupes`).
+- `AddRecipeModalComponent` : `visibleTo` joint à l'envoi (`NewRecipeRequestSchema.safeParse`) ;
+  422 `GROUP_UNAVAILABLE` → toast d'échec, formulaire conservé (comportement d'échec existant).
+- `RecipeService.createRecipe` : toast « Recette « X » partagée avec « Groupe ». » pour une recette
+  de groupe, message existant sinon.
+- `RecipeVisibilityFacade` (`@Injectable()`, fournie par `RecipeVisibilityPanel`) : `publish`
+  (confirmation → requête → `RecipeService.replaceRecipe(updated)` → toast), `reserve(groupId)`
+  (dialogue → requête → `replaceRecipe` → toast) ; exclusives ; `PendingTasks` ouverte **après** la
+  confirmation (précédent `ModerationFacade`) ; 404 → `forgetRecipe` + toast `warning`.
+- `GroupRecipesFacade` : première page par `rxResource({ params: groupId })`, pages suivantes
+  cumulées dans un `linkedSignal` remis à zéro au changement de groupe ; `loadMore()` exclusif ;
+  états `loading | failed | empty | ready`. Clic sur une carte →
+  `RecipeService.openRecipeDetail(recipe)` (fiche du shell).
+- `GroupFacade` / `InvitationFacade` : `RecipeService.reloadCatalogue()` après départ, retrait,
+  suppression du groupe et adhésion réussis (le catalogue en mémoire n'expose plus, ou expose
+  désormais, les recettes du groupe ; le serveur reste seul juge).
+
+### 5. État partagé & coordination
+
+- **`RecipeVisibilityFacade`**, **`GroupRecipesFacade`** : facades instance-scopées à leur composant
+  (coordonnent gateway, confirmation, notifications, `RecipeService`). Jamais suffixées `Store`.
+- **`MyGroupOptions`** : facade de lecture fournie par composant (`VisibleToField`,
+  `RecipeVisibilityPanel`) ; aucun état partagé entre composants non liés (seuil de store non
+  atteint).
+- **`RecipeService`** (root, existant) reste la source du catalogue ; on n'y ajoute que la variante
+  de toast et le type d'entrée.
+- **Gateways** : `RecipeVisibilityGateway` (port, `features/recipe-visibility/domain`) ;
+  `GroupsGateway.recipes` (port existant étendu) ; `RecipeGateway.create(NewRecipeRequest)`.
+- **Serveur** : `RecipeStore` / `GroupStore` restent les gateways de persistance injectés dans
+  `createApp` ; `GroupDirectory` / `GroupRecipeRelease` sont des ports **mémoire seulement** (le
+  Drizzle exprime la même chose en SQL dans la transaction) ; `Transact` est injecté aux deux stores
+  Drizzle.
+- **Frontières** : `domain/**` n'importe ni `@angular/*` ni `core/http` (`visibility-confirmations.ts`
+  n'importe que le type `ConfirmationRequest`, précédent `group-confirmations.ts`) ; tout ce qui
+  dépend de `failureNotice` vit à la racine de la feature ; `shared/ui/**` n'accède ni au HTTP ni au
+  stockage (`VisibilityBadge` est purement présentationnel).
+
+### 6. Accessibilité, sécurité, rendu
+
+- **Badge** : texte toujours présent (« Groupe Famille Martin », « Privée », « Publique »), icône
+  `aria-hidden` ; jamais la couleur seule ; nom de groupe interpolé (saisi par des tiers, jamais
+  `[innerHTML]`) et tronqué visuellement (`max-w` + `truncate`) avec le nom complet en
+  `title` **et** en texte accessible.
+- **Champ « Visible par »** : `<label for>` « Visible par », `<select>` natif (clavier natif),
+  `aria-describedby` vers l'aide ; placé avant le pied du formulaire.
+- **Fiche** : panneau `role="group"` `aria-label="Visibilité"`, phrase d'état (« Visible des membres
+  de « X » » / « Privée : vous seul la voyez »), boutons nommés, `aria-describedby` vers le titre de
+  la recette (précédent `RecipeModeration`). Confirmation de publication (`ConfirmationFacade`) :
+  titre « Rendre « X » publique ? », texte « Tout le monde pourra la voir, avec ses commentaires et
+  ses votes. Cette action est définitive. », bouton « Rendre publique ». `ReserveDialog` : titre
+  « Réserver à un groupe », `fieldset`/`legend` ou `<select>` étiqueté, focus initial sur le
+  champ, erreur « Choisissez un groupe. », retour du focus à l'ouvreur.
+- **Page du groupe** : `h2` « Recettes du groupe » (`tabindex="-1"`), liste `<ul>` de boutons
+  (titre, catégorie, durée, badge « Masqué » si masquée pour l'auteur), « Afficher plus de
+  recettes » (`aria-describedby` vers le compteur), statut `role="status"` pendant le chargement,
+  état vide « Aucune recette n’est encore partagée avec ce groupe. », erreur inline + « Réessayer ».
+  Après « Afficher plus », le focus va à la première carte ajoutée.
+- **Toasts** (`success`) : « Recette publiée : tout le monde peut la voir. », « Recette réservée à
+  « X ». », « Recette « X » partagée avec « Groupe ». ». Échecs (`visibilityFailureNotice`) :
+  `RECIPE_NOT_PRIVATE` « Seule une recette privée peut être réservée à un groupe. »,
+  `GROUP_UNAVAILABLE` « Ce groupe n’est plus disponible. », 404 « Cette recette n’existe plus. »
+  (`warning`), sinon `failureNotice`.
+- **Contrastes** — paires **reprises** des tableaux calculés des specs 004 § 6 / 013 § 6 (OKLCH de
+  `node_modules/tailwindcss/theme.css` → sRGB → luminance WCAG, `(L1 + 0,05) / (L2 + 0,05)`) ;
+  aucune nouvelle paire :
+
+  | Usage                                     | Couleurs                            | Ratio        | Seuil |
+  | ----------------------------------------- | ----------------------------------- | ------------ | ----- |
+  | Badge de visibilité, boutons secondaires  | `zinc-200` / `zinc-800`             | 11,74        | 4,5   |
+  | Bouton « Rendre publique » (confirmation) | `white` / `red-600`                 | 4,77         | 4,5   |
+  | Textes d'état, listes du groupe           | `zinc-300` · `zinc-400` / `#141414` | 12,46 · 7,02 | 4,5   |
+
+  Le badge pose son propre fond opaque `zinc-800` (jamais de texte sur l'image). Toute autre paire
+  introduite au GREEN se calcule par la même formule et s'ajoute ici.
+
+- `focus-visible:outline-2 outline-white` ; nouveaux `:hover` sous `@media (hover: hover)`.
+- **Sécurité** : identité du `Viewer` serveur seule (l'auteur n'est jamais lu d'un corps) ; 404 sans
+  fuite pour une recette invisible ; 422 identique pour tout groupe indisponible ; CSRF `Origin`,
+  `bodyLimit` inchangés ; `no-store` sur la page de groupe.
+- **Poids** : bundle initial **mesuré avant / après** chaque tranche front (`pnpm build`) ; attendu
+  en baisse (formulaire sorti du chargement initial) ; tolérance : aucune hausse au-delà de 1 kB
+  par rapport à 669,49 kB, avertissement à 750 kB inchangé.
+
+### 7. Bibliothèques
+
+Aucune dépendance ajoutée. Réutilisés : Drizzle (`foreignKey`, `.for('update')`, `INSERT …
+SELECT`), `Transact` / `neonTransactions` (ADR-0018), Zod 4, Hono, `@angular/forms/signals`
+(`form`, `FormValueControl`, `validateStandardSchema`), `rxResource`, `ModalDialog`,
+`ConfirmationFacade`, `NotificationStore`, `totalMinutes`, icônes `users-three` et `lock` déjà dans
+le sprite (aucun `pnpm icons:build`).
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+- **Matrice de visibilité** (ADR-0017, étendue) dans **chaque** suite de contrat (mémoire + PGlite
+  migré) : recettes `public`, `group(G)`, `private`, chacune masquée ou non ; lecteurs : visiteur,
+  membre hors groupe, membre de G, ex-membre de G, auteur, admin **par identifiant**
+  (`unrestricted`), admin **en liste** (`moderator`, membre ou non de G) ; ensembles attendus écrits
+  en clair (l'admin non membre ne voit en liste ni la recette de groupe ni la privée d'autrui, mais
+  voit les recettes publiques masquées). Suites : `store.spec.ts` (`getAll`, `getById`, `pageInGroup`), `comment-store.spec.ts`
+  (`page`, `getById`, `create`), `vote-store.spec.ts` (`tally`, `cast`), `favorite-store.spec.ts`
+  (`list`, `add`, `merge`). L'équivalence `canReadRecipe` ↔ `recipeVisibleTo` est prouvée par la
+  même matrice sur les deux implémentations.
+- **Balayage transverse des routes** (`server/recipes/group-recipe-reads.spec.ts`, `app.request()`,
+  sessions réelles) : `it.each` sur **chaque ligne 1–9** de l'inventaire § 4 × lecteurs ci-dessus,
+  sur une recette de groupe et une recette privée : 404 (ou absence de la liste) pour qui ne doit pas
+  voir, réponse normale sinon ; aucun corps ne contient le titre ni le nom du groupe pour un lecteur
+  exclu.
+- **Garde d'inventaire** (même fichier) : énumère `app.routes` (Hono) et échoue si une route `GET`
+  sous `/api/recipes`, `/api/comments`, `/api/me/favorites`, `/api/groups/:id/recipes` — ou toute
+  nouvelle route qui lit une recette — n'est pas déclarée dans la table du balayage. Ajouter une
+  lecture sans l'ajouter au balayage casse la suite (risque n° 1 du § 9).
+- **Test de type** (`read-scope.spec.ts`, existant) : `expectTypeOf` épingle `ListScope` sur
+  `getAll`, `pageInGroup`, `favorites.list` / `merge` et `ReadScope` sur les lectures par
+  identifiant ; `UNRESTRICTED_SCOPE` n'est pas assignable à `ListScope`.
+- **Admin** (balayage) : sur une recette de groupe dont l'admin n'est pas membre, `GET /api/recipes`
+  (avec et sans `q`) et `GET /api/me/favorites` ne la contiennent pas ; `GET /api/recipes/:id`, ses
+  commentaires et ses votes répondent 200 ; masquer / rétablir fonctionne (CA8).
+- **Pur** (carve-out) : `canReadRecipe` (`it.each` de la table de vérité), schémas partagés
+  (`VisibleToSchema` refuse `{ kind: 'private' }`, défaut de `visibleTo`), domaine front
+  (`visibilityLabel`, `toGroupOptions`, `toGroupRecipeCard`, `publicationRequest`,
+  `visibilityFailureNotice`).
+- **Contrat `GroupStore` étendu** (mémoire + PGlite, paire de stores) : après `leave` (simple,
+  transfert, dernier membre), `removeMember`, `remove`, `leaveAll` → les recettes concernées sont
+  `private`, les autres intactes (recettes d'autres auteurs du même groupe, d'autres groupes) ;
+  l'auteur qui revient dans le groupe ne les y retrouve pas. **Défense en profondeur** (PGlite seul) :
+  un `DELETE` brut d'une adhésion dont l'auteur a une recette de groupe est refusé par la base.
+- **Routes** : chaque code du tableau § 4 ; 401 sur chaque nouvelle route ; 422 identiques (corps
+  comparés) pour groupe inconnu / non-membre ; débit `recipe-visibility` ; photo libérée quand la
+  création pour un groupe est refusée (`InMemoryImageStorage`).
+- **Effacement** : suppressions par l'utilisateur et par l'admin (scènes existantes) avec recettes
+  de groupe → aucune violation de clé, groupe transmis, recettes effacées.
+- **Migrations** : colonnes, défaut, trois `CHECK` (états impossibles refusés : `group` sans
+  groupe, `private` avec groupe, `private` sans auteur), FK (recette de groupe d'un non-membre
+  refusée), index, 0000 → 0011, recettes existantes `public`.
+- **UI** (Testing Library, `HttpTestingController`, `ConfirmDialog` / `ToastStack` rendus à côté) :
+  badge (3 états, `showPublic`), champ « Visible par » (options, échec, aucun groupe, corps envoyé),
+  panneau de la fiche (auteur seul, publication confirmée / annulée, réservation, 409, 422, 404),
+  liste du groupe (pages, vide, erreur, focus), rechargement du catalogue après départ ; axe.
+- **Hors suite** (fin T8) : clavier, 1280 et 375 px, bundle, chunk du formulaire absent du
+  chargement initial ; `0011` répétée sur branche Neon jetable (purger d'abord les branches
+  `preview/*` des PR fusionnées), chemin WebSocket essayé sur la prévisualisation (réserver,
+  quitter avec recettes de groupe), puis application en production **avec l'accord de
+  l'utilisateur et avant fusion**.
+
+### Tranches
+
+- **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur, toutes les
+  lectures)** : `0011`, `recipe-visibility.model.ts`, `RecipeSchema.visibility`,
+  `NewRecipeRequestSchema`, `StoredAudienceSchema`, `canReadRecipe`, `recipeVisibleTo` étendu,
+  `ListScope` / `listScopeOf` (listes de l'admin comme celles d'un membre),
+  `GroupDirectory` + `createInMemoryRecipesAndGroups`, `createInGroup` (mémoire + Drizzle sous
+  `transact`), `POST /api/recipes` avec `visibleTo`, vue `visibility`, builders front et serveur ;
+  matrices des quatre suites de contrat, balayage transverse et garde d'inventaire (lignes 1–8, 10,
+  11). Une tranche unique pour toutes les lectures : elles partagent **un** prédicat, les découper
+  produirait des tests verts dès leur écriture. **Fin** : CA1 et CA2 côté serveur (dont la règle
+  de l'admin), CA8 (cumul),
+  CA4 côté API ; `pnpm check:quick` vert.
+- **Tranche 2 — lister les recettes d'un groupe (serveur)** : déplacement du curseur vers
+  `server/pagination/keyset-cursor.ts`, `pageInGroup`, `GET /api/groups/:id/recipes`, ligne 9 du
+  balayage. **Fin** : CA3 côté serveur (pagination, 404 non-membre, masquées pour l'auteur seul).
+- **Tranche 3 — départ, retrait, suppression rendent privé (serveur)** : `privatizeGroupRecipes`
+  dans `leave` / `removeMember` / `remove`, `GroupRecipeRelease` mémoire, `leaveAll` via `leave`,
+  scènes d'effacement. **Fin** : CA7 (dont suppression de compte par l'utilisateur et l'admin) ;
+  défense en profondeur de la FK prouvée.
+- **Tranche 4 — rendre publique, réserver à un groupe (serveur)** : `publish`, `reserveForGroup`,
+  `writeAsAuthor` déplacé, `PUT /api/recipes/:id/visibility`, budget `recipe-visibility`.
+  **Fin** : CA5 et CA6 côté serveur ; CA9 complet côté serveur.
+- **Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)** :
+  `visibilityLabel`, `VisibilityBadge`, `CatalogResults`, `RowSlider`, fiche, `MyRecipesPage`.
+  **Fin** : CA3 (catalogue) et CA4 côté UI ; bundle initial mesuré.
+- **Tranche 6 — créer pour un groupe (front)** : route lazy `recettes/nouvelle`, `MyGroupOptions`,
+  `toGroupOptions`, `VisibleToField`, `RecipeGateway.create(NewRecipeRequest)`, toast de groupe.
+  **Fin** : CA1 côté UI ; baisse du bundle initial constatée.
+- **Tranche 7 — recettes sur la page du groupe (front)** : `GroupsGateway.recipes`,
+  `toGroupRecipeCard`, `GroupRecipesFacade`, `GroupRecipes`, ouverture de la fiche, rechargement du
+  catalogue après départ / retrait / suppression / adhésion. **Fin** : CA3 côté UI.
+- **Tranche 8 — rendre publique et réserver depuis la fiche (front), finitions** :
+  `RecipeVisibilityGateway` + HTTP, `RecipeVisibilityFacade`, `RecipeVisibilityPanel`,
+  `ReserveDialog`, `publicationRequest`, notices ; axe et clavier de bout en bout, 1280 / 375 px,
+  bundle. **Fin** : CA5, CA6 côté UI, CA10 ; `pnpm check` complet vert ; puis, **avec l'accord de
+  l'utilisateur et avant fusion**, `0011` répétée sur branche Neon jetable et appliquée en
+  production (CA9) — étape d'exploitation, hors agents.
+
+### 9. Risques & retour arrière
+
+- **Fuite par une lecture oubliée** (risque n° 1) : couverte par le prédicat unique, la portée
+  obligatoire (ADR-0017), le balayage transverse **et** la garde d'inventaire sur `app.routes` ; la
+  photo R2 reste lisible par qui détient son adresse (cache `immutable` d'un an) — risque accepté
+  par l'utilisateur, documenté dans ADR-0019. Perf du catalogue : un sous-plan haché par requête,
+  sans effet mesurable au volume familial ; la pagination du catalogue reste une dette existante.
+- **Retour arrière du code = fuite** (décision de l'utilisateur : procédure obligatoire, aucun
+  rollback instantané Vercel vers un déploiement pré-014) : l'ancien code ignore `visibility` ; un
+  revert vers un déploiement antérieur à 014 **rend publiques** les
+  recettes de groupe et privées, et fait échouer (500, FK) les départs d'auteurs de recettes de
+  groupe. Procédure (ADR-0019) : avant tout revert, verrouillage par horodatage sentinelle
+  (`UPDATE recipes SET hidden_at = '2000-01-01T00:00:00Z' WHERE visibility <> 'public' AND
+hidden_at IS NULL`), annulé exactement après correction en avant ; prévenir l'admin de ne pas
+  « rétablir » ces recettes pendant la fenêtre. La migration elle-même est sûre en avant : appliquée
+  avant fusion, l'ancien code ne voit que des recettes publiques.
+- **Dette notée** : le contrôle « Visible par » est un `FormValueControl` (compatible Signal Forms)
+  branché dans le formulaire de création existant, en `ngModel` ; la migration de ce formulaire
+  (669 lignes) vers Signal Forms est **hors périmètre** par décision de l'utilisateur (spec dédiée).
+  Réglages validés : page de 12 recettes (max 48), budget `recipe-visibility` 10/min.
+- **Portée de l'admin** : un appelant de liste qui utiliserait `readScopeOf` exposerait les recettes
+  de groupe à l'admin ; c'est refusé par le compilateur (`ListScope`), et le balayage le vérifie.

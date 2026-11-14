@@ -1,6 +1,6 @@
 # ADR-0018 — Groupes : adhésions à rôle, invitation par jeton haché transmis en fragment, écritures transactionnelles verrouillées par groupe
 
-- Statut : proposé (spec 013)
+- Statut : accepté (spec 013, revue APPROVED le 2026-11-14, en production)
 - Date : 2026-11-14
 
 ## Context

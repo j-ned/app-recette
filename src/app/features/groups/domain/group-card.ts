@@ -8,7 +8,7 @@ export type GroupCard = Readonly<{
   link: string;
 }>;
 
-const ROLE_LABELS = {
+export const ROLE_LABELS = {
   owner: 'Propriétaire',
   member: 'Membre',
 } as const satisfies Record<GroupRole, string>;

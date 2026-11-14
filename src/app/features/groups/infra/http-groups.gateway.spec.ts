@@ -6,9 +6,13 @@ import { ZodError } from 'zod';
 import {
   aCreateGroupInput,
   aGroupDetail,
+  aGroupMember,
   aGroupSummary,
   isGroupCreation,
+  isGroupLeave,
+  isGroupRead,
   isGroupsRead,
+  isMemberRemoval,
 } from '../testing/groups-http';
 import { HttpGroupsGateway } from './http-groups.gateway';
 
@@ -89,5 +93,77 @@ describe('HttpGroupsGateway', () => {
       .flush({ ...aGroupDetail(), viewerRole: 'admin' }, { status: 201, statusText: 'Created' });
 
     await expect(created).rejects.toBeInstanceOf(ZodError);
+  });
+
+  describe('un groupe', () => {
+    const GROUP_ID = '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d';
+
+    it('lit le détail d’un groupe et le rend tel que servi', async () => {
+      const served = aGroupDetail({
+        viewerRole: 'member',
+        members: [
+          aGroupMember({ isViewer: false }),
+          aGroupMember({ id: 'user-bob', name: 'Bob Martin', role: 'member', isViewer: true }),
+        ],
+      });
+      const detail = firstValueFrom(gateway.get(GROUP_ID));
+
+      const req = httpMock.expectOne(isGroupRead(GROUP_ID));
+      req.flush(served);
+
+      expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}`);
+      await expect(detail).resolves.toEqual(served);
+    });
+
+    it('encode l’identifiant du groupe dans le chemin', async () => {
+      const detail = firstValueFrom(gateway.get('a/b?c'));
+
+      httpMock.expectOne({ method: 'GET', url: '/api/groups/a%2Fb%3Fc' }).flush(aGroupDetail());
+
+      await expect(detail).resolves.toEqual(aGroupDetail());
+    });
+
+    it('rejette un détail qui ne respecte pas le schéma', async () => {
+      const detail = firstValueFrom(gateway.get(GROUP_ID));
+
+      httpMock.expectOne(isGroupRead(GROUP_ID)).flush({ ...aGroupDetail(), viewerRole: 'admin' });
+
+      await expect(detail).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it.each(['left', 'group-deleted'] as const)(
+      'quitte le groupe en DELETE sur mon adhésion et rend l’issue %s',
+      async (outcome) => {
+        const left = firstValueFrom(gateway.leave(GROUP_ID));
+
+        const req = httpMock.expectOne(isGroupLeave(GROUP_ID));
+        req.flush({ outcome });
+
+        expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/membership`);
+        expect(req.request.body).toBeNull();
+        await expect(left).resolves.toEqual({ outcome });
+      },
+    );
+
+    it('rejette une issue de départ inconnue', async () => {
+      const left = firstValueFrom(gateway.leave(GROUP_ID));
+
+      httpMock.expectOne(isGroupLeave(GROUP_ID)).flush({ outcome: 'transferred' });
+
+      await expect(left).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it('retire un membre en DELETE sur son adhésion, identifiant encodé, et se termine sans valeur', async () => {
+      const removed = firstValueFrom(gateway.removeMember(GROUP_ID, 'user/bob'), {
+        defaultValue: 'aucune émission',
+      });
+
+      const req = httpMock.expectOne(isMemberRemoval(GROUP_ID, 'user/bob'));
+      req.flush(null, { status: 204, statusText: 'No Content' });
+
+      expect(req.request.urlWithParams).toBe(`/api/groups/${GROUP_ID}/members/user%2Fbob`);
+      expect(req.request.body).toBeNull();
+      await expect(removed).resolves.toBeUndefined();
+    });
   });
 });

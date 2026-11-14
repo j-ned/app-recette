@@ -8,12 +8,16 @@ import {
   GroupDetailSchema,
   type GroupSummary,
   GroupSummarySchema,
+  type LeftGroup,
+  LeftGroupSchema,
 } from '../../../core/models/group.model';
 import { GroupsGateway } from '../domain/groups.gateway';
 
 const GROUPS_PATH = '/api/groups';
 
 const GroupSummariesSchema = z.array(GroupSummarySchema).readonly();
+
+const groupPath = (id: string): string => `${GROUPS_PATH}/${encodeURIComponent(id)}`;
 
 @Injectable()
 export class HttpGroupsGateway implements GroupsGateway {
@@ -29,5 +33,21 @@ export class HttpGroupsGateway implements GroupsGateway {
     return this.http
       .post<unknown>(GROUPS_PATH, input)
       .pipe(map((body) => GroupDetailSchema.parse(body)));
+  }
+
+  get(id: string): Observable<GroupDetail> {
+    return this.http.get<unknown>(groupPath(id)).pipe(map((body) => GroupDetailSchema.parse(body)));
+  }
+
+  leave(id: string): Observable<LeftGroup> {
+    return this.http
+      .delete<unknown>(`${groupPath(id)}/membership`)
+      .pipe(map((body) => LeftGroupSchema.parse(body)));
+  }
+
+  removeMember(id: string, memberId: string): Observable<void> {
+    return this.http
+      .delete(`${groupPath(id)}/members/${encodeURIComponent(memberId)}`)
+      .pipe(map(() => undefined));
   }
 }

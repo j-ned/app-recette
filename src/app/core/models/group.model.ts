@@ -123,3 +123,5 @@ export const InvitationPreviewSchema = z
 export const JoinedGroupSchema = z.object({ groupId: z.uuid() }).readonly();
 
 export const LeftGroupSchema = z.object({ outcome: z.enum(['left', 'group-deleted']) }).readonly();
+
+export type LeftGroup = z.infer<typeof LeftGroupSchema>;

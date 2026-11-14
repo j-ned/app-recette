@@ -1255,7 +1255,112 @@ Europe/Paris, « Retirer » pour le seul propriétaire et jamais sur lui-même ;
 - `404 pendant une action : toast et retour à Mes groupes`.
 - `n’a aucune violation axe`.
 
-**RED (qa)** — à venir.
+**RED (qa)** — 60 tests neufs (front seul), aucun test existant recalibré.
+
+- `src/app/features/groups/domain/group-view.spec.ts` (+19) : `toMemberRow(member, viewerRole)` rend
+  exactement `{ id, name, isViewer, roleLabel, joinedLabel, removable }` (« Propriétaire » / « Membre »,
+  « Membre depuis le 3 octobre 2026 ») ; date à l'heure de Paris aux bascules d'hiver et d'été
+  (`…T22:59:59.999Z` → 14 novembre, `…T23:00:00.000Z` → 15 novembre, `06-30T22:00Z` → 1 juillet) ;
+  `removable` vrai pour la seule paire propriétaire → membre (5 cas). `toGroupView(detail)` : `id`, `name`,
+  `description` (nulle gardée), `membersHeading` « Membres (3 sur 30) » / « Membres (1 sur 30) », `isOwner`,
+  `members` dans l'ordre reçu (Ana, Zoé, Bob : ordre non alphabétique). `successorOf(members, viewerId)` :
+  premier membre autre que le partant (même placé avant lui), `null` s'il est seul ; rend le membre.
+- `src/app/features/groups/domain/group-confirmations.spec.ts` (+8) : `leaveRequest(detail)` — titre
+  « Quitter « X » ? », bouton « Quitter » ; message « Vous n’y aurez plus accès. » (membre), « La propriété
+  passera à {successeur}. » (propriétaire, 2 ordres de liste), « Vous êtes le dernier membre : le groupe
+  sera supprimé. » (seule) ; `memberRemovalRequest(name)` (« Retirer {nom} du groupe ? », « Cette personne
+  n’aura plus accès au groupe. », « Retirer ») ; `groupDeletionRequest(name)` (« Supprimer « X » ? », « Ses
+  membres en perdront l’accès. Cette action est définitive. », « Supprimer »).
+- `src/app/features/groups/group-notices.spec.ts` (+3) : 403 `GROUP_OWNER_ONLY` → `{ kind: 'warning', text:
+'Action réservée au propriétaire du groupe.' }` ; 403 sans code et 409 `OWNER_NOT_REMOVABLE` →
+  `failureNotice(cause)` (verts dès l'écriture).
+- `src/app/features/groups/infra/http-groups.gateway.spec.ts` (+7) : `get(id)` en `GET /api/groups/<id>`
+  (détail membre rendu tel que servi), identifiant encodé (`a/b?c` → `/api/groups/a%2Fb%3Fc`), détail non
+  conforme → `ZodError` ; `leave(id)` en `DELETE /api/groups/<id>/membership` sans corps, issues `left` /
+  `group-deleted` rendues, `transferred` → `ZodError` ; `removeMember(id, memberId)` en `DELETE
+/api/groups/<id>/members/user%2Fbob` sans corps, 204 → émet `undefined`.
+- `src/app/features/groups/ui/group-page.spec.ts` (+23, application complète par `openAccountApp`,
+  `ConfirmDialog` et `ToastStack` du shell, polyfill `<dialog>`) : seul `h1` le nom, focalisé à l'arrivée ;
+  description, `h2` « Membres (3 sur 30) », lignes dans l'ordre reçu (nom, « (vous) », rôle, « Membre depuis
+  le … » à l'heure de Paris, « Retirer ») ; « Retirer » nommé par sa description (`aria-describedby` → nom)
+  sur Bob et Cléo, jamais sur Ana ; vue membre : seul bouton de la page « Quitter le groupe », aucun titre
+  « Inviter » ; 404 à l'arrivée → seul `h1` « Groupe introuvable » focalisé, ni liste, ni bouton, ni
+  identifiant dans `main`, aucun toast, lien « Mes groupes » qui mène à `/groupes` ; 500 → « Ce groupe n’a pas
+  pu être chargé. » sans toast, « Réessayer » relit et affiche le groupe. Quitter (`it.each` × 3 : membre,
+  propriétaire avec successeur, dernière membre) : `alertdialog` modal « Quitter « Famille Martin » ? »
+  décrit par le message adapté, « Quitter » → `DELETE …/membership`, toast « Succès : Vous avez quitté
+  « Famille Martin ». » ou « Succès : « Famille Martin » a été supprimé : vous en étiez le dernier membre. »,
+  `/groupes` relu, focus sur son `h1` ; Annuler / Échap → aucune requête, aucun toast, focus rendu à
+  « Quitter le groupe » ; second clic pendant la requête → ni confirmation ni second `DELETE` ; 404 → toast
+  « Avertissement : Ce groupe n’existe plus ou vous n’en faites plus partie. » et `/groupes` ; 429 → toast
+  « Avertissement : Trop de requêtes. Réessayez dans quelques instants. », reste sur la page, départ
+  redemandable. Retirer : `alertdialog` « Retirer Bob Martin du groupe ? », « Retirer » → `DELETE
+…/members/user-bob` (204) puis **relecture** du détail, Bob absent, toast « Succès : Bob Martin a été retiré
+  du groupe. », focus sur `h2` « Membres (2 sur 30) » ; Annuler → aucune requête, focus rendu au « Retirer »
+  de Cléo ; 404 → reste sur la page, toast « Information : Cette personne ne fait plus partie du groupe. », détail relu sans Bob, focus sur `h2` « Membres (2 sur 30) » ; 403 `GROUP_OWNER_ONLY` → « Avertissement : Action réservée au propriétaire du groupe. », 409
+  `OWNER_NOT_REMOVABLE` → avis générique de conflit, page inchangée sans relecture. Axe : vue propriétaire,
+  vue membre, introuvable, confirmation de départ ouverte.
+- Harnais (qa) : `testing/groups-http.ts` — `isGroupRead(id)`, `isGroupLeave(id)`, `isMemberRemoval(id,
+memberId)` (chemins encodés), `groupLeft(outcome)`, `noContent`, type `GroupMemberBody` exporté ;
+  `aGroupDetail` accepte `viewerRole` (`member` : sans champ `invitation`), appels existants inchangés.
+
+Sweep : le changement de comportement touche `/groupes/:id` (la page lit désormais le détail). Balayage de
+`/groupes/`, `GroupPage`, `aGroupDetail(` dans `src/**` : `groups-page.spec.ts` (création → `/groupes/<id>`,
+lien d'une carte) s'arrête à l'URL sans `settle` : la lecture du détail restera en vol sans bloquer, vert
+attendu au GREEN ; `http-groups.gateway.spec.ts` et `group-card.spec.ts` appellent `aGroupDetail()` /
+`aGroupSummary()` sans `viewerRole` : défaut inchangé (propriétaire, `invitation: null`). Aucun autre
+consommateur.
+
+Écarts au plan, justifiés :
+
+- `GroupMembers` et `GroupActions` sans spec isolé : présentationnels, couverts par `group-page.spec.ts`.
+- `groupDeletionRequest` testé dès T6 (le plan T6 liste « suppression » au pur) ; son usage arrive en T7.
+- 404 pendant un **retrait** (décision de la session principale, 2026-11-14) : l'API répond 404 aussi quand la **cible** n'est plus membre ; on reste sur le groupe, toast `info` « Cette personne ne fait plus partie du groupe. », détail relu, focus sur le `h2`. « Ce groupe n’existe plus… → `/groupes` » reste réservé au départ (et à la lecture). Testé au niveau page seulement : `groupFailureNotice` ne distingue pas ce 404 (aucun code), le message appartient à la facade.
+
+Choix figés par les tests, absents du plan (à confirmer, sinon adapter avant le GREEN) : forme exacte de
+`toMemberRow` (`isViewer` booléen, « (vous) » rendu par le gabarit) ; `toGroupView` expose `isOwner` et
+`membersHeading` ; `successorOf` rend le membre (pas son nom) ; `leaveRequest` prend le détail entier ;
+messages « Cette personne n’aura plus accès au groupe. » (retrait) et « Ce groupe n’a pas pu être
+chargé. » (lecture) ; titre de suppression « Supprimer « X » ? » et message « Ses membres en perdront
+l’accès. Cette action est définitive. » ; boutons de confirmation « Quitter » / « Retirer » ;
+`GROUP_OWNER_ONLY` de nature `warning` ; message de propriétaire avec successeur **sans** « Vous n’y aurez
+plus accès. » ; focus d'arrivée sur « Groupe introuvable » ; après 403 / 409 au retrait, pas de relecture
+(une lecture en vol bloquerait la stabilité du test) ; relecture du détail après un retrait réussi.
+
+À faire au GREEN :
+
+- `domain/group-view.ts` (`toMemberRow`, `toGroupView`, `successorOf`, types `MemberRow` / `GroupView`) —
+  `formatLongDate` de `account/domain/format-date`, aucun `@angular/*` ni `core/http` ;
+  `domain/group-confirmations.ts` (`leaveRequest`, `memberRemovalRequest`, `groupDeletionRequest`,
+  type `ConfirmationRequest` de `core/dialogs`, comme `admin-confirmations.ts`).
+- `group-notices.ts` (racine) : `GROUP_OWNER_ONLY` → `warning` ; toasts de succès ; avis « Ce groupe n’existe plus… » (`warning`) au 404 du départ ; au 404 du retrait, `{ kind: 'info', text: 'Cette personne ne fait plus partie du groupe.' }` puis relecture du détail et focus sur le `h2`.
+- `GroupsGateway` + `HttpGroupsGateway` : `get(id)`, `leave(id)` (`LeftGroupSchema`, exporter le type
+  `LeftGroup`), `removeMember(id, memberId)` (`map(() => undefined)`, précédent `HttpModerationGateway`),
+  ids par `encodeURIComponent`.
+- `group.facade.ts` (`GroupFacade`, `@Injectable()`, fournie par `GroupPage`, entrée `id` par
+  `withComponentInputBinding`) : `rxResource(get(id))`, `view`, `notFound`, `busy` ; `leave`,
+  `removeMember(row)` exclusifs, confirmation **avant** la tâche `PendingTasks`, requête, effets et toast
+  dans la tâche ; navigation `/groupes` dans la tâche (sinon la stabilité précède la navigation).
+- `ui/group-page.ts` (remplace la page provisoire, `export default`), `ui/group-members.ts`,
+  `ui/group-actions.ts` : `section aria-labelledby` + `h1` `appFocusOnArrival` (rendu **après** la lecture,
+  y compris « Groupe introuvable ») ; `h2` `tabindex="-1"` focalisé après un retrait relu ; une seule `<ul>`
+  dans `main` ; nom du membre dans un élément `id` référencé par `aria-describedby` du « Retirer ». Pas de
+  `@defer` (comportement `Manual` des blocs différés en test) ; aucune requête en vol laissée après une
+  action.
+- Typecheck attendu sans scaffold : `tsconfig.spec.json` 2 `TS2307` (`./group-view`, `./group-confirmations`),
+  6 `TS2339` (`get` × 3, `leave` × 2, `removeMember`), 2 `TS7006` en cascade ; `tsconfig.app.json` et
+  `tsconfig.server.json` verts. Lint : 55 `no-unsafe-*` en cascade dans ces trois specs ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-14 13:30 après `pnpm ng cache clean` : échec de construction attendu — `Could not resolve "./group-view"`,
+`"./group-confirmations"`, `TS2339` `get` / `leave` / `removeMember` sur `HttpGroupsGateway`, 40 tests non
+collectés ; puis `pnpm run test --exclude` de ces trois specs le 2026-11-14 13:30 : 24 failed / 2221 total,
+2 fichiers en échec — `group-page.spec.ts` 23, `group-notices.spec.ts` 1). Nature des 24 échecs : `Expected
+one matching request for criteria "Match by function: ", found none. Requests received are: GET
+/api/me/favorites, GET /api/recipes.` (23, dont le 404 du retrait : la page provisoire ne lit pas le détail du groupe) et
+`AssertionError: expected { kind: 'error', … } to deeply equal { kind: 'warning', … }` (`GROUP_OWNER_ONLY`
+retombe sur l'avis générique) ; aucune erreur de harnais. Les 2197 autres passent : les 2195 tests front de
+la référence GREEN de T5 (2201, moins les 6 de la spec du gateway exclue) et les 2 cas génériques ajoutés à
+`group-notices.spec.ts`. Serveur non relancé (aucun fichier serveur touché).
 
 ### Tranche 7 — inviter, modifier et supprimer (front)
 
@@ -1434,6 +1539,42 @@ Console : seules les lignes réseau attendues (2 × 429, 1 × 409). Journal de l
 avant la redirection (`canActivate` charge les enfants avant la garde) : dette notée. Serveurs arrêtés, `ss -ltnp` : 3000,
 3001, 4200, 4201 sans écouteur.
 
+### Tranche 6 — PASS (angular-expert, 2026-11-14)
+
+Build de production (`pnpm run build`) servi en statique sur 4201 (repli SPA, `/api` relayé), API sur 3001 (script du
+bloc-notes de session : PGlite en mémoire migré `0000 → 0010`, stores Drizzle, groupes par
+`createDrizzleGroupStore(db, (work) => db.transaction(work))`, authentification sur la même base, `DATABASE_URL` retirée,
+aucune base distante). Ana, Bob, Cléo, Dan inscrits et vérifiés ; Ana crée « Famille Martin » (lien, Bob puis Cléo
+rejoignent) et « Carnet d’Ana » (seule). Navigateur intégré, 1280 px puis 375 px.
+
+1. Vue propriétaire (Ana) : seul `h1` « Famille Martin », focalisé à l’arrivée ; description ; `h2` « Membres (3 sur 30) » ;
+   lignes Ana « (vous) » Propriétaire, Bob, Cléo, « Membre depuis le 14 novembre 2026 » ; « Retirer » sur Bob et Cléo
+   seulement ; « Quitter le groupe ».
+2. Retrait sur 404 : Bob quitte par l’API derrière la page ; Ana « Retirer » Bob → `alertdialog` « Retirer Bob Martin du
+   groupe ? » / « Cette personne n’aura plus accès au groupe. » → `DELETE …/members/…` 404 puis `GET` du groupe 200 ;
+   on reste sur la page, toast « Information : Cette personne ne fait plus partie du groupe. », « Membres (2 sur 30) »
+   focalisé, Bob absent.
+3. Retrait réussi (Bob et Cléo de retour par un nouveau lien) : « Retirer » Cléo → `204` puis relecture ; toast « Succès :
+   Cléo Durand a été retiré du groupe. », focus sur « Membres (2 sur 30) », Cléo absente.
+4. Départ de la propriétaire avec succession (Cléo de retour) : confirmation « Quitter « Famille Martin » ? » / « La propriété
+   passera à Bob Martin. » → `/groupes`, focus sur `h1` « Mes groupes », toast « Succès : Vous avez quitté « Famille
+   Martin ». », la liste ne montre plus que « Carnet d’Ana ».
+5. Dernière membre : « Carnet d’Ana » → « Vous êtes le dernier membre : le groupe sera supprimé. » → `/groupes`, toast
+   « Succès : « Carnet d’Ana » a été supprimé : vous en étiez le dernier membre. », état vide.
+6. Groupe introuvable : Ana (plus membre) ouvre « Famille Martin » → seul `h1` « Groupe introuvable », focalisé, lien « Mes
+   groupes », aucun bouton, aucun toast, identifiant absent de `main`.
+7. 375 px, vue membre (Cléo) : Bob désormais Propriétaire (succession confirmée), Cléo « (vous) » Membre, un seul bouton
+   « Quitter le groupe », aucun « Retirer », `scrollWidth` = 375 (pas de défilement horizontal) ; confirmation « Vous n’y
+   aurez plus accès. » ; Échap → aucune requête, focus rendu à « Quitter le groupe » ; « Quitter » → `/groupes`, toast
+   « Succès : Vous avez quitté « Famille Martin ». », focus sur « Mes groupes ».
+
+Console : deux lignes réseau attendues seulement (`404` du retrait de l’étape 2 et de la lecture de l’étape 6), aucune
+autre erreur. Journal de l’API (172 lignes) : 0 ligne `error` / `unhandled`. Captures prises au navigateur intégré (vue
+propriétaire, confirmation de retrait, toast d’information, introuvable, vue membre et confirmation à 375 px, toast de
+départ). Bundle initial 669,49 kB (+0,26 kB, uniquement `styles.css` : nouvelles utilitaires Tailwind ; fichiers JS
+initiaux identiques octet pour octet à HEAD) ; chunk lazy `groups-routes` 21,29 kB (+8,66 kB). Serveurs arrêtés (groupe
+de processus), `ss -ltnp` : 3000, 3001, 4200, 4201 sans écouteur.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer un groupe et lister « Mes groupes » (serveur)** : GREEN 1896 passed / 1896 total (serveur), 2143 passed / 2143 total (front) · refactor : symboles sans consommateur hors de leur fichier rendus privés (`CreationOutcome`, `CreationDecision`, `GroupMemberSchema`, type `GroupSummary` retiré), tests inchangés
@@ -1441,3 +1582,4 @@ avant la redirection (`canActivate` charge les enfants avant la garde) : dette n
 - **Tranche 3 — quitter, retirer, transmettre la propriété (serveur)** : GREEN 2038 passed / 2038 total (serveur), 2143 passed / 2143 total (front) · assertion `Retry-After` de `membership-routes.spec.ts` corrigée de `'60'` en `'30'` par la session principale (fenêtre fixe à la minute, `NOW` à :30, comme les deux autres specs de groupes) · refactor : condition d’adhésion du store Drizzle extraite en `membershipOf` (départ, transfert, retrait, et `lockGroupForRoleOf`), membres mémoire triés par `seq` dans `membersOf` (détail, départ, retrait), retrait du lien mémoire partagé en `dropInvitationOf` (révocation, transfert, suppression) ; tests inchangés
 - **Tranche 4 — modifier, supprimer un groupe, effacement du compte (serveur)** : GREEN 2089 passed / 2089 total (serveur), 2143 passed / 2143 total (front) · refactor : lecture du détail du store Drizzle extraite en `detailFor(executor, …)` (consultation sur `db`, modification relue dans `tx`), départ Drizzle sorti en `leave` local (route de départ et `leaveAll`), suppression d’un groupe mémoire partagée en `dropGroup` (dernier départ, suppression), refus du propriétaire mémoire en `ownerActionOn` (modification, suppression) ; tests inchangés
 - **Tranche 5 — « Mes groupes » et création (front)** : GREEN 2201 passed / 2201 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,23 kB (+0,33 kB : entrée de route et hachage du sprite ; code des groupes dans le chunk lazy `groups-routes`, 12,63 kB) · refactor : erreur affichée et `aria-describedby` des champs du dialogue extraits en `shownError` / `describedBy` (nom, description) ; tests inchangés
+- **Tranche 6 — consulter, quitter et retirer (front)** : GREEN 2261 passed / 2261 total (front), 1626 passed + 405 ignorés / 2031 (serveur, `test:server:quick`) · bundle initial 669,49 kB (+0,26 kB, `styles.css` seul) ; chunk lazy `groups-routes` 21,29 kB · refactor : classes du titre et des boutons secondaires des trois états de la page (introuvable, erreur, groupe) factorisées en `TITLE_CLASS` / `SECONDARY_CLASS`, paragraphe hors spécification retiré de « Groupe introuvable » ; tests inchangés

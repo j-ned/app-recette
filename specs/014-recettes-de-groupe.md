@@ -1618,15 +1618,18 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
 **Alignement spec** : ✅
 
 **Tests notables** :
+
 - ✨ `server/recipes/group-recipe-reads.spec.ts:355` — garde d'inventaire sur `app.routes` + balayage lecteurs × routes : toute nouvelle lecture sous les préfixes surveillés casse la suite.
 - ✨ `server/group-recipe-release.spec.ts:340` — atomicité prouvée par un déclencheur qui refuse le `DELETE` : la privatisation est annulée avec le départ.
 - ⚠️ `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts:412` — oracle recalibré au GREEN (`[]` → `[Succès : import]`) : légitime (statut d'import antérieur, égalité stricte conservée), pas un affaiblissement.
 
 **Risque résiduel** :
+
 - réversibilité : code continu **mais** repli Vercel vers un déploiement pré-014 proscrit (fuite) ; migration `0011` irréversible en production · monitoring : Vercel Observability, à mettre en place.
 - `0011` : `ADD CONSTRAINT` (FK + 3 `CHECK`) et `CREATE INDEX` non concurrent dans une transaction : verrou exclusif bref sur `recipes` (volume familial) ; à appliquer hors pic.
 - non couvert par les gates : courses réelles sous le pool WebSocket Neon (ordre groupe → recettes jugé sur lecture) ; garde d'inventaire limitée aux préfixes de son expression régulière.
 
 **Points à corriger** (non bloquants, avant fusion) :
+
 1. `specs/014-recettes-de-groupe.md` — journal T4/T6/T8 « GREEN partiel » et Verify T8 « un test reste rouge » périmés : les trois corrections sont vertes (2572 / 2572, 2688 / 2688) ; mettre à jour ces lignes.
 2. `src/app/features/groups/group-recipes.facade.ts` — facade instanciée par `new` dans `GroupRecipes` au lieu de `@Injectable()` fournie par le composant (plan § 2) : fonctionne en contexte d'injection, écart à tracer ou aligner.

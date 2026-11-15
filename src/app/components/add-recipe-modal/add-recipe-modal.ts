@@ -10,17 +10,19 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
+import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
+import type { VisibleTo } from '../../core/models/recipe-visibility.model';
 import { ActivatedRoute, Router } from '@angular/router';
 import { RecipeService } from '../../core/services/recipe.service';
 import {
-  CreateRecipeSchema,
+  NewRecipeRequestSchema,
   RecipeCategory,
   RecipeDifficulty,
 } from '../../core/models/recipe.model';
 
 @Component({
   selector: 'app-add-recipe-modal',
-  imports: [FormsModule, PhotoUploadField],
+  imports: [FormsModule, PhotoUploadField, VisibleToField],
   template: `
     <div
       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
@@ -441,6 +443,10 @@ import {
             </div>
           </div>
 
+          <div class="pt-4 border-t border-zinc-800">
+            <app-visible-to-field [(value)]="visibleTo" />
+          </div>
+
           <!-- Footer actions -->
           <div class="pt-4 border-t border-zinc-800 flex items-center justify-end gap-3">
             <button
@@ -507,6 +513,8 @@ export class AddRecipeModalComponent {
   protected steps: { title: string; instruction: string; tip: string }[] = [
     { title: 'Préparation', instruction: '', tip: '' },
   ];
+
+  protected readonly visibleTo = signal<VisibleTo>({ kind: 'public' });
 
   protected readonly uploadedPhotoUrl = signal<string | null>(null);
   protected readonly errorMessage = signal<string | null>(null);
@@ -640,9 +648,10 @@ export class AddRecipeModalComponent {
       tags,
       ingredients: validIngredients,
       steps: validSteps,
+      visibleTo: this.visibleTo(),
     };
 
-    const parsed = CreateRecipeSchema.safeParse(inputData);
+    const parsed = NewRecipeRequestSchema.safeParse(inputData);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       this.errorMessage.set(

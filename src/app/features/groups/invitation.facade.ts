@@ -11,6 +11,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, firstValueFrom, skip } from 'rxjs';
 import { toAppError } from '../../core/http/http-problem';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { RecipeService } from '../../core/services/recipe.service';
 import { SessionStore } from '../auth/session.store';
 import { groupLink, membersLabel } from './domain/group-card';
 import { GroupsGateway } from './domain/groups.gateway';
@@ -45,6 +46,7 @@ export class InvitationFacade {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly pendingTasks = inject(PendingTasks);
+  private readonly recipeService = inject(RecipeService);
 
   private readonly current = signal<InvitationState>({ kind: 'reading' });
   // Gardé en mémoire aussi : un stockage qui refuse l'écriture ne doit pas perdre le lien ouvert.
@@ -80,6 +82,7 @@ export class InvitationFacade {
       try {
         const { groupId } = await firstValueFrom(this.gateway.accept(token));
         this.storage.clear();
+        this.recipeService.reloadCatalogue();
         this.notifications.notify(joinedNotice(state.groupName));
         await this.router.navigateByUrl(groupLink(groupId));
       } catch (cause) {

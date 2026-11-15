@@ -10,6 +10,7 @@ import type {
   InvitationDuration,
 } from '../../core/models/group.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { RecipeService } from '../../core/services/recipe.service';
 import {
   groupDeletionRequest,
   leaveRequest,
@@ -39,6 +40,7 @@ export class GroupFacade {
   private readonly confirmations = inject(ConfirmationFacade);
   private readonly router = inject(Router);
   private readonly pendingTasks = inject(PendingTasks);
+  private readonly recipeService = inject(RecipeService);
   private readonly origin = inject(DOCUMENT).location.origin;
 
   private readonly id = toSignal(
@@ -52,6 +54,7 @@ export class GroupFacade {
   private readonly acting = signal(false);
   // Le jeton n'existe qu'ici, le temps de la page : jamais relu, jamais persisté.
   private readonly issuedLink = signal<string | null>(null);
+  private readonly membershipChanges = signal(0);
 
   readonly view = computed(() => (this.group.hasValue() ? toGroupView(this.group.value()) : null));
   readonly notFound = computed(() => {
@@ -60,6 +63,7 @@ export class GroupFacade {
   });
   readonly readFailed = computed(() => this.group.error() !== undefined && !this.notFound());
   readonly link = this.issuedLink.asReadonly();
+  readonly recipesRevision = this.membershipChanges.asReadonly();
   readonly invitationStatus = computed(() => {
     const detail = this.ownerDetail();
     return detail === null ? null : invitationStatus(detail.invitation);
@@ -77,6 +81,7 @@ export class GroupFacade {
       await this.whilePending(async () => {
         try {
           const left = await firstValueFrom(this.gateway.leave(detail.id));
+          this.recipeService.reloadCatalogue();
           this.notifications.notify(leftNotice(detail.name, left));
           await this.router.navigateByUrl('/groupes');
         } catch (cause) {
@@ -108,6 +113,7 @@ export class GroupFacade {
       await this.whilePending(async () => {
         try {
           await firstValueFrom(this.gateway.remove(id), { defaultValue: undefined });
+          this.recipeService.reloadCatalogue();
           this.notifications.notify(GROUP_NOTICES.deleted);
           await this.router.navigateByUrl('/groupes');
         } catch (cause) {
@@ -126,6 +132,8 @@ export class GroupFacade {
       await this.whilePending(async () => {
         try {
           await firstValueFrom(this.gateway.removeMember(id, row.id), { defaultValue: undefined });
+          this.recipeService.reloadCatalogue();
+          this.membershipChanges.update((count) => count + 1);
           this.notifications.notify(memberRemovedNotice(row.name));
         } catch (cause) {
           if (!isNotFound(cause)) {

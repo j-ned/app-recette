@@ -28,7 +28,7 @@ export async function moderationScene(
     {
       clock,
       photos,
-      store: createDrizzleStore(db),
+      store: createDrizzleStore(db, (work) => db.transaction(work)),
       favorites: createDrizzleFavoriteStore(db),
       votes: createDrizzleVoteStore(db),
       comments: createDrizzleCommentStore(db),

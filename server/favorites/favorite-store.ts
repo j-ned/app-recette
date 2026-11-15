@@ -1,14 +1,14 @@
 import type { UserId } from '../auth/auth-service.js';
-import type { ReadScope } from '../moderation/read-scope.js';
+import type { ListScope, ReadScope } from '../moderation/read-scope.js';
 import type { RecipeStore } from '../store.js';
 
 export interface FavoriteStore {
   /** Les favoris sur une recette invisible dans `scope` sont conservés, mais pas rendus. */
-  list(userId: UserId, scope: ReadScope): Promise<readonly string[]>;
+  list(userId: UserId, scope: ListScope): Promise<readonly string[]>;
   /** `false` si la recette n'existe pas ou n'est pas visible dans `scope` : rien n'est ajouté. */
   add(userId: UserId, recipeId: string, scope: ReadScope): Promise<boolean>;
   remove(userId: UserId, recipeId: string): Promise<void>;
-  merge(userId: UserId, recipeIds: readonly string[], scope: ReadScope): Promise<readonly string[]>;
+  merge(userId: UserId, recipeIds: readonly string[], scope: ListScope): Promise<readonly string[]>;
   clear(userId: UserId): Promise<void>;
 }
 
@@ -18,11 +18,11 @@ export function createInMemoryFavoriteStore(recipes: RecipeStore): FavoriteStore
 
   const idsOf = (userId: UserId): ReadonlySet<string> => byUser.get(userId) ?? new Set();
 
-  const visibleIdsIn = async (scope: ReadScope): Promise<ReadonlySet<string>> =>
+  const visibleIdsIn = async (scope: ListScope): Promise<ReadonlySet<string>> =>
     new Set((await recipes.getAll(scope)).map((recipe) => recipe.id));
 
   // Pas de clé étrangère en mémoire : une recette supprimée doit disparaître des favoris de tous.
-  const list = async (userId: UserId, scope: ReadScope): Promise<readonly string[]> => {
+  const list = async (userId: UserId, scope: ListScope): Promise<readonly string[]> => {
     const visible = await visibleIdsIn(scope);
     return [...idsOf(userId)].filter((id) => visible.has(id));
   };

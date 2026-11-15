@@ -4,11 +4,13 @@ import { CatalogFacade } from '../catalog.facade';
 import { totalMinutes } from '../domain/catalog-filter';
 import { foundLabel } from '../domain/catalog-view';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { NoMatchingRecipes } from './no-matching-recipes';
 
 @Component({
   selector: 'app-catalog-results',
-  imports: [HiddenNotice, NoMatchingRecipes],
+  imports: [HiddenNotice, NoMatchingRecipes, VisibilityBadge],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
     <ng-content />
@@ -77,6 +79,9 @@ import { NoMatchingRecipes } from './no-matching-recipes';
               >
                 {{ recipe.title }}
               </h3>
+              @if (visibilityLabel(recipe.visibility, { showPublic: false }); as label) {
+                <app-visibility-badge [label]="label" class="relative" />
+              }
               <div class="flex items-center justify-between text-[11px] text-zinc-400">
                 <span class="text-green-400 font-semibold"
                   >{{ recipe.matchPercentage }}% Match</span
@@ -103,4 +108,5 @@ export class CatalogResults {
 
   protected readonly countLabel = computed(() => foundLabel(this.catalog.results().length));
   protected readonly totalMinutes = totalMinutes;
+  protected readonly visibilityLabel = visibilityLabel;
 }

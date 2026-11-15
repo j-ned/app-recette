@@ -21,7 +21,11 @@ import {
   networkFailure,
   refuse,
 } from '../../features/auth/testing/auth-page.harness';
-import { aCreateRecipeInput, aRecipe } from '../../features/recipes/testing/recipe.builder';
+import {
+  aCreateRecipeInput,
+  aNewRecipeRequest,
+  aRecipe,
+} from '../../features/recipes/testing/recipe.builder';
 import { browserStorageSnapshot } from '../../features/recipes/testing/browser-storage';
 import { FavoritesStore } from '../../features/favorites/favorites.store';
 import {
@@ -117,7 +121,7 @@ describe('RecipeService', () => {
     it('n’ajoute la recette qu’après la réponse 201, avec l’identifiant du serveur, et l’annonce', async () => {
       const { httpMock, service, notifications, settle } = await startService();
       const before = service.recipes();
-      const input = aCreateRecipeInput({ title: 'Crêpes bretonnes au beurre salé' });
+      const input = aNewRecipeRequest({ title: 'Crêpes bretonnes au beurre salé' });
       const saved = aRecipe({ id: 'r-serveur-42', title: 'Crêpes bretonnes au beurre salé' });
 
       const created = service.createRecipe(input);
@@ -141,7 +145,7 @@ describe('RecipeService', () => {
         const before = service.recipes();
         const storageBefore = browserStorageSnapshot();
 
-        const created = service.createRecipe(aCreateRecipeInput());
+        const created = service.createRecipe(aNewRecipeRequest());
         await Promise.resolve();
         reply(httpMock.expectOne(CREATE));
         await settle();
@@ -297,7 +301,7 @@ describe('RecipeService', () => {
       async ({ retryAfter, message }) => {
         const { httpMock, service, notifications, settle } = await startService();
 
-        const created = service.createRecipe(aCreateRecipeInput());
+        const created = service.createRecipe(aNewRecipeRequest());
         await Promise.resolve();
         refuse(
           429,
@@ -319,7 +323,7 @@ describe('RecipeService', () => {
       async ({ status, body }) => {
         const { httpMock, service, notifications, settle } = await startService();
 
-        const created = service.createRecipe(aCreateRecipeInput());
+        const created = service.createRecipe(aNewRecipeRequest());
         await Promise.resolve();
         refuse(status, body)(httpMock.expectOne(CREATE));
         await settle();
@@ -362,7 +366,7 @@ describe('RecipeService', () => {
       const { httpMock, service, notifications } = await startWithoutCatalogue();
       const saved = aRecipe({ id: 'r-serveur-9', title: 'Tian provençal' });
 
-      const created = service.createRecipe(aCreateRecipeInput({ title: 'Tian provençal' }));
+      const created = service.createRecipe(aNewRecipeRequest({ title: 'Tian provençal' }));
       await Promise.resolve();
       httpMock.expectOne(CREATE).flush(saved, { status: 201, statusText: 'Created' });
 
@@ -377,7 +381,7 @@ describe('RecipeService', () => {
       const { httpMock, service, notifications } = await startWithoutCatalogue(networkFailure);
       const saved = aRecipe({ id: 'r-serveur-9', title: 'Tian provençal' });
 
-      const created = service.createRecipe(aCreateRecipeInput({ title: 'Tian provençal' }));
+      const created = service.createRecipe(aNewRecipeRequest({ title: 'Tian provençal' }));
       await Promise.resolve();
       httpMock.expectOne(CREATE).flush(saved, { status: 201, statusText: 'Created' });
 
@@ -714,7 +718,7 @@ describe('RecipeService — état du catalogue', () => {
     const { httpMock, service, settle, statusOf } = await bootWith([], SIGN_IN_AS_ANA);
     const before = statusOf();
 
-    const created = service.createRecipe(aCreateRecipeInput({ title: OWN_RECIPE.title }));
+    const created = service.createRecipe(aNewRecipeRequest({ title: OWN_RECIPE.title }));
     await Promise.resolve();
     httpMock.expectOne(CREATE).flush(OWN_RECIPE, { status: 201, statusText: 'Created' });
     await settle();

@@ -208,7 +208,11 @@ describe('migrations', () => {
        WHERE table_name = 'recipes' AND column_name = 'owner_id'`,
     );
     expect(rows).toEqual([{ is_nullable: 'YES' }]);
-    expect(await foreignKeysOf(client, 'recipes')).toEqual([
+    expect(
+      (await foreignKeysOf(client, 'recipes')).filter(
+        (key) => z.looseObject({ foreign_table: z.literal('users') }).safeParse(key).success,
+      ),
+    ).toEqual([
       {
         column_name: 'owner_id',
         foreign_table: 'users',
@@ -1299,6 +1303,218 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM groups`)).rows).toEqual([]);
     expect((await client.query(`SELECT * FROM group_members`)).rows).toEqual([]);
     expect((await client.query(`SELECT * FROM group_invitations`)).rows).toEqual([]);
+  });
+
+  it('ajoutent aux recettes une visibilité publique par défaut et un groupe facultatif, depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(
+      (await columnDetailsOf(client, 'recipes')).filter(({ column_name }) =>
+        ['group_id', 'visibility'].includes(column_name),
+      ),
+    ).toEqual([
+      { column_name: 'group_id', data_type: 'text', is_nullable: 'YES', column_default: null },
+      {
+        column_name: 'visibility',
+        data_type: 'text',
+        is_nullable: 'NO',
+        column_default: "'public'::text",
+      },
+    ]);
+  });
+
+  it('lient une recette de groupe à l’adhésion de son autrice, sans cascade, et contraignent la visibilité', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query(
+      `SELECT c.conname, c.contype, c.confdeltype, c.confmatchtype,
+         (SELECT array_agg(a.attname ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
+           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.num)::text AS columns,
+         c.confrelid::regclass::text AS foreign_table,
+         (SELECT array_agg(a.attname ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY k(num, ord)
+           JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.num)::text AS foreign_columns
+       FROM pg_constraint c
+       WHERE c.conrelid = 'recipes'::regclass AND c.contype IN ('c', 'f')
+       ORDER BY c.conname`,
+    );
+    expect(rows).toEqual([
+      {
+        conname: 'recipes_group_author_membership_fk',
+        contype: 'f',
+        confdeltype: 'a',
+        confmatchtype: 's',
+        columns: '{group_id,owner_id}',
+        foreign_table: 'group_members',
+        foreign_columns: '{group_id,user_id}',
+      },
+      expect.objectContaining({ conname: 'recipes_group_visibility_check', contype: 'c' }),
+      expect.objectContaining({
+        conname: 'recipes_owner_id_users_id_fk',
+        contype: 'f',
+        foreign_table: 'users',
+      }),
+      expect.objectContaining({ conname: 'recipes_restricted_owner_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_visibility_check', contype: 'c' }),
+    ]);
+  });
+
+  it('indexent les recettes de chaque groupe, de la plus récente à la plus ancienne', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const { rows } = await client.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes
+       WHERE schemaname = 'public' AND indexname = 'recipes_group_page_idx'`,
+    );
+    const groupPage: unknown = expect.stringMatching(
+      /\(group_id, created_at DESC( NULLS FIRST)?, id DESC( NULLS FIRST)?\) WHERE \(group_id IS NOT NULL\)$/,
+    );
+    expect(rows).toEqual([{ indexdef: groupPage }]);
+  });
+
+  describe('contraintes de la visibilité des recettes', () => {
+    const migratedWithMartin = async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(`
+        INSERT INTO users (id, name, email) VALUES
+          ('user-ana', 'Ana', 'ana@famille.example'),
+          ('user-bob', 'Bob', 'bob@famille.example');
+        INSERT INTO groups (id, name, description, created_at)
+        VALUES ('g-1', 'Famille Martin', NULL, '2026-11-14T09:30:00.000Z');
+        INSERT INTO group_members (group_id, user_id, role, joined_at)
+        VALUES ('g-1', 'user-ana', 'owner', '2026-11-14T09:30:00.000Z');
+      `);
+    };
+    const insertRecipe = (
+      id: string,
+      {
+        ownerId,
+        visibility,
+        groupId,
+      }: { ownerId: string | null; visibility: string; groupId: string | null },
+    ) =>
+      client.query(
+        `INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+           cook_time_minutes, servings, difficulty, owner_id, visibility, group_id)
+         VALUES ($1, 'Gratin', 'Un gratin.', 'Tendances', 'https://images.unsplash.com/g.jpg',
+           10, 20, 4, 'Facile', $2, $3, $4)`,
+        [id, ownerId, visibility, groupId],
+      );
+
+    it('acceptent une démonstration publique, une recette du groupe de son autrice et une recette privée', async () => {
+      await migratedWithMartin();
+
+      await insertRecipe('demo', { ownerId: null, visibility: 'public', groupId: null });
+      await insertRecipe('groupe', { ownerId: 'user-ana', visibility: 'group', groupId: 'g-1' });
+      await insertRecipe('privee', { ownerId: 'user-ana', visibility: 'private', groupId: null });
+
+      expect(
+        (await client.query(`SELECT id, visibility, group_id FROM recipes ORDER BY id`)).rows,
+      ).toEqual([
+        { id: 'demo', visibility: 'public', group_id: null },
+        { id: 'groupe', visibility: 'group', group_id: 'g-1' },
+        { id: 'privee', visibility: 'private', group_id: null },
+      ]);
+    });
+
+    it.each([
+      ['une visibilité inconnue', 'user-ana', 'secret', null, /recipes_visibility_check/],
+      [
+        'une recette de groupe sans groupe',
+        'user-ana',
+        'group',
+        null,
+        /recipes_group_visibility_check/,
+      ],
+      [
+        'une recette privée rattachée à un groupe',
+        'user-ana',
+        'private',
+        'g-1',
+        /recipes_group_visibility_check/,
+      ],
+      [
+        'une recette publique rattachée à un groupe',
+        'user-ana',
+        'public',
+        'g-1',
+        /recipes_group_visibility_check/,
+      ],
+      ['une recette privée sans autrice', null, 'private', null, /recipes_restricted_owner_check/],
+      [
+        'une recette de groupe sans autrice',
+        null,
+        'group',
+        'g-1',
+        /recipes_restricted_owner_check/,
+      ],
+      [
+        'une recette de groupe d’une personne qui n’en est pas membre',
+        'user-bob',
+        'group',
+        'g-1',
+        /recipes_group_author_membership_fk/,
+      ],
+    ])('refusent %s', async (_case, ownerId, visibility, groupId, constraint) => {
+      await migratedWithMartin();
+
+      await expect(insertRecipe('r-1', { ownerId, visibility, groupId })).rejects.toThrow(
+        constraint,
+      );
+    });
+
+    it('refusent de retirer l’adhésion d’une autrice qui a une recette dans le groupe', async () => {
+      await migratedWithMartin();
+      await insertRecipe('groupe', { ownerId: 'user-ana', visibility: 'group', groupId: 'g-1' });
+
+      await expect(
+        client.exec(`DELETE FROM group_members WHERE group_id = 'g-1' AND user_id = 'user-ana'`),
+      ).rejects.toThrow(/recipes_group_author_membership_fk/);
+    });
+
+    it('effacent en une instruction le compte d’une autrice, ses adhésions et ses recettes de groupe', async () => {
+      await migratedWithMartin();
+      await insertRecipe('groupe', { ownerId: 'user-ana', visibility: 'group', groupId: 'g-1' });
+
+      await client.exec(`DELETE FROM users WHERE id = 'user-ana'`);
+
+      expect((await client.query(`SELECT id FROM recipes`)).rows).toEqual([]);
+      expect((await client.query(`SELECT user_id FROM group_members`)).rows).toEqual([]);
+    });
+  });
+
+  it('rendent publiques les recettes du schéma déployé (0000 → 0010), données intactes', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0010_groups');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
+        cook_time_minutes, servings, difficulty, owner_id)
+      VALUES ('soupe', 'Soupe d’Ana', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/s.jpg', 10, 20, 4, 'Facile', 'user-ana'),
+        ('demo', 'Démonstration', 'Déjà servie.', 'Tendances',
+        'https://images.unsplash.com/d.jpg', 10, 20, 4, 'Facile', NULL);
+      INSERT INTO favorites (user_id, recipe_id) VALUES ('user-ana', 'soupe');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(
+      (await client.query(`SELECT id, owner_id, visibility, group_id FROM recipes ORDER BY id`))
+        .rows,
+    ).toEqual([
+      { id: 'demo', owner_id: null, visibility: 'public', group_id: null },
+      { id: 'soupe', owner_id: 'user-ana', visibility: 'public', group_id: null },
+    ]);
+    expect((await client.query(`SELECT user_id, recipe_id FROM favorites`)).rows).toEqual([
+      { user_id: 'user-ana', recipe_id: 'soupe' },
+    ]);
   });
 
   it('ne changent rien à une seconde application', async () => {

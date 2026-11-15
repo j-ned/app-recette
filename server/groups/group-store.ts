@@ -7,6 +7,8 @@ import {
   type UpdateGroupInput,
 } from '../../src/app/core/models/group.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+// Import de type seul : `recipe-audience` lit `GroupIdSchema` ici, une valeur importée en retour ferait un cycle.
+import type { GroupDirectory, GroupRecipeRelease } from '../recipes/recipe-audience.js';
 import {
   decideCreation,
   decideJoin,
@@ -168,8 +170,12 @@ type InvitationRecord = Readonly<{ groupId: GroupId; tokenHash: string; expiresA
 const lastJoinedFirst = (a: Membership, b: Membership): number =>
   a.joinedAt === b.joinedAt ? b.seq - a.seq : a.joinedAt < b.joinedAt ? 1 : -1;
 
-/** Store de développement et de test ; la prod utilise le store Drizzle. */
-export function createInMemoryGroupStore(): GroupStore {
+const NO_GROUP_RECIPES: GroupRecipeRelease = { privatize: () => undefined };
+
+/** Store de développement et de test ; la prod utilise le store Drizzle. Sans `release`, aucune recette à rendre privée. */
+export function createInMemoryGroupStore(
+  release: GroupRecipeRelease = NO_GROUP_RECIPES,
+): GroupStore & GroupDirectory {
   let groups: readonly GroupRecord[] = [];
   let memberships: readonly Membership[] = [];
   let invitations: readonly InvitationRecord[] = [];
@@ -200,6 +206,7 @@ export function createInMemoryGroupStore(): GroupStore {
     membersOf(groupId).map(({ member, role }) => ({ id: member.id, role }));
 
   const dropMembership = (groupId: GroupId, userId: UserId) => {
+    release.privatize(groupId, userId);
     memberships = memberships.filter((m) => m.groupId !== groupId || m.member.id !== userId);
   };
 
@@ -208,6 +215,7 @@ export function createInMemoryGroupStore(): GroupStore {
   };
 
   const dropGroup = (groupId: GroupId) => {
+    release.privatize(groupId, 'every-author');
     groups = groups.filter((group) => group.id !== groupId);
     memberships = memberships.filter((m) => m.groupId !== groupId);
     dropInvitationOf(groupId);
@@ -259,6 +267,14 @@ export function createInMemoryGroupStore(): GroupStore {
 
   // Aucun `await` entre lecture et écriture : chaque opération est atomique dans la boucle d'événements.
   return {
+    isMember(groupId, userId) {
+      return roleOf(groupId, userId) !== undefined;
+    },
+
+    nameOf(groupId) {
+      return groups.find((group) => group.id === groupId)?.name ?? null;
+    },
+
     listFor(userId) {
       return Promise.resolve(
         [...membershipsOf(userId)].sort(lastJoinedFirst).flatMap(({ groupId, role }) => {

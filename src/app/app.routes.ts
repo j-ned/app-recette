@@ -1,6 +1,5 @@
 import { Routes } from '@angular/router';
 import CatalogPage from './features/recipes/ui/catalog-page';
-import { AddRecipeModalComponent } from './components/add-recipe-modal/add-recipe-modal';
 import { requireSession } from './features/auth/require-session.guard';
 import { requireAnonymous } from './features/auth/require-anonymous.guard';
 import { requireAdmin } from './features/auth/require-admin.guard';
@@ -13,7 +12,10 @@ export const routes: Routes = [
       {
         path: 'recettes/nouvelle',
         canActivate: [requireSession],
-        component: AddRecipeModalComponent,
+        loadComponent: () =>
+          import('./components/add-recipe-modal/add-recipe-modal').then(
+            (m) => m.AddRecipeModalComponent,
+          ),
       },
     ],
   },

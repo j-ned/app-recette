@@ -6,6 +6,7 @@ import { ZodError } from 'zod';
 import {
   aCreateGroupInput,
   aGroupDetail,
+  aGroupRecipePage,
   aGroupMember,
   aGroupSummary,
   aJoinedGroup,
@@ -14,8 +15,10 @@ import {
   anIssuedInvitation,
   isGroupCreation,
   isGroupDeletion,
+  groupRecipesReadOf,
   isGroupLeave,
   isGroupRead,
+  isGroupRecipesRead,
   isGroupUpdate,
   isGroupsRead,
   isInvitationAccept,
@@ -24,6 +27,7 @@ import {
   isInvitationRevocation,
   isMemberRemoval,
 } from '../testing/groups-http';
+import { aGroupRecipe } from '../../recipes/testing/recipe.builder';
 import { HttpGroupsGateway } from './http-groups.gateway';
 
 describe('HttpGroupsGateway', () => {
@@ -292,6 +296,66 @@ describe('HttpGroupsGateway', () => {
       httpMock.expectOne(isInvitationAccept).flush({ groupId: 'pas-un-uuid' });
 
       await expect(joined).rejects.toBeInstanceOf(ZodError);
+    });
+  });
+
+  describe('les recettes d’un groupe', () => {
+    const GROUP_ID = '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d';
+    const famille = { id: GROUP_ID, name: 'Famille Martin' };
+
+    it('lit la première page en GET, 12 recettes à la fois, sans curseur, et la rend telle que servie', async () => {
+      const served = aGroupRecipePage(
+        [
+          aGroupRecipe(famille, { id: 'soupe', title: 'Soupe au pistou' }),
+          aGroupRecipe(famille, { id: 'tarte', title: 'Tarte aux poireaux' }),
+        ],
+        'suite-1',
+      );
+      const page = firstValueFrom(gateway.recipes(GROUP_ID, null));
+
+      const req = httpMock.expectOne(isGroupRecipesRead(GROUP_ID));
+      req.flush(served);
+
+      expect(groupRecipesReadOf(req.request)).toEqual({
+        groupId: GROUP_ID,
+        cursor: null,
+        limit: '12',
+      });
+      await expect(page).resolves.toEqual(served);
+    });
+
+    it('lit la page suivante au curseur reçu, toujours 12 recettes à la fois', async () => {
+      const page = firstValueFrom(gateway.recipes(GROUP_ID, 'eyJpZCI6InNvdXBlIn0_-'));
+
+      const req = httpMock.expectOne(isGroupRecipesRead(GROUP_ID, 'eyJpZCI6InNvdXBlIn0_-'));
+      req.flush(aGroupRecipePage());
+
+      expect(groupRecipesReadOf(req.request)).toEqual({
+        groupId: GROUP_ID,
+        cursor: 'eyJpZCI6InNvdXBlIn0_-',
+        limit: '12',
+      });
+      await expect(page).resolves.toEqual({ items: [], nextCursor: null });
+    });
+
+    it('encode l’identifiant du groupe dans l’adresse', async () => {
+      const page = firstValueFrom(gateway.recipes('a/b?c', null));
+
+      const req = httpMock.expectOne(isGroupRecipesRead('a/b?c'));
+      req.flush(aGroupRecipePage());
+
+      expect(req.request.url).toBe('/api/groups/a%2Fb%3Fc/recipes');
+      await expect(page).resolves.toEqual({ items: [], nextCursor: null });
+    });
+
+    it('rejette une page qui ne respecte pas le schéma', async () => {
+      const page = firstValueFrom(gateway.recipes(GROUP_ID, null));
+
+      httpMock
+        .expectOne(isGroupRecipesRead(GROUP_ID))
+        .flush({ items: [{ ...aGroupRecipe(famille), visibility: undefined }], nextCursor: null });
+
+      await expect(page).rejects.toBeInstanceOf(ZodError);
     });
   });
 });

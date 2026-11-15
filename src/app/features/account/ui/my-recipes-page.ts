@@ -1,10 +1,13 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, linkedSignal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
+import type { MyRecipes } from '../../../core/models/account.model';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { SessionStore } from '../../auth/session.store';
 import { recipeDeletionRequest } from '../../recipes/domain/recipe-deletion';
 import { AccountGateway } from '../domain/account.gateway';
@@ -12,7 +15,7 @@ import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
   selector: 'app-my-recipes-page',
-  imports: [RouterLink, FocusOnArrival, HiddenNotice],
+  imports: [RouterLink, FocusOnArrival, HiddenNotice, VisibilityBadge],
   template: `
     <section aria-labelledby="my-recipes-title" class="space-y-6">
       <h2
@@ -37,8 +40,7 @@ import { FocusOnArrival } from './focus-on-arrival';
         >
           Réessayer
         </button>
-      } @else if (myRecipes.hasValue()) {
-        @let page = myRecipes.value();
+      } @else if (shownPage(); as page) {
         @if (page.recipes.length === 0) {
           <p class="text-zinc-300">Vous n’avez encore publié aucune recette.</p>
           <a
@@ -74,6 +76,9 @@ import { FocusOnArrival } from './focus-on-arrival';
                         {{ recipe.title }}
                       </button>
                     </h3>
+                    @if (visibilityLabel(recipe.visibility, { showPublic: true }); as label) {
+                      <app-visibility-badge [label]="label" />
+                    }
                   </div>
                   @if (recipe.canEdit) {
                     <button
@@ -104,9 +109,31 @@ export default class MyRecipesPage {
   private readonly recipeService = inject(RecipeService);
   private readonly confirmations = inject(ConfirmationFacade);
 
+  protected readonly visibilityLabel = visibilityLabel;
+
   protected readonly myRecipes = rxResource({
     params: () => this.session.user()?.id,
     stream: () => this.gateway.myRecipes(),
+  });
+
+  // La fiche ouverte depuis la liste reçoit la version à jour d'une recette changée (visibilité) :
+  // la liste la garde jusqu'à sa prochaine lecture.
+  protected readonly shownPage = linkedSignal<
+    Readonly<{ page: MyRecipes | null; opened: Recipe | null }>,
+    MyRecipes | null
+  >({
+    source: () => ({
+      page: this.myRecipes.hasValue() ? this.myRecipes.value() : null,
+      opened: this.recipeService.selectedRecipe(),
+    }),
+    computation: ({ page, opened }, previous) => {
+      const shown = previous?.source.page === page ? previous.value : page;
+      if (shown === null || opened === null) return shown;
+      return {
+        ...shown,
+        recipes: shown.recipes.map((recipe) => (recipe.id === opened.id ? opened : recipe)),
+      };
+    },
   });
 
   protected open(recipe: Recipe): void {

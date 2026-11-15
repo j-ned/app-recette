@@ -22,6 +22,7 @@ import {
 import type { AppDatabase } from './drizzle-store.js';
 import { groupInvitations, groupMembers, groups, users } from './schema.js';
 import type { Transact } from './transactions.js';
+import { privatizeGroupRecipes } from './visibility.js';
 
 const everyMember = alias(groupMembers, 'every_member');
 
@@ -109,9 +110,11 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
       const decision = decideLeave(await lockGroupForMembersOf(tx, id), userId);
       switch (decision.kind) {
         case 'delete-group':
+          await privatizeGroupRecipes(tx, id, 'every-author');
           await tx.delete(groups).where(eq(groups.id, id));
           break;
         case 'transfer':
+          await privatizeGroupRecipes(tx, id, userId);
           // Le partant d'abord : l'index unique partiel n'admet jamais deux propriétaires.
           await tx.delete(groupMembers).where(membershipOf(id, userId));
           await tx
@@ -121,6 +124,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
           await tx.delete(groupInvitations).where(eq(groupInvitations.groupId, id));
           break;
         case 'leave':
+          await privatizeGroupRecipes(tx, id, userId);
           await tx.delete(groupMembers).where(membershipOf(id, userId));
           break;
         case 'not-member':
@@ -273,6 +277,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
       return transact(async (tx) => {
         const decision = decideOwnerAction(await lockGroupForRoleOf(tx, id, actor));
         if (decision.kind !== 'allowed') return decision;
+        await privatizeGroupRecipes(tx, id, 'every-author');
         // Adhésions et lien partent par cascade.
         await tx.delete(groups).where(eq(groups.id, id));
         return { kind: 'done' } as const;
@@ -297,6 +302,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
       return transact(async (tx) => {
         const decision = decideRemoval(await lockGroupForMembersOf(tx, id), actor, member);
         if (decision.kind === 'remove') {
+          await privatizeGroupRecipes(tx, id, member);
           await tx.delete(groupMembers).where(membershipOf(id, member));
         }
         return removalOutcomeOf(decision);

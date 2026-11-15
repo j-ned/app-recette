@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { UserId } from '../auth/auth-service.js';
 import type { FavoriteStore } from '../favorites/favorite-store.js';
-import type { ReadScope } from '../moderation/read-scope.js';
+import type { ListScope, ReadScope } from '../moderation/read-scope.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { favorites, recipes } from './schema.js';
 import { recipeVisibleTo } from './visibility.js';
@@ -12,7 +12,7 @@ export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
     and(ofUser(userId), eq(favorites.recipeId, recipeId));
 
   // Existence et visibilité de la recette vérifiées par l'insertion elle-même : aucune course lecture/écriture.
-  const insertVisible = (userId: UserId, recipeFilter: SQL, scope: ReadScope) =>
+  const insertVisible = (userId: UserId, recipeFilter: SQL, scope: ReadScope | ListScope) =>
     db
       .insert(favorites)
       .select(
@@ -27,14 +27,14 @@ export function createDrizzleFavoriteStore(db: AppDatabase): FavoriteStore {
       )
       .onConflictDoNothing();
 
-  const selectVisible = (scope: ReadScope, condition: SQL | undefined) =>
+  const selectVisible = (scope: ReadScope | ListScope, condition: SQL | undefined) =>
     db
       .select({ recipeId: favorites.recipeId })
       .from(favorites)
       .innerJoin(recipes, eq(recipes.id, favorites.recipeId))
       .where(and(condition, recipeVisibleTo(scope)));
 
-  const list = async (userId: UserId, scope: ReadScope): Promise<readonly string[]> => {
+  const list = async (userId: UserId, scope: ListScope): Promise<readonly string[]> => {
     const rows = await selectVisible(scope, ofUser(userId));
     return rows.map((row) => row.recipeId);
   };

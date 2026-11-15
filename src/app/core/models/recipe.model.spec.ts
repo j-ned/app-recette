@@ -2,34 +2,61 @@ import { assert } from 'vitest';
 import { INITIAL_RECIPES } from '../data/initial-recipes';
 import { CreateRecipeSchema, RecipeSchema, UpdateRecipeSchema } from './recipe.model';
 
+const visibility = { kind: 'public' } as const;
+
 describe('RecipeSchema (vue publique servie par l’API)', () => {
   const [content] = INITIAL_RECIPES;
   assert(content);
 
   it('lit canEdit et écarte tout identifiant d’auteur', () => {
-    const response = { ...content, canEdit: true, hiddenAt: null, ownerId: 'user-ana' };
+    const response = { ...content, canEdit: true, hiddenAt: null, visibility, ownerId: 'user-ana' };
 
-    expect(RecipeSchema.parse(response)).toEqual({ ...content, canEdit: true, hiddenAt: null });
+    expect(RecipeSchema.parse(response)).toEqual({
+      ...content,
+      canEdit: true,
+      hiddenAt: null,
+      visibility,
+    });
   });
 
   it('refuse une recette qui ne dit pas si le lecteur peut l’éditer', () => {
-    expect(RecipeSchema.safeParse({ ...content, hiddenAt: null }).success).toBe(false);
+    expect(RecipeSchema.safeParse({ ...content, hiddenAt: null, visibility }).success).toBe(false);
   });
 
   it('lit la date de masquage d’une recette masquée par la modération', () => {
-    const response = { ...content, canEdit: true, hiddenAt: '2026-11-12T09:30:00.000Z' };
+    const response = {
+      ...content,
+      canEdit: true,
+      hiddenAt: '2026-11-12T09:30:00.000Z',
+      visibility,
+    };
 
     expect(RecipeSchema.parse(response)).toEqual(response);
   });
 
   it('refuse une recette qui ne dit pas si elle est masquée', () => {
-    expect(RecipeSchema.safeParse({ ...content, canEdit: true }).success).toBe(false);
+    expect(RecipeSchema.safeParse({ ...content, canEdit: true, visibility }).success).toBe(false);
   });
 
   it('refuse une date de masquage qui n’est pas un horodatage ISO', () => {
-    expect(RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: 'hier' }).success).toBe(
+    expect(
+      RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: 'hier', visibility }).success,
+    ).toBe(false);
+  });
+
+  it('refuse une recette qui ne dit pas qui peut la voir', () => {
+    expect(RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: null }).success).toBe(
       false,
     );
+  });
+
+  it.each([
+    { kind: 'group', groupId: '0b6f1e2a-4c3d-4e5f-8a9b-1c2d3e4f5a6b', groupName: 'Famille Martin' },
+    { kind: 'private' },
+  ] as const)('lit la visibilité $kind d’une recette', (served) => {
+    const response = { ...content, canEdit: true, hiddenAt: null, visibility: served };
+
+    expect(RecipeSchema.parse(response)).toEqual(response);
   });
 });
 
@@ -39,7 +66,13 @@ describe('Le favori n’appartient pas à la recette', () => {
 
   it('écarte un favori servi avec la recette', () => {
     expect(
-      RecipeSchema.parse({ ...content, canEdit: false, hiddenAt: null, isFavorite: true }),
+      RecipeSchema.parse({
+        ...content,
+        canEdit: false,
+        hiddenAt: null,
+        visibility,
+        isFavorite: true,
+      }),
     ).not.toHaveProperty('isFavorite');
   });
 

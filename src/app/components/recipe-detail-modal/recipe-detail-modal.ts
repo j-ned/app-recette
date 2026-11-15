@@ -8,12 +8,24 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { VisibilityBadge } from '../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../shared/ui/visibility-label';
 import { SessionStore } from '../../features/auth/session.store';
 import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation';
+import { RecipeVisibilityPanel } from '../../features/recipe-visibility/ui/recipe-visibility-panel';
 
 @Component({
   selector: 'app-recipe-detail-modal',
-  imports: [FavoriteToggle, HiddenNotice, Icon, RecipeFeedback, RecipeModeration, SimilarRecipes],
+  imports: [
+    FavoriteToggle,
+    HiddenNotice,
+    Icon,
+    RecipeFeedback,
+    RecipeModeration,
+    RecipeVisibilityPanel,
+    SimilarRecipes,
+    VisibilityBadge,
+  ],
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
@@ -59,10 +71,14 @@ import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation
               </span>
               <h2
                 [id]="titleId"
-                class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg"
+                tabindex="-1"
+                class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg focus:outline-none"
               >
                 {{ r.title }}
               </h2>
+              @if (visibilityLabel(r.visibility, { showPublic: false }); as label) {
+                <app-visibility-badge [label]="label" />
+              }
 
               <div class="flex flex-wrap items-center gap-3 pt-1">
                 <!-- Bouton Cuisiner -->
@@ -115,6 +131,11 @@ import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation
 
           <!-- Corps de la modale -->
           <div class="p-6 sm:p-8 space-y-8">
+            @if (r.canEdit && r.visibility.kind !== 'public') {
+              @defer (on immediate) {
+                <app-recipe-visibility-panel [recipe]="r" [titleId]="titleId" />
+              }
+            }
             @if (r.hiddenAt || isAdmin()) {
               <div class="space-y-3">
                 @if (r.hiddenAt) {
@@ -303,6 +324,7 @@ export class RecipeDetailModalComponent {
   private readonly confirmations = inject(ConfirmationFacade);
   protected readonly isAdmin = inject(SessionStore).isAdmin;
   protected readonly titleId = 'recipe-detail-title';
+  protected readonly visibilityLabel = visibilityLabel;
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier
@@ -364,6 +386,8 @@ export class RecipeDetailModalComponent {
   /** Ferme sur clic du fond lui-même (pas du contenu) ou sur Échap remonté du contenu. */
   protected onBackdropClick(event: Event): void {
     if (event instanceof MouseEvent && event.target !== event.currentTarget) return;
+    // Échap dans un dialogue ouvert depuis la fiche ne ferme que ce dialogue.
+    if (event.target instanceof Element && event.target.closest('dialog') !== null) return;
     this.recipeService.closeRecipeDetail();
   }
 }

@@ -1,7 +1,12 @@
 import { Injectable, ResourceStatus, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { Observable, firstValueFrom, map, tap } from 'rxjs';
-import { CreateRecipeInput, Recipe, RecipeCategory } from '../models/recipe.model';
+import {
+  CreateRecipeInput,
+  NewRecipeRequest,
+  Recipe,
+  RecipeCategory,
+} from '../models/recipe.model';
 import { SoundService } from './sound.service';
 import { NotificationStore } from '../notifications/notification-store';
 import { failureNotice } from '../http/failure-message';
@@ -19,9 +24,12 @@ type CatalogueState =
 const counted = (count: number, noun: string): string =>
   `${String(count)} ${noun}${count > 1 ? 's' : ''}`;
 
-const createdNotice = ({ title }: Recipe): NoticeMessage => ({
+const createdNotice = ({ title, visibility }: Recipe): NoticeMessage => ({
   kind: 'success',
-  text: `Recette « ${title} » ajoutée au catalogue.`,
+  text:
+    visibility.kind === 'group'
+      ? `Recette « ${title} » partagée avec « ${visibility.groupName} ».`
+      : `Recette « ${title} » ajoutée au catalogue.`,
 });
 
 const DELETED_NOTICE: NoticeMessage = { kind: 'success', text: 'Recette supprimée.' };
@@ -125,8 +133,8 @@ export class RecipeService {
     this.cookingModeRecipeSignal.set(null);
   }
 
-  createRecipe(input: CreateRecipeInput): Promise<Recipe | null> {
-    return this.send(this.gateway.create(input), (saved) => {
+  createRecipe(request: NewRecipeRequest): Promise<Recipe | null> {
+    return this.send(this.gateway.create(request), (saved) => {
       if (this.catalogue.hasValue()) this.catalogue.update((current) => [saved, ...current]);
       this.notifications.notify(createdNotice(saved));
     });

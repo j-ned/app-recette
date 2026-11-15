@@ -6,26 +6,65 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { type UserId, UserIdSchema } from './auth/auth-service.js';
+import type { GroupId } from './groups/group-store.js';
 import { newestHiddenFirst } from './moderation/hidden-content.js';
-import { type Hiding, isVisibleTo, type ReadScope } from './moderation/read-scope.js';
+import type { Hiding, ListScope, ReadScope } from './moderation/read-scope.js';
+import {
+  isPast,
+  type KeysetPage,
+  type KeysetPageRequest,
+  newestFirst,
+  toKeysetPage,
+} from './pagination/keyset-cursor.js';
+import {
+  canReadRecipe,
+  type GroupDirectory,
+  type GroupRecipeRelease,
+  NO_GROUPS,
+  StoredAudienceSchema,
+} from './recipes/recipe-audience.js';
 
 /** Recette telle que stockée : jamais servie telle quelle, l'auteur ne sort pas du serveur. */
 export const StoredRecipeSchema = RecipeContentSchema.extend({
   ownerId: UserIdSchema.nullable(),
   hiddenAt: z.iso.datetime().nullable(),
+  audience: StoredAudienceSchema,
 });
 
 export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 
+export type ReservationOutcome =
+  | { readonly kind: 'reserved'; readonly recipe: StoredRecipe }
+  | { readonly kind: 'not-private' }
+  | { readonly kind: 'group-unavailable' }
+  | { readonly kind: 'not-found' };
+
 export interface RecipeStore {
-  getAll(scope: ReadScope): Promise<StoredRecipe[]>;
+  getAll(scope: ListScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
+  /** Recettes du groupe lisibles dans `scope`, du plus récent au plus ancien ; page vide pour un groupe inconnu. */
+  pageInGroup(
+    groupId: GroupId,
+    request: KeysetPageRequest,
+    scope: ListScope,
+  ): Promise<KeysetPage<StoredRecipe>>;
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null>;
   /** Toutes les recettes masquées, de tous les auteurs, du plus récent au plus ancien masquage. */
   listHidden(limit: number): Promise<StoredRecipe[]>;
   countHidden(): Promise<number>;
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
+  /** Toujours publique : une recette de groupe passe par `createInGroup`. */
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
+  /** `null` : groupe inconnu ou dont l'auteur n'est pas membre — rien n'est créé. */
+  createInGroup(
+    data: CreateRecipeInput,
+    ownerId: UserId,
+    groupId: GroupId,
+  ): Promise<StoredRecipe | null>;
+  /** Idempotent, définitif, masquage conservé ; `null` si la recette n'existe pas ou n'est pas à `ownerId`. */
+  publish(id: string, ownerId: UserId): Promise<StoredRecipe | null>;
+  /** Seule une recette privée de `ownerId` se réserve, et seulement à un groupe dont il est membre. */
+  reserveForGroup(id: string, ownerId: UserId, groupId: GroupId): Promise<ReservationOutcome>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
   deleteAllOwnedBy(ownerId: UserId): Promise<void>;
@@ -41,15 +80,34 @@ class InMemoryStore implements RecipeStore {
     ...r,
     ownerId: null,
     hiddenAt: null,
+    audience: { kind: 'public' },
   }));
 
-  getAll(scope: ReadScope): Promise<StoredRecipe[]> {
-    return Promise.resolve(this.recipes.filter((r) => isVisibleToReader(scope, r)));
+  constructor(private readonly directory: GroupDirectory) {}
+
+  getAll(scope: ListScope): Promise<StoredRecipe[]> {
+    return Promise.resolve(
+      this.recipes.filter((r) => this.canRead(scope, r)).map((r) => this.withGroupName(r)),
+    );
   }
 
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
-    return Promise.resolve(found && isVisibleToReader(scope, found) ? { ...found } : null);
+    return Promise.resolve(found && this.canRead(scope, found) ? this.withGroupName(found) : null);
+  }
+
+  pageInGroup(
+    groupId: GroupId,
+    { after, limit }: KeysetPageRequest,
+    scope: ListScope,
+  ): Promise<KeysetPage<StoredRecipe>> {
+    const rows = this.recipes
+      .filter((r) => r.audience.kind === 'group' && r.audience.groupId === groupId)
+      .filter((r) => this.canRead(scope, r) && (after === null || isPast(r, after)))
+      .sort(newestFirst)
+      .slice(0, limit + 1)
+      .map((r) => this.withGroupName(r));
+    return Promise.resolve(toKeysetPage(rows, limit));
   }
 
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null> {
@@ -62,7 +120,12 @@ class InMemoryStore implements RecipeStore {
   }
 
   listHidden(limit: number): Promise<StoredRecipe[]> {
-    return Promise.resolve(this.hidden().sort(newestHiddenFirst).slice(0, limit));
+    return Promise.resolve(
+      this.hidden()
+        .sort(newestHiddenFirst)
+        .slice(0, limit)
+        .map((r) => this.withGroupName(r)),
+    );
   }
 
   countHidden(): Promise<number> {
@@ -74,20 +137,47 @@ class InMemoryStore implements RecipeStore {
       this.recipes
         .filter((r) => r.ownerId === ownerId)
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || byIdDesc(a, b))
-        .slice(0, limit),
+        .slice(0, limit)
+        .map((r) => this.withGroupName(r)),
     );
   }
 
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe> {
-    const newRecipe = StoredRecipeSchema.parse({
-      ...data,
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      ownerId,
-      hiddenAt: null,
-    });
-    this.recipes = [newRecipe, ...this.recipes];
-    return Promise.resolve(newRecipe);
+    return Promise.resolve(this.insert(data, ownerId, { kind: 'public' }));
+  }
+
+  createInGroup(
+    data: CreateRecipeInput,
+    ownerId: UserId,
+    groupId: GroupId,
+  ): Promise<StoredRecipe | null> {
+    const groupName = this.directory.nameOf(groupId);
+    if (groupName === null || !this.directory.isMember(groupId, ownerId)) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(this.insert(data, ownerId, { kind: 'group', groupId, groupName }));
+  }
+
+  publish(id: string, ownerId: UserId): Promise<StoredRecipe | null> {
+    if (!this.ownedBy(id, ownerId)) return Promise.resolve(null);
+    return Promise.resolve(
+      this.replace(id, (current) => ({ ...current, audience: { kind: 'public' } })),
+    );
+  }
+
+  reserveForGroup(id: string, ownerId: UserId, groupId: GroupId): Promise<ReservationOutcome> {
+    const owned = this.ownedBy(id, ownerId);
+    if (!owned) return Promise.resolve({ kind: 'not-found' });
+    if (owned.audience.kind !== 'private') return Promise.resolve({ kind: 'not-private' });
+    const groupName = this.directory.nameOf(groupId);
+    if (groupName === null || !this.directory.isMember(groupId, ownerId)) {
+      return Promise.resolve({ kind: 'group-unavailable' });
+    }
+    const recipe = this.replace(id, (current) => ({
+      ...current,
+      audience: { kind: 'group', groupId, groupName },
+    }));
+    return Promise.resolve(recipe ? { kind: 'reserved', recipe } : { kind: 'not-found' });
   }
 
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null> {
@@ -105,6 +195,56 @@ class InMemoryStore implements RecipeStore {
     return Promise.resolve();
   }
 
+  privatize(groupId: GroupId, author: UserId | 'every-author'): void {
+    this.recipes = this.recipes.map((r) =>
+      r.audience.kind === 'group' &&
+      r.audience.groupId === groupId &&
+      (author === 'every-author' || r.ownerId === author)
+        ? { ...r, audience: { kind: 'private' } }
+        : r,
+    );
+  }
+
+  private insert(
+    data: CreateRecipeInput,
+    ownerId: UserId,
+    audience: StoredRecipe['audience'],
+  ): StoredRecipe {
+    const newRecipe = StoredRecipeSchema.parse({
+      ...data,
+      id: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      ownerId,
+      hiddenAt: null,
+      audience,
+    });
+    this.recipes = [newRecipe, ...this.recipes];
+    return newRecipe;
+  }
+
+  private canRead(scope: ReadScope | ListScope, recipe: StoredRecipe): boolean {
+    const reader = scope.kind === 'public' || scope.kind === 'unrestricted' ? null : scope.userId;
+    return canReadRecipe(
+      scope,
+      { hiddenAt: recipe.hiddenAt, authorId: recipe.ownerId, audience: recipe.audience },
+      (groupId) => reader !== null && this.directory.isMember(groupId, reader),
+    );
+  }
+
+  /** Le nom d'un groupe peut changer après la création : il est relu à chaque sortie. */
+  private withGroupName(recipe: StoredRecipe): StoredRecipe {
+    const { audience } = recipe;
+    if (audience.kind !== 'group') return { ...recipe };
+    const groupName = this.directory.nameOf(audience.groupId);
+    // Même garde que la clé étrangère composite : un groupe disparu sans privatisation est un bug.
+    if (groupName === null) throw new Error('Recette rattachée à un groupe inexistant');
+    return { ...recipe, audience: { ...audience, groupName } };
+  }
+
+  private ownedBy(id: string, ownerId: UserId): StoredRecipe | undefined {
+    return this.recipes.find((r) => r.id === id && r.ownerId === ownerId);
+  }
+
   private hidden(): StoredRecipe[] {
     return this.recipes.filter((r) => r.hiddenAt !== null);
   }
@@ -117,17 +257,16 @@ class InMemoryStore implements RecipeStore {
     if (!current) return null;
     const updated = change(current);
     this.recipes = this.recipes.map((r) => (r.id === id ? updated : r));
-    return updated;
+    return this.withGroupName(updated);
   }
 }
 
-/** Store de développement et de test ; la prod utilise le store Drizzle. */
-export function createInMemoryStore(): RecipeStore {
-  return new InMemoryStore();
+/** Store de développement et de test ; la prod utilise le store Drizzle. Sans annuaire, personne n'est membre de rien. */
+export function createInMemoryStore(
+  directory: GroupDirectory = NO_GROUPS,
+): RecipeStore & GroupRecipeRelease {
+  return new InMemoryStore(directory);
 }
-
-const isVisibleToReader = (scope: ReadScope, recipe: StoredRecipe) =>
-  isVisibleTo(scope, { hiddenAt: recipe.hiddenAt, authorId: recipe.ownerId });
 
 /** Même ordre que Postgres (`id desc`) pour départager deux recettes publiées au même instant. */
 function byIdDesc(a: StoredRecipe, b: StoredRecipe): number {

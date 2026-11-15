@@ -10,6 +10,7 @@ import type {
   LeftGroup,
   UpdateGroupInput,
 } from '../../../core/models/group.model';
+import type { GroupRecipePage } from '../../../core/models/recipe.model';
 
 export abstract class GroupsGateway {
   abstract list(): Observable<readonly GroupSummary[]>;
@@ -26,4 +27,6 @@ export abstract class GroupsGateway {
   abstract revokeInvitation(id: string): Observable<void>;
   abstract preview(token: string): Observable<InvitationPreview>;
   abstract accept(token: string): Observable<JoinedGroup>;
+  /** `cursor` : jeton opaque reçu avec la page précédente, `null` pour la première. */
+  abstract recipes(id: string, cursor: string | null): Observable<GroupRecipePage>;
 }

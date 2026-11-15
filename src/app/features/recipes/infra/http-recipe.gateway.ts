@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
-import { CreateRecipeInput, Recipe } from '../domain/models/recipe.model';
+import { CreateRecipeInput, NewRecipeRequest, Recipe } from '../domain/models/recipe.model';
 import { CreateRecipeSchema, RecipeSchema } from '../../../core/models/recipe.model';
 
 @Injectable({
@@ -23,9 +23,9 @@ export class HttpRecipeGateway implements RecipeGateway {
       .pipe(map((body) => RecipeSchema.parse(body)));
   }
 
-  create(recipe: CreateRecipeInput): Observable<Recipe> {
+  create(request: NewRecipeRequest): Observable<Recipe> {
     return this.http
-      .post<unknown>('/api/recipes', recipe)
+      .post<unknown>('/api/recipes', request)
       .pipe(map((body) => RecipeSchema.parse(body)));
   }
 

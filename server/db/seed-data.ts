@@ -10,7 +10,11 @@ export async function seedRecipes(
   if (data.length === 0) return 0;
   const inserted = await db
     .insert(recipes)
-    .values(data.map((recipe) => toRow({ ...recipe, ownerId: null, hiddenAt: null })))
+    .values(
+      data.map((recipe) =>
+        toRow({ ...recipe, ownerId: null, hiddenAt: null, audience: { kind: 'public' } }),
+      ),
+    )
     .onConflictDoNothing({ target: recipes.id })
     .returning({ id: recipes.id });
   return inserted.length;

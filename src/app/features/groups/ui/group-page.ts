@@ -7,6 +7,7 @@ import { GroupFacade } from '../group.facade';
 import { GroupActions } from './group-actions';
 import { GroupFormDialog } from './group-form-dialog';
 import { GroupMembers } from './group-members';
+import { GroupRecipes } from './group-recipes';
 import { InvitationPanel } from './invitation-panel';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
@@ -21,6 +22,7 @@ const SECONDARY_CLASS = `inline-block ${SECONDARY_BUTTON_CLASS}`;
     GroupActions,
     GroupFormDialog,
     GroupMembers,
+    GroupRecipes,
     InvitationPanel,
     RouterLink,
   ],
@@ -51,6 +53,7 @@ const SECONDARY_CLASS = `inline-block ${SECONDARY_BUTTON_CLASS}`;
         @if (view.description; as description) {
           <p class="break-words text-zinc-300">{{ description }}</p>
         }
+        <app-group-recipes [groupId]="view.id" [revision]="group.recipesRevision()" />
         <app-group-members
           [heading]="view.membersHeading"
           [members]="view.members"

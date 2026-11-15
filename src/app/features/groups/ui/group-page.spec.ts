@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
+import type { GroupDetail } from '../../../core/models/group.model';
 import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 import { openAccountApp } from '../../account/testing/account-app.harness';
 import { refuse } from '../../auth/testing/auth-page.harness';
@@ -16,11 +17,14 @@ import {
   CLEO,
   GROUP_ID,
   GROUP_URL,
+  catalogueReadsAfter,
   compact,
   familleSeenBy,
+  isCatalogueRead,
   normalized,
   notFound,
   openGroup,
+  recordRequests,
 } from '../testing/group-page.harness';
 import {
   aGroupDetail,
@@ -635,6 +639,82 @@ describe('GroupPage — /groupes/:id', () => {
       noContent(deleting);
       await app.respond(groupsList([JEUDI_SUMMARY]));
       expect(app.router.url).toBe('/groupes');
+    });
+  });
+
+  describe('catalogue relu après un changement d’adhésion', () => {
+    const openLogged = async (detail: GroupDetail, session: object) => {
+      const log = recordRequests();
+      const app = await openGroup(detail, session, [log.provider]);
+      return { app, log };
+    };
+
+    it('relit le catalogue une fois le départ accepté', async () => {
+      const { app, log } = await openLogged(familleSeenBy(BOB), BOB_SESSION);
+      const { inside } = await app.askToLeave();
+
+      await userEvent.click(inside.getByRole('button', { name: 'Quitter' }));
+      await app.respond(
+        { request: isGroupLeave(GROUP_ID), reply: groupLeft('left') },
+        groupsList([JEUDI_SUMMARY]),
+      );
+
+      expect(app.router.url).toBe('/groupes');
+      expect(catalogueReadsAfter(log.sent(), isGroupLeave(GROUP_ID))).toBe(1);
+    });
+
+    it('relit le catalogue une fois le membre retiré', async () => {
+      const { app, log } = await openLogged(familleSeenBy(ANA), ANA_SESSION);
+      const { inside } = await app.askToRemove('Bob Martin');
+
+      await userEvent.click(inside.getByRole('button', { name: 'Retirer' }));
+      await app.respond(
+        { request: isMemberRemoval(GROUP_ID, BOB.id), reply: noContent },
+        { request: isGroupRead(GROUP_ID), reply: serveJson(familleSeenBy(ANA, [ANA, CLEO])) },
+      );
+
+      expect(app.toasts()).toEqual(['Succès : Bob Martin a été retiré du groupe.']);
+      expect(catalogueReadsAfter(log.sent(), isMemberRemoval(GROUP_ID, BOB.id))).toBe(1);
+    });
+
+    it('relit le catalogue une fois le groupe supprimé', async () => {
+      const { app, log } = await openLogged(familleSeenBy(ANA), ANA_SESSION);
+      const { inside } = await app.confirmation(
+        app.main().getByRole('button', { name: 'Supprimer le groupe' }),
+      );
+
+      await userEvent.click(inside.getByRole('button', { name: 'Supprimer' }));
+      await app.respond(
+        { request: isGroupDeletion(GROUP_ID), reply: noContent },
+        groupsList([JEUDI_SUMMARY]),
+      );
+
+      expect(app.router.url).toBe('/groupes');
+      expect(catalogueReadsAfter(log.sent(), isGroupDeletion(GROUP_ID))).toBe(1);
+    });
+
+    it('ne relit pas le catalogue quand le départ est annulé', async () => {
+      const { app, log } = await openLogged(familleSeenBy(BOB), BOB_SESSION);
+      const before = log.sent().filter(isCatalogueRead).length;
+      const { dialog } = await app.askToLeave();
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+      await app.settle();
+
+      expect(log.sent().filter(isCatalogueRead)).toHaveLength(before);
+    });
+
+    it('ne relit pas le catalogue quand le serveur refuse le retrait', async () => {
+      const { app, log } = await openLogged(familleSeenBy(ANA), ANA_SESSION);
+      const { inside } = await app.askToRemove('Bob Martin');
+
+      await userEvent.click(inside.getByRole('button', { name: 'Retirer' }));
+      await app.respond({
+        request: isMemberRemoval(GROUP_ID, BOB.id),
+        reply: groupProblem(403, 'GROUP_OWNER_ONLY'),
+      });
+
+      expect(catalogueReadsAfter(log.sent(), isMemberRemoval(GROUP_ID, BOB.id))).toBe(0);
     });
   });
 

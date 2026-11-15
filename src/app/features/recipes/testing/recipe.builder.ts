@@ -1,5 +1,7 @@
+import type * as z from 'zod';
 import {
   type CreateRecipeInput,
+  NewRecipeRequestSchema,
   type Recipe,
   RecipeSchema,
 } from '../../../core/models/recipe.model';
@@ -22,6 +24,13 @@ export const aCreateRecipeInput = (
   overrides: Partial<CreateRecipeInput> = {},
 ): CreateRecipeInput => ({ ...defaults, ...overrides });
 
+export type NewRecipeRequestBody = z.infer<typeof NewRecipeRequestSchema>;
+
+/** Par défaut, demande de création d'une recette publique. */
+export const aNewRecipeRequest = (
+  overrides: Partial<NewRecipeRequestBody> = {},
+): NewRecipeRequestBody => NewRecipeRequestSchema.parse({ ...defaults, ...overrides });
+
 export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
   RecipeSchema.parse({
     ...defaults,
@@ -30,5 +39,22 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     matchPercentage: 98,
     canEdit: true,
     hiddenAt: null,
+    visibility: { kind: 'public' },
     ...overrides,
   });
+
+export type GroupRef = Readonly<{ id: string; name: string }>;
+
+export const FAMILLE_MARTIN: GroupRef = {
+  id: '6f1c2b0e-4a3d-4c5e-9b7a-1d2e3f4a5b6c',
+  name: 'Famille Martin',
+};
+
+export const aGroupRecipe = (group: GroupRef, overrides: Partial<Recipe> = {}): Recipe =>
+  aRecipe({
+    ...overrides,
+    visibility: { kind: 'group', groupId: group.id, groupName: group.name },
+  });
+
+export const aPrivateRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
+  aRecipe({ ...overrides, visibility: { kind: 'private' } });

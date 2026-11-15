@@ -4,10 +4,12 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
 import { Icon } from '../../shared/ui/icon/icon';
+import { VisibilityBadge } from '../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../shared/ui/visibility-label';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle, HiddenNotice, Icon],
+  imports: [FavoriteToggle, HiddenNotice, Icon, VisibilityBadge],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -125,6 +127,9 @@ import { Icon } from '../../shared/ui/icon/icon';
                     <p class="text-xs text-zinc-400 line-clamp-1 mt-0.5">
                       {{ recipe.synopsis }}
                     </p>
+                    @if (visibilityLabel(recipe.visibility, { showPublic: false }); as label) {
+                      <app-visibility-badge [label]="label" class="mt-1.5" />
+                    }
                   </div>
 
                   <!-- Métadonnées & actions rapides -->
@@ -175,6 +180,7 @@ export class RowSliderComponent {
   readonly isTop10 = input<boolean>(false);
 
   protected readonly recipeService = inject(RecipeService);
+  protected readonly visibilityLabel = visibilityLabel;
   private readonly carouselRef = viewChild<ElementRef<HTMLDivElement>>('carousel');
 
   protected scrollLeft(): void {

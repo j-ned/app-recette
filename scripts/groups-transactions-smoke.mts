@@ -1,14 +1,23 @@
-import { and, eq, like } from 'drizzle-orm';
+import { and, eq, inArray, like } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { GROUP_MAX_MEMBERS } from '../src/app/core/models/group.model.js';
 import { UserIdSchema } from '../server/auth/auth-service.js';
 import { createDatabase } from '../server/db/client.js';
 import { createDrizzleGroupStore } from '../server/db/drizzle-group-store.js';
-import { groupInvitations, groupMembers, groups, users } from '../server/db/schema.js';
+import type { CreateRecipeInput } from '../src/app/core/models/recipe.model.js';
+import { createDrizzleStore } from '../server/db/drizzle-store.js';
+import {
+  groupInvitations,
+  groupMembers,
+  groups,
+  recipes as recipes_,
+  users,
+} from '../server/db/schema.js';
 import { neonTransactions } from '../server/db/transactions.js';
 import type { GroupId, GroupMemberIdentity } from '../server/groups/group-store.js';
 import { newInvitationToken } from '../server/groups/invitation-token.js';
+import { UNRESTRICTED_SCOPE } from '../server/moderation/read-scope.js';
 
 // Pas de dotenv : un `.env` local pointant une base partagée ne doit jamais être écrit par mégarde.
 const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ }).parse(process.env['DATABASE_URL'], {
@@ -30,7 +39,9 @@ const redacted = (error: unknown): string => {
 };
 
 const db = createDatabase(databaseUrl);
-const store = createDrizzleGroupStore(db, neonTransactions(databaseUrl));
+const transact = neonTransactions(databaseUrl);
+const store = createDrizzleGroupStore(db, transact);
+const recipes = createDrizzleStore(db, transact);
 
 const runPrefix = `smoke-groups-${randomUUID()}`;
 const accounts: readonly GroupMemberIdentity[] = Array.from(
@@ -50,6 +61,7 @@ const memberCountOf = async (groupId: GroupId): Promise<number> =>
   db.$count(groupMembers, eq(groupMembers.groupId, groupId));
 
 let createdGroupId: GroupId | undefined;
+const scratchGroupIds: GroupId[] = [];
 
 async function prove(): Promise<void> {
   const [owner, ...others] = accounts;
@@ -127,11 +139,93 @@ async function prove(): Promise<void> {
     (await store.previewInvitation(hash, latecomer.id, new Date())).kind === 'invalid',
     'l’ancien lien ne mène plus nulle part',
   );
+
+  await proveGroupRecipes(groupId, joiners.slice(1, 3));
+}
+
+const recipeInput = {
+  title: 'Smoke recette',
+  synopsis: 'Recette de l’essai des transactions.',
+  category: 'Tendances',
+  imageUrl: 'https://images.unsplash.com/photo-1513104890138-7c749659a591?w=800',
+  prepTimeMinutes: 10,
+  cookTimeMinutes: 5,
+  servings: 2,
+  difficulty: 'Facile',
+  tags: [],
+  ingredients: [{ name: 'Farine', amount: '100g' }],
+  steps: [{ order: 1, instruction: 'Mélangez.' }],
+} satisfies CreateRecipeInput;
+
+const visibilityOf = async (id: string): Promise<string | undefined> =>
+  (await recipes.getById(id, UNRESTRICTED_SCOPE))?.audience.kind;
+
+/** Une recette privée de `author` alors qu'il reste membre de `groupId` : partagée dans un groupe éphémère qu'il quitte. */
+async function privateRecipeOf(author: GroupMemberIdentity): Promise<string> {
+  const scratch = await store.create(
+    author,
+    { name: 'Smoke brouillons', description: null },
+    new Date(),
+  );
+  if (scratch.kind !== 'created')
+    throw new Error(`Écart : groupe éphémère refusé (${scratch.kind})`);
+  scratchGroupIds.push(scratch.group.id);
+  const recipe = await recipes.createInGroup(recipeInput, author.id, scratch.group.id);
+  if (!recipe) throw new Error('Écart : recette refusée dans le groupe éphémère');
+  const left = await store.leave(scratch.group.id, author.id);
+  if (left.kind !== 'group-deleted')
+    throw new Error(`Écart : groupe éphémère gardé (${left.kind})`);
+  return recipe.id;
+}
+
+async function proveGroupRecipes(
+  groupId: GroupId,
+  [author, racer]: readonly GroupMemberIdentity[],
+): Promise<void> {
+  if (!author || !racer) throw new Error('Écart : membres de test manquants');
+
+  const shared = await recipes.createInGroup(recipeInput, author.id, groupId);
+  assertThat(shared?.audience.kind === 'group', 'recette créée pour le groupe');
+  const sharedId = shared.id;
+
+  const left = await store.leave(groupId, author.id);
+  assertThat(left.kind === 'left', 'départ d’un auteur de recette de groupe accepté');
+  assertThat((await visibilityOf(sharedId)) === 'private', 'sa recette devient privée au départ');
+  assertThat(
+    (await recipes.reserveForGroup(sharedId, author.id, groupId)).kind === 'group-unavailable',
+    'réserver à un groupe quitté est refusé',
+  );
+  assertThat(
+    (await recipes.publish(sharedId, author.id))?.audience.kind === 'public',
+    'la recette privée devient publique',
+  );
+
+  const reserved = await recipes.reserveForGroup(await privateRecipeOf(racer), racer.id, groupId);
+  assertThat(reserved.kind === 'reserved', 'recette privée réservée au groupe');
+
+  const raced = await privateRecipeOf(racer);
+  const [reservation, departure] = await Promise.all([
+    recipes.reserveForGroup(raced, racer.id, groupId),
+    store.leave(groupId, racer.id),
+  ]);
+  assertThat(
+    departure.kind === 'left' &&
+      (reservation.kind === 'reserved' || reservation.kind === 'group-unavailable'),
+    `réservation et départ simultanés : ${reservation.kind} + ${departure.kind}`,
+  );
+  const remaining = await db.$count(
+    recipes_,
+    and(eq(recipes_.groupId, groupId), eq(recipes_.ownerId, racer.id)),
+  );
+  assertThat(remaining === 0, 'aucune recette de groupe d’un membre parti');
 }
 
 async function cleanUp(): Promise<void> {
+  // Les recettes d'abord : une recette de groupe restante bloquerait le retrait des adhésions.
+  await db.delete(recipes_).where(like(recipes_.ownerId, `${runPrefix}-%`));
   // Adhésions et lien partent par cascade avec le groupe et les comptes.
-  if (createdGroupId) await db.delete(groups).where(eq(groups.id, createdGroupId));
+  const groupIds = [...scratchGroupIds, ...(createdGroupId ? [createdGroupId] : [])];
+  if (groupIds.length > 0) await db.delete(groups).where(inArray(groups.id, groupIds));
   await db.delete(users).where(like(users.id, `${runPrefix}-%`));
   const leftovers = await db.$count(users, like(users.id, `${runPrefix}-%`));
   assertThat(leftovers === 0, 'données de test supprimées');

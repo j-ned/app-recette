@@ -1,16 +1,10 @@
 import { Location, PlatformNavigation } from '@angular/common';
-import { HttpBackend, type HttpRequest } from '@angular/common/http';
-import {
-  type EnvironmentProviders,
-  type Provider,
-  inject,
-  provideAppInitializer,
-} from '@angular/core';
+import type { HttpRequest } from '@angular/common/http';
+import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
-import type { MockInstance } from 'vitest';
 import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 import { Clock } from '../../../core/time/clock';
 import {
@@ -26,7 +20,9 @@ import {
   GROUP_ID,
   GROUP_URL,
   familleSeenBy,
+  catalogueReadsAfter,
   normalized,
+  recordRequests,
 } from '../testing/group-page.harness';
 import {
   type InvitationPreviewBody,
@@ -106,15 +102,6 @@ const addressBar = () => {
 const lastEntryPath = (entries: readonly string[]): string => {
   const url = new URL((entries.at(-1) ?? '').split(' ')[0] ?? '');
   return url.pathname + url.hash;
-};
-
-const recordRequests = () => {
-  let handle: MockInstance<HttpBackend['handle']> | null = null;
-  const provider = provideAppInitializer(() => {
-    handle = vi.spyOn(inject(HttpBackend), 'handle');
-  });
-  const sent = (): HttpRequest<unknown>[] => handle?.mock.calls.map(([req]) => req) ?? [];
-  return { provider, sent };
 };
 
 const withInvitationPage = <T extends Awaited<ReturnType<typeof startAccountApp>>>(app: T) => {
@@ -320,6 +307,30 @@ describe('InvitationPage (/invitation)', () => {
       expect(app.toasts()).toEqual([JOINED]);
       expect(app.main().getByRole('heading', { level: 1, name: 'Famille Martin' })).toBeTruthy();
       expect(pendingEntry()).toBeNull();
+    });
+
+    it('relit le catalogue une fois l’adhésion acceptée : les recettes du groupe y entrent', async () => {
+      const log = recordRequests();
+      const app = await openInvitation(LINK, BOB_SESSION, [previewOf()], [log.provider]);
+
+      await app.join();
+      await app.respond(
+        { request: isInvitationAccept, reply: serveJson(aJoinedGroup()) },
+        groupPageOf(),
+      );
+
+      expect(app.router.url).toBe(GROUP_URL);
+      expect(catalogueReadsAfter(log.sent(), isInvitationAccept)).toBe(1);
+    });
+
+    it('ne relit pas le catalogue quand l’adhésion est refusée', async () => {
+      const log = recordRequests();
+      const app = await openInvitation(LINK, BOB_SESSION, [previewOf()], [log.provider]);
+
+      await app.join();
+      await app.respond({ request: isInvitationAccept, reply: invalidLink });
+
+      expect(catalogueReadsAfter(log.sent(), isInvitationAccept)).toBe(0);
     });
 
     it('n’envoie qu’une adhésion quand on insiste pendant la requête, bouton signalé occupé', async () => {

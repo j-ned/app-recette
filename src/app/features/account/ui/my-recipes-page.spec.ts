@@ -5,11 +5,22 @@ import axe from 'axe-core';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
-import { aRecipe } from '../../recipes/testing/recipe.builder';
+import {
+  FAMILLE_MARTIN,
+  aGroupRecipe,
+  aPrivateRecipe,
+  aRecipe,
+} from '../../recipes/testing/recipe.builder';
 import { deletion } from '../../recipes/testing/write-failures';
 import { asDialog, openedAsModal } from '../../../../testing/dialog-polyfill';
 import { openAccountApp } from '../testing/account-app.harness';
 import { badgeParts, hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
+import {
+  visibilityBadgeParts,
+  visibilityBadgeTitle,
+  visibilityBadgesIn,
+  visibilityLabelsIn,
+} from '../../../shared/ui/testing/visibility-badges';
 
 const MY_RECIPES = { method: 'GET', url: '/api/me/recipes' };
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -445,6 +456,89 @@ describe('MyRecipesPage — recette masquée par la modération', () => {
     const results = await axe.run(root, AXE_OPTIONS);
 
     expect(hiddenBadgesIn(root)).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('MyRecipesPage — visibilité de chaque recette', () => {
+  const galette = aGroupRecipe(FAMILLE_MARTIN, { id: 'galette', title: 'Galette des rois' });
+  const carnet = aPrivateRecipe({ id: 'carnet', title: 'Carnet de mamie' });
+  const MIXED = [tarte, galette, carnet];
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('indique sur chaque carte « Publique », le nom du groupe ou « Privée »', async () => {
+    const { section } = await openMyRecipes(answer(page(MIXED)));
+
+    expect(section().getAllByRole('listitem').map(visibilityLabelsIn)).toEqual([
+      ['Publique'],
+      ['Groupe Famille Martin'],
+      ['Privée'],
+    ]);
+  });
+
+  it('donne au badge du groupe son icône masquée et le nom complet en infobulle', async () => {
+    const { section } = await openMyRecipes(answer(page([galette])));
+
+    const [card] = section().getAllByRole('listitem');
+    assert(card, 'une carte attendue');
+    const badges = visibilityBadgesIn(card);
+
+    expect(badges.map(visibilityBadgeParts)).toEqual([
+      {
+        shown: 'Groupe Famille Martin',
+        spoken: 'Groupe Famille Martin',
+        icons: ['users-three'],
+        iconsHidden: true,
+      },
+    ]);
+    expect(badges.map(visibilityBadgeTitle)).toEqual(['Groupe Famille Martin']);
+  });
+
+  it('garde le badge « Publique » lisible, sans icône annoncée', async () => {
+    const { section } = await openMyRecipes(answer(page([tarte])));
+
+    const [card] = section().getAllByRole('listitem');
+    assert(card, 'une carte attendue');
+
+    expect(
+      visibilityBadgesIn(card).map((badge) => {
+        const { spoken, iconsHidden } = visibilityBadgeParts(badge);
+        return { spoken, iconsHidden };
+      }),
+    ).toEqual([{ spoken: 'Publique', iconsHidden: true }]);
+  });
+
+  it('cumule le badge « Masqué » et celui du groupe, recette toujours ouvrable', async () => {
+    const hiddenGalette = aGroupRecipe(FAMILLE_MARTIN, {
+      id: 'galette',
+      title: 'Galette des rois',
+      hiddenAt: '2026-11-13T09:30:00.000Z',
+    });
+    const { section } = await openMyRecipes(answer(page([hiddenGalette, tarte])));
+
+    const cards = section().getAllByRole('listitem');
+
+    expect(cards.map((card) => [hiddenBadgesIn(card).length, visibilityLabelsIn(card)])).toEqual([
+      [1, ['Groupe Famille Martin']],
+      [0, ['Publique']],
+    ]);
+    expect(section().getByRole('button', { name: 'Galette des rois' })).toBeTruthy();
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec les trois visibilités', async () => {
+    const { root } = await openMyRecipes(answer(page(MIXED)));
+
+    const results = await axe.run(root, AXE_OPTIONS);
+
+    expect(visibilityLabelsIn(root)).toEqual(['Publique', 'Groupe Famille Martin', 'Privée']);
     expect(
       results.violations.map(
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,

@@ -66,3 +66,19 @@ describe('routes de l’application — invitation', () => {
     );
   });
 });
+
+describe('routes de l’application — fenêtre d’ajout', () => {
+  const studioRoute = () =>
+    routes
+      .find((route) => route.path === '')
+      ?.children?.find((child) => child.path === 'recettes/nouvelle');
+
+  it('charge la fenêtre d’ajout à la demande, derrière la garde de session', () => {
+    const studio = studioRoute();
+
+    expect(typeof studio?.loadComponent).toBe('function');
+    expect(studio?.component).toBeUndefined();
+    expect(studio?.loadChildren).toBeUndefined();
+    expect(studio?.canActivate).toEqual([requireSession]);
+  });
+});

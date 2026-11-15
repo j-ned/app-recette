@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { RecipeVisibilitySchema, VisibleToSchema } from './recipe-visibility.model.js';
 
 export const RecipeIngredientSchema = z.object({
   name: z.string().min(1, "Le nom de l'ingrédient est requis"),
@@ -52,11 +53,17 @@ export const RecipeContentSchema = RecipeFieldsSchema.extend({
   tags: TagsSchema.default([]),
 });
 
-/** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, et son masquage. */
+/** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, son masquage et son audience. */
 export const RecipeSchema = RecipeContentSchema.extend({
   canEdit: z.boolean(),
   hiddenAt: z.iso.datetime().nullable(),
+  visibility: RecipeVisibilitySchema,
 });
+
+/** Ici plutôt qu'à côté des schémas de visibilité : `recipe-visibility.model` ne peut importer `RecipeSchema` sans cycle. */
+export const GroupRecipePageSchema = z
+  .object({ items: z.array(RecipeSchema).readonly(), nextCursor: z.string().nullable() })
+  .readonly();
 
 export const CreateRecipeSchema = RecipeContentSchema.omit({
   id: true,
@@ -64,6 +71,11 @@ export const CreateRecipeSchema = RecipeContentSchema.omit({
   matchPercentage: true,
 }).extend({
   matchPercentage: MatchPercentageSchema.optional(),
+});
+
+/** Corps de création : sans cible, la recette est publique. */
+export const NewRecipeRequestSchema = CreateRecipeSchema.extend({
+  visibleTo: VisibleToSchema.default({ kind: 'public' }),
 });
 
 /** Mise à jour partielle : l'identité (`id`, `createdAt`) n'est jamais modifiable par le client. */
@@ -76,4 +88,6 @@ export type RecipeDifficulty = z.infer<typeof RecipeDifficultySchema>;
 export type RecipeContent = z.infer<typeof RecipeContentSchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
 export type CreateRecipeInput = z.infer<typeof CreateRecipeSchema>;
+export type NewRecipeRequest = z.infer<typeof NewRecipeRequestSchema>;
+export type GroupRecipePage = z.infer<typeof GroupRecipePageSchema>;
 export type UpdateRecipeInput = z.infer<typeof UpdateRecipeSchema>;

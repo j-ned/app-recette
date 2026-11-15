@@ -6,7 +6,14 @@ import type { VoteStore } from '../feedback/vote-store.js';
 import type { RecipeStore } from '../store.js';
 import { anAdminActor } from '../testing/admin.js';
 import { memberScope, publicScope, unrestrictedScope } from '../testing/read-scopes.js';
-import { isVisibleTo, readScopeOf, type ReadScope } from './read-scope.js';
+import {
+  isVisibleTo,
+  type ListScope,
+  listScopeOf,
+  readScopeOf,
+  type ReadScope,
+  UNRESTRICTED_SCOPE,
+} from './read-scope.js';
 
 const anaId = UserIdSchema.parse('user-ana');
 const bobId = UserIdSchema.parse('user-bob');
@@ -32,6 +39,22 @@ describe('readScopeOf', () => {
 
   it('rend la portée sans restriction à un admin', () => {
     expect(readScopeOf(anAdminActor())).toEqual({ kind: 'unrestricted' });
+  });
+});
+
+describe('listScopeOf', () => {
+  it('rend la portée publique au visiteur', () => {
+    expect(listScopeOf({ kind: 'anonymous' })).toEqual({ kind: 'public' });
+  });
+
+  it('rend la portée membre avec son identifiant à un compte user', () => {
+    expect(listScopeOf(ana)).toEqual({ kind: 'member', userId: anaId });
+  });
+
+  it('rend à un admin la portée de modération, à son identifiant, jamais sans restriction', () => {
+    const admin = anAdminActor({ id: 'admin-7' });
+
+    expect(listScopeOf(admin)).toEqual({ kind: 'moderator', userId: admin.id });
   });
 });
 
@@ -65,13 +88,18 @@ describe('isVisibleTo', () => {
   });
 });
 
-expectTypeOf<RecipeStore['getAll']>().parameter(0).toEqualTypeOf<ReadScope>();
+expectTypeOf<RecipeStore['getAll']>().parameter(0).toEqualTypeOf<ListScope>();
+expectTypeOf<RecipeStore['pageInGroup']>().parameter(2).toEqualTypeOf<ListScope>();
 expectTypeOf<RecipeStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();
 expectTypeOf<CommentStore['page']>().parameter(2).toEqualTypeOf<ReadScope>();
 expectTypeOf<CommentStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();
 expectTypeOf<CommentStore['create']>().parameter(4).toEqualTypeOf<ReadScope>();
 expectTypeOf<VoteStore['tally']>().parameter(2).toEqualTypeOf<ReadScope>();
 expectTypeOf<VoteStore['cast']>().parameter(3).toEqualTypeOf<ReadScope>();
-expectTypeOf<FavoriteStore['list']>().parameter(1).toEqualTypeOf<ReadScope>();
+expectTypeOf<FavoriteStore['list']>().parameter(1).toEqualTypeOf<ListScope>();
 expectTypeOf<FavoriteStore['add']>().parameter(2).toEqualTypeOf<ReadScope>();
-expectTypeOf<FavoriteStore['merge']>().parameter(2).toEqualTypeOf<ReadScope>();
+expectTypeOf<FavoriteStore['merge']>().parameter(2).toEqualTypeOf<ListScope>();
+expectTypeOf(readScopeOf).returns.toEqualTypeOf<ReadScope>();
+expectTypeOf(listScopeOf).returns.toEqualTypeOf<ListScope>();
+expectTypeOf(UNRESTRICTED_SCOPE).not.toExtend<ListScope>();
+expectTypeOf<ReadScope>().not.toExtend<ListScope>();

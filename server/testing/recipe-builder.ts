@@ -1,4 +1,6 @@
 import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model.js';
+import { UserIdSchema } from '../auth/auth-service.js';
+import type { GroupId } from '../groups/group-store.js';
 import { type StoredRecipe, StoredRecipeSchema } from '../store.js';
 
 const defaults = {
@@ -15,6 +17,8 @@ const defaults = {
   steps: [{ order: 1, instruction: 'Pétrissez et laissez lever 24h.' }],
 } satisfies CreateRecipeInput;
 
+const defaultAuthor = UserIdSchema.parse('user-ana');
+
 export const aCreateRecipeInput = (
   overrides: Partial<CreateRecipeInput> = {},
 ): CreateRecipeInput => ({
@@ -30,5 +34,19 @@ export const aStoredRecipe = (overrides: Partial<StoredRecipe> = {}): StoredReci
     matchPercentage: 98,
     ownerId: null,
     hiddenAt: null,
+    audience: { kind: 'public' },
     ...overrides,
   });
+
+export const aGroupRecipe = (
+  group: Readonly<{ id: GroupId; name: string }>,
+  overrides: Partial<StoredRecipe> = {},
+): StoredRecipe =>
+  aStoredRecipe({
+    ownerId: defaultAuthor,
+    audience: { kind: 'group', groupId: group.id, groupName: group.name },
+    ...overrides,
+  });
+
+export const aPrivateRecipe = (overrides: Partial<StoredRecipe> = {}): StoredRecipe =>
+  aStoredRecipe({ ownerId: defaultAuthor, audience: { kind: 'private' }, ...overrides });

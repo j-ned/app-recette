@@ -21,12 +21,13 @@ import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
 import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
-import { createInMemoryGroupStore, type GroupStore } from '../groups/group-store.js';
+import type { GroupStore } from '../groups/group-store.js';
+import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
-import { createInMemoryStore, type RecipeStore } from '../store.js';
+import type { RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCommentInput } from '../testing/comment-builder.js';
@@ -34,6 +35,7 @@ import { aCreateGroupInput } from '../testing/group-builder.js';
 import {
   createGroup,
   groupPath,
+  groupRecipesPath,
   groupsPath,
   invitationPreviewPath,
   issueLink,
@@ -82,6 +84,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompa
 
 const RecipeIdsSchema = z.array(z.object({ id: z.string() }));
 const CreatedRecipeSchema = z.object({ id: z.string() });
+const GroupPageIdsSchema = z.object({ items: RecipeIdsSchema });
 const FavoritesBodySchema = z.object({ recipeIds: z.array(z.string()) });
 const TotpUriSchema = z.object({ totpURI: z.string().startsWith('otpauth://totp/') });
 
@@ -94,7 +97,7 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   const client = await migratedPglite();
   const db = drizzle({ client, schema });
   await seedRecipes(db, INITIAL_RECIPES);
-  const recipes = createDrizzleStore(db);
+  const recipes = createDrizzleStore(db, (work) => db.transaction(work));
   const favorites = createDrizzleFavoriteStore(db);
   const feedback = drizzleFeedback(db);
   const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
@@ -106,13 +109,10 @@ async function pgliteHarness(): Promise<DeletionHarness> {
 }
 
 function memoryHarness(): Promise<DeletionHarness> {
-  const recipes = createInMemoryStore();
+  const { store: recipes, groups } = createInMemoryRecipesAndGroups();
   const favorites = createInMemoryFavoriteStore(recipes);
   return Promise.resolve({
-    ...assemble(
-      { kind: 'memory' },
-      { recipes, favorites, groups: createInMemoryGroupStore(), ...memoryFeedback(recipes) },
-    ),
+    ...assemble({ kind: 'memory' }, { recipes, favorites, groups, ...memoryFeedback(recipes) }),
     db: null,
     dispose: () => Promise.resolve(),
   });
@@ -190,6 +190,15 @@ const deleteAccount = (session: TestSession, body: unknown) =>
 async function publish(session: TestSession, title: string): Promise<string> {
   const res = await session.request('/api/recipes', json(aCreateRecipeInput({ title })));
   assert(res.status === 201, `création refusée (${String(res.status)})`);
+  return CreatedRecipeSchema.parse(await res.json()).id;
+}
+
+async function shareWith(session: TestSession, groupId: string, title: string): Promise<string> {
+  const res = await session.request(
+    '/api/recipes',
+    json({ ...aCreateRecipeInput({ title }), visibleTo: { kind: 'group', groupId } }),
+  );
+  assert(res.status === 201, `création pour le groupe refusée (${String(res.status)})`);
   return CreatedRecipeSchema.parse(await res.json()).id;
 }
 
@@ -432,6 +441,25 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
       (await third.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink })))
         .status,
     ).toBe(404);
+  });
+
+  it('supprimer son compte d’autrice de recettes de groupe efface ses recettes et laisse au groupe transmis celle d’un autre membre', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const family = await createGroup(session, aCreateGroupInput({ name: 'Famille Martin' }));
+    await joinWith(other, await issueLink(session, family));
+    const anaRecipe = await shareWith(session, family, 'Gratin d’Ana');
+    const bobRecipe = await shareWith(other, family, 'Quiche de Bob');
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    expect((await other.request(`/api/recipes/${anaRecipe}`)).status).toBe(404);
+    const page = await other.request(groupRecipesPath(family));
+    expect(page.status).toBe(200);
+    expect(GroupPageIdsSchema.parse(await page.json()).items.map(({ id }) => id)).toEqual([
+      bobRecipe,
+    ]);
   });
 
   it('supprime au seul mot de passe un compte protégé par la 2FA, qui ne se connecte plus', async () => {
@@ -721,7 +749,7 @@ function withPhotoLibrary(
 
 const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
   mémoire: () => {
-    const recipes = createInMemoryStore();
+    const { store: recipes, groups } = createInMemoryRecipesAndGroups();
     const favorites = createInMemoryFavoriteStore(recipes);
     return Promise.resolve({
       ...withPhotoLibrary(
@@ -729,7 +757,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
         {
           recipes,
           favorites,
-          groups: createInMemoryGroupStore(),
+          groups,
           ...memoryFeedback(recipes),
         },
         createInMemoryUploadStore(),
@@ -746,7 +774,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
       ...withPhotoLibrary(
         { kind: 'drizzle', db },
         {
-          recipes: createDrizzleStore(db),
+          recipes: createDrizzleStore(db, (work) => db.transaction(work)),
           favorites: createDrizzleFavoriteStore(db),
           groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
           ...drizzleFeedback(db),

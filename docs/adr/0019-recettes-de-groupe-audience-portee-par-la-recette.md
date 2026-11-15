@@ -1,6 +1,7 @@
 # ADR-0019 — Recettes de groupe : audience portée par la recette, adhésion de l'auteur garantie par la base, portée de liste distincte de la portée par identifiant
 
-- Statut : proposé (spec 014) — amende ADR-0017, décision 2 (portée de l'admin dans les listes)
+- Statut : proposé (spec 014) — amende ADR-0017, décision 2 (portée de l'admin dans les listes) ;
+  amendé le 2026-11-15 (copie d'une recette publique dans un groupe, ci-dessous)
 - Date : 2026-11-14
 
 ## Context
@@ -144,3 +145,52 @@ hidden_at IS NULL;` (horodatage sentinelle, distinct de toute date de modératio
   recette signalée pour la modérer. Rejeté.
 - **Photos servies par l'API après contrôle d'accès** : hors périmètre (décision de l'utilisateur) ;
   à reprendre si une photo de groupe doit cesser d'être lisible par une adresse transmise.
+
+## Amendement — 2026-11-15 : copie d'une recette publique dans un groupe (spec 014, CA13)
+
+### Context
+
+L'utilisateur veut mettre dans un groupe ses recettes existantes, toutes publiques ; « publier est
+définitif » reste vrai. Il choisit la **copie** : une nouvelle recette réservée au groupe,
+l'originale reste publique avec ses avis et favoris. Aujourd'hui, supprimer ou remplacer la photo
+d'une recette supprime l'objet R2 et sa ligne `uploads` dès que l'auteur la possède
+(`PhotoLibrary.discard`, ADR-0011) : deux recettes qui citeraient le même objet se le feraient
+perdre l'une l'autre.
+
+### Decision
+
+1. **Copie côté serveur** : `POST /api/recipes/:id/copies { groupId }`, réservée à l'**auteur**
+   d'une recette **publique non masquée** (404 avant 403 par `writeAsAuthor` ; 409
+   `RECIPE_NOT_PUBLIC` / `RECIPE_HIDDEN`). La copie est une création pour un groupe
+   (`createInGroup`, verrou du groupe puis adhésion relue) : aucune nouvelle méthode de store,
+   **aucune migration**. Commentaires, votes, favoris, masquage et date ne sont pas copiés.
+2. **Photo dupliquée par le stockage** : `PhotoLibrary.duplicate` copie l'objet (`ImageStorage.copy`
+   avec `if-match` sur l'ETag lu par `head`, déjà utilisé par `attach`) vers une **nouvelle clé**,
+   inventoriée au nom de l'auteur **avant** l'écriture de l'objet. Invariant d'ADR-0011 conservé :
+   **un objet inventorié ⇔ une recette**. Une adresse externe, non canonique ou non inventoriée pour
+   l'auteur est reprise telle quelle (aucun chemin de l'auteur ne la supprime).
+3. **Débit** : la copie partage le seau `recipe-visibility` (10/min) avec `PUT …/visibility` ; les
+   deux routes sondent un `groupId`.
+
+### Consequences
+
+- Suppression, remplacement de photo et effacement de compte restent inchangés et justes : chaque
+  recette a son objet ; les deux appartiennent à l'auteur et sont effacés avec son compte (RGPD).
+- Coût : un `HEAD` et un `CopyObject` par copie, puis une photo stockée de plus (au plus 1,5 Mio).
+- Plusieurs copies d'une même recette vers un même groupe sont possibles (aucune unicité sans
+  colonne `copied_from`).
+- Retour arrière : code seul ; une copie est une recette de groupe ordinaire.
+
+### Alternatives considered
+
+- **Référence partagée et suppression conditionnelle** (compter les recettes qui citent l'adresse
+  avant `discard`) : change un chemin critique, compte non atomique avec la suppression sur le
+  driver HTTP, la ligne `uploads` ne dit plus qui possède l'objet. Rejeté.
+- **Copie sans photo** : `imageUrl` est requis ; la copie perdrait son repère visuel. Rejeté.
+- **Copie côté client** (`GET` puis `POST /api/recipes`) : l'adresse hébergée de l'originale n'est
+  pas un envoi `pending` (refusée par `attachImageUrl`), et le client choisirait le contenu copié.
+  Rejeté.
+- **Copie par tout lecteur d'une recette publique** : le contenu et la photo d'un auteur
+  survivraient sous un autre compte à l'effacement du sien. Rejeté.
+- **Partager l'originale avec le groupe** (la rendre « publique et de groupe ») : contraire à
+  « une recette a une seule audience » et à « publier est définitif ». Rejeté.

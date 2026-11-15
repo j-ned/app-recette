@@ -84,6 +84,10 @@ groupe reste l'objet de la spec 015.
   fenêtre (paramètre d'URL) n'est qu'une préférence : identifiant mal formé, groupe inconnu ou dont
   la personne n'est pas membre → « Tout le monde », sans message ni requête supplémentaire ; le
   serveur reste seul juge (CA1).
+- **CA12 — Retour au groupe** (2026-11-15, demande de l'utilisateur) : quand la fenêtre de
+  création a été ouverte depuis la page d'un groupe, la fermer ou y publier une recette ramène à
+  la page de ce groupe (`/groupes/<id>`) au lieu de l'accueil ; ouverte autrement, rien ne change.
+  L'origine n'est jamais une URL libre lue dans l'adresse (pas de redirection ouverte).
 
 ### Hors périmètre
 
@@ -605,6 +609,10 @@ le sprite (aucun `pnpm icons:build`).
   vide), présélection du groupe dans `VisibleToField` / la fenêtre d'ajout une fois les options
   lues, repli silencieux sur « Tout le monde » si le paramètre n'est pas un groupe proposé ;
   `returnUrl` conservé par `requireSession`. Sans migration. **Fin** : CA11.
+- **Tranche 9 bis — retour sur la page du groupe (front)** : sortie de la fenêtre d'ajout
+  (fermeture, Échap, publication réussie) vers `/groupes/<id>` quand elle a été ouverte depuis la
+  section du groupe, sinon comportement actuel ; destination construite à partir d'un identifiant
+  validé, jamais d'une URL. **Fin** : CA12.
 
 ### 9. Risques & retour arrière
 

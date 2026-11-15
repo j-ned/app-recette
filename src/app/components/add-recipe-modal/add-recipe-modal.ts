@@ -478,6 +478,10 @@ export class AddRecipeModalComponent {
   private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
   private readonly opensOnImport = this.query.get('import') === '1';
   protected readonly proposedGroupId = z.uuid().safeParse(this.query.get('groupe')).data ?? null;
+  private readonly exitCommands =
+    this.query.get('depuis') === 'groupe' && this.proposedGroupId !== null
+      ? ['/groupes', this.proposedGroupId]
+      : ['/'];
   private readonly opener = inject(DOCUMENT).activeElement;
   protected readonly categories = this.recipeService.categories;
 
@@ -675,6 +679,6 @@ export class AddRecipeModalComponent {
   }
 
   protected async close(): Promise<void> {
-    await this.router.navigateByUrl('/');
+    await this.router.navigate(this.exitCommands);
   }
 }

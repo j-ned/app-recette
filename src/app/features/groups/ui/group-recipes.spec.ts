@@ -15,7 +15,8 @@ import {
 } from '../../account/testing/account-app.harness';
 import { type Reply, networkFailure, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
-import { aGroupRecipe } from '../../recipes/testing/recipe.builder';
+import { aCreateRecipeInput, aGroupRecipe } from '../../recipes/testing/recipe.builder';
+import { CREATE, IMPORT } from '../../recipes/testing/write-failures';
 import {
   ANA,
   AXE_OPTIONS,
@@ -55,7 +56,8 @@ const READ_FAILED = 'Les recettes du groupe n’ont pas pu être chargées.';
 const MORE = 'Afficher plus de recettes';
 const ADD_RECIPE = 'Ajouter une recette';
 const STUDIO = /RECETTEFLIX\s+STUDIO/;
-const STUDIO_FOR_GROUP = `/recettes/nouvelle?groupe=${GROUP_ID}`;
+const MARMITON_SAMPLE = 'Tarte aux poireaux & lardons (Marmiton)';
+const STUDIO_FOR_GROUP = `/recettes/nouvelle?groupe=${GROUP_ID}&depuis=groupe`;
 const SERVICE_DOWN = 'Erreur : Le service est indisponible. Réessayez plus tard.';
 
 const serverDown = refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 });
@@ -547,6 +549,68 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
       expect(Array.from((visibleTo as HTMLSelectElement).selectedOptions).map(normalized)).toEqual([
         'Famille Martin',
       ]);
+    });
+
+    describe('retour sur la page du groupe', () => {
+      const SAMPLE_TITLE = 'Tarte aux poireaux de Mamie';
+
+      const openStudioFromSection = async (shared: readonly Recipe[]) => {
+        const app = await openGroupRecipes(serving(shared));
+        const link = addLink(app);
+        if (link === null) throw new Error('lien « Ajouter une recette » attendu');
+        await userEvent.click(link);
+        await app.respond({
+          request: isGroupsRead,
+          reply: serveJson([
+            aGroupSummary({ id: GROUP_ID, name: 'Famille Martin', role: 'member' }),
+          ]),
+        });
+        return { app, studio: within(app.view.getByRole('dialog', { name: STUDIO })) };
+      };
+      const backOnGroupPage = async (
+        app: ReturnType<typeof withGroupRecipes>,
+        shared: readonly Recipe[],
+      ): Promise<void> => {
+        await vi.waitFor(() => {
+          TestBed.tick();
+          expect(TestBed.inject(Location).path(true)).toBe(GROUP_URL);
+        });
+        await app.respond(groupArrival(BOB), {
+          request: isGroupRecipesRead(GROUP_ID),
+          reply: serving(shared),
+        });
+      };
+
+      it('ramène sur la page du groupe quand on ferme la fenêtre d’ajout', async () => {
+        const soupe = recipe('soupe', 'Soupe au pistou');
+        const { app, studio } = await openStudioFromSection([soupe]);
+
+        await userEvent.click(studio.getByRole('button', { name: 'Fermer' }));
+        await backOnGroupPage(app, [soupe]);
+
+        expect(app.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(app.titles()).toEqual(['Soupe au pistou']);
+      });
+
+      it('ramène sur la page du groupe après publication, la recette ajoutée dans la section', async () => {
+        const soupe = recipe('soupe', 'Soupe au pistou');
+        const { app, studio } = await openStudioFromSection([soupe]);
+        await userEvent.click(studio.getByRole('button', { name: MARMITON_SAMPLE }));
+        await app.answer({
+          request: IMPORT,
+          reply: serveJson(aCreateRecipeInput({ title: SAMPLE_TITLE })),
+        });
+        await app.settle();
+
+        await userEvent.click(studio.getByRole('button', { name: 'Publier sur RecetteFlix' }));
+        const creation = await app.pending(CREATE);
+        const created = recipe('tarte', SAMPLE_TITLE);
+        creation.flush(created, { status: 201, statusText: 'Created' });
+        await backOnGroupPage(app, [created, soupe]);
+
+        expect(app.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(app.titles()).toEqual([SAMPLE_TITLE, 'Soupe au pistou']);
+      });
     });
   });
 

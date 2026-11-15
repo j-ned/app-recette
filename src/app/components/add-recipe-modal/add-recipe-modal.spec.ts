@@ -1,4 +1,4 @@
-import { Location } from '@angular/common';
+import { Location, PlatformNavigation } from '@angular/common';
 import type { HttpRequest } from '@angular/common/http';
 import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -13,10 +13,13 @@ import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import { toastStackOf } from '../../core/notifications/testing/toast-stack';
 import type { ExpectedRequest } from '../../features/account/testing/account-app.harness';
 import {
+  aGroupDetail,
   aGroupSummary,
   groupProblem,
   groupsList,
+  isGroupRead,
   isGroupsRead,
+  serveJson,
 } from '../../features/groups/testing/groups-http';
 import {
   FAMILLE_MARTIN,
@@ -609,6 +612,191 @@ describe('Fenêtre d’ajout — visible par', () => {
       expect(signInAddress.searchParams.get('returnUrl')).toBe(studioFor(FAMILLE_MARTIN.id));
       expect(addressBar()).toBe(studioFor(FAMILLE_MARTIN.id));
       expect(studio.selected()).toEqual(['Famille Martin']);
+    });
+  });
+
+  describe('retour à la page du groupe', () => {
+    const FROM_GROUP = `${STUDIO_URL}?groupe=${FAMILLE_MARTIN.id}&depuis=groupe`;
+    const GROUP_PAGE = `/groupes/${FAMILLE_MARTIN.id}`;
+    const studioAt = (query: Record<string, string>) =>
+      `${STUDIO_URL}?${new URLSearchParams(query).toString()}`;
+    const addressBar = () => TestBed.inject(Location).path(true);
+    // Sous TestBed, le routeur écrit dans la navigation de plate-forme simulée, jamais dans window.history.
+    const visitedOrigins = () =>
+      TestBed.inject(PlatformNavigation)
+        .entries()
+        .map((entry) => new URL(entry.url ?? 'about:blank').origin);
+
+    type Studio = ReturnType<typeof withStudio>;
+    const closeWith = (dialog: HTMLElement, name: string) =>
+      userEvent.click(within(dialog).getByRole('button', { name }));
+    const backOnGroupPage = async (studio: Studio): Promise<void> => {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(addressBar()).toBe(GROUP_PAGE);
+      });
+      await studio.respond({
+        request: isGroupRead(FAMILLE_MARTIN.id),
+        reply: serveJson(aGroupDetail({ id: FAMILLE_MARTIN.id, name: FAMILLE_MARTIN.name })),
+      });
+    };
+    const backHome = async (studio: Studio): Promise<void> => {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(studio.router.url).toBe('/');
+      });
+      await studio.settle();
+    };
+
+    it.each([
+      ['le bouton « Fermer »', (dialog: HTMLElement) => closeWith(dialog, 'Fermer')],
+      ['le bouton « Annuler »', (dialog: HTMLElement) => closeWith(dialog, 'Annuler')],
+      [
+        'la touche Échap',
+        async () => {
+          await userEvent.keyboard('{Escape}');
+        },
+      ],
+      [
+        'un clic sur le fond',
+        async (dialog: HTMLElement) => {
+          const backdrop = dialog.parentElement;
+          if (backdrop === null) throw new Error('fenêtre d’ajout sans fond');
+          await userEvent.click(backdrop);
+        },
+      ],
+    ])(
+      'ramène sur la page du groupe quand on ferme la fenêtre par %s',
+      async (_case: string, close: (dialog: HTMLElement) => Promise<void>) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+
+        await close(studio.studio());
+        await backOnGroupPage(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(studio.main().getByRole('region', { name: 'Recettes du groupe' })).toBeTruthy();
+      },
+    );
+
+    it.each([
+      {
+        choice: 'Famille Martin',
+        created: () => aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }),
+      },
+      {
+        choice: 'Tout le monde',
+        created: () => aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }),
+      },
+    ])(
+      'ramène sur la page du groupe après une publication réussie pour « $choice »',
+      async ({ choice, created }) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+        await studio.fillFromSample();
+        await studio.choose(choice);
+
+        const creation = await studio.publish();
+        creation.flush(created(), { status: 201, statusText: 'Created' });
+        await backOnGroupPage(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+      },
+    );
+
+    it.each([
+      { failure: '422 groupe indisponible', status: 422, code: 'GROUP_UNAVAILABLE' },
+      { failure: '500 erreur interne', status: 500, code: 'INTERNAL' },
+    ])(
+      'garde la fenêtre ouverte, sans navigation, quand la publication échoue ($failure)',
+      async ({ status, code }) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+        await studio.fillFromSample();
+
+        const creation = await studio.publish();
+        groupProblem(status, code, 'Refus')(creation);
+        await studio.settle();
+
+        expect(studio.studio()).toBeTruthy();
+        expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
+          'value',
+          SAMPLE_TITLE,
+        );
+        expect(addressBar()).toBe(FROM_GROUP);
+      },
+    );
+
+    it('ramène sur la page du groupe même quand ses groupes n’ont pas pu être lus', async () => {
+      const studio = await openStudioWithGroups(
+        { request: isGroupsRead, reply: groupProblem(500, 'INTERNAL', 'Erreur interne') },
+        FROM_GROUP,
+      );
+
+      await closeWith(studio.studio(), 'Fermer');
+      await backOnGroupPage(studio);
+
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+    });
+
+    it.each([
+      ['un identifiant de groupe mal formé', { groupe: 'pas-un-uuid', depuis: 'groupe' }],
+      [
+        'une adresse sans schéma à la place du groupe',
+        { groupe: '//evil.example', depuis: 'groupe' },
+      ],
+      [
+        'une adresse absolue à la place du groupe',
+        { groupe: 'https://evil.example/groupes', depuis: 'groupe' },
+      ],
+      [
+        'un chemin qui remonte depuis le groupe',
+        { groupe: `${FAMILLE_MARTIN.id}/../../admin`, depuis: 'groupe' },
+      ],
+      ['une origine inconnue', { groupe: FAMILLE_MARTIN.id, depuis: '//evil.example' }],
+      ['une origine sans groupe', { depuis: 'groupe' }],
+      ['un groupe sans origine', { groupe: FAMILLE_MARTIN.id }],
+    ])(
+      'revient à l’accueil, sans quitter le site, pour %s',
+      async (_case: string, query: Record<string, string>) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), studioAt(query));
+
+        await closeWith(studio.studio(), 'Fermer');
+        await backHome(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(new Set(visitedOrigins()).size).toBe(1);
+      },
+    );
+
+    it('revient à l’accueil après publication quand une adresse remplace le groupe', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioAt({ groupe: '//evil.example', depuis: 'groupe' }),
+      );
+      await studio.fillFromSample();
+
+      const creation = await studio.publish();
+      creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await backHome(studio);
+
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+      expect(new Set(visitedOrigins()).size).toBe(1);
+    });
+
+    it('ramène sur la page du groupe un visiteur passé par la connexion', async () => {
+      const app = await openAccountApp(FROM_GROUP, null);
+      const signInAddress = new URL(addressBar(), 'http://localhost');
+      await app.signInAs(aSessionBody(), [groupsList([COUSINS, FAMILLE])]);
+      const studio = withStudio(app);
+      const afterSignIn = addressBar();
+
+      await closeWith(studio.studio(), 'Fermer');
+      await backOnGroupPage(studio);
+
+      expect(signInAddress.searchParams.get('returnUrl')).toBe(FROM_GROUP);
+      expect(afterSignIn).toBe(FROM_GROUP);
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
     });
   });
 });

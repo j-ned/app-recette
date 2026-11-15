@@ -96,7 +96,7 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
     @if (recipes.state() === 'ready' || recipes.state() === 'empty') {
       <a
         routerLink="/recettes/nouvelle"
-        [queryParams]="{ groupe: groupId() }"
+        [queryParams]="{ groupe: groupId(), depuis: 'groupe' }"
         class="inline-block"
         [class]="secondaryClass"
       >

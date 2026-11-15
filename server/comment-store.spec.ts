@@ -7,7 +7,7 @@ import { createDrizzleCommentStore } from './db/drizzle-comment-store.js';
 import { createDrizzleStore, type AppDatabase } from './db/drizzle-store.js';
 import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
-import type { CommentCursor } from './feedback/comment-cursor.js';
+import type { KeysetCursor } from './pagination/keyset-cursor.js';
 import {
   type CommentAuthor,
   type CommentStore,
@@ -37,7 +37,7 @@ const ALL = { after: null, limit: 50 };
 
 const byIdDesc = (a: StoredComment, b: StoredComment) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
 
-const positionOf = (comment: StoredComment): CommentCursor => ({
+const positionOf = (comment: StoredComment): KeysetCursor => ({
   createdAt: comment.createdAt,
   id: comment.id,
 });
@@ -118,7 +118,7 @@ describe.each(Object.entries(harnesses))('CommentStore — %s', (_name, makeHarn
 
   const walk = async (recipeId: string, limit: number, scope: ReadScope = unrestrictedScope) => {
     const pages: (readonly string[])[] = [];
-    let after: CommentCursor | null = null;
+    let after: KeysetCursor | null = null;
     do {
       const page = await comments.page(recipeId, { after, limit }, scope);
       pages.push(page.items.map((comment) => comment.id));

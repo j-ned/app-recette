@@ -61,6 +61,7 @@ const storeFailingOnCreate = (failure: Error): RecipeStore => {
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: () => Promise.reject(failure),
     createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),
+    pageInGroup: (groupId, request, scope) => healthy.pageInGroup(groupId, request, scope),
     update: (id, data) => healthy.update(id, data),
     delete: (id) => healthy.delete(id),
     deleteAllOwnedBy: (ownerId) => healthy.deleteAllOwnedBy(ownerId),

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { type CommentCursor, decodeCursor, encodeCursor } from './comment-cursor.js';
+import { decodeCursor, encodeCursor, type KeysetCursor } from './keyset-cursor.js';
 
 const tokenOf = (json: string) => Buffer.from(json, 'utf8').toString('base64url');
 
-describe('curseur de page des commentaires', () => {
-  it.each<CommentCursor>([
+describe('curseur de page par clé', () => {
+  it.each<KeysetCursor>([
     { createdAt: '2026-11-11T10:00:00.000Z', id: '0b5c6f0e-3a1d-4c55-9a51-2f3f1e7d9b10' },
     { createdAt: '2025-01-01T00:00:00.001Z', id: '>>>???~~~' },
     { createdAt: '2026-11-11T10:00:00.000Z', id: 'x'.repeat(128) },

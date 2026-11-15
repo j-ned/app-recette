@@ -8,12 +8,13 @@ import { CastVoteSchema } from '../../src/app/core/models/recipe-vote.model.js';
 import type { AuthService, UserId, Viewer } from '../auth/auth-service.js';
 import { loadViewer, requireUser } from '../auth/session.js';
 import { type ReadScope, readScopeOf } from '../moderation/read-scope.js';
+import { invalidCursor } from '../pagination/invalid-cursor.js';
+import { decodeCursor, encodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 import { decideCommentAction } from './comment-authorization.js';
-import { decodeCursor, encodeCursor } from './comment-cursor.js';
 import type { CommentStore } from './comment-store.js';
 import { toCommentView } from './comment-view.js';
 import type { VoteStore } from './vote-store.js';
@@ -35,13 +36,6 @@ const FORBIDDEN_TITLES = {
   edit: 'Action réservée à l’auteur du commentaire',
   delete: 'Action réservée à l’auteur du commentaire ou de la recette',
 } as const;
-
-const invalidCursor = (c: Context) =>
-  problem(c, {
-    title: 'Requête invalide',
-    status: 400,
-    errors: [{ path: 'cursor', message: 'Curseur de page invalide.' }],
-  });
 
 export function feedbackRoutes({
   auth,

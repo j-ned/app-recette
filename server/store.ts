@@ -10,6 +10,13 @@ import type { GroupId } from './groups/group-store.js';
 import { newestHiddenFirst } from './moderation/hidden-content.js';
 import type { Hiding, ListScope, ReadScope } from './moderation/read-scope.js';
 import {
+  isPast,
+  type KeysetPage,
+  type KeysetPageRequest,
+  newestFirst,
+  toKeysetPage,
+} from './pagination/keyset-cursor.js';
+import {
   canReadRecipe,
   type GroupDirectory,
   NO_GROUPS,
@@ -28,6 +35,12 @@ export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 export interface RecipeStore {
   getAll(scope: ListScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
+  /** Recettes du groupe lisibles dans `scope`, du plus récent au plus ancien ; page vide pour un groupe inconnu. */
+  pageInGroup(
+    groupId: GroupId,
+    request: KeysetPageRequest,
+    scope: ListScope,
+  ): Promise<KeysetPage<StoredRecipe>>;
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null>;
   /** Toutes les recettes masquées, de tous les auteurs, du plus récent au plus ancien masquage. */
   listHidden(limit: number): Promise<StoredRecipe[]>;
@@ -70,6 +83,20 @@ class InMemoryStore implements RecipeStore {
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
     return Promise.resolve(found && this.canRead(scope, found) ? this.withGroupName(found) : null);
+  }
+
+  pageInGroup(
+    groupId: GroupId,
+    { after, limit }: KeysetPageRequest,
+    scope: ListScope,
+  ): Promise<KeysetPage<StoredRecipe>> {
+    const rows = this.recipes
+      .filter((r) => r.audience.kind === 'group' && r.audience.groupId === groupId)
+      .filter((r) => this.canRead(scope, r) && (after === null || isPast(r, after)))
+      .sort(newestFirst)
+      .slice(0, limit + 1)
+      .map((r) => this.withGroupName(r));
+    return Promise.resolve(toKeysetPage(rows, limit));
   }
 
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null> {

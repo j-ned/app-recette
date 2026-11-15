@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, isNotNull } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, isNotNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -6,6 +6,7 @@ import type {
 } from '../../src/app/core/models/recipe.model.js';
 import type { UserId } from '../auth/auth-service.js';
 import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
+import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { StoredAudience } from '../recipes/recipe-audience.js';
 import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store.js';
 import * as schema from './schema.js';
@@ -101,6 +102,23 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
         .where(and(eq(recipes.id, id), recipeVisibleTo(scope)))
         .limit(1);
       return row ? toStoredRecipe(row) : null;
+    },
+
+    // Ordre et filtre calqués sur `recipes_group_page_idx` : lecture par clé, sans tri.
+    async pageInGroup(groupId, { after, limit }, scope) {
+      const rows = await selectRecipes(db)
+        .where(
+          and(
+            eq(recipes.groupId, groupId),
+            recipeVisibleTo(scope),
+            after === null
+              ? undefined
+              : sql`(${recipes.createdAt}, ${recipes.id}) < (${after.createdAt}::timestamptz, ${after.id})`,
+          ),
+        )
+        .orderBy(desc(recipes.createdAt), desc(recipes.id))
+        .limit(limit + 1);
+      return toKeysetPage(rows.map(toStoredRecipe), limit);
     },
 
     async setHidden(id, hidden) {

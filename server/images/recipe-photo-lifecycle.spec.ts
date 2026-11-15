@@ -66,6 +66,7 @@ function storeWithFailingWrite() {
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: (data, ownerId) => healthy.create(data, ownerId),
     createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),
+    pageInGroup: (groupId, request, scope) => healthy.pageInGroup(groupId, request, scope),
     update: (id, data) => {
       if (!fails('update')) return healthy.update(id, data);
       return failing?.outcome === 'vanished' ? Promise.resolve(null) : outage();

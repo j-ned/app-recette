@@ -9,10 +9,17 @@ import {
   LeftGroupSchema,
   UpdateGroupSchema,
 } from '../../src/app/core/models/group.model.js';
+import { GroupRecipePageSchema } from '../../src/app/core/models/recipe.model.js';
+import { GroupRecipePageQuerySchema } from '../../src/app/core/models/recipe-visibility.model.js';
 import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
+import { listScopeOf } from '../moderation/read-scope.js';
+import { invalidCursor } from '../pagination/invalid-cursor.js';
+import { decodeCursor, encodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
+import { toRecipeView } from '../recipes/recipe-view.js';
+import type { RecipeStore } from '../store.js';
 import { validate } from '../validate.js';
 import { GroupIdSchema, type GroupStore } from './group-store.js';
 import { toGroupDetailView } from './group-view.js';
@@ -21,6 +28,7 @@ import { invitationTokenHash, newInvitationToken } from './invitation-token.js';
 interface GroupRoutesDeps {
   readonly auth: AuthService;
   readonly groups: GroupStore;
+  readonly store: RecipeStore;
   readonly clock: Clock;
   readonly groupCreateLimit: MiddlewareHandler;
   readonly groupInviteLimit: MiddlewareHandler;
@@ -59,6 +67,7 @@ const invitationInvalid = (c: Context) =>
 export function groupRoutes({
   auth,
   groups,
+  store,
   clock,
   groupCreateLimit,
   groupInviteLimit,
@@ -94,6 +103,28 @@ export function groupRoutes({
       const group = id.success ? await groups.getForMember(id.data, c.var.viewer.id) : null;
       return group ? c.json(toGroupDetailView(group, c.var.viewer.id, now())) : notFound(c);
     })
+    .get(
+      '/groups/:id/recipes',
+      signedIn,
+      validate('query', GroupRecipePageQuerySchema),
+      async (c) => {
+        c.header('cache-control', 'no-store');
+        const { cursor, limit } = c.req.valid('query');
+        const after = cursor === undefined ? null : decodeCursor(cursor);
+        if (cursor !== undefined && after === null) return invalidCursor(c);
+        const { viewer } = c.var;
+        const id = GroupIdSchema.safeParse(c.req.param('id'));
+        const group = id.success ? await groups.getForMember(id.data, viewer.id) : null;
+        if (!group) return notFound(c);
+        const page = await store.pageInGroup(group.id, { after, limit }, listScopeOf(viewer));
+        return c.json(
+          GroupRecipePageSchema.parse({
+            items: page.items.map((recipe) => toRecipeView(recipe, viewer)),
+            nextCursor: page.next === null ? null : encodeCursor(page.next),
+          }),
+        );
+      },
+    )
     .patch('/groups/:id', writeLimit, signedIn, validate('json', UpdateGroupSchema), async (c) => {
       const { viewer } = c.var;
       const id = GroupIdSchema.safeParse(c.req.param('id'));

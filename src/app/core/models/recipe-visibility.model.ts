@@ -25,3 +25,8 @@ export const VisibleToSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type VisibleTo = z.infer<typeof VisibleToSchema>;
+
+export const GroupRecipePageQuerySchema = z.object({
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(48).default(12),
+});

@@ -3,9 +3,8 @@ import { type CreateAuthOptions, createAuth } from '../auth/auth.js';
 import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
 import { createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore } from '../feedback/vote-store.js';
-import { createInMemoryGroupStore } from '../groups/group-store.js';
+import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
-import { createInMemoryStore } from '../store.js';
 import { aCreateRecipeInput } from './recipe-builder.js';
 import { RecordingEmailSender } from './recording-email-sender.js';
 import { RecordingSecurityLog } from './recording-security-log.js';
@@ -30,7 +29,8 @@ export function buildTestApp(
 ): TestApp {
   const emails = new RecordingEmailSender();
   const securityLog = new RecordingSecurityLog();
-  const store = overrides.store ?? createInMemoryStore();
+  const memory = createInMemoryRecipesAndGroups();
+  const store = overrides.store ?? memory.store;
   const rateLimiter = overrides.rateLimiter ?? createInMemoryRateLimiter();
   const clock = overrides.clock ?? systemClock;
   const app = createApp({
@@ -38,7 +38,7 @@ export function buildTestApp(
     favorites: createInMemoryFavoriteStore(store),
     votes: createInMemoryVoteStore(store),
     comments: createInMemoryCommentStore(store),
-    groups: createInMemoryGroupStore(),
+    groups: memory.groups,
     importRecipe: () => Promise.resolve(aCreateRecipeInput()),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,

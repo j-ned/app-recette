@@ -4,9 +4,9 @@ import {
   type CommentStore,
   type StoredComment,
   StoredCommentSchema,
-  toPage,
 } from '../feedback/comment-store.js';
 import { type ReadScope, UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
+import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { recipeComments, recipes, users } from './schema.js';
 import { commentVisibleTo, hiddenAtAfter, recipeVisibleTo } from './visibility.js';
@@ -71,7 +71,7 @@ export function createDrizzleCommentStore(db: AppDatabase): CommentStore {
       )
         .orderBy(desc(recipeComments.createdAt), desc(recipeComments.id))
         .limit(limit + 1);
-      return toPage(rows.map(toStoredComment), limit);
+      return toKeysetPage(rows.map(toStoredComment), limit);
     },
 
     // L'existence de la recette est vérifiée par l'insertion elle-même : aucune course lecture/écriture.

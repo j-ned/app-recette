@@ -13,8 +13,14 @@ import {
   type ReadScope,
   UNRESTRICTED_SCOPE,
 } from '../moderation/read-scope.js';
+import {
+  isPast,
+  type KeysetPage,
+  type KeysetPageRequest,
+  newestFirst,
+  toKeysetPage,
+} from '../pagination/keyset-cursor.js';
 import type { RecipeStore } from '../store.js';
-import type { CommentCursor } from './comment-cursor.js';
 
 export const StoredCommentSchema = z
   .object({
@@ -34,20 +40,16 @@ export type StoredComment = z.infer<typeof StoredCommentSchema>;
 
 export type CommentAuthor = Readonly<{ id: UserId; name: string }>;
 
-type CommentPageRequest = Readonly<{ after: CommentCursor | null; limit: number }>;
-
-type StoredCommentPage = Readonly<{
-  items: readonly StoredComment[];
-  /** Position du dernier commentaire rendu ; `null` quand il n'y a pas de suite. */
-  next: CommentCursor | null;
-}>;
-
 export interface CommentStore {
   /**
    * Du plus récent au plus ancien, départagés par identifiant décroissant ; page vide si la recette
    * n'est pas visible dans `scope`.
    */
-  page(recipeId: string, request: CommentPageRequest, scope: ReadScope): Promise<StoredCommentPage>;
+  page(
+    recipeId: string,
+    request: KeysetPageRequest,
+    scope: ReadScope,
+  ): Promise<KeysetPage<StoredComment>>;
   /** `null` si la recette n'existe pas ou n'est pas visible dans `scope` : rien n'est enregistré. */
   create(
     recipeId: string,
@@ -70,26 +72,6 @@ export interface CommentStore {
   /** Efface tous les commentaires écrits par ce compte ; sans effet s'il n'en a aucun. */
   clearAuthoredBy(authorId: UserId): Promise<void>;
 }
-
-/** Coupe une lecture de `limit + 1` lignes en page et position de suite. */
-export function toPage(rows: readonly StoredComment[], limit: number): StoredCommentPage {
-  const items = rows.slice(0, limit);
-  const last = items.at(-1);
-  return {
-    items,
-    next: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
-  };
-}
-
-const newestFirst = (a: StoredComment, b: StoredComment): number => {
-  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
-  if (a.id === b.id) return 0;
-  return a.id < b.id ? 1 : -1;
-};
-
-const isBefore = (comment: StoredComment, after: CommentCursor): boolean =>
-  comment.createdAt < after.createdAt ||
-  (comment.createdAt === after.createdAt && comment.id < after.id);
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
 export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
@@ -133,10 +115,10 @@ export function createInMemoryCommentStore(recipes: RecipeStore): CommentStore {
       if (!(await recipes.getById(recipeId, scope))) return { items: [], next: null };
       const rows = comments
         .filter((comment) => comment.recipeId === recipeId && isVisibleToReader(scope, comment))
-        .filter((comment) => after === null || isBefore(comment, after))
+        .filter((comment) => after === null || isPast(comment, after))
         .sort(newestFirst)
         .slice(0, limit + 1);
-      return toPage(rows, limit);
+      return toKeysetPage(rows, limit);
     },
 
     async create(recipeId, author, input, at, scope) {

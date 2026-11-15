@@ -742,9 +742,87 @@ not a function` × 3 ; balayage de la recette privée : `beforeAll` en échec su
 existants : tous verts hors les 6 recalibrés ci-dessus (référence : 2089 / 2089 avant RED) ;
 front : 2377 verts, seuls les 5 tests de `recipe.model.spec.ts` liés à `visibility` échouent.
 
+### Tranche 2 — lister les recettes d'un groupe (serveur)
+
+Port attendu : `pageInGroup(groupId, { after: KeysetCursor | null; limit }, scope: ListScope)` rend
+`{ items: readonly StoredRecipe[]; next: KeysetCursor | null }` (forme de `CommentStore.page`), `next`
+étant la position `{ createdAt, id }` de la dernière recette rendue quand il en reste.
+
+**Contrat** — `server/group-audience.spec.ts`, bloc « RecipeStore — page du groupe » (+10 ×
+mémoire / Postgres) :
+
+- `it.each` sur les 7 lecteurs de liste : la page du groupe rend exactement les recettes de groupe
+  de leur ensemble attendu (visiteur, Bob, Ève, admin hors groupe : aucune ; Cléo : la visible ;
+  Ana et Admin Martin : visible et masquée), `next` nul.
+- Recettes d'un autre groupe jamais mêlées ; la page de « Amis du jeudi » ne rend que la sienne.
+- Groupe inconnu : `{ items: [], next: null }`.
+- Pagination : 7 recettes, pages de 2 → longueurs `[2, 2, 2, 1]`, concaténation égale à la page
+  de 48, ordre `createdAt` puis `id` décroissants, chaque `next` égal à la position de la dernière
+  recette de sa page, `null` à la fin.
+
+**Routes** — `server/groups/group-recipes-routes.spec.ts` (+20, `groupRecipesScene`, sessions
+réelles) :
+
+- 200 `application/json`, `no-store` ; corps égal à `{ items: <fiches servies à Cléo par GET
+/api/recipes/:id, plus récentes d'abord>, nextCursor: null }` ; ni la recette publique d'Ana ni
+  celle d'un autre groupe.
+- Masquée : absente pour Cléo, présente pour Ana (autrice) et Admin Martin (admin membre).
+- 12 par défaut puis la suite au curseur (14 recettes → 12 + 2, `nextCursor` nul) ; parcours
+  `limit=3` sur 7 → `[3, 3, 1]` sans doublon ni trou ; `limit=48` sur 49 → 48 et un curseur ;
+  `limit=1` → la plus récente et un curseur.
+- 400 × 5 limites (0, 49, -1, 2.5, « dix ») et × 7 curseurs (hors base64url, pas du JSON, sans
+  date, date invalide, identifiant vide, vide, > 200 caractères).
+- 401 sans session ; 404 identique (corps comparés, ni nom du groupe ni titre) pour Bob, Ève
+  partie, l'admin hors groupe, un groupe inconnu, un identifiant non UUID, alors que Cléo lit 200.
+
+**Balayage et garde** — `server/recipes/group-recipe-reads.spec.ts` : ligne 9 déclarée balayée
+dans l'inventaire ; sonde `GET /api/groups/:id/recipes` × 7 lecteurs × 2 recettes (401 visiteur,
+404 Bob / Ève / Admin, 200 pour Ana / Cléo / Admin Martin, listée seulement pour la recette de
+groupe ; aucun secret dans un corps exclu). Les 6 cas 404 sont verts dès le RED (route absente) :
+ils gardent l'absence de fuite une fois la route montée.
+
+**Type** — `server/moderation/read-scope.spec.ts` : `ListScope` épinglé sur
+`RecipeStore['pageInGroup']` (troisième paramètre).
+
+Adaptation mécanique : `server/feedback/comment-cursor.spec.ts` déplacé en
+`server/pagination/keyset-cursor.spec.ts` (import `./keyset-cursor.js`, type `KeysetCursor`, titre
+du `describe`) ; `server/comment-store.spec.ts` importe le type `KeysetCursor` (3 sites) ;
+`pageInGroup` délégué dans les deux doublures de `RecipeStore` (`uploads.spec`,
+`recipe-photo-lifecycle.spec`) — aucune valeur attendue modifiée.
+
+Harnais (qa) : `server/testing/test-app.ts` bascule sur `createInMemoryRecipesAndGroups()` (store
+de recettes de la paire sauf surcharge `store`, groupes de la paire ; dette de la tranche 1
+soldée, suite serveur existante verte) ; `server/testing/groups.ts` : `groupRecipesScene` rend
+aussi son store de recettes (`GroupRecipesScene.recipes`), `groupRecipesPath(id, query)`.
+
+Sweeps : aucun contrat existant ne change de valeur ; seul le type `CommentCursor` disparaît
+(`grep` : `comment-cursor.spec.ts`, `comment-store.spec.ts`, seuls consommateurs en test). Aucun
+état seedé ne change de sens.
+
+Scaffold dû au GREEN (`tsconfig.server.json`, 26 erreurs, aucune autre) : `TS2307`
+`./pagination/keyset-cursor.js` (déplacement `git mv` de `server/feedback/comment-cursor.ts`,
+`CommentCursor` → `KeysetCursor`, imports de `comment-store.ts` et `feedback-routes.ts`) ;
+`TS2339` / `TS2353` `pageInGroup` absent de `RecipeStore` (`server/store.ts`), `TS7006` en
+cascade. `tsconfig.spec.json` et `tsconfig.app.json` verts. Lint : 72 `no-unsafe-*` /
+`no-redundant-type-constituents` en cascade de ces types, dans les seuls fichiers qui les
+importent ; format vert. À faire au GREEN : `server/pagination/keyset-cursor.ts`,
+`GroupRecipePageSchema` / `GroupRecipePageQuerySchema` (`recipe-visibility.model.ts`, limite 1..48
+défaut 12, curseur 1..200), `pageInGroup` (mémoire + Drizzle), `GET /groups/:id/recipes`
+(`getForMember` puis `listScopeOf`, `no-store`).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-15 10:39, 49 failed / 2564 total, après `pnpm ng cache clean`). Nature :
+`AssertionError` (`expected 404 to be 200` / `401`, `{ status: 404 } to deeply equal { status: 400 }`,
+inventaire `[…27]` au lieu de `[…28]`) ; `TypeError: harness.recipes.pageInGroup is not a
+function` (20 cas du contrat) ; fichier `server/pagination/keyset-cursor.spec.ts` non chargé
+(`Cannot find module './keyset-cursor.js'`, 16 tests du curseur hors décompte jusqu'au
+déplacement). Aucune erreur de harnais. Tests existants : tous verts (2515 passés = 2526 de la
+tranche 1 − 16 tests du curseur déplacé − la garde d'inventaire, désormais rouge + 6 sondes 404).
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
+- **Tranche 2 — lister les recettes d'un groupe (serveur)** : GREEN **SERVER** · refactor : page par clé générique (`KeysetPage`, `KeysetPageRequest`, `toKeysetPage`, `newestFirst`, `isPast`) dans `server/pagination/keyset-cursor.ts`, consommée par les stores de commentaires et de recettes (mémoire et Drizzle) ; problème `invalidCursor` partagé (`server/pagination/invalid-cursor.ts`) par les routes de commentaires et de groupe.
 
 ## Verify
 
@@ -759,4 +837,25 @@ Tranche 1 (serveur seul, aucune surface UI). Surface déjà atteignable restruct
   `401`.
 - Console : `Store : mémoire`, `API démarrée sur http://localhost:3001`, `GET /api/health 200`,
   `GET /api/recipes 200`, `POST /api/recipes 401` — aucune erreur.
+- Verdict : **PASS**.
+
+Tranche 2 (serveur seul, aucune surface UI). Surface déjà atteignable restructurée : `GET
+/api/recipes/:id/comments` (curseur déplacé, page et problème de curseur partagés) ; surface
+nouvelle : `GET /api/groups/:id/recipes`.
+
+- Étapes : `DATABASE_URL= PORT=3001 pnpm exec tsx server/index.ts` (store mémoire, aucune base
+  Neon) ; `GET /api/recipes/recette-1/comments?limit=2` puis `?cursor=@@@` ; `GET
+/api/groups/<uuid>/recipes` sans session ; compte de test local (inscription, lien de
+  vérification du journal de dev), groupe, trois recettes de groupe (`POST /api/recipes` avec
+  `visibleTo`), parcours `limit=2` puis au curseur, `limit=49`, curseur `@@@`, id non UUID,
+  groupe inconnu, catalogue public ; arrêt du serveur, `ss -ltnp` sans écouteur sur
+  3000/3001/4200/4201.
+- Capture (sortie) : commentaires `200 application/json`, curseur invalide `400` (`path:
+cursor`) ; page de groupe sans session `401` ; `200`, `cache-control: no-store`, page 1
+  `['Soupe trois', 'Tarte deux']` (visibilité `group`) avec curseur, page 2 `['Gratin un']`,
+  curseur `None` ; `limit=49` → `400`, curseur `@@@` → `400`, non UUID → `404`, groupe inconnu
+  → `404` ; catalogue public sans aucune recette non publique.
+- Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `404` attendues ; une
+  seule ligne `ERROR [Better Auth]: Invalid origin` due à un premier essai avec une `Origin`
+  non autorisée (refus attendu, rejoué avec l'origine de dev) — aucune erreur applicative.
 - Verdict : **PASS**.

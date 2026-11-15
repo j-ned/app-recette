@@ -54,6 +54,8 @@ const TITLES: Record<Target, string> = {
 
 const QUERIES: Record<Target, string> = { 'de groupe': 'secret', privée: 'carnet' };
 
+const MARTIN_MEMBERS: readonly Reader[] = ['Ana', 'Cléo', 'Admin Martin'];
+
 interface TargetWorld {
   readonly target: Target;
   readonly recipeId: string;
@@ -99,6 +101,7 @@ const commentPath = (world: TargetWorld) => `/api/comments/${world.commentId}`;
 const CatalogueSchema = z.array(z.object({ id: z.string() }));
 const RecipeIdsSchema = z.object({ recipeIds: z.array(z.string()) });
 const MyRecipesSchema = z.object({ recipes: z.array(z.object({ id: z.string() })) });
+const GroupPageSchema = z.object({ items: z.array(z.object({ id: z.string() })) });
 
 const catalogueIds = (body: unknown) => CatalogueSchema.parse(body).map((recipe) => recipe.id);
 const favoriteIds = (body: unknown) => RecipeIdsSchema.parse(body).recipeIds;
@@ -227,6 +230,17 @@ const PROBES: readonly Probe[] = [
     listedIds: favoriteIds,
   },
   {
+    route: 'GET /api/groups/:id/recipes',
+    applies: everyone,
+    expected: (reader, target) => {
+      if (reader === 'le visiteur') return { status: 401 };
+      if (!MARTIN_MEMBERS.includes(reader)) return { status: 404 };
+      return { status: 200, listed: target === 'de groupe' && lists(reader, target) };
+    },
+    request: (world, reader) => world.send(reader, `/api/groups/${world.groupId}/recipes`),
+    listedIds: (body) => GroupPageSchema.parse(body).items.map((recipe) => recipe.id),
+  },
+  {
     route: 'GET /api/me/recipes',
     applies: everyone,
     expected: (reader) =>
@@ -292,6 +306,7 @@ const RECIPE_READ_ROUTES: Record<string, Inventoried> = {
   'GET /api/me/favorites': { line: 8, swept: true },
   'PUT /api/me/favorites/:id': { line: 8, swept: true },
   'POST /api/me/favorites/merge': { line: 8, swept: true },
+  'GET /api/groups/:id/recipes': { line: 9, swept: true },
   'GET /api/me/recipes': { line: 10, swept: true },
   'PUT /api/admin/recipes/:id/hidden': { line: 11, swept: true },
   'DELETE /api/admin/recipes/:id/hidden': { line: 11, swept: true },

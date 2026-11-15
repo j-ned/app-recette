@@ -16,6 +16,7 @@ import type { Transact } from '../db/transactions.js';
 import type { GroupMemberIdentity, GroupStore } from '../groups/group-store.js';
 import type { PhotoLibrary } from '../images/photo-library.js';
 import type { Clock } from '../rate-limit.js';
+import type { RecipeStore } from '../store.js';
 import { pgliteHarness } from './auth-spec-harness.js';
 import { aCreateGroupInput } from './group-builder.js';
 import type { TestSession } from './session.js';
@@ -37,30 +38,35 @@ export async function groupScene(clock: Clock): Promise<GroupScene> {
   return { ...testApp, db, groups, dispose: harness.dispose };
 }
 
+export interface GroupRecipesScene extends GroupScene {
+  readonly recipes: RecipeStore;
+}
+
 /** Recettes, retours, groupes et authentification sur la même base, sous une même transaction. */
 export async function groupRecipesScene(
   clock: Clock,
   { photos }: { readonly photos?: PhotoLibrary } = {},
-): Promise<GroupScene> {
+): Promise<GroupRecipesScene> {
   const harness = await pgliteHarness();
   assert(harness.database.kind === 'drizzle', 'base Drizzle attendue');
   const { db } = harness.database;
   await seedRecipes(db, INITIAL_RECIPES);
   const transact: Transact = (work) => db.transaction(work);
   const groups = createDrizzleGroupStore(db, transact);
+  const recipes = createDrizzleStore(db, transact);
   const testApp = buildTestApp(
     {
       clock,
       photos,
       groups,
-      store: createDrizzleStore(db, transact),
+      store: recipes,
       favorites: createDrizzleFavoriteStore(db),
       votes: createDrizzleVoteStore(db),
       comments: createDrizzleCommentStore(db),
     },
     { database: harness.database },
   );
-  return { ...testApp, db, groups, dispose: harness.dispose };
+  return { ...testApp, db, groups, recipes, dispose: harness.dispose };
 }
 
 /** État que laisse le départ de son autrice : la recette n'est plus lisible que d'elle. */
@@ -73,6 +79,9 @@ export async function markPrivate(db: AppDatabase, recipeId: string): Promise<vo
 export const groupsPath = '/api/groups';
 
 export const groupPath = (id: string) => `/api/groups/${encodeURIComponent(id)}`;
+
+export const groupRecipesPath = (id: string, query = '') =>
+  `${groupPath(id)}/recipes${query === '' ? '' : `?${query}`}`;
 
 export const invitationPath = (groupId: string) => `${groupPath(groupId)}/invitation`;
 

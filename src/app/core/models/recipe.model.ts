@@ -60,6 +60,11 @@ export const RecipeSchema = RecipeContentSchema.extend({
   visibility: RecipeVisibilitySchema,
 });
 
+/** Ici plutôt qu'à côté des schémas de visibilité : `recipe-visibility.model` ne peut importer `RecipeSchema` sans cycle. */
+export const GroupRecipePageSchema = z
+  .object({ items: z.array(RecipeSchema).readonly(), nextCursor: z.string().nullable() })
+  .readonly();
+
 export const CreateRecipeSchema = RecipeContentSchema.omit({
   id: true,
   createdAt: true,

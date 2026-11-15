@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { type GroupId, GroupIdSchema } from './groups/group-store.js';
 import type { ListScope, ReadScope } from './moderation/read-scope.js';
+import type { KeysetCursor } from './pagination/keyset-cursor.js';
+import type { StoredRecipe } from './store.js';
 import {
   admin,
   adminMartin,
@@ -32,6 +34,13 @@ const AT = new Date('2026-11-14T10:00:00.000Z');
 const ALL = { after: null, limit: 50 };
 
 const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompare(b));
+
+const newestFirst = (recipes: readonly StoredRecipe[]) =>
+  [...recipes].sort(
+    (a, b) => b.createdAt.localeCompare(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+  );
+
+const isGroupRecipe = (key: Seeded) => key === 'groupVisible' || key === 'groupHidden';
 
 const LIST_READERS: readonly (readonly [string, ListScope, readonly Seeded[]])[] = [
   ['le visiteur', publicScope, ['publicVisible']],
@@ -214,6 +223,97 @@ describe.each(Object.entries(audienceHarnesses))(
         expect(
           await harness.recipes.getById(otherGroupRecipe?.id ?? '', memberScope(cleo.id)),
         ).toBeNull();
+      });
+    });
+
+    describe('RecipeStore — page du groupe', () => {
+      const FIRST_PAGE = { after: null, limit: 12 };
+
+      it.each(LIST_READERS)(
+        'rend à %s exactement les recettes du groupe qu’il peut lister',
+        async (_reader, scope, expected) => {
+          const page = await harness.recipes.pageInGroup(seeded.group, FIRST_PAGE, scope);
+
+          expect(sorted(page.items.map((recipe) => recipe.id))).toEqual(
+            sorted(idsOf(expected.filter(isGroupRecipe))),
+          );
+          expect(page.next).toBeNull();
+        },
+      );
+
+      it('ne mêle pas aux recettes d’un groupe celles d’un autre groupe', async () => {
+        const quiche = await harness.recipes.createInGroup(
+          aCreateRecipeInput({ title: 'Quiche du jeudi' }),
+          bob.id,
+          seeded.otherGroup,
+        );
+
+        const martin = await harness.recipes.pageInGroup(
+          seeded.group,
+          FIRST_PAGE,
+          memberScope(ana.id),
+        );
+        const jeudi = await harness.recipes.pageInGroup(
+          seeded.otherGroup,
+          FIRST_PAGE,
+          memberScope(bob.id),
+        );
+
+        expect(sorted(martin.items.map((recipe) => recipe.id))).toEqual(
+          sorted([seeded.groupVisible, seeded.groupHidden]),
+        );
+        expect(jeudi.items.map((recipe) => recipe.id)).toEqual([quiche?.id]);
+      });
+
+      it('rend une page vide pour un groupe inconnu', async () => {
+        expect(
+          await harness.recipes.pageInGroup(UNKNOWN_GROUP, FIRST_PAGE, memberScope(ana.id)),
+        ).toEqual({ items: [], next: null });
+      });
+
+      it('pagine du plus récent au plus ancien, sans doublon ni trou, et reprend après la dernière recette rendue', async () => {
+        for (const [title, author] of [
+          ['Pot-au-feu', ana],
+          ['Tian', cleo],
+          ['Flan', ana],
+          ['Gaufres', cleo],
+          ['Crêpes', ana],
+        ] as const) {
+          expect(
+            await harness.recipes.createInGroup(
+              aCreateRecipeInput({ title }),
+              author.id,
+              seeded.group,
+            ),
+          ).not.toBeNull();
+        }
+        const scope = memberScope(ana.id);
+        const everything = await harness.recipes.pageInGroup(
+          seeded.group,
+          { after: null, limit: 48 },
+          scope,
+        );
+
+        const pages: string[][] = [];
+        const cursors: (KeysetCursor | null)[] = [];
+        const lastOfPages: (KeysetCursor | null)[] = [];
+        let after: KeysetCursor | null = null;
+        do {
+          const page = await harness.recipes.pageInGroup(seeded.group, { after, limit: 2 }, scope);
+          pages.push(page.items.map((recipe) => recipe.id));
+          const last = page.items.at(-1);
+          cursors.push(page.next);
+          lastOfPages.push(last ? { createdAt: last.createdAt, id: last.id } : null);
+          after = page.next;
+        } while (after !== null && pages.length < 10);
+
+        expect(everything.next).toBeNull();
+        expect(everything.items.map((recipe) => recipe.id)).toEqual(
+          newestFirst(everything.items).map((recipe) => recipe.id),
+        );
+        expect(pages.map((ids) => ids.length)).toEqual([2, 2, 2, 1]);
+        expect(pages.flat()).toEqual(everything.items.map((recipe) => recipe.id));
+        expect(cursors).toEqual([...lastOfPages.slice(0, 3), null]);
       });
     });
 

@@ -77,6 +77,13 @@ groupe reste l'objet de la spec 015.
 - **CA10 — Accessibilité, rendu, poids** : aucune violation axe, contraste AA, parcours clavier,
   rendu à 1280 et 375 px ; le bundle initial (669,49 kB, avertissement à 750 kB) n'augmente que
   du strict nécessaire.
+- **CA11 — Ajouter depuis le groupe** (2026-11-15, après mise en production : la page du groupe
+  n'offrait aucun moyen d'ajouter une recette) : la section « Recettes du groupe » propose
+  « Ajouter une recette », qui ouvre la fenêtre de création avec ce groupe déjà choisi dans
+  « Visible par » ; un visiteur passe par la connexion puis revient. Le groupe transmis à la
+  fenêtre (paramètre d'URL) n'est qu'une préférence : identifiant mal formé, groupe inconnu ou dont
+  la personne n'est pas membre → « Tout le monde », sans message ni requête supplémentaire ; le
+  serveur reste seul juge (CA1).
 
 ### Hors périmètre
 
@@ -593,6 +600,11 @@ le sprite (aucun `pnpm icons:build`).
   bundle. **Fin** : CA5, CA6 côté UI, CA10 ; `pnpm check` complet vert ; puis, **avec l'accord de
   l'utilisateur et avant fusion**, `0011` répétée sur branche Neon jetable et appliquée en
   production (CA9) — étape d'exploitation, hors agents.
+- **Tranche 9 — ajouter une recette depuis la page du groupe (front)** : bouton « Ajouter une
+  recette » dans `GroupRecipes` (lien vers `/recettes/nouvelle?groupe=<id>`, y compris en état
+  vide), présélection du groupe dans `VisibleToField` / la fenêtre d'ajout une fois les options
+  lues, repli silencieux sur « Tout le monde » si le paramètre n'est pas un groupe proposé ;
+  `returnUrl` conservé par `requireSession`. Sans migration. **Fin** : CA11.
 
 ### 9. Risques & retour arrière
 

@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { firstValueFrom } from 'rxjs';
 import { ZodError } from 'zod';
 import { HttpRecipeGateway } from './http-recipe.gateway';
-import { aCreateRecipeInput, aRecipe } from '../testing/recipe.builder';
+import { aCreateRecipeInput, aNewRecipeRequest, aRecipe } from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY, browserStorageSnapshot } from '../testing/browser-storage';
 import {
   CREATE,
@@ -109,7 +109,7 @@ describe('HttpRecipeGateway', () => {
 
   describe('création', () => {
     it('envoie la saisie et renvoie la recette créée par le serveur', async () => {
-      const input = aCreateRecipeInput({ title: 'Crêpes bretonnes' });
+      const input = aNewRecipeRequest({ title: 'Crêpes bretonnes' });
       const saved = aRecipe({ id: 'r-serveur', title: 'Crêpes bretonnes' });
       const result = firstValueFrom(gateway.create(input));
 
@@ -125,7 +125,7 @@ describe('HttpRecipeGateway', () => {
       async ({ reply, status }: WriteFailure) => {
         const storage = watchStorage();
         const before = browserStorageSnapshot();
-        const result = firstValueFrom(gateway.create(aCreateRecipeInput()));
+        const result = firstValueFrom(gateway.create(aNewRecipeRequest()));
 
         reply(httpMock.expectOne(CREATE));
 

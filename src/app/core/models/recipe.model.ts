@@ -88,4 +88,5 @@ export type RecipeDifficulty = z.infer<typeof RecipeDifficultySchema>;
 export type RecipeContent = z.infer<typeof RecipeContentSchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
 export type CreateRecipeInput = z.infer<typeof CreateRecipeSchema>;
+export type NewRecipeRequest = z.infer<typeof NewRecipeRequestSchema>;
 export type UpdateRecipeInput = z.infer<typeof UpdateRecipeSchema>;

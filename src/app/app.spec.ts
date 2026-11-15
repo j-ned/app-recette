@@ -81,6 +81,8 @@ const catalogue = INITIAL_RECIPES.slice(0, 1).map((recipe) =>
   aRecipe({ ...recipe, canEdit: false }),
 );
 const heroTitle = catalogue.at(0)?.title ?? '';
+// La fenêtre d'ajout lit les groupes de la personne : ici, elle n'en a aucun.
+const GROUPS = { method: 'GET', url: '/api/groups' };
 
 const bootAppAt = async (url: string, sessionBody: object | null) => {
   TestBed.configureTestingModule({
@@ -121,6 +123,7 @@ const startAppAt = async (
     for (const req of httpMock.match({ method: 'GET', url: '/api/recipes' })) {
       req.flush(served);
     }
+    for (const req of httpMock.match(GROUPS)) req.flush([]);
     await answerAccountFavorites(httpMock);
   };
   await answerCatalogue();
@@ -639,6 +642,7 @@ describe('App — un visiteur qui veut ajouter une recette', () => {
     TestBed.tick();
     const reloads = httpMock.match(LIST);
     for (const req of reloads) req.flush(catalogue);
+    for (const req of httpMock.match(GROUPS)) req.flush([]);
     await fixture.whenStable();
 
     expect(reloads).toHaveLength(1);

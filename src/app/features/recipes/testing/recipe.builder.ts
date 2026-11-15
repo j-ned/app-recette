@@ -1,5 +1,7 @@
+import type * as z from 'zod';
 import {
   type CreateRecipeInput,
+  NewRecipeRequestSchema,
   type Recipe,
   RecipeSchema,
 } from '../../../core/models/recipe.model';
@@ -21,6 +23,13 @@ const defaults = {
 export const aCreateRecipeInput = (
   overrides: Partial<CreateRecipeInput> = {},
 ): CreateRecipeInput => ({ ...defaults, ...overrides });
+
+export type NewRecipeRequestBody = z.infer<typeof NewRecipeRequestSchema>;
+
+/** Par défaut, demande de création d'une recette publique. */
+export const aNewRecipeRequest = (
+  overrides: Partial<NewRecipeRequestBody> = {},
+): NewRecipeRequestBody => NewRecipeRequestSchema.parse({ ...defaults, ...overrides });
 
 export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
   RecipeSchema.parse({

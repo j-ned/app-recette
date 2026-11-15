@@ -20,7 +20,7 @@ export function failureNotice(cause: unknown): NoticeMessage {
       );
     case 'invalid':
       return (
-        photoRefusal(error.code) ??
+        codedRefusal(error.code) ??
         problemDetail(cause) ??
         failure('La demande a été refusée par le serveur.')
       );
@@ -40,7 +40,7 @@ export const failureMessage = (cause: unknown): string => failureNotice(cause).t
 const warning = (text: string): NoticeMessage => ({ kind: 'warning', text });
 const failure = (text: string): NoticeMessage => ({ kind: 'error', text });
 
-const PHOTO_REFUSALS: ReadonlyMap<string, NoticeMessage> = new Map([
+const CODED_REFUSALS: ReadonlyMap<string, NoticeMessage> = new Map([
   ['IMAGE_TOO_LARGE', failure('La photo reçue ne correspond pas à celle envoyée.')],
   [
     'IMAGE_REJECTED',
@@ -48,10 +48,11 @@ const PHOTO_REFUSALS: ReadonlyMap<string, NoticeMessage> = new Map([
   ],
   ['UPLOAD_NOT_FOUND', warning('La photo envoyée n’est plus disponible. Envoyez-la à nouveau.')],
   ['UPLOAD_INCOMPLETE', warning('La photo n’a pas fini d’arriver. Réessayez dans un instant.')],
+  ['GROUP_UNAVAILABLE', failure('Ce groupe n’est plus disponible.')],
 ]);
 
-function photoRefusal(code: string | undefined): NoticeMessage | undefined {
-  return code === undefined ? undefined : PHOTO_REFUSALS.get(code);
+function codedRefusal(code: string | undefined): NoticeMessage | undefined {
+  return code === undefined ? undefined : CODED_REFUSALS.get(code);
 }
 
 function problemDetail(cause: unknown): NoticeMessage | undefined {

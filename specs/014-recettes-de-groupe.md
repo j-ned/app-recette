@@ -1069,6 +1069,96 @@ deeply equal [ [ 'Publique' ], … ]`, `expected 0 to be greater than 0` sur les
 Aucune erreur de harnais. Tests existants : tous verts (2403 passés = 2401 de la tranche 4 + 2 cas
 verts dès le RED).
 
+### Tranche 6 — créer une recette pour un groupe (front)
+
+Contrat fixé ici (le plan laisse ouverts trois détails) : chaque option de groupe porte le **nom
+seul** du groupe (« Famille Martin », pas « Groupe … ») ; le refus 422 `GROUP_UNAVAILABLE` à la
+création s'annonce en **erreur** avec le libellé du § 6, « Ce groupe n’est plus disponible. »
+(le repli générique « La demande a été refusée par le serveur. » ne dit rien du groupe) ; l'aide
+« aucun groupe » et le message d'échec de lecture sont la description (`aria-describedby`) du
+`<select>`. Pendant la lecture des groupes, seule « Tout le monde » est proposée.
+
+**Pur** — `src/app/features/recipe-visibility/domain/group-options.spec.ts` (+4) :
+`toGroupOptions([])` → `[]` ; ne garde que `{ id, name }` (`toStrictEqual`) ; tri alphabétique
+français, accents et casse compris (`amis du jeudi`, `Écoliers gourmands`, `Famille Martin`,
+`zèbres du parc`) ; liste reçue non réordonnée.
+
+**Champ** — `src/app/features/recipe-visibility/ui/visible-to-field.spec.ts` (+6, `TestBed` +
+`twoWayBinding('value', signal)`, `HttpTestingController`, `provideRouter([])`) :
+
+- lecture en vol : options `['Tout le monde']`, sélectionnée, valeur `{ kind: 'public' }` ;
+- groupes servis `[Les cousins, Famille Martin]` → options `['Tout le monde', 'Famille Martin',
+'Les cousins']`, « Tout le monde » sélectionnée, aucune description pendante ;
+- choisir « Famille Martin » → `{ kind: 'group', groupId }`, revenir à « Tout le monde » →
+  `{ kind: 'public' }` ;
+- valeur liée posée par le parent (`Les cousins`) → option sélectionnée ;
+- aucun groupe : options `['Tout le monde']`, description exacte « Rejoignez ou créez un groupe
+  pour partager une recette en privé. », un seul lien, vers `/groupes` ;
+- lecture en échec (500) : options `['Tout le monde']`, valeur publique, description « Vos
+  groupes n’ont pas pu être chargés. ».
+
+**Fenêtre d'ajout** — `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts`, bloc
+« Fenêtre d’ajout — visible par » (+8, `openAccountApp('/recettes/nouvelle')`, groupes servis à
+l'arrivée) :
+
+- `combobox` « Visible par » : « Tout le monde » par défaut puis les groupes ;
+- publication par défaut : corps brut `visibleTo` = `{ kind: 'public' }` (présent, pas déduit du
+  défaut du schéma), contenu intact ;
+- groupe choisi : corps `{ kind: 'group', groupId: FAMILLE_MARTIN.id }`, réponse 201 de groupe →
+  statut exact « Succès : Recette « Tarte aux poireaux de Mamie » partagée avec « Famille
+  Martin ». », fenêtre fermée, URL `/` ;
+- 422 `GROUP_UNAVAILABLE` : alerte exacte « Erreur : Ce groupe n’est plus disponible. », aucun
+  statut, fenêtre ouverte, titre gardé, « Famille Martin » toujours sélectionné, URL inchangée ;
+- lecture des groupes en échec : seule « Tout le monde », message inline, **aucune** pile de
+  notifications, puis publication publique ;
+- axe WCAG 2.2 AA sans violation avec groupes, sans groupe, lecture en échec (`it.each`).
+
+**Route** — `src/app/app.routes.spec.ts` (+1) : `recettes/nouvelle` (enfant de `''`) a un
+`loadComponent`, ni `component` ni `loadChildren`, garde `[requireSession]`. Le parcours réel
+(garde, ouverture, focus, axe) reste prouvé par les tests existants d'`app.spec.ts`, qui
+traversent désormais la route paresseuse.
+
+Adaptation mécanique (iso-invariant, anticipée pour le GREEN) :
+`src/app/features/recipes/testing/recipe.builder.ts` gagne `aNewRecipeRequest(overrides)`
+(`NewRecipeRequestSchema.parse`, publique par défaut) ; `recipe.service.spec.ts` (7 sites) et
+`http-recipe.gateway.spec.ts` (2 sites) passent de `aCreateRecipeInput` à `aNewRecipeRequest` pour
+`createRecipe` / `gateway.create` — aucune valeur attendue modifiée (les `toEqual(input)` comparent
+la même variable). Sweep d'état seedé : toute suite qui ouvre la fenêtre d'ajout par les vraies
+routes verra une lecture `GET /api/groups` en vol, qui retient `whenStable`. Réponse tolérante
+`[]` ajoutée (aucun effet tant que la requête n'existe pas) : `account-app.harness.ts`
+(`answerBackground`, seulement sur `/recettes/nouvelle` pour ne pas devancer les suites de
+groupes qui servent leurs propres listes — couvre `add-recipe-modal.spec.ts` et le lien de
+`my-recipes-page.spec.ts`) ; `app.spec.ts` (`startAppAt`, et le test « se connecte puis arrive
+sur la fenêtre d’ajout » avant son `whenStable`). Autres suites balayées, non concernées : routes
+factices (`auth-page.harness`, `require-session.guard.spec.ts`, `require-anonymous.guard.spec.ts`),
+`href` seuls (`navbar`, `catalog-page`, `empty-catalogue`), `sign-in-welcome.spec.ts` (aucune
+attente de stabilité après l'arrivée).
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 3 erreurs — `TS2307 './group-options'`
+(`src/app/features/recipe-visibility/domain/group-options.ts`, `toGroupOptions`), `TS2307
+'./visible-to-field'` (`src/app/features/recipe-visibility/ui/visible-to-field.ts`,
+`VisibleToField`) et un `TS7006` en cascade ; lint : 9 `no-unsafe-*` en cascade dans ces deux
+specs seuls ; `tsconfig.app.json` et `tsconfig.server.json` verts ; format vert. À faire au GREEN :
+ces deux modules, `MyGroupOptions`, champ dans `AddRecipeModalComponent` + envoi de `visibleTo`,
+`RecipeGateway.create(NewRecipeRequest)`, toast de groupe, libellé du 422 `GROUP_UNAVAILABLE`,
+route `recettes/nouvelle` en `loadComponent` ; bundle initial mesuré (baisse attendue).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/features/recipe-visibility/domain/group-options.spec.ts --exclude
+src/app/features/recipe-visibility/ui/visible-to-field.spec.ts` le 2026-11-15 15:17, après `pnpm
+ng cache clean` : front 9 failed / 2437 total). Nature : 8 × `Expected one matching request for
+criteria "Match by function: isGroupsRead", found none` (la fenêtre ne lit pas encore les groupes ;
+assertion de `HttpTestingController`, levée à l'arrivée de chaque scénario), 1 × `AssertionError:
+expected 'undefined' to be 'function'` (route encore statique) ; les 10 tests des deux specs
+exclus non chargés jusqu'à la création des modules. Aucune erreur de harnais. Tests existants :
+tous verts (2428 passés = 2428 de la tranche 5) ; serveur non touché.
+
+Correction d'oracle (au GREEN) : dans le scénario 422 `GROUP_UNAVAILABLE`, la région polie
+contient le statut de l'import Marmiton qui précède l'envoi, déjà épinglé par ce fichier ;
+`statuses()` attend désormais exactement `[`Succès : ${IMPORTED}`]` au lieu de `[]`. L'égalité
+stricte sur un tableau d'un élément échoue toujours si un statut « ajoutée au catalogue » ou
+« partagée avec … » s'y ajoute. `pnpm run test` le 2026-11-15 15:38 : 2447 / 2447.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1076,6 +1166,7 @@ verts dès le RED).
 - **Tranche 3 — départ, retrait, suppression rendent privé (serveur)** : GREEN 2611 passed / 2611 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : aucun (seul ajustement sous vert : `NO_GROUP_RECIPES` gardé privé dans `server/groups/group-store.ts`, son unique consommateur, au lieu de `recipe-audience.ts` : l'importer comme valeur y créait un cycle d'import avec `GroupIdSchema` qui laissait `StoredAudienceSchema` indéfini au chargement).
 - **Tranche 4 — rendre publique, réserver à un groupe (serveur)** : GREEN partiel 2687 passed / 2688 total (serveur, PGlite compris ; front 2401 / 2401) — reste rouge `refuse 403 sur une recette de démonstration sans autrice (réserver)` : la table `it.each` lit `martin` à la collecte (`undefined`), le corps envoyé est donc invalide et la route répond le 400 de validation (contrat de test à reprendre par qa) · refactor : aucun (`writeAsAuthor` et `groupUnavailable` sortis de `app.ts` par le plan, deux consommateurs chacun).
 - **Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)** : GREEN 2428 passed / 2428 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : aucun (seul ajustement sous vert : badge de la grille de résultats passé en `relative` pour s'afficher au-dessus du dégradé de la carte, constaté au navigateur).
+- **Tranche 6 — créer une recette pour un groupe (front)** : GREEN partiel 2446 passed / 2447 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `signale un groupe devenu indisponible et garde la fenêtre remplie, groupe compris` sur `expect(studio.statuses()).toStrictEqual([])` : le toast d'import (« Recette « … » importée … », `success`, région polie) reste annoncé, comme l'épingle le test existant « Fenêtre d’ajout » (`statuses()` = `[Succès : …importée…]`) ; un échec n'annonce qu'en région assertive (contrat de test à reprendre par qa) · refactor : `PHOTO_REFUSALS`/`photoRefusal` renommés `CODED_REFUSALS`/`codedRefusal` (la table porte désormais `GROUP_UNAVAILABLE`) ; valeur « Tout le monde » écrite en littéral `''` dans `VisibleToField` (constante à un seul site retirée). Bundle initial 673,78 → 601,92 kB (fenêtre d'ajout en chunk paresseux de 24,45 kB).
 
 ## Verify
 
@@ -1180,4 +1271,31 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
   `zinc-800` (oklch 0.92 / 0.274), paire déjà au tableau du § 6 (11,74).
 - Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
   `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 6 (front). Surface déjà atteignable restructurée : `/recettes/nouvelle` (route devenue
+paresseuse, corps de création avec `visibleTo`, toast de création, libellé du 422) ; surface
+nouvelle : champ « Visible par ».
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local (inscription, lien de vérification
+  du journal de dev), groupes « Famille Martin » et « Les cousins » ; connexion dans le navigateur
+  à 1280 px ; `/recettes/nouvelle` : « Tarte verif publique » publiée avec « Tout le monde » ;
+  « Galette verif groupe » publiée pour « Famille Martin » ; « Clafoutis verif 422 » saisie pour
+  « Les cousins », groupe supprimé par l'API avant l'envoi, puis publication ; `/recettes/nouvelle`
+  à 375 px ; arrêt des groupes de processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201,
+  aucun process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : options `['Tout le monde', 'Famille Martin', 'Les
+cousins']`, « Tout le monde » sélectionnée, aucun `aria-describedby` ; publique → `POST
+/api/recipes 201`, statut « Succès : Recette « Tarte verif publique » ajoutée au catalogue. »,
+  fenêtre fermée, URL `/` ; groupe → `201`, statut « Succès : Recette « Galette verif groupe »
+  partagée avec « Famille Martin ». », URL `/` ; groupe supprimé → `422`, alerte « Erreur : Ce
+  groupe n’est plus disponible. », fenêtre ouverte, titre « Clafoutis verif 422 » gardé, « Les
+  cousins » toujours sélectionné, URL `/recettes/nouvelle`. À 375 px : `scrollWidth` 375, le
+  `<select>` (41–334 px) contenu dans la fenêtre (17–358 px), libellé `zinc-400` sur `zinc-900`
+  (paire déjà employée par tous les libellés de la fenêtre). Constat hors tranche, préexistant :
+  les champs « Quantité » des ingrédients débordent de la fenêtre à 375 px (lignes non touchées).
+- Console : navigateur, une seule erreur, le `422` attendu (« Failed to load resource … 422 ») ;
+  API : 0 ligne `error`/`exception`.
 - Verdict : **PASS**.

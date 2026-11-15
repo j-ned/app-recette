@@ -24,6 +24,8 @@ export const UPDATE_USER = { method: 'POST', url: '/api/auth/update-user' };
 export const CHANGE_EMAIL = { method: 'POST', url: '/api/auth/change-email' };
 const SIGN_IN = { method: 'POST', url: '/api/auth/sign-in/email' };
 const LIST = { method: 'GET', url: '/api/recipes' };
+const GROUPS = { method: 'GET', url: '/api/groups' };
+const STUDIO_PATH = '/recettes/nouvelle';
 
 export type RequestMatch =
   { readonly method: string; readonly url: string } | ((req: HttpRequest<unknown>) => boolean);
@@ -65,6 +67,8 @@ export async function startAccountApp(
     TestBed.tick();
     for (const req of httpMock.match(LIST)) req.flush([]);
     for (const req of httpMock.match(AVAILABILITY)) req.flush({ enabled: false });
+    // La fenêtre d'ajout lit les groupes de la personne : sans réponse du test, elle n'en a aucun.
+    if (router.url.startsWith(STUDIO_PATH)) for (const req of httpMock.match(GROUPS)) req.flush([]);
     for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
     for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
     for (const req of httpMock.match(isHiddenContentRead)) req.flush(aHiddenContentPage([]));

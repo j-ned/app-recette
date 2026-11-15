@@ -1402,6 +1402,80 @@ ajouté après cette réponse, aucune valeur attendue modifiée. Balayage des au
 réponse aux groupes est déjà suivie d’un `settle` (`openReservation`, lecture en cours, lecture
 unique). `pnpm run test` le 2026-11-15 17:31 : 2572 / 2572.
 
+### Tranche 9 — ajouter une recette depuis la page du groupe (front)
+
+Contrat fixé ici (le plan laisse ouverts quatre détails) : le lien `link` « Ajouter une
+recette » (nom exact) est le **seul** lien de la section, hors de la liste, `href`
+`/recettes/nouvelle?groupe=<id du groupe>` ; il n'apparaît qu'une fois la liste lue, **avec ou sans
+recettes** (`ready`, `empty`), **jamais** pendant la lecture ni sur un échec de première page (la
+seule action y reste « Réessayer » : un lien qui paraît puis disparaît pendant le chargement
+n'aide personne, et l'échec garde une action unique) ; le paramètre s'appelle `groupe` ; il est
+appliqué **une seule fois**, à la première lecture des groupes réussie, et seulement si son
+identifiant figure parmi les options proposées — sinon (mal formé, UUID non proposé, vide, lecture
+en échec) « Tout le monde » reste choisi, sans alerte, sans notification, et **aucune** requête
+`/api/groups…` autre que la lecture de la liste. Le paramètre n'est pas retiré de l'adresse.
+
+**Section** — `src/app/features/groups/ui/group-recipes.spec.ts`, bloc « ajouter une recette »
+(+5, application réelle à `/groupes/:id`) :
+
+- avec des recettes, puis sans recette (`it.each`, 2) : liens de la section = `['Ajouter une
+recette']`, `href` exact `/recettes/nouvelle?groupe=<GROUP_ID>` ;
+- pendant la lecture de la première page : aucun lien ; présent après la réponse (vide) ;
+- échec de première page : aucun lien, « Réessayer » présent ;
+- clic (aboutissement) : fenêtre d'ajout ouverte, `Location.path(true)` =
+  `/recettes/nouvelle?groupe=<GROUP_ID>`, groupes servis `[Amis du jeudi, Famille Martin]` →
+  « Famille Martin » sélectionné dans « Visible par ».
+
+**Fenêtre d'ajout** — `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts`, bloc
+« groupe proposé par l’adresse » imbriqué dans « Fenêtre d’ajout — visible par » (+9) :
+
+- `?groupe=<Famille Martin>`, groupes `[Les cousins, Famille Martin]` : options inchangées, « Famille
+  Martin » sélectionné, adresse gardée ;
+- envoi sans autre choix : corps `visibleTo` = `{ kind: 'group', groupId: FAMILLE_MARTIN.id }` ;
+- groupe proposé puis « Les cousins » choisi → `{ kind: 'group', groupId: COUSINS.id }` ;
+- groupe proposé puis « Tout le monde » choisi, import Marmiton ensuite (nouveaux cycles de
+  détection) → « Tout le monde » toujours choisi, corps `{ kind: 'public' }` (le paramètre ne
+  réécrase pas un choix de la personne) ;
+- repli silencieux (`it.each`, 4) — identifiant mal formé (`pas-un-uuid`), UUID d'un groupe non
+  proposé, paramètre vide, lecture des groupes en échec (500) avec l'identifiant de Famille
+  Martin : à l'arrivée « Tout le monde » choisi, `alert` vides, aucune pile de notifications ;
+  corps `{ kind: 'public' }` ; requêtes `/api/groups…` envoyées = `['GET /api/groups']` (journal
+  `recordRequests`) ;
+- visiteur : `/recettes/nouvelle?groupe=<id>` → `/connexion`, `returnUrl` lu par `searchParams` =
+  `/recettes/nouvelle?groupe=<id>` ; connexion (`signInAs`) → `Location.path(true)` =
+  `/recettes/nouvelle?groupe=<id>`, « Famille Martin » sélectionné.
+
+Accessibilité : les axe existants de la section (`it.each` « liste à compléter » et « aucune
+recette partagée », autrice) et de la fenêtre d'ajout analysent la page entière : ils couvriront
+le lien dès qu'il existe ; aucun doublon ajouté.
+
+Verts dès le RED, gardés (5) : les 4 replis silencieux (ils interdisent une préselection hors des
+options, une alerte ou une lecture de groupe supplémentaire) et l'absence de lien sur échec. Dans
+le test du visiteur, la redirection et le `returnUrl` passent déjà (`requireSession` garde la
+query, prouvé aussi par `require-session.guard.spec.ts`) ; le test échoue sur la présélection au
+retour.
+
+Adaptation mécanique : `add-recipe-modal.spec.ts` — `openStudioWithGroups` scindé en
+`withStudio(app)` + ouverture paramétrée (`url`, `providers`, défauts identiques), aucune valeur
+attendue modifiée. Sweeps : nouveau comportement, aucun contrat existant ne change de valeur ;
+aucun état seedé ne change de sens. Suites qui comptent des liens ou des boutons sur la page du
+groupe (`group-page`, `groups-page`, `invitation-page`, `invitation-panel`) : aucune ne compte les
+liens de `main` (requêtes par nom : « Mes groupes », « Voir le groupe ») ; les comptes de boutons ne
+voient pas un lien. `answerBackground` répond déjà à `GET /api/groups` pour toute adresse qui
+commence par `/recettes/nouvelle` (query comprise). Aucun scaffold : typecheck, lint et format
+verts.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check && pnpm
+lint && pnpm typecheck && pnpm run test` le 2026-11-15 19:45, après `pnpm ng cache clean` : front
+9 failed / 2586 total). Nature : 5 × `AssertionError` sur la sélection de « Visible par »
+(`expected [ 'Tout le monde' ] to deeply equal [ 'Famille Martin' ]`) ou le corps envoyé
+(`expected { kind: 'public' } to deeply equal { kind: 'group', … }`), 2 ×
+`TestingLibraryElementError: Unable to find an accessible element with the role "link"`, 1 ×
+`expected null not to be null` (lien absent après la lecture), 1 × précondition du test « lien
+« Ajouter une recette » attendu » (lien absent avant le clic). Aucune erreur de harnais. Tests
+existants : tous verts (2577 passés = 2572 de la tranche 8 + 5 cas verts dès le RED) ; serveur non
+touché, `pnpm test:server` 2688 / 2688.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1412,6 +1486,7 @@ unique). `pnpm run test` le 2026-11-15 17:31 : 2572 / 2572.
 - **Tranche 6 — créer une recette pour un groupe (front)** : GREEN partiel 2446 passed / 2447 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `signale un groupe devenu indisponible et garde la fenêtre remplie, groupe compris` sur `expect(studio.statuses()).toStrictEqual([])` : le toast d'import (« Recette « … » importée … », `success`, région polie) reste annoncé, comme l'épingle le test existant « Fenêtre d’ajout » (`statuses()` = `[Succès : …importée…]`) ; un échec n'annonce qu'en région assertive (contrat de test à reprendre par qa) · refactor : `PHOTO_REFUSALS`/`photoRefusal` renommés `CODED_REFUSALS`/`codedRefusal` (la table porte désormais `GROUP_UNAVAILABLE`) ; valeur « Tout le monde » écrite en littéral `''` dans `VisibleToField` (constante à un seul site retirée). Bundle initial 673,78 → 601,92 kB (fenêtre d'ajout en chunk paresseux de 24,45 kB). **Vert ensuite** : oracle corrigé par qa (`[Succès : import]` en égalité stricte), front 2447 / 2447.
 - **Tranche 7 — recettes sur la page du groupe (front)** : GREEN 2489 passed / 2489 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : `RecipeService` injecté sous le nom `recipeService` (et non `recipes`) dans `GroupFacade` et `InvitationFacade`, pour ne pas le confondre avec la section des recettes. Bundle initial 601,92 → 601,73 kB (section sous la route paresseuse `groupes`). Écart au plan § 2 (relevé en revue) : `GroupRecipesFacade` n'est pas `@Injectable()` fournie par le composant mais créée par `new` dans `GroupRecipes` (contexte d'injection), comme `RecipeCommentsFacade`, pour lire l'input `groupId` sans détour.
 - **Tranche 8 — rendre publique et réserver depuis la fiche (front)** : GREEN partiel 2571 passed / 2572 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `montre la recette réservée avec le nom de son groupe dans la liste` (`recipe-visibility-panel.spec.ts`, bloc « Mes recettes ») sur `getByRole('option', { name: 'Famille Martin' })` : après `flush` de `GET /api/groups`, le test cherche l'option sans attendre ; `rxResource` (prescrit pour `MyGroupOptions`) ne publie sa première valeur qu'après une promesse (microtâche), le seul `TestBed.tick()` synchrone du `vi.waitFor` qui retrouve le dialogue passe avant. Prouvé : une source synchrone (`toSignal`) fait passer les 8 fichiers de la feature et la fenêtre d'ajout, essai retiré (contrat de test à reprendre par qa : attendre l'option, ou `app.settle()` après la lecture des groupes ; ou arbitrage du plan sur `rxResource`) · refactor : aide du choix de groupe (`hint`) remontée dans `MyGroupOptions`, consommée par `VisibleToField` et `ReserveDialog` (deux sites), `status` rendu privé. Bundle initial 601,73 → 602,05 kB (+0,32 kB : bloc `@defer` et garde d'Échap de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 8,55 kB). **Vert ensuite** : `app.settle()` ajouté par qa après la lecture des groupes, aucune valeur attendue modifiée, front 2572 / 2572.
+- **Tranche 9 — ajouter une recette depuis la page du groupe (front)** : GREEN 2586 passed / 2586 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : groupe de l'adresse validé par `z.uuid().safeParse(…).data ?? null` au lieu de `.nullable().catch(null).parse(…)` (même résultat, une chaîne de schéma de moins) ; `ActivatedRoute` lu une fois (`query`) pour `import` et `groupe`. Bundle initial 602,05 → 602,17 kB (+0,12 kB : liaison `[queryParams]` du lien de la section, mesurée en retirant le seul changement de `GroupRecipes` → 602,05 kB ; fenêtre d'ajout toujours en chunk paresseux, 24,33 kB). Choix laissés au specialist : présélection portée par `VisibleToField` (entrée `proposedGroupId`, effet nommé détruit à la première liste d'options non vide), lien placé sous le contenu de la section (après la liste ou le message d'état vide).
 
 ## Verify
 
@@ -1613,6 +1688,38 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
 - Console : navigateur, seules les quatre réponses provoquées (« Failed to load resource » 409,
   422, 404, 502) ; API : 0 ligne `error`/`exception`.
 - Verdict : **PASS** (runtime) ; un test de la tranche reste rouge (cf. journal). Corrigé depuis : la suite front est verte (2572 / 2572).
+
+Tranche 9 (front). Surface déjà atteignable restructurée : section « Recettes du groupe »
+(`GroupRecipes`, nouveau lien) et fenêtre d'ajout (`AddRecipeModalComponent` lit `groupe`,
+`VisibleToField` présélectionne).
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local (inscription, lien de vérification
+  du journal de dev), groupes « Famille Martin » et « Les cousins » créés par l'API. Visiteur :
+  `/recettes/nouvelle?groupe=<Famille Martin>` → connexion dans le navigateur → retour ; page
+  `/groupes/<Famille Martin>` (état vide) → clic sur « Ajouter une recette » → fenêtre remplie à la
+  main (titre, synopsis, deux ingrédients, une étape ; l'exemple Marmiton n'est pas utilisé pour ne
+  pas appeler un site tiers) → « Publier sur RecetteFlix » → retour à la page du groupe ;
+  paramètres `pas-un-uuid`, UUID non proposé, vide ; à 1280 puis 375 px (lien activé au clavier,
+  Entrée) ; arrêt des groupes de processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201, aucun
+  process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : visiteur → `/connexion?returnUrl=%2Frecettes%2Fnouvelle%3Fgroupe%3D<id>`,
+  après connexion `/recettes/nouvelle?groupe=<id>`, options `['Tout le monde', 'Famille Martin',
+'Les cousins']`, sélection `['Famille Martin']`. Section vide : texte « Aucune recette n’est encore
+  partagée avec ce groupe. » puis le lien, seul lien de la section, `href`
+  `/recettes/nouvelle?groupe=<id>` ; clic → adresse gardée, sélection `['Famille Martin']` ; envoi →
+  `POST /api/recipes` 201, toast « Succès : Recette « Tarte du groupe T9 » partagée avec « Famille
+  Martin ». » ; page du groupe : carte « Tarte du groupe T9 », lien hors de la liste. Paramètres
+  invalides (les trois cas) : sélection `['Tout le monde']`, aucune alerte dans la fenêtre, aucun
+  statut, requêtes `/api/groups…` = `['/api/groups']` (Resource Timing), adresse gardée. À 375 px :
+  `scrollWidth` 375, lien 16–185 px (36 px de haut), `zinc-200` sur `zinc-800` (paire des boutons
+  secondaires du groupe) ; fenêtre ouverte au clavier, `scrollWidth` 375, « Visible par » 35–340 px,
+  « Famille Martin » choisi.
+- Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
+  `error`/`exception`. Constat hors tranche, préexistant : après l'envoi, la fenêtre ramène à
+  l'accueil (`/`) et non à la page du groupe (navigation de sortie inchangée, hors périmètre T9).
+- Verdict : **PASS**.
 
 ## Review code
 

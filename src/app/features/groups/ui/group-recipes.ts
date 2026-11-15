@@ -7,13 +7,14 @@ import {
   input,
   viewChildren,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
 import { GroupRecipesFacade } from '../group-recipes.facade';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-group-recipes',
-  imports: [HiddenNotice],
+  imports: [HiddenNotice, RouterLink],
   host: {
     role: 'region',
     'aria-labelledby': 'group-recipes-title',
@@ -91,6 +92,16 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
           </button>
         }
       }
+    }
+    @if (recipes.state() === 'ready' || recipes.state() === 'empty') {
+      <a
+        routerLink="/recettes/nouvelle"
+        [queryParams]="{ groupe: groupId() }"
+        class="inline-block"
+        [class]="secondaryClass"
+      >
+        Ajouter une recette
+      </a>
     }
   `,
 })

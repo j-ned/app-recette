@@ -9,6 +9,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import * as z from 'zod';
 import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
 import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
 import type { VisibleTo } from '../../core/models/recipe-visibility.model';
@@ -444,7 +445,7 @@ import {
           </div>
 
           <div class="pt-4 border-t border-zinc-800">
-            <app-visible-to-field [(value)]="visibleTo" />
+            <app-visible-to-field [(value)]="visibleTo" [proposedGroupId]="proposedGroupId" />
           </div>
 
           <!-- Footer actions -->
@@ -474,8 +475,9 @@ export class AddRecipeModalComponent {
   private readonly router = inject(Router);
   private readonly dialog = viewChild.required<ElementRef<HTMLElement>>('dialog');
   private readonly importField = viewChild.required<ElementRef<HTMLInputElement>>('importField');
-  private readonly opensOnImport =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('import') === '1';
+  private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
+  private readonly opensOnImport = this.query.get('import') === '1';
+  protected readonly proposedGroupId = z.uuid().safeParse(this.query.get('groupe')).data ?? null;
   private readonly opener = inject(DOCUMENT).activeElement;
   protected readonly categories = this.recipeService.categories;
 

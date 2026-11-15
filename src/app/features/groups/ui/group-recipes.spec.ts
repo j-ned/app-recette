@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import type { HttpRequest } from '@angular/common/http';
 import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -32,11 +33,13 @@ import {
   aGroupDetail,
   aGroupMember,
   aGroupRecipePage,
+  aGroupSummary,
   groupProblem,
   groupRecipesReadOf,
   isAnyGroupRecipesRead,
   isGroupRead,
   isGroupRecipesRead,
+  isGroupsRead,
   isMemberRemoval,
   noContent,
   serveJson,
@@ -50,6 +53,9 @@ const LOADING = 'Chargement des recettes…';
 const EMPTY = 'Aucune recette n’est encore partagée avec ce groupe.';
 const READ_FAILED = 'Les recettes du groupe n’ont pas pu être chargées.';
 const MORE = 'Afficher plus de recettes';
+const ADD_RECIPE = 'Ajouter une recette';
+const STUDIO = /RECETTEFLIX\s+STUDIO/;
+const STUDIO_FOR_GROUP = `/recettes/nouvelle?groupe=${GROUP_ID}`;
 const SERVICE_DOWN = 'Erreur : Le service est indisponible. Réessayez plus tard.';
 
 const serverDown = refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 });
@@ -483,6 +489,64 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
       expect(app.main().getByRole('heading', { level: 1, name: 'Amis du jeudi' })).toBeTruthy();
       expect(app.titles()).toEqual(['Croque du jeudi']);
       expect(app.more()).toBeNull();
+    });
+  });
+
+  describe('ajouter une recette', () => {
+    const addLink = (app: ReturnType<typeof withGroupRecipes>) =>
+      app.section().queryByRole('link', { name: ADD_RECIPE });
+
+    it.each([
+      { state: 'des recettes partagées', reply: serving([recipe('soupe', 'Soupe au pistou')]) },
+      { state: 'aucune recette partagée', reply: serving([]) },
+    ])('propose d’ajouter une recette au groupe avec $state', async ({ reply }) => {
+      const app = await openGroupRecipes(reply);
+
+      expect(app.section().getAllByRole('link').map(normalized)).toEqual([ADD_RECIPE]);
+      expect(addLink(app)?.getAttribute('href')).toBe(STUDIO_FOR_GROUP);
+    });
+
+    it('ne propose pas d’ajouter une recette pendant la lecture de la liste', async () => {
+      const app = withGroupRecipes(await startAccountApp(GROUP_URL, sessionOf(BOB)));
+      await app.answer(groupArrival(BOB));
+      const first = await app.pending(isGroupRecipesRead(GROUP_ID));
+      TestBed.tick();
+
+      const whileLoading = addLink(app);
+      first.flush(aGroupRecipePage());
+      await app.settle();
+
+      expect(whileLoading).toBeNull();
+      expect(addLink(app)).not.toBeNull();
+    });
+
+    it('ne propose que « Réessayer » quand la liste n’a pas pu être lue', async () => {
+      const app = await openGroupRecipes(serverDown);
+
+      expect(app.section().queryAllByRole('link')).toEqual([]);
+      expect(app.section().getByRole('button', { name: 'Réessayer' })).toBeTruthy();
+    });
+
+    it('ouvre la fenêtre d’ajout avec ce groupe déjà choisi dans « Visible par »', async () => {
+      const app = await openGroupRecipes(serving([]));
+      const link = addLink(app);
+      if (link === null) throw new Error('lien « Ajouter une recette » attendu');
+
+      await userEvent.click(link);
+      await app.respond({
+        request: isGroupsRead,
+        reply: serveJson([
+          aGroupSummary({ id: JEUDI_ID, name: 'Amis du jeudi', role: 'member' }),
+          aGroupSummary({ id: GROUP_ID, name: 'Famille Martin', role: 'member' }),
+        ]),
+      });
+
+      const studio = within(app.view.getByRole('dialog', { name: STUDIO }));
+      const visibleTo = studio.getByRole('combobox', { name: 'Visible par' });
+      expect(TestBed.inject(Location).path(true)).toBe(STUDIO_FOR_GROUP);
+      expect(Array.from((visibleTo as HTMLSelectElement).selectedOptions).map(normalized)).toEqual([
+        'Famille Martin',
+      ]);
     });
   });
 

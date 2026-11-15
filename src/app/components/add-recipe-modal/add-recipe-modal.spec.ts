@@ -1,3 +1,6 @@
+import { Location } from '@angular/common';
+import type { HttpRequest } from '@angular/common/http';
+import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
@@ -21,6 +24,7 @@ import {
   aGroupRecipe,
   aRecipe,
 } from '../../features/recipes/testing/recipe.builder';
+import { recordRequests } from '../../features/groups/testing/group-page.harness';
 import { CREATE, IMPORT } from '../../features/recipes/testing/write-failures';
 import { ImageEncoder } from '../../features/uploads/domain/image-encoder';
 import {
@@ -279,6 +283,7 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
   );
 });
 
+const STUDIO_URL = '/recettes/nouvelle';
 const VISIBLE_TO = 'Visible par';
 const SAMPLE_TITLE = 'Tarte aux poireaux de Mamie';
 const GROUPS_READ_FAILURE = 'Vos groupes n’ont pas pu être chargés.';
@@ -306,11 +311,7 @@ describe('Fenêtre d’ajout — visible par', () => {
     sessionStorage.clear();
   });
 
-  const openStudioWithGroups = async (groupsRead: ExpectedRequest) => {
-    const app = await openAccountApp('/recettes/nouvelle', aSessionBody(), [
-      availability(false),
-      groupsRead,
-    ]);
+  const withStudio = (app: Awaited<ReturnType<typeof openAccountApp>>) => {
     const studio = () => app.view.getByRole('dialog', { name: STUDIO });
     const dialog = within(studio());
     const visibleTo = () => dialog.getByRole('combobox', { name: VISIBLE_TO });
@@ -355,6 +356,15 @@ describe('Fenêtre d’ajout — visible par', () => {
       statuses: () => announced('status'),
     };
   };
+
+  const openStudioWithGroups = async (
+    groupsRead: ExpectedRequest,
+    url = STUDIO_URL,
+    providers: readonly (Provider | EnvironmentProviders)[] = [],
+  ) =>
+    withStudio(
+      await openAccountApp(url, aSessionBody(), [availability(false), groupsRead], providers),
+    );
 
   it('propose « Tout le monde » par défaut, puis les groupes de la personne connectée', async () => {
     const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]));
@@ -462,4 +472,143 @@ describe('Fenêtre d’ajout — visible par', () => {
       ).toEqual([]);
     },
   );
+
+  describe('groupe proposé par l’adresse', () => {
+    const OTHER_GROUP_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    const studioFor = (groupe: string) => `${STUDIO_URL}?groupe=${encodeURIComponent(groupe)}`;
+    const addressBar = () => TestBed.inject(Location).path(true);
+    const groupRequestsIn = (sent: readonly HttpRequest<unknown>[]): string[] =>
+      sent
+        .filter((req) =>
+          new URL(req.urlWithParams, 'http://localhost').pathname.startsWith('/api/groups'),
+        )
+        .map((req) => `${req.method} ${req.urlWithParams}`);
+    const notifications = (studio: { root: HTMLElement }) =>
+      toastStackOf(studio.root).queryByRole('list', { name: 'Notifications' });
+
+    it('choisit d’avance le groupe transmis, une fois les groupes de la personne lus', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+
+      expect(studio.options()).toEqual(['Tout le monde', 'Famille Martin', 'Les cousins']);
+      expect(studio.selected()).toEqual(['Famille Martin']);
+      expect(addressBar()).toBe(studioFor(FAMILLE_MARTIN.id));
+    });
+
+    it('partage la recette avec le groupe transmis sans autre choix de la personne', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      await studio.fillFromSample();
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(sent).toEqual({ kind: 'group', groupId: FAMILLE_MARTIN.id });
+    });
+
+    it('laisse la personne choisir un autre groupe que celui transmis', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      const proposed = studio.selected();
+      await studio.fillFromSample();
+      await studio.choose('Les cousins');
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(proposed).toEqual(['Famille Martin']);
+      expect(sent).toEqual({ kind: 'group', groupId: COUSINS.id });
+    });
+
+    it('garde « Tout le monde » choisi par la personne au lieu du groupe transmis', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      const proposed = studio.selected();
+      await studio.choose('Tout le monde');
+      await studio.fillFromSample();
+      const kept = studio.selected();
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(proposed).toEqual(['Famille Martin']);
+      expect(kept).toEqual(['Tout le monde']);
+      expect(sent).toEqual({ kind: 'public' });
+    });
+
+    it.each([
+      ['un identifiant mal formé', 'pas-un-uuid', groupsList([COUSINS, FAMILLE])],
+      [
+        'un groupe que la personne ne peut pas choisir',
+        OTHER_GROUP_ID,
+        groupsList([COUSINS, FAMILLE]),
+      ],
+      ['un paramètre vide', '', groupsList([COUSINS, FAMILLE])],
+      [
+        'des groupes qui n’ont pas pu être lus',
+        FAMILLE_MARTIN.id,
+        { request: isGroupsRead, reply: groupProblem(500, 'INTERNAL', 'Erreur interne') },
+      ],
+    ])(
+      'revient sans bruit à « Tout le monde » pour %s',
+      async (_case: string, groupe: string, groupsRead: ExpectedRequest) => {
+        const log = recordRequests();
+        const studio = await openStudioWithGroups(groupsRead, studioFor(groupe), [log.provider]);
+        const selectedOnArrival = studio.selected();
+        const alertsOnArrival = studio.alerts();
+        const notificationsOnArrival = notifications(studio);
+        await studio.fillFromSample();
+
+        const creation = await studio.publish();
+        const sent = sentVisibleTo(creation.request.body);
+        creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+          status: 201,
+          statusText: 'Created',
+        });
+        await studio.settle();
+
+        expect(selectedOnArrival).toEqual(['Tout le monde']);
+        expect(alertsOnArrival).toStrictEqual([]);
+        expect(notificationsOnArrival).toBeNull();
+        expect(sent).toEqual({ kind: 'public' });
+        expect(groupRequestsIn(log.sent())).toEqual(['GET /api/groups']);
+      },
+    );
+
+    it('envoie un visiteur se connecter, puis le ramène sur la fenêtre avec le groupe choisi', async () => {
+      const app = await openAccountApp(studioFor(FAMILLE_MARTIN.id), null);
+      const signInAddress = new URL(addressBar(), 'http://localhost');
+
+      await app.signInAs(aSessionBody(), [groupsList([COUSINS, FAMILLE])]);
+      const studio = withStudio(app);
+
+      expect(signInAddress.pathname).toBe('/connexion');
+      expect(signInAddress.searchParams.get('returnUrl')).toBe(studioFor(FAMILLE_MARTIN.id));
+      expect(addressBar()).toBe(studioFor(FAMILLE_MARTIN.id));
+      expect(studio.selected()).toEqual(['Famille Martin']);
+    });
+  });
 });

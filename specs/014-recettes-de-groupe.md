@@ -1000,12 +1000,82 @@ contrat, beforeEach Postgres et mémoire passés). Aucune erreur de harnais. Tes
 verts hors la garde d'inventaire (2618 passés = 2611 de la tranche 3 − la garde + 8 cas verts dès le
 RED).
 
+### Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)
+
+Contrat du badge fixé ici (le plan laisse ouverts trois détails) : hôte `app-visibility-badge`
+(seul repère DOM du harnais) ; infobulle `title` égale au libellé complet « Groupe <nom> » pour un
+groupe (non exigée pour « Privée ») ; icône de « Publique » libre, seul son texte est épinglé.
+`VisibilityBadge` est présentationnel : pas de spec isolé, rendu prouvé par ses trois parents.
+
+**Pur** — `src/app/shared/ui/visibility-label.spec.ts` (+7) : `visibilityLabel` → `null` pour une
+publique sans `showPublic` ; `{ text: 'Publique' }` avec ; `{ icon: 'users-three', text: 'Groupe
+Famille Martin' }` et `{ icon: 'lock', text: 'Privée' }` quel que soit `showPublic` (`it.each`) ;
+nom de 60 caractères gardé entier.
+
+**Catalogue** — `src/app/features/recipes/ui/catalog-page.spec.ts`, bloc « visibilité des recettes
+d’un membre » (+10, cartes `RowSlider` de l’accueil et grille `CatalogResults` d’une recherche) :
+
+- chaque carte d’accueil de la recette de groupe porte exactement `['Groupe Famille Martin']`, de
+  la privée `['Privée']`, de la publique aucun badge ;
+- grille de résultats : `[['Groupe Famille Martin']]`, `[['Privée']]`, `[[]]` ;
+- parties du badge : texte affiché = texte lu (hors `aria-hidden`), icône `users-three` / `lock`
+  du sprite, tous les `svg` `aria-hidden="true"` ; infobulle « Groupe Famille Martin » ;
+- nom long (60 caractères) entier dans le texte lu et l’infobulle (troncature visuelle seulement) ;
+- nom hostile `<img src=x onerror=alert(1)>` rendu comme texte, aucun `img` dans le badge ;
+- recette de groupe masquée : badge « Masqué » (`hiddenBadgesIn`) et badge du groupe sur la même
+  carte ;
+- axe WCAG 2.2 AA sans violation avec badges de groupe, privée et masqué.
+
+**Fiche** — `src/app/components/recipe-detail-modal/recipe-detail-modal.spec.ts`, bloc « badge de
+visibilité » (+5) : badge de groupe unique, parties et infobulle exactes, placé **après** le `h2`
+du titre ; « Privée » (cadenas) pour l’autrice ; aucun badge sur une publique ; bandeau « Masqué »
+(`role="note"`) et badge du groupe ensemble ; axe sans violation.
+
+**Mes recettes** — `src/app/features/account/ui/my-recipes-page.spec.ts`, bloc « visibilité de
+chaque recette » (+5) : cartes `[['Publique'], ['Groupe Famille Martin'], ['Privée']]` dans
+l’ordre servi ; parties et infobulle du badge de groupe ; « Publique » lu, icône éventuelle
+masquée ; recette de groupe masquée `[1, ['Groupe Famille Martin']]`, toujours ouvrable ; axe
+sans violation avec les trois visibilités.
+
+Harnais (qa) : `src/app/shared/ui/testing/visibility-badges.ts` (`visibilityBadgesIn`,
+`visibilityLabelsIn` = texte lu hors `aria-hidden`, `visibilityBadgeParts`, `visibilityBadgeTitle`) ;
+builders front `FAMILLE_MARTIN`, `aGroupRecipe(group, overrides)`, `aPrivateRecipe(overrides)`
+(`recipe.builder.ts`) ; `cardOf` du catalogue remonté au niveau du fichier (+ `cardsOf`) pour être
+partagé avec le bloc « recette masquée », sans changement de comportement.
+
+Verts dès le RED, gardés : « aucun badge » d’une publique au catalogue et sur la fiche (2 cas).
+
+Sweeps : nouveau rendu, aucun contrat existant ne change de valeur. `grep` des suites qui rendent
+une carte de recette (`catalog-page`, `recipe-detail-modal`, `my-recipes-page`, `similar-recipes`,
+`my-favorites-page`) : aucune ne compare le texte complet d’une carte ni le nom accessible du
+`role="button"` d’une carte de grille ; le seul badge ajouté sur une recette publique (« Publique »,
+`/compte/recettes`) n’est lu que par les titres `h3` et les noms de boutons de cette suite, inchangés.
+Aucun état seedé ne change de sens (le builder rend déjà `visibility` publique par défaut).
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 1 erreur `TS2307 './visibility-label'`
+(`src/app/shared/ui/visibility-label.ts`, `visibilityLabel(visibility, { showPublic })`) ;
+`tsconfig.app.json` vert ; lint : 6 `no-unsafe-*` en cascade dans `visibility-label.spec.ts` seul ;
+format vert. `pnpm test` complet : échec de construction attendu (`Could not resolve
+"./visibility-label"`). À faire au GREEN : `visibility-label.ts`, `visibility-badge.ts`, badge
+dans `CatalogResults`, `RowSlider`, la fiche (sous le titre) et `MyRecipesPage` (`showPublic`) ;
+bundle initial mesuré.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/shared/ui/visibility-label.spec.ts` le 2026-11-15 14:35, après `pnpm ng cache clean` :
+front 18 failed / 2421 total ; `pnpm run test:server` 2688 / 2688 verts). Nature : `AssertionError`
+uniquement (`expected [] to deeply equal [ 'Groupe Famille Martin' ]`, `expected [ [], [], [] ] to
+deeply equal [ [ 'Publique' ], … ]`, `expected 0 to be greater than 0` sur les badges d’une carte,
+`expected Set{} …`) ; `visibility-label.spec.ts` (7 tests) non chargé jusqu’à la création du module.
+Aucune erreur de harnais. Tests existants : tous verts (2403 passés = 2401 de la tranche 4 + 2 cas
+verts dès le RED).
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
 - **Tranche 2 — lister les recettes d'un groupe (serveur)** : GREEN **SERVER** · refactor : page par clé générique (`KeysetPage`, `KeysetPageRequest`, `toKeysetPage`, `newestFirst`, `isPast`) dans `server/pagination/keyset-cursor.ts`, consommée par les stores de commentaires et de recettes (mémoire et Drizzle) ; problème `invalidCursor` partagé (`server/pagination/invalid-cursor.ts`) par les routes de commentaires et de groupe.
 - **Tranche 3 — départ, retrait, suppression rendent privé (serveur)** : GREEN 2611 passed / 2611 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : aucun (seul ajustement sous vert : `NO_GROUP_RECIPES` gardé privé dans `server/groups/group-store.ts`, son unique consommateur, au lieu de `recipe-audience.ts` : l'importer comme valeur y créait un cycle d'import avec `GroupIdSchema` qui laissait `StoredAudienceSchema` indéfini au chargement).
 - **Tranche 4 — rendre publique, réserver à un groupe (serveur)** : GREEN partiel 2687 passed / 2688 total (serveur, PGlite compris ; front 2401 / 2401) — reste rouge `refuse 403 sur une recette de démonstration sans autrice (réserver)` : la table `it.each` lit `martin` à la collecte (`undefined`), le corps envoyé est donc invalide et la route répond le 400 de validation (contrat de test à reprendre par qa) · refactor : aucun (`writeAsAuthor` et `groupUnavailable` sortis de `app.ts` par le plan, deux consommateurs chacun).
+- **Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)** : GREEN 2428 passed / 2428 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : aucun (seul ajustement sous vert : badge de la grille de résultats passé en `relative` pour s'afficher au-dessus du dégradé de la carte, constaté au navigateur).
 
 ## Verify
 
@@ -1085,4 +1155,29 @@ Tranche 4 (serveur seul, aucune surface UI). Surfaces déjà atteignables restru
   identique à celui de la route de visibilité).
 - Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `403` / `409` / `422`
   attendues ; 0 ligne `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 5 (front). Surfaces déjà atteignables restructurées : cartes de l'accueil (`RowSlider`),
+grille de recherche (`CatalogResults`), fiche (`RecipeDetailModal`) et `/compte/recettes`.
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local (inscription, lien de vérification
+  du journal de dev) ; groupes « Famille Martin », « Les cousins de la branche Martin-Lefebvre du
+  Haut-Languedoc! » et « Brouillons » ; recettes « Galette des rois » et « Tourte au confit » de
+  groupe, « Carnet de mamie » (groupe « Brouillons » quitté → privée), « Tarte publique » ;
+  connexion dans le navigateur ; accueil, recherche « badge », fiche de « Galette des rois »,
+  `/compte/recettes`, à 1280 puis 375 px ; arrêt des groupes de processus, `ss -ltnp` sans
+  écouteur sur 3000/3001/4200/4201, aucun process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : accueil, cartes de la rangée « Desserts » —
+  « Groupe Famille Martin » (icône groupe), « Groupe Les cousins de la branch… » tronqué (226 px
+  dans une carte de 288 px, `title` complet), « Privée » (cadenas), aucun badge sur « Tarte
+  publique » ; grille de recherche : 4 cartes, 3 badges, chacun au premier plan
+  (`elementFromPoint` = le badge) ; fiche : un badge « Groupe Famille Martin » après le `h2`,
+  `title` identique ; `/compte/recettes` : `Publique`, `Privée`, `Groupe Les cousins…` (tronqué),
+  `Groupe Famille Martin`. À 375 px : `scrollWidth` 375 sur l'accueil et `/compte/recettes`, chaque
+  badge contenu dans sa carte, fiche lisible. Couleurs calculées du badge : `zinc-200` sur
+  `zinc-800` (oklch 0.92 / 0.274), paire déjà au tableau du § 6 (11,74).
+- Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
+  `error`/`exception`.
 - Verdict : **PASS**.

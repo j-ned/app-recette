@@ -33,3 +33,19 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     visibility: { kind: 'public' },
     ...overrides,
   });
+
+export type GroupRef = Readonly<{ id: string; name: string }>;
+
+export const FAMILLE_MARTIN: GroupRef = {
+  id: '6f1c2b0e-4a3d-4c5e-9b7a-1d2e3f4a5b6c',
+  name: 'Famille Martin',
+};
+
+export const aGroupRecipe = (group: GroupRef, overrides: Partial<Recipe> = {}): Recipe =>
+  aRecipe({
+    ...overrides,
+    visibility: { kind: 'group', groupId: group.id, groupName: group.name },
+  });
+
+export const aPrivateRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
+  aRecipe({ ...overrides, visibility: { kind: 'private' } });

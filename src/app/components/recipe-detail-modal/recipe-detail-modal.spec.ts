@@ -18,7 +18,18 @@ import { AuthGateway } from '../../features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
 import { answerSession } from '../../features/auth/testing/auth-page.harness';
 import { aSessionBody } from '../../features/auth/testing/session-body.builder';
-import { aRecipe } from '../../features/recipes/testing/recipe.builder';
+import {
+  FAMILLE_MARTIN,
+  aGroupRecipe,
+  aPrivateRecipe,
+  aRecipe,
+} from '../../features/recipes/testing/recipe.builder';
+import {
+  visibilityBadgeParts,
+  visibilityBadgeTitle,
+  visibilityBadgesIn,
+  visibilityLabelsIn,
+} from '../../shared/ui/testing/visibility-badges';
 import { LIST, deletion } from '../../features/recipes/testing/write-failures';
 import { FavoritesGateway } from '../../features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from '../../features/favorites/infra/http-favorites.gateway';
@@ -500,5 +511,88 @@ describe('RecipeDetailModalComponent — titres similaires', () => {
         view.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent.trim()),
       ).toEqual(['Lasagnes']);
     });
+  });
+});
+
+describe('RecipeDetailModalComponent — badge de visibilité', () => {
+  const GALETTE = aGroupRecipe(FAMILLE_MARTIN, {
+    id: 'r-1',
+    title: 'Galette des rois',
+    canEdit: false,
+  });
+
+  const ficheRoot = (fixture: { nativeElement: unknown }) => fixture.nativeElement as HTMLElement;
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('affiche sous le titre le badge « Groupe Famille Martin » d’une recette de groupe', async () => {
+    const { view, fixture } = await openFicheOf(GALETTE);
+
+    const badges = visibilityBadgesIn(ficheRoot(fixture));
+
+    expect(badges.map(visibilityBadgeParts)).toEqual([
+      {
+        shown: 'Groupe Famille Martin',
+        spoken: 'Groupe Famille Martin',
+        icons: ['users-three'],
+        iconsHidden: true,
+      },
+    ]);
+    expect(badges.map(visibilityBadgeTitle)).toEqual(['Groupe Famille Martin']);
+    const [badge] = badges;
+    assert(badge, 'un badge attendu');
+    const title = view.getByRole('heading', { level: 2, name: 'Galette des rois' });
+    expect(title.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('affiche à son autrice le badge « Privée » d’une recette privée', async () => {
+    const { fixture } = await openFicheOf(
+      aPrivateRecipe({ id: 'r-1', title: 'Carnet de mamie', canEdit: true }),
+    );
+
+    expect(visibilityBadgesIn(ficheRoot(fixture)).map(visibilityBadgeParts)).toEqual([
+      { shown: 'Privée', spoken: 'Privée', icons: ['lock'], iconsHidden: true },
+    ]);
+  });
+
+  it('n’affiche aucun badge de visibilité sur une recette publique', async () => {
+    const { fixture } = await openDetailOf(true);
+
+    expect(visibilityLabelsIn(ficheRoot(fixture))).toEqual([]);
+  });
+
+  it('affiche ensemble le bandeau « Masqué » et le badge du groupe d’une recette de groupe masquée', async () => {
+    const { view, fixture } = await openFicheOf(
+      aGroupRecipe(FAMILLE_MARTIN, {
+        id: 'r-1',
+        title: 'Galette des rois',
+        canEdit: true,
+        hiddenAt: '2026-11-13T09:30:00.000Z',
+      }),
+    );
+
+    const notes = view.getAllByRole('note');
+    expect(notes).toHaveLength(1);
+    const [note] = notes;
+    assert(note, 'un bandeau attendu');
+    expect(within(note).getByText(HIDDEN_NOTICE)).toBeTruthy();
+    expect(visibilityLabelsIn(ficheRoot(fixture))).toEqual(['Groupe Famille Martin']);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec le badge du groupe', async () => {
+    const { fixture } = await openFicheOf(GALETTE);
+
+    const results = await axe.run(ficheRoot(fixture), AXE_OPTIONS);
+
+    expect(visibilityLabelsIn(ficheRoot(fixture))).toEqual(['Groupe Famille Martin']);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
   });
 });

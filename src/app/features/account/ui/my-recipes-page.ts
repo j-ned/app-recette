@@ -5,6 +5,8 @@ import type { Recipe } from '../../../core/models/recipe.model';
 import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { SessionStore } from '../../auth/session.store';
 import { recipeDeletionRequest } from '../../recipes/domain/recipe-deletion';
 import { AccountGateway } from '../domain/account.gateway';
@@ -12,7 +14,7 @@ import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
   selector: 'app-my-recipes-page',
-  imports: [RouterLink, FocusOnArrival, HiddenNotice],
+  imports: [RouterLink, FocusOnArrival, HiddenNotice, VisibilityBadge],
   template: `
     <section aria-labelledby="my-recipes-title" class="space-y-6">
       <h2
@@ -74,6 +76,9 @@ import { FocusOnArrival } from './focus-on-arrival';
                         {{ recipe.title }}
                       </button>
                     </h3>
+                    @if (visibilityLabel(recipe.visibility, { showPublic: true }); as label) {
+                      <app-visibility-badge [label]="label" />
+                    }
                   </div>
                   @if (recipe.canEdit) {
                     <button
@@ -103,6 +108,8 @@ export default class MyRecipesPage {
   private readonly session = inject(SessionStore);
   private readonly recipeService = inject(RecipeService);
   private readonly confirmations = inject(ConfirmationFacade);
+
+  protected readonly visibilityLabel = visibilityLabel;
 
   protected readonly myRecipes = rxResource({
     params: () => this.session.user()?.id,

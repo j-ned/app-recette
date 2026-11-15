@@ -8,12 +8,22 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { VisibilityBadge } from '../../shared/ui/visibility-badge';
+import { visibilityLabel } from '../../shared/ui/visibility-label';
 import { SessionStore } from '../../features/auth/session.store';
 import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation';
 
 @Component({
   selector: 'app-recipe-detail-modal',
-  imports: [FavoriteToggle, HiddenNotice, Icon, RecipeFeedback, RecipeModeration, SimilarRecipes],
+  imports: [
+    FavoriteToggle,
+    HiddenNotice,
+    Icon,
+    RecipeFeedback,
+    RecipeModeration,
+    SimilarRecipes,
+    VisibilityBadge,
+  ],
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
@@ -63,6 +73,9 @@ import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation
               >
                 {{ r.title }}
               </h2>
+              @if (visibilityLabel(r.visibility, { showPublic: false }); as label) {
+                <app-visibility-badge [label]="label" />
+              }
 
               <div class="flex flex-wrap items-center gap-3 pt-1">
                 <!-- Bouton Cuisiner -->
@@ -303,6 +316,7 @@ export class RecipeDetailModalComponent {
   private readonly confirmations = inject(ConfirmationFacade);
   protected readonly isAdmin = inject(SessionStore).isAdmin;
   protected readonly titleId = 'recipe-detail-title';
+  protected readonly visibilityLabel = visibilityLabel;
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier

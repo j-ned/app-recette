@@ -12,7 +12,7 @@ import { HttpRecipeGateway } from '../infra/http-recipe.gateway';
 import { AuthGateway } from '../../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../auth/infra/http-auth.gateway';
 import { type Reply, answerSession, networkFailure } from '../../auth/testing/auth-page.harness';
-import { aRecipe } from '../testing/recipe.builder';
+import { FAMILLE_MARTIN, aGroupRecipe, aPrivateRecipe, aRecipe } from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY } from '../testing/browser-storage';
 import { LIST, WRITE_FAILURES, type WriteFailure, deletion } from '../testing/write-failures';
 import { SessionStore } from '../../auth/session.store';
@@ -43,6 +43,12 @@ import { ProfileService } from '../../../core/services/profile.service';
 import { DEFAULT_PROFILES } from '../../../core/models/profile.model';
 import { ALL_THREE_CRITERIA_URL, CRITERIA_CATALOGUE } from '../testing/catalog-criteria';
 import { hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
+import {
+  visibilityBadgeParts,
+  visibilityBadgeTitle,
+  visibilityBadgesIn,
+  visibilityLabelsIn,
+} from '../../../shared/ui/testing/visibility-badges';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -903,6 +909,16 @@ describe('CatalogPage — critères de l’adresse', () => {
   });
 });
 
+const cardOf = (heading: HTMLElement): HTMLElement => {
+  let card = heading.parentElement;
+  while (card !== null && card.querySelector('img') === null) card = card.parentElement;
+  if (card === null) throw new Error(`Aucune carte autour de « ${heading.textContent} »`);
+  return card;
+};
+
+const cardsOf = (view: CatalogView, title: string): HTMLElement[] =>
+  view.getAllByRole('heading', { level: 3, name: new RegExp(`^${title}`) }).map(cardOf);
+
 describe('CatalogPage — recette masquée vue par son autrice', () => {
   const CLAFOUTIS = aRecipe({
     id: 'clafoutis',
@@ -913,12 +929,6 @@ describe('CatalogPage — recette masquée vue par son autrice', () => {
   });
   const CURRY = aRecipe({ id: 'curry', title: 'Curry de légumes', category: 'Saveurs du Monde' });
 
-  const cardOf = (heading: HTMLElement): HTMLElement => {
-    let card = heading.parentElement;
-    while (card !== null && card.querySelector('img') === null) card = card.parentElement;
-    if (card === null) throw new Error(`Aucune carte autour de « ${heading.textContent} »`);
-    return card;
-  };
   const badgesPerCard = (view: CatalogView, title: string) =>
     view
       .getAllByRole('heading', { level: 3, name: new RegExp(`^${title}`) })
@@ -958,6 +968,164 @@ describe('CatalogPage — recette masquée vue par son autrice', () => {
     });
 
     expect(hiddenBadgesIn(fixture.nativeElement as HTMLElement).length).toBeGreaterThan(0);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('CatalogPage — visibilité des recettes d’un membre', () => {
+  const GALETTE = aGroupRecipe(FAMILLE_MARTIN, {
+    id: 'galette',
+    title: 'Galette des rois',
+    category: 'Desserts & Douceurs',
+  });
+  const CARNET = aPrivateRecipe({ id: 'carnet', title: 'Carnet de mamie' });
+  const CURRY = aRecipe({ id: 'curry', title: 'Curry de légumes', category: 'Saveurs du Monde' });
+  const SERVED_MIX = [GALETTE, CARNET, CURRY];
+
+  const labelsPerCard = (view: CatalogView, title: string) =>
+    cardsOf(view, title).map(visibilityLabelsIn);
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('marque chaque carte d’accueil de la recette de groupe du badge « Groupe Famille Martin »', async () => {
+    const { view } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    const galette = labelsPerCard(view, 'Galette des rois');
+
+    expect(galette.length).toBeGreaterThan(0);
+    expect(galette).toEqual(galette.map(() => ['Groupe Famille Martin']));
+  });
+
+  it('marque chaque carte d’accueil de la recette privée du badge « Privée »', async () => {
+    const { view } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    const carnet = labelsPerCard(view, 'Carnet de mamie');
+
+    expect(carnet.length).toBeGreaterThan(0);
+    expect(carnet).toEqual(carnet.map(() => ['Privée']));
+  });
+
+  it('ne marque d’aucun badge de visibilité les cartes d’une recette publique', async () => {
+    const { view } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    const curry = labelsPerCard(view, 'Curry de légumes');
+
+    expect(curry.length).toBeGreaterThan(0);
+    expect(curry).toEqual(curry.map(() => []));
+  });
+
+  it('marque de leur badge les recettes de groupe et privées dans la grille de résultats', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    TestBed.inject(RecipeService).setSearchQuery('e');
+    await fixture.whenStable();
+
+    expect(
+      ['Galette des rois', 'Carnet de mamie', 'Curry de légumes'].map((title) =>
+        labelsPerCard(view, title),
+      ),
+    ).toEqual([[['Groupe Famille Martin']], [['Privée']], [[]]]);
+  });
+
+  it('montre l’icône du groupe masquée aux lecteurs d’écran et le nom complet en infobulle', async () => {
+    const { view } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    const badges = cardsOf(view, 'Galette des rois').flatMap(visibilityBadgesIn);
+
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.map(visibilityBadgeParts)).toEqual(
+      badges.map(() => ({
+        shown: 'Groupe Famille Martin',
+        spoken: 'Groupe Famille Martin',
+        icons: ['users-three'],
+        iconsHidden: true,
+      })),
+    );
+    expect(badges.map(visibilityBadgeTitle)).toEqual(badges.map(() => 'Groupe Famille Martin'));
+  });
+
+  it('montre l’icône du cadenas masquée aux lecteurs d’écran sur une recette privée', async () => {
+    const { view } = await openCatalog(flushList(SERVED_MIX), aSessionBody());
+
+    const badges = cardsOf(view, 'Carnet de mamie').flatMap(visibilityBadgesIn);
+
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.map(visibilityBadgeParts)).toEqual(
+      badges.map(() => ({ shown: 'Privée', spoken: 'Privée', icons: ['lock'], iconsHidden: true })),
+    );
+  });
+
+  it('garde le nom complet d’un long nom de groupe pour les lecteurs d’écran et l’infobulle', async () => {
+    const longName = 'Les cousins de la branche Martin-Lefebvre du Haut-Languedoc!';
+    const tourte = aGroupRecipe(
+      { ...FAMILLE_MARTIN, name: longName },
+      { id: 'tourte', title: 'Tourte au confit' },
+    );
+    const { view } = await openCatalog(flushList([tourte, CURRY]), aSessionBody());
+
+    const badges = cardsOf(view, 'Tourte au confit').flatMap(visibilityBadgesIn);
+
+    expect(badges.length).toBeGreaterThan(0);
+    expect(
+      badges.map((badge) => [visibilityBadgeParts(badge).spoken, visibilityBadgeTitle(badge)]),
+    ).toEqual(badges.map(() => [`Groupe ${longName}`, `Groupe ${longName}`]));
+  });
+
+  it('affiche comme du texte un nom de groupe qui ressemble à du HTML', async () => {
+    const hostileName = '<img src=x onerror=alert(1)>';
+    const piege = aGroupRecipe(
+      { ...FAMILLE_MARTIN, name: hostileName },
+      { id: 'piege', title: 'Tarte piégée' },
+    );
+    const { view } = await openCatalog(flushList([piege, CURRY]), aSessionBody());
+
+    const badges = cardsOf(view, 'Tarte piégée').flatMap(visibilityBadgesIn);
+
+    expect(badges.length).toBeGreaterThan(0);
+    expect(badges.map((badge) => visibilityBadgeParts(badge).spoken)).toEqual(
+      badges.map(() => `Groupe ${hostileName}`),
+    );
+    expect(badges.flatMap((badge) => Array.from(badge.querySelectorAll('img')))).toEqual([]);
+  });
+
+  it('cumule sur la carte le badge « Masqué » et celui du groupe d’une recette de groupe masquée', async () => {
+    const masquee = aGroupRecipe(FAMILLE_MARTIN, {
+      id: 'masquee',
+      title: 'Crumble masqué',
+      hiddenAt: '2026-11-13T09:30:00.000Z',
+    });
+    const { view } = await openCatalog(flushList([masquee, CURRY]), aSessionBody());
+
+    const cards = cardsOf(view, 'Crumble masqué');
+
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.map((card) => [hiddenBadgesIn(card).length, visibilityLabelsIn(card)])).toEqual(
+      cards.map(() => [1, ['Groupe Famille Martin']]),
+    );
+  });
+
+  it('ne présente aucune violation axe avec des badges de groupe, privée et masqué', async () => {
+    const masquee = aGroupRecipe(FAMILLE_MARTIN, {
+      id: 'masquee',
+      title: 'Crumble masqué',
+      hiddenAt: '2026-11-13T09:30:00.000Z',
+    });
+    const { fixture } = await openCatalog(flushList([...SERVED_MIX, masquee]), aSessionBody());
+    const root = fixture.nativeElement as HTMLElement;
+
+    const results = await axe.run(root, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(new Set(visibilityLabelsIn(root))).toEqual(new Set(['Groupe Famille Martin', 'Privée']));
     expect(
       results.violations.map(
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,

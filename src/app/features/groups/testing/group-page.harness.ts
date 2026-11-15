@@ -1,5 +1,13 @@
+import { HttpBackend, type HttpRequest } from '@angular/common/http';
+import {
+  type EnvironmentProviders,
+  type Provider,
+  inject,
+  provideAppInitializer,
+} from '@angular/core';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
+import { type MockInstance, vi } from 'vitest';
 import type { GroupDetail } from '../../../core/models/group.model';
 import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 import { openAccountApp } from '../../account/testing/account-app.harness';
@@ -74,10 +82,40 @@ export const normalized = (element: Element): string =>
   element.textContent.replace(/\s+/g, ' ').trim();
 export const compact = (text: string): string => text.replace(/\s+/g, '');
 
-export const openGroup = async (detail: GroupDetail, session: object = ANA_SESSION) => {
-  const app = await openAccountApp(GROUP_URL, session, [
-    { request: isGroupRead(GROUP_ID), reply: serveJson(detail) },
-  ]);
+// Journal de tout ce qui part vers le réseau, réponses du harnais comprises.
+export const recordRequests = () => {
+  let handle: MockInstance<HttpBackend['handle']> | null = null;
+  const provider = provideAppInitializer(() => {
+    handle = vi.spyOn(inject(HttpBackend), 'handle');
+  });
+  const sent = (): HttpRequest<unknown>[] => handle?.mock.calls.map(([req]) => req) ?? [];
+  return { provider, sent };
+};
+
+export const isCatalogueRead = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'GET' &&
+  new URL(req.urlWithParams, 'http://localhost').pathname === '/api/recipes';
+
+/** Lectures du catalogue parties après la dernière requête reconnue ; `null` si elle n'est jamais partie. */
+export const catalogueReadsAfter = (
+  sent: readonly HttpRequest<unknown>[],
+  action: (req: HttpRequest<unknown>) => boolean,
+): number | null => {
+  const at = sent.map(action).lastIndexOf(true);
+  return at === -1 ? null : sent.slice(at + 1).filter(isCatalogueRead).length;
+};
+
+export const openGroup = async (
+  detail: GroupDetail,
+  session: object = ANA_SESSION,
+  providers: readonly (Provider | EnvironmentProviders)[] = [],
+) => {
+  const app = await openAccountApp(
+    GROUP_URL,
+    session,
+    [{ request: isGroupRead(GROUP_ID), reply: serveJson(detail) }],
+    providers,
+  );
   const rows = () => within(app.main().getByRole('list')).getAllByRole('listitem');
   const rowTexts = () => rows().map((row) => compact(row.textContent));
   const toasts = (): string[] => {

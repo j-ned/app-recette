@@ -11,6 +11,7 @@ import { appConfig } from '../../../app.config';
 import { GET_SESSION, type Reply, answerSession } from '../../auth/testing/auth-page.harness';
 import { aSessionBody, aSignInResponse } from '../../auth/testing/session-body.builder';
 import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
+import { aGroupRecipePage, isAnyGroupRecipesRead } from '../../groups/testing/groups-http';
 import { aHiddenContentPage, isHiddenContentRead } from '../../moderation/testing/moderation-http';
 import { AVAILABILITY } from '../../uploads/testing/upload-http';
 import {
@@ -69,6 +70,8 @@ export async function startAccountApp(
     for (const req of httpMock.match(AVAILABILITY)) req.flush({ enabled: false });
     // La fenêtre d'ajout lit les groupes de la personne : sans réponse du test, elle n'en a aucun.
     if (router.url.startsWith(STUDIO_PATH)) for (const req of httpMock.match(GROUPS)) req.flush([]);
+    // La page d'un groupe lit ses recettes : sans réponse du test, le groupe n'en partage aucune.
+    for (const req of httpMock.match(isAnyGroupRecipesRead)) req.flush(aGroupRecipePage());
     for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
     for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
     for (const req of httpMock.match(isHiddenContentRead)) req.flush(aHiddenContentPage([]));

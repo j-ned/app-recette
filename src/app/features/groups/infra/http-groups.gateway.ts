@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { type Observable, map } from 'rxjs';
 import * as z from 'zod';
 import {
@@ -19,10 +19,12 @@ import {
   LeftGroupSchema,
   type UpdateGroupInput,
 } from '../../../core/models/group.model';
+import { type GroupRecipePage, GroupRecipePageSchema } from '../../../core/models/recipe.model';
 import { GroupsGateway } from '../domain/groups.gateway';
 
 const GROUPS_PATH = '/api/groups';
 const INVITATIONS_PATH = '/api/invitations';
+const RECIPES_PAGE_SIZE = 12;
 
 const GroupSummariesSchema = z.array(GroupSummarySchema).readonly();
 
@@ -93,5 +95,14 @@ export class HttpGroupsGateway implements GroupsGateway {
     return this.http
       .post<unknown>(`${INVITATIONS_PATH}/accept`, { token })
       .pipe(map((body) => JoinedGroupSchema.parse(body)));
+  }
+
+  recipes(id: string, cursor: string | null): Observable<GroupRecipePage> {
+    const limited = new HttpParams().set('limit', RECIPES_PAGE_SIZE);
+    return this.http
+      .get<unknown>(`${groupPath(id)}/recipes`, {
+        params: cursor === null ? limited : limited.set('cursor', cursor),
+      })
+      .pipe(map((body) => GroupRecipePageSchema.parse(body)));
   }
 }

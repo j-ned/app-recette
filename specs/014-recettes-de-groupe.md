@@ -1159,6 +1159,105 @@ contient le statut de l'import Marmiton qui précède l'envoi, déjà épinglé 
 stricte sur un tableau d'un élément échoue toujours si un statut « ajoutée au catalogue » ou
 « partagée avec … » s'y ajoute. `pnpm run test` le 2026-11-15 15:38 : 2447 / 2447.
 
+### Tranche 7 — recettes sur la page du groupe (front)
+
+Contrat fixé ici (le plan laisse ouverts cinq détails) : la section est une `region` nommée
+« Recettes du groupe » (`h2`), **avant** « Membres » ; chaque carte est un `listitem` portant
+**un seul** bouton, nommé par le **titre seul**, et dont le texte lu est, dans l'ordre, titre,
+catégorie, durée (« 35 min »), sans badge de visibilité (redondant sur la page du groupe) ;
+le client demande `limit=12` explicitement, sans `cursor` à la première page ; le statut de
+chargement dit « Chargement des recettes… » ; « Afficher plus de recettes » est décrit par
+« N recettes affichées » ; un échec de **première** page s'annonce dans la section (`alert`
+« Les recettes du groupe n’ont pas pu être chargées. » + « Réessayer », aucun toast), un échec
+de **page suivante** par un toast d'erreur (`failureNotice`, précédent des commentaires), liste
+gardée. L'état vide ne rend **ni liste ni bouton** (les suites existantes de la page du groupe
+comptent sur une seule `list` et, pour un membre, sur le seul bouton « Quitter le groupe »).
+
+**Pur** — `src/app/features/groups/domain/group-recipe-card.spec.ts` (+6) : `toGroupRecipeCard`
+→ `{ id, title, imageUrl, category, minutesLabel: '35 min', hidden: false }` (`toStrictEqual`) ;
+durée = préparation + cuisson (`it.each` 0/0, 0/45, 90/0, 25/160) ; `hidden` vrai pour une
+recette masquée.
+
+**Gateway** — `src/app/features/groups/infra/http-groups.gateway.spec.ts`, bloc « les recettes
+d’un groupe » (+4) : première page `GET /api/groups/:id/recipes` `{ cursor: null, limit: '12' }`,
+page rendue telle que servie ; page suivante au curseur, `limit` 12 ; identifiant encodé
+(`/api/groups/a%2Fb%3Fc/recipes`) ; corps hors schéma → `ZodError`.
+
+**Section** — `src/app/features/groups/ui/group-recipes.spec.ts` (+25, application réelle à
+`/groupes/:id`, `HttpTestingController`) :
+
+- lecture : première requête `{ cursor: null, limit: '12' }` ; statut « Chargement des
+  recettes… » sans liste pendant la lecture, disparu ensuite ; ordre servi gardé (`Soupe`,
+  `Blanquette`, `Tarte`) ; texte de carte exact ; boutons nommés par le titre ; recette masquée
+  de l'autrice : `hiddenBadgesIn` `[1, 0]`, toujours ouvrable ; vide : message exact, ni liste ni
+  « Afficher plus » ;
+- ouverture : clic sur « Soupe au pistou » → fiche du shell (« Fermer », `h2` du titre, synopsis
+  de la recette complète), URL inchangée ;
+- « Afficher plus » : 12 + 12 + 2 = 26 titres exacts dans l'ordre (aucun doublon), bouton retiré
+  en fin ; requête `{ cursor: 'suite-1', limit: '12' }` ; description « 12 » puis « 15 recettes
+  affichées » ; focus sur le bouton de la 13ᵉ recette ; double clic → une seule requête ; échec →
+  toast « Erreur : Le service est indisponible. Réessayez plus tard. », 12 titres gardés, même
+  curseur redemandé ;
+- échec de première page (500 et panne réseau, `it.each`) : `alert` exacte, « Réessayer », aucune
+  carte ni toast, `h1` du groupe toujours là ; « Réessayer » relit la première page ;
+- retrait d'un membre par la propriétaire (CA7, ajouté à la tranche sur arbitrage de la session
+  principale) : retrait accepté → **une seule** relecture de la liste après le `DELETE`, depuis la
+  première page (`{ cursor: null, limit: '12' }`), la recette de Bob (« Galette de Bob ») n'est
+  plus affichée, seule « Soupe au pistou » reste ; retrait annulé ou refusé (403) → aucune
+  relecture, les deux recettes restent ;
+- changement de groupe (`/groupes/<jeudi>`) : première page du nouveau groupe, aucune recette du
+  précédent, pas de « Afficher plus » ;
+- accessibilité : `h2` « Recettes du groupe » puis « Membres (3 sur 30) » ; axe WCAG 2.2 AA sans
+  violation (liste à compléter avec recette masquée, vide, échec ; `it.each`).
+
+**Catalogue relu** — `group-page.spec.ts`, bloc « catalogue relu après un changement d’adhésion »
+(+5) et `invitation-page.spec.ts` (+2), par le journal des requêtes envoyées (`recordRequests`) :
+exactement **une** lecture `GET /api/recipes` partie **après** le départ, le retrait d'un membre,
+la suppression du groupe et l'adhésion acceptés ; aucune après un départ annulé, un retrait
+refusé (403) ou une adhésion refusée (404 `INVITATION_INVALID`).
+
+Verts dès le RED, gardés (3) : les trois cas « ne relit pas le catalogue » (ils empêchent une
+relecture inconditionnelle). Les deux cas « ne relit pas la liste » échouent au RED à l'arrivée
+(première page jamais demandée) et deviendront des gardes du même type au GREEN.
+
+Harnais (qa) : `groups-http.ts` gagne `groupRecipesReadOf`, `isGroupRecipesRead(id, cursor)`,
+`isAnyGroupRecipesRead`, `aGroupRecipePage(items, nextCursor)` (`GroupRecipePageSchema.parse`) ;
+`group-page.harness.ts` gagne `isCatalogueRead`, `catalogueReadsAfter` et un paramètre
+`providers` à `openGroup`.
+
+Adaptation mécanique : `invitation-page.spec.ts` — `recordRequests` remonté tel quel dans
+`group-page.harness.ts` (1 définition déplacée, imports repointés), aucune valeur attendue
+modifiée. Sweep d'état seedé : toute suite qui affiche `/groupes/:id` (`group-page`,
+`invitation-page` après adhésion, `groups-page` après création, `invitation-panel`) verra une
+lecture de recettes en vol qui retient `whenStable`. Réponse tolérante `aGroupRecipePage()`
+(vide) ajoutée à `answerBackground` d'`account-app.harness.ts`, ciblée sur
+`GET /api/groups/:id/recipes` seul (sans effet tant que la requête n'existe pas) ; les tests de la
+tranche répondent eux-mêmes avant toute attente de stabilité. `app.spec.ts` n'ouvre aucune page
+de groupe (non concerné). Bundle : la section vit sous la route paresseuse `groupes` (déjà
+épinglée par `app.routes.spec.ts`) ; poids initial mesuré au GREEN (`pnpm build`), hors suite.
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 5 erreurs — `TS2307 './group-recipe-card'`
+(`src/app/features/groups/domain/group-recipe-card.ts`, `toGroupRecipeCard`) et 4 × `TS2339
+'recipes'` sur `HttpGroupsGateway` (`GroupsGateway.recipes(id, cursor)` + implémentation HTTP) ;
+lint : 13 `no-unsafe-*` en cascade dans ces deux specs seules ; `tsconfig.app.json` et
+`tsconfig.server.json` verts ; format vert. Le constructeur Angular type-checke les specs : ces
+deux fichiers sont exclus du run jusqu'au GREEN. À faire au GREEN : ces deux symboles,
+`GroupRecipesFacade`, `GroupRecipes` dans `GroupPage`, `RecipeService.reloadCatalogue()` dans
+`GroupFacade` (départ, retrait, suppression) et `InvitationFacade` (adhésion), relecture de la
+liste du groupe depuis la première page après un retrait de membre accepté (et seulement
+alors).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/features/groups/domain/group-recipe-card.spec.ts --exclude
+src/app/features/groups/infra/http-groups.gateway.spec.ts` le 2026-11-15 16:18, après `pnpm ng
+cache clean` : front 29 failed / 2453 total). Nature : 25 × `Expected one matching request for
+criteria "Match by function: ", found none. Requests received are: GET /api/me/favorites, GET
+/api/recipes` (la page ne lit pas encore les recettes du groupe ; assertion de
+`HttpTestingController`), 4 × `AssertionError: expected +0 to be 1` (aucune relecture du
+catalogue) ; les 6 tests purs et les 4 tests du gateway non chargés jusqu'au GREEN. Aucune erreur
+de harnais. Tests existants : tous verts (2424 passés = 2421 hors gateway exclu + 3 cas verts dès
+le RED) ; serveur non touché.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1167,6 +1266,7 @@ stricte sur un tableau d'un élément échoue toujours si un statut « ajoutée 
 - **Tranche 4 — rendre publique, réserver à un groupe (serveur)** : GREEN partiel 2687 passed / 2688 total (serveur, PGlite compris ; front 2401 / 2401) — reste rouge `refuse 403 sur une recette de démonstration sans autrice (réserver)` : la table `it.each` lit `martin` à la collecte (`undefined`), le corps envoyé est donc invalide et la route répond le 400 de validation (contrat de test à reprendre par qa) · refactor : aucun (`writeAsAuthor` et `groupUnavailable` sortis de `app.ts` par le plan, deux consommateurs chacun).
 - **Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)** : GREEN 2428 passed / 2428 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : aucun (seul ajustement sous vert : badge de la grille de résultats passé en `relative` pour s'afficher au-dessus du dégradé de la carte, constaté au navigateur).
 - **Tranche 6 — créer une recette pour un groupe (front)** : GREEN partiel 2446 passed / 2447 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `signale un groupe devenu indisponible et garde la fenêtre remplie, groupe compris` sur `expect(studio.statuses()).toStrictEqual([])` : le toast d'import (« Recette « … » importée … », `success`, région polie) reste annoncé, comme l'épingle le test existant « Fenêtre d’ajout » (`statuses()` = `[Succès : …importée…]`) ; un échec n'annonce qu'en région assertive (contrat de test à reprendre par qa) · refactor : `PHOTO_REFUSALS`/`photoRefusal` renommés `CODED_REFUSALS`/`codedRefusal` (la table porte désormais `GROUP_UNAVAILABLE`) ; valeur « Tout le monde » écrite en littéral `''` dans `VisibleToField` (constante à un seul site retirée). Bundle initial 673,78 → 601,92 kB (fenêtre d'ajout en chunk paresseux de 24,45 kB).
+- **Tranche 7 — recettes sur la page du groupe (front)** : GREEN 2489 passed / 2489 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : `RecipeService` injecté sous le nom `recipeService` (et non `recipes`) dans `GroupFacade` et `InvitationFacade`, pour ne pas le confondre avec la section des recettes. Bundle initial 601,92 → 601,73 kB (section sous la route paresseuse `groupes`).
 
 ## Verify
 
@@ -1298,4 +1398,30 @@ cousins']`, « Tout le monde » sélectionnée, aucun `aria-describedby` ; publi
   les champs « Quantité » des ingrédients débordent de la fenêtre à 375 px (lignes non touchées).
 - Console : navigateur, une seule erreur, le `422` attendu (« Failed to load resource … 422 ») ;
   API : 0 ligne `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 7 (front). Surfaces déjà atteignables restructurées : `/groupes/:id` (nouvelle section avant
+« Membres »), départ, retrait d'un membre, suppression du groupe et adhésion (relecture du
+catalogue) ; surface nouvelle : « Recettes du groupe ».
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt, supprimé) ; comptes de test locaux Ana (propriétaire) et
+  Bob (membre par lien d'invitation) ; groupe « Famille Verif » avec 13 recettes d'Ana et 2 de Bob,
+  groupe « Groupe vide » ; connexion d'Ana dans le navigateur à 1280 px ; « Afficher plus de
+  recettes » ; ouverture de « Recette Ana n°03 » ; retrait de Bob confirmé ; « Groupe vide » ;
+  page du groupe à 375 px ; arrêt des groupes de processus, `ss -ltnp` sans écouteur sur
+  3000/3001/4200/4201, aucun process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : `h2` « Recettes du groupe » puis « Membres (2 sur 30) » ; 12 cartes (image, titre, catégorie, durée), « 12 recettes affichées » ; après « Afficher
+  plus » 15 titres sans doublon, focus sur « Recette Ana n°03 » (13ᵉ), bouton retiré, requête
+  `?limit=12&cursor=…` ; clic sur une carte → fiche du shell (`h2` « Recette Ana n°03 »), URL
+  inchangée ; retrait de Bob → `DELETE …/members/… 204`, toast « Succès : Bob Verif a été retiré
+  du groupe. », une seule relecture `GET …/recipes?limit=12` puis `GET /api/recipes` (catalogue),
+  liste repartie de la première page sans « Galette de Bob n°1/2 » ; « Groupe vide » : « Aucune
+  recette n’est encore partagée avec ce groupe. », ni liste ni bouton. À 375 px : `scrollWidth`
+  375, section 16–359 px, 0 carte qui déborde. Couleurs : titres `white`, métadonnées `zinc-400`
+  sur `zinc-900/60` (paire déjà employée par la liste des membres).
+- Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
+  `error`/`exception`. Constat hors tranche, préexistant (fiche du shell) : `Échap` ne ferme pas la
+  fiche et sa fermeture ne rend pas le focus à la carte ouvrante.
 - Verdict : **PASS**.

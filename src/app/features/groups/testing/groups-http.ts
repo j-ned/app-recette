@@ -11,6 +11,7 @@ import {
   IssuedInvitationSchema,
   JoinedGroupSchema,
 } from '../../../core/models/group.model';
+import { GroupRecipePageSchema, type Recipe } from '../../../core/models/recipe.model';
 import type { ExpectedRequest } from '../../account/testing/account-app.harness';
 import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
 
@@ -61,6 +62,37 @@ export const isInvitationRevocation =
   (id: string) =>
   (req: HttpRequest<unknown>): boolean =>
     req.method === 'DELETE' && urlOf(req).pathname === `${groupPath(id)}/invitation`;
+
+export interface GroupRecipesRead {
+  readonly groupId: string;
+  readonly cursor: string | null;
+  readonly limit: string | null;
+}
+
+const GROUP_RECIPES_PATH = /^\/api\/groups\/([^/]+)\/recipes$/;
+
+/** Lecture d'une page de recettes de groupe, l'identifiant du groupe tel qu'il figure dans l'adresse. */
+export function groupRecipesReadOf(req: HttpRequest<unknown>): GroupRecipesRead | null {
+  if (req.method !== 'GET') return null;
+  const url = urlOf(req);
+  const groupId = GROUP_RECIPES_PATH.exec(url.pathname)?.[1];
+  if (groupId === undefined) return null;
+  return {
+    groupId,
+    cursor: url.searchParams.get('cursor'),
+    limit: url.searchParams.get('limit'),
+  };
+}
+
+export const isAnyGroupRecipesRead = (req: HttpRequest<unknown>): boolean =>
+  groupRecipesReadOf(req) !== null;
+
+export const isGroupRecipesRead =
+  (id: string, cursor: string | null = null) =>
+  (req: HttpRequest<unknown>): boolean => {
+    const read = groupRecipesReadOf(req);
+    return read?.groupId === encodeURIComponent(id) && read.cursor === cursor;
+  };
 
 const INVITATIONS_PATH = '/api/invitations';
 
@@ -187,3 +219,10 @@ export const noContent: Reply = (req) => {
 
 export const groupProblem = (status: number, code: string, title = 'Refus'): Reply =>
   refuse(status, { type: 'about:blank', title, status, code });
+
+export type GroupRecipePageBody = z.infer<typeof GroupRecipePageSchema>;
+
+export const aGroupRecipePage = (
+  items: readonly Recipe[] = [],
+  nextCursor: string | null = null,
+): GroupRecipePageBody => GroupRecipePageSchema.parse({ items, nextCursor });

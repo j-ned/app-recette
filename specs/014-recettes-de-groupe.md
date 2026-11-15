@@ -819,10 +819,102 @@ function` (20 cas du contrat) ; fichier `server/pagination/keyset-cursor.spec.ts
 déplacement). Aucune erreur de harnais. Tests existants : tous verts (2515 passés = 2526 de la
 tranche 1 − 16 tests du curseur déplacé − la garde d'inventaire, désormais rouge + 6 sondes 404).
 
+### Tranche 3 — départ, retrait, suppression rendent privé (serveur)
+
+Scène de contrat : la scène d'audience des tranches 1-2, plus une recette de Cléo dans « Famille
+Martin », et Ana membre des « Amis du jeudi » de Bob où chacun partage une recette. Audiences lues
+par identifiant sans restriction, écrites en clair pour les cinq recettes de groupe.
+
+**Contrat** — `server/group-recipe-release.spec.ts` (+10 × mémoire / Postgres, +1 Postgres) :
+
+- `leave` simple (Cléo) : `{ kind: 'left' }` ; sa recette `private`, celles d'Ana et des Amis du
+  jeudi inchangées.
+- `leave` avec transmission (Ana) : `{ kind: 'transferred', to: Cléo }` ; ses deux recettes de
+  Martin `private` (dont la masquée), celle de Cléo reste à Martin, celle d'Ana aux Amis du jeudi
+  aussi.
+- `leave` du dernier membre : `{ kind: 'group-deleted' }` ; les trois recettes de Martin `private`,
+  l'autre groupe intact.
+- `removeMember` (Ana retire Cléo) : `{ kind: 'removed' }` ; seule la recette de Cléo `private`.
+- `remove` (Ana supprime Martin) : `{ kind: 'done' }` ; recettes de chaque auteur `private`, autre
+  groupe intact.
+- `leaveAll` (Ana) : plus aucun groupe ; ses recettes `private` dans **chacun** de ses groupes,
+  celle de Cléo reste à Martin, celle de Bob aux Amis du jeudi.
+- Autrice : la recette privatisée reste lue par Cléo (`getById`, audience `private`) et figure dans
+  « Mes recettes » avec cette audience.
+- Anciens co-membres : `getById` nul pour Ana et Admin Martin ; catalogue d'Admin Martin (membre)
+  et liste de modération (`moderator`) égaux à leurs ensembles en clair ; page du groupe d'Ana sans
+  elle.
+- Retours : après départ, page et `getById` du commentaire d'Ana vides pour Ana, commentaire
+  d'Admin Martin refusé ; `tally` nul et `cast` refusé pour Admin Martin ; son favori n'est plus
+  listé ; Cléo garde le commentaire d'Ana sous sa recette et le décompte `{ up: 1, down: 0 }`.
+- Retour au groupe : Cléo qui rejoint par un nouveau lien ne retrouve pas sa recette (`private`,
+  absente de la page du groupe).
+- **Atomicité** (Postgres) : un déclencheur `BEFORE DELETE ON group_members` qui lève fait rejeter
+  `leave` (cause « retrait d’adhésion refusé ») ; la ligne de la recette reste `group` / groupe,
+  Cléo reste membre ; déclencheur retiré, le même `leave` rend `left` et la ligne devient
+  `private` / `NULL` (clé composite non violée). Le sens inverse (privatisation en échec,
+  adhésion gardée) n'est pas testé : la clé composite l'impose déjà.
+
+**Routes** — `server/groups/group-recipe-release-routes.spec.ts` (+5, `groupRecipesScene`,
+sessions réelles) : `DELETE …/membership` de Cléo → 200 `{ outcome: 'left' }`, sa fiche
+`private` pour elle, 404 pour Ana, absente du catalogue et de la page du groupe d'Ana ; départ de
+la propriétaire → 200, fiche `private` pour Ana, 404 pour Cléo, page du groupe de Cléo = sa seule
+recette ; dernier départ → `{ outcome: 'group-deleted' }`, deux fiches `private` ; retrait de
+Cléo → 204, sa fiche `private`, 404 pour Ana, celle d'Ana `group` ; suppression du groupe → 204,
+chaque fiche `private` pour son autrice, 404 croisés.
+
+**Effacement** :
+
+- `server/account/account-erasure.spec.ts` (+1 × mémoire / Postgres) : `eraseAccountData` d'une
+  autrice de recette de groupe → ses recettes effacées, celle de Cléo reste à « Famille Martin »
+  (audience exacte), Cléo propriétaire.
+- `server/account/account-deletion.spec.ts` (+1 × mémoire / Postgres) : suppression par
+  l'utilisatrice → 200, sa recette 404 pour Bob, page du groupe de Bob = sa seule recette.
+- `server/admin/admin-account-delete.spec.ts` (+1, Postgres) : suppression par l'admin → 204,
+  même attendu.
+- Les deux cas mémoire sont verts dès le RED : la recette de l'autrice est effacée juste après
+  `leaveAll`, aucune différence observable en fin d'effacement ; la privatisation mémoire par
+  `leaveAll` est prouvée par le contrat. Ils gardent l'issue complète de l'effacement.
+
+Adaptation mécanique : `account-erasure.spec.ts` et `account-deletion.spec.ts` (2 harnais mémoire)
+passent de `createInMemoryStore()` + `createInMemoryGroupStore()` à la paire
+`createInMemoryRecipesAndGroups()` — 3 sites repointés, aucune valeur attendue modifiée.
+
+Harnais (qa) : `server/testing/group-audience.ts` exporte `pgliteAudienceHarness` (avec `db`) et
+`createdInGroup` accepte un auteur (Ana par défaut) ; helpers locaux `shareWith` (création de
+groupe par `POST /api/recipes`) dans les deux scènes d'effacement HTTP.
+
+Sweeps : la sémantique de « retirer une adhésion » change. `grep` des départs / retraits /
+suppressions / `leaveAll` dans les suites qui seedent des recettes de groupe
+(`group-audience.spec`, `group-recipe-creation.spec`, `group-recipes-routes.spec`,
+`group-recipe-reads.spec`, `testing/group-audience.ts`) : aucun ne retire l'adhésion d'un auteur
+de recette de groupe (Ève, Bob partent sans recette) ; `migrations.spec.ts` (`DELETE` brut refusé,
+effacement en une instruction) reste vrai ; `group-store.spec.ts` et les scènes d'effacement
+existantes n'ont aucune recette de groupe. `markPrivate` reste valable. Aucun contrat existant ne
+change de valeur.
+
+À faire au GREEN : `GroupRecipeRelease` + `NO_GROUP_RECIPES` (`recipe-audience.ts`),
+`createInMemoryGroupStore(release)` (privatisation avant chaque retrait d'adhésion, y compris
+`dropGroup`), câblage dans `createInMemoryRecipesAndGroups`, `privatizeGroupRecipes(tx, groupId,
+author)` (`server/db/visibility.ts`) dans `leave` (les trois cas), `removeMember` et `remove` du
+store Drizzle, après le verrou du groupe et avant le `DELETE`. Aucun scaffold de type : typecheck
+(`app`, `spec`, `server`), lint et format verts.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check && pnpm
+lint && pnpm typecheck && pnpm test && pnpm test:server` le 2026-11-15 12:36, après `pnpm ng cache
+clean` : serveur 29 failed / 2611 total ; front 2401 / 2401 verts). Nature : `AssertionError`
+(audiences `group` au lieu de `private`, recette encore lue par les co-membres, `expected 500 to be
+200` / `204` sur les routes et les suppressions de compte, `promise rejected … instead of
+resolving`) ; en Postgres, le store lève la violation `recipes_group_author_membership_fk`
+(`23503`, 11 cas) ; en mémoire, `Recette rattachée à un groupe inexistant` (2 cas, groupe supprimé
+sans privatisation). Aucune erreur de harnais. Tests existants : tous verts (2582 passés = 2564 de
+la tranche 2 + 16 du curseur désormais chargés + 2 cas mémoire d'effacement).
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
 - **Tranche 2 — lister les recettes d'un groupe (serveur)** : GREEN **SERVER** · refactor : page par clé générique (`KeysetPage`, `KeysetPageRequest`, `toKeysetPage`, `newestFirst`, `isPast`) dans `server/pagination/keyset-cursor.ts`, consommée par les stores de commentaires et de recettes (mémoire et Drizzle) ; problème `invalidCursor` partagé (`server/pagination/invalid-cursor.ts`) par les routes de commentaires et de groupe.
+- **Tranche 3 — départ, retrait, suppression rendent privé (serveur)** : GREEN 2611 passed / 2611 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : aucun (seul ajustement sous vert : `NO_GROUP_RECIPES` gardé privé dans `server/groups/group-store.ts`, son unique consommateur, au lieu de `recipe-audience.ts` : l'importer comme valeur y créait un cycle d'import avec `GroupIdSchema` qui laissait `StoredAudienceSchema` indéfini au chargement).
 
 ## Verify
 
@@ -858,4 +950,27 @@ cursor`) ; page de groupe sans session `401` ; `200`, `cache-control: no-store`,
 - Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `404` attendues ; une
   seule ligne `ERROR [Better Auth]: Invalid origin` due à un premier essai avec une `Origin`
   non autorisée (refus attendu, rejoué avec l'origine de dev) — aucune erreur applicative.
+- Verdict : **PASS**.
+
+Tranche 3 (serveur seul, aucune surface UI). Surfaces déjà atteignables restructurées : `DELETE
+/api/groups/:id` (suppression du groupe), `DELETE /api/groups/:id/membership` (départ, dont le
+dernier membre), retrait d'un membre et effacement de compte (`leaveAll`) — toutes privatisent
+désormais les recettes de groupe concernées avant de retirer l'adhésion.
+
+- Étapes : `DATABASE_URL= PORT=3001 pnpm exec tsx server/index.ts` (store mémoire, aucune base
+  Neon) ; compte de test local (inscription, lien de vérification du journal de dev) ; groupe
+  « Groupe supprime » + recette créée pour lui (`POST /api/recipes`, `visibleTo` de groupe), `DELETE
+/api/groups/:id` ; groupe « Groupe quitte » + recette, `DELETE /api/groups/:id/membership` de
+  l'unique membre ; relecture des deux fiches par l'autrice et sans session, catalogue public,
+  « Mes recettes », « Mes groupes » ; arrêt du groupe de processus, `ss -ltnp` sans écouteur sur
+  3000/3001/4200/4201.
+- Capture (sortie) : avant suppression `{"kind": "group", …, "groupName": "Groupe supprime"}` →
+  `DELETE /api/groups/:id 204` → `{"kind": "private"}` ; avant départ `{"kind": "group", …}` →
+  `200 {"outcome":"group-deleted"}` → `{"kind": "private"}` ; catalogue public sans les deux
+  recettes (`True`) ; fiche sans session `404` ; « Mes recettes » les liste ; « Mes groupes » `[]`.
+  Sans la tranche, la relecture levait « Recette rattachée à un groupe inexistant » (500).
+- Console : `Store : mémoire`, `API démarrée sur http://localhost:3001`, `200` / `201` / `204` /
+  `302` attendus ; aucune ligne d'erreur (0 `error`/`exception`). Trois `400` et deux `404` viennent
+  d'un premier essai du script (création de groupe sans `description`, puis identifiants vides),
+  rejoué correctement — aucune erreur applicative.
 - Verdict : **PASS**.

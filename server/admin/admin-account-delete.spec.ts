@@ -26,6 +26,7 @@ import { aCreateGroupInput } from '../testing/group-builder.js';
 import {
   createGroup,
   groupPath,
+  groupRecipesPath,
   groupsPath,
   invitationPreviewPath,
   issueLink,
@@ -71,6 +72,7 @@ const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompa
 
 const CreatedRecipeSchema = z.object({ id: z.string() });
 const RecipeIdsSchema = z.array(z.object({ id: z.string() }));
+const GroupPageIdsSchema = z.object({ items: RecipeIdsSchema });
 const FavoritesBodySchema = z.object({ recipeIds: z.array(z.string()) });
 const TotpUriSchema = z.object({ totpURI: z.string().startsWith('otpauth://totp/') });
 
@@ -149,6 +151,15 @@ async function publish(member: TestSession, title: string, imageUrl?: string): P
   const input = aCreateRecipeInput(imageUrl === undefined ? { title } : { title, imageUrl });
   const res = await member.request('/api/recipes', json('POST', input));
   assert(res.status === 201, `création refusée (${String(res.status)})`);
+  return CreatedRecipeSchema.parse(await res.json()).id;
+}
+
+async function shareWith(member: TestSession, groupId: string, title: string): Promise<string> {
+  const res = await member.request(
+    '/api/recipes',
+    json('POST', { ...aCreateRecipeInput({ title }), visibleTo: { kind: 'group', groupId } }),
+  );
+  assert(res.status === 201, `création pour le groupe refusée (${String(res.status)})`);
   return CreatedRecipeSchema.parse(await res.json()).id;
 }
 
@@ -438,6 +449,25 @@ describe('DELETE /api/admin/accounts/:id — supprimer un compte', () => {
     expect(
       (await dora.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink }))).status,
     ).toBe(404);
+  });
+
+  it('efface un auteur de recettes de groupe et laisse au groupe transmis celle d’un autre membre', async () => {
+    const bob = await openSession(scene, BOB);
+    const carl = await openSession(scene, CARL);
+    const family = await createGroup(bob, aCreateGroupInput({ name: 'Famille Martin' }));
+    await joinWith(carl, await issueLink(bob, family));
+    const bobRecipe = await shareWith(bob, family, 'Gratin de Bob');
+    const carlRecipe = await shareWith(carl, family, 'Quiche de Carl');
+
+    const res = await deleteAccount(admin, bob.userId);
+
+    expect(res.status).toBe(204);
+    expect((await carl.request(`/api/recipes/${bobRecipe}`)).status).toBe(404);
+    const page = await carl.request(groupRecipesPath(family));
+    expect(page.status).toBe(200);
+    expect(GroupPageIdsSchema.parse(await page.json()).items.map(({ id }) => id)).toEqual([
+      carlRecipe,
+    ]);
   });
 
   it('déconnecte le compte supprimé, qui ne peut plus se connecter', async () => {

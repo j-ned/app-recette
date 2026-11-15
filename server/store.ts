@@ -19,6 +19,7 @@ import {
 import {
   canReadRecipe,
   type GroupDirectory,
+  type GroupRecipeRelease,
   NO_GROUPS,
   StoredAudienceSchema,
 } from './recipes/recipe-audience.js';
@@ -162,6 +163,16 @@ class InMemoryStore implements RecipeStore {
     return Promise.resolve();
   }
 
+  privatize(groupId: GroupId, author: UserId | 'every-author'): void {
+    this.recipes = this.recipes.map((r) =>
+      r.audience.kind === 'group' &&
+      r.audience.groupId === groupId &&
+      (author === 'every-author' || r.ownerId === author)
+        ? { ...r, audience: { kind: 'private' } }
+        : r,
+    );
+  }
+
   private insert(
     data: CreateRecipeInput,
     ownerId: UserId,
@@ -215,7 +226,9 @@ class InMemoryStore implements RecipeStore {
 }
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. Sans annuaire, personne n'est membre de rien. */
-export function createInMemoryStore(directory: GroupDirectory = NO_GROUPS): RecipeStore {
+export function createInMemoryStore(
+  directory: GroupDirectory = NO_GROUPS,
+): RecipeStore & GroupRecipeRelease {
   return new InMemoryStore(directory);
 }
 

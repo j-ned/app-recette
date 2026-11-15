@@ -7,7 +7,8 @@ import {
   type UpdateGroupInput,
 } from '../../src/app/core/models/group.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
-import type { GroupDirectory } from '../recipes/recipe-audience.js';
+// Import de type seul : `recipe-audience` lit `GroupIdSchema` ici, une valeur importée en retour ferait un cycle.
+import type { GroupDirectory, GroupRecipeRelease } from '../recipes/recipe-audience.js';
 import {
   decideCreation,
   decideJoin,
@@ -169,8 +170,12 @@ type InvitationRecord = Readonly<{ groupId: GroupId; tokenHash: string; expiresA
 const lastJoinedFirst = (a: Membership, b: Membership): number =>
   a.joinedAt === b.joinedAt ? b.seq - a.seq : a.joinedAt < b.joinedAt ? 1 : -1;
 
-/** Store de développement et de test ; la prod utilise le store Drizzle. */
-export function createInMemoryGroupStore(): GroupStore & GroupDirectory {
+const NO_GROUP_RECIPES: GroupRecipeRelease = { privatize: () => undefined };
+
+/** Store de développement et de test ; la prod utilise le store Drizzle. Sans `release`, aucune recette à rendre privée. */
+export function createInMemoryGroupStore(
+  release: GroupRecipeRelease = NO_GROUP_RECIPES,
+): GroupStore & GroupDirectory {
   let groups: readonly GroupRecord[] = [];
   let memberships: readonly Membership[] = [];
   let invitations: readonly InvitationRecord[] = [];
@@ -201,6 +206,7 @@ export function createInMemoryGroupStore(): GroupStore & GroupDirectory {
     membersOf(groupId).map(({ member, role }) => ({ id: member.id, role }));
 
   const dropMembership = (groupId: GroupId, userId: UserId) => {
+    release.privatize(groupId, userId);
     memberships = memberships.filter((m) => m.groupId !== groupId || m.member.id !== userId);
   };
 
@@ -209,6 +215,7 @@ export function createInMemoryGroupStore(): GroupStore & GroupDirectory {
   };
 
   const dropGroup = (groupId: GroupId) => {
+    release.privatize(groupId, 'every-author');
     groups = groups.filter((group) => group.id !== groupId);
     memberships = memberships.filter((m) => m.groupId !== groupId);
     dropInvitationOf(groupId);

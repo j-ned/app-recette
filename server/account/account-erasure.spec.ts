@@ -12,12 +12,9 @@ import { seedRecipes } from '../db/seed-data.js';
 import { createInMemoryFavoriteStore, type FavoriteStore } from '../favorites/favorite-store.js';
 import { type CommentStore, createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
-import {
-  createInMemoryGroupStore,
-  type GroupMemberIdentity,
-  type GroupStore,
-} from '../groups/group-store.js';
-import { createInMemoryStore, type RecipeStore } from '../store.js';
+import { type GroupMemberIdentity, type GroupStore } from '../groups/group-store.js';
+import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
+import type { RecipeStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateGroupInput } from '../testing/group-builder.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
@@ -66,13 +63,13 @@ async function pgliteHarness(): Promise<ErasureHarness> {
 }
 
 function memoryHarness(): Promise<ErasureHarness> {
-  const recipes = createInMemoryStore();
+  const { store: recipes, groups } = createInMemoryRecipesAndGroups();
   return Promise.resolve({
     recipes,
     favorites: createInMemoryFavoriteStore(recipes),
     comments: createInMemoryCommentStore(recipes),
     votes: createInMemoryVoteStore(recipes),
-    groups: createInMemoryGroupStore(),
+    groups,
     dispose: () => Promise.resolve(),
   });
 }
@@ -230,5 +227,42 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     expect(await groups.previewInvitation('C'.repeat(43), cleo, at(9))).toEqual({
       kind: 'invalid',
     });
+  });
+
+  it('efface une autrice de recettes de groupe : ses recettes partent, celle de Cléo reste au groupe transmis', async () => {
+    const { groups, recipes } = harness;
+    const at = new Date(Date.UTC(2026, 10, 14, 9, 0, 0));
+    const created = await groups.create(
+      { id: ana, name: 'Ana' },
+      aCreateGroupInput({ name: 'Famille Martin' }),
+      at,
+    );
+    assert(created.kind === 'created', `création refusée (${created.kind})`);
+    const family = created.group.id;
+    await groups.issueInvitation(family, ana, {
+      tokenHash: 'A'.repeat(43),
+      at,
+      expiresAt: new Date(at.getTime() + 7 * 86_400_000),
+    });
+    await groups.join('A'.repeat(43), { id: cleo, name: 'Cléo' }, at);
+    await recipes.createInGroup(aCreateRecipeInput({ title: 'Gratin d’Ana' }), ana, family);
+    const cleoRecipe = await recipes.createInGroup(
+      aCreateRecipeInput({ title: 'Tarte de Cléo' }),
+      cleo,
+      family,
+    );
+    assert(cleoRecipe, 'recette de Cléo refusée pour le groupe');
+
+    await eraseAccountData(harness)(ana);
+
+    expect(await recipes.listOwnedBy(ana, 10)).toEqual([]);
+    expect((await recipes.getById(cleoRecipe.id, memberScope(cleo)))?.audience).toEqual({
+      kind: 'group',
+      groupId: family,
+      groupName: 'Famille Martin',
+    });
+    expect((await groups.getForMember(family, cleo))?.members).toMatchObject([
+      { id: cleo, role: 'owner' },
+    ]);
   });
 });

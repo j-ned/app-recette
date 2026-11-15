@@ -1,7 +1,9 @@
 import { and, type Column, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { QueryBuilder } from 'drizzle-orm/pg-core';
 import type { UserId } from '../auth/auth-service.js';
+import type { GroupId } from '../groups/group-store.js';
 import type { Hiding, ListScope, ReadScope } from '../moderation/read-scope.js';
+import type { AppDatabase } from './drizzle-store.js';
 import { groupMembers, recipeComments, recipes } from './schema.js';
 
 const isPublic = () => eq(recipes.visibility, 'public');
@@ -37,6 +39,23 @@ export function recipeVisibleTo(scope: ReadScope | ListScope): SQL | undefined {
     case 'moderator':
       return or(eq(recipes.ownerId, scope.userId), inAudienceOf(scope.userId));
   }
+}
+
+/** À exécuter sous le verrou du groupe, avant le retrait d'adhésion que la clé composite refuserait sinon. */
+export async function privatizeGroupRecipes(
+  tx: AppDatabase,
+  groupId: GroupId,
+  author: UserId | 'every-author',
+): Promise<void> {
+  await tx
+    .update(recipes)
+    .set({ visibility: 'private', groupId: null })
+    .where(
+      and(
+        eq(recipes.groupId, groupId),
+        author === 'every-author' ? undefined : eq(recipes.ownerId, author),
+      ),
+    );
 }
 
 /** Traduction SQL de `isVisibleTo` pour un commentaire ; à conjoindre à `recipeVisibleTo`. */

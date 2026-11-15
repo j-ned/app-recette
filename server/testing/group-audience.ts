@@ -5,7 +5,7 @@ import { UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
-import { createDrizzleStore } from '../db/drizzle-store.js';
+import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
 import type { Transact } from '../db/transactions.js';
@@ -62,7 +62,11 @@ function memoryHarness(): Promise<AudienceHarness> {
   });
 }
 
-async function pgliteHarness(): Promise<AudienceHarness> {
+export interface PgliteAudienceHarness extends AudienceHarness {
+  readonly db: AppDatabase;
+}
+
+export async function pgliteAudienceHarness(): Promise<PgliteAudienceHarness> {
   const client = await migratedPglite();
   const db = drizzle({ client, schema });
   await seedRecipes(db, INITIAL_RECIPES);
@@ -71,6 +75,7 @@ async function pgliteHarness(): Promise<AudienceHarness> {
     .values(PEOPLE.map(({ id, name }) => ({ id, name, email: `${id}@famille.example` })));
   const transact: Transact = (work) => db.transaction(work);
   return {
+    db,
     recipes: createDrizzleStore(db, transact),
     groups: createDrizzleGroupStore(db, transact),
     comments: createDrizzleCommentStore(db),
@@ -82,7 +87,7 @@ async function pgliteHarness(): Promise<AudienceHarness> {
 
 export const audienceHarnesses: Record<string, () => Promise<AudienceHarness>> = {
   mémoire: memoryHarness,
-  'Postgres (Drizzle + migrations)': pgliteHarness,
+  'Postgres (Drizzle + migrations)': pgliteAudienceHarness,
 };
 
 export interface GroupAudience {
@@ -108,8 +113,9 @@ export async function createdInGroup(
   recipes: RecipeStore,
   title: string,
   group: GroupId,
+  author: GroupMemberIdentity = ana,
 ): Promise<string> {
-  const created = await recipes.createInGroup(aCreateRecipeInput({ title }), ana.id, group);
+  const created = await recipes.createInGroup(aCreateRecipeInput({ title }), author.id, group);
   assert(created, `recette « ${title} » refusée pour le groupe`);
   return created.id;
 }

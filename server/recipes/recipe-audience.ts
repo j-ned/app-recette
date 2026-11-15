@@ -54,3 +54,8 @@ export const NO_GROUPS: GroupDirectory = {
   isMember: () => false,
   nameOf: () => null,
 };
+
+/** Rend privées les recettes d'un groupe, appelé par le store mémoire des groupes avant tout retrait d'adhésion. */
+export interface GroupRecipeRelease {
+  privatize(groupId: GroupId, author: UserId | 'every-author'): void;
+}

@@ -18,7 +18,7 @@ import { MyGroupOptions } from '../my-group-options';
     <select
       #select
       id="visible-to"
-      [attr.aria-describedby]="hint() === null ? null : 'visible-to-hint'"
+      [attr.aria-describedby]="groups.hint() === null ? null : 'visible-to-hint'"
       (change)="choose(select.value)"
       class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
     >
@@ -29,7 +29,7 @@ import { MyGroupOptions } from '../my-group-options';
         </option>
       }
     </select>
-    @switch (hint()) {
+    @switch (groups.hint()) {
       @case ('failed') {
         <p id="visible-to-hint" class="mt-1 text-xs text-zinc-400">
           Vos groupes n’ont pas pu être chargés.
@@ -52,11 +52,6 @@ export class VisibleToField implements FormValueControl<VisibleTo> {
   protected readonly chosenGroupId = computed(() => {
     const target = this.value();
     return target.kind === 'group' ? target.groupId : null;
-  });
-  protected readonly hint = computed<'failed' | 'no-group' | null>(() => {
-    const status = this.groups.status();
-    if (status === 'failed') return 'failed';
-    return status === 'ready' && this.groups.options().length === 0 ? 'no-group' : null;
   });
 
   protected choose(optionValue: string): void {

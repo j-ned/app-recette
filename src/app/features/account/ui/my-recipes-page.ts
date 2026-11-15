@@ -1,6 +1,7 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, linkedSignal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
+import type { MyRecipes } from '../../../core/models/account.model';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
@@ -39,8 +40,7 @@ import { FocusOnArrival } from './focus-on-arrival';
         >
           Réessayer
         </button>
-      } @else if (myRecipes.hasValue()) {
-        @let page = myRecipes.value();
+      } @else if (shownPage(); as page) {
         @if (page.recipes.length === 0) {
           <p class="text-zinc-300">Vous n’avez encore publié aucune recette.</p>
           <a
@@ -114,6 +114,26 @@ export default class MyRecipesPage {
   protected readonly myRecipes = rxResource({
     params: () => this.session.user()?.id,
     stream: () => this.gateway.myRecipes(),
+  });
+
+  // La fiche ouverte depuis la liste reçoit la version à jour d'une recette changée (visibilité) :
+  // la liste la garde jusqu'à sa prochaine lecture.
+  protected readonly shownPage = linkedSignal<
+    Readonly<{ page: MyRecipes | null; opened: Recipe | null }>,
+    MyRecipes | null
+  >({
+    source: () => ({
+      page: this.myRecipes.hasValue() ? this.myRecipes.value() : null,
+      opened: this.recipeService.selectedRecipe(),
+    }),
+    computation: ({ page, opened }, previous) => {
+      const shown = previous?.source.page === page ? previous.value : page;
+      if (shown === null || opened === null) return shown;
+      return {
+        ...shown,
+        recipes: shown.recipes.map((recipe) => (recipe.id === opened.id ? opened : recipe)),
+      };
+    },
   });
 
   protected open(recipe: Recipe): void {

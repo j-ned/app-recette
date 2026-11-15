@@ -11,8 +11,14 @@ export class MyGroupOptions {
   readonly options = computed(() =>
     this.groups.hasValue() ? toGroupOptions(this.groups.value()) : [],
   );
-  readonly status = computed<'loading' | 'failed' | 'ready'>(() => {
+  private readonly status = computed<'loading' | 'failed' | 'ready'>(() => {
     if (this.groups.error() !== undefined) return 'failed';
     return this.groups.hasValue() ? 'ready' : 'loading';
+  });
+  /** Aide à afficher sous le choix du groupe : lecture en échec, ou aucun groupe à proposer. */
+  readonly hint = computed<'failed' | 'no-group' | null>(() => {
+    const status = this.status();
+    if (status === 'failed') return 'failed';
+    return status === 'ready' && this.options().length === 0 ? 'no-group' : null;
   });
 }

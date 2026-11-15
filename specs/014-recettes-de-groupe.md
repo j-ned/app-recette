@@ -1258,6 +1258,138 @@ catalogue) ; les 6 tests purs et les 4 tests du gateway non chargés jusqu'au GR
 de harnais. Tests existants : tous verts (2424 passés = 2421 hors gateway exclu + 3 cas verts dès
 le RED) ; serveur non touché.
 
+### Tranche 8 — rendre publique et réserver depuis la fiche (front)
+
+Contrat fixé ici (le plan laisse ouverts sept détails) : le panneau `group` « Visibilité » porte
+une phrase d'état puis ses boutons, chacun décrit par le titre de la fiche ; phrases exactes
+« Privée : vous seul la voyez » et « Visible des membres de « X » » (guillemets à espaces
+insécables, comme partout) ; les groupes de l'autrice ne sont lus **qu'à l'ouverture** du dialogue
+de réservation (aucune lecture pour afficher le panneau, ni pour une recette de groupe) ;
+`ReserveDialog` = `dialog` nommé « Réserver à un groupe », `combobox` « Groupe » (option de valeur
+vide choisie d'avance, puis les groupes triés par nom), boutons « Réserver » puis « Annuler » ; le
+dialogue se ferme à l'envoi, et sur tout échec (toast, focus rendu à « Réserver à un groupe ») ;
+**focus après succès** : titre `h2` de la fiche après publication (le panneau disparaît), « Rendre
+publique » après réservation (seule action restante) ; Échap dans le dialogue de réservation ne
+ferme **pas** la fiche ; 409 `RECIPE_NOT_PRIVATE` en `warning`.
+
+**Pur** — `src/app/features/recipe-visibility/domain/visibility-confirmations.spec.ts` (+2) :
+`publicationRequest(recipe)` → titre « Rendre « Carnet de mamie » publique ? », message « Tout le
+monde pourra la voir, avec ses commentaires et ses votes. Cette action est définitive. », bouton
+« Rendre publique » ; même demande pour une recette de groupe, titre hostile gardé tel quel.
+`src/app/features/recipe-visibility/visibility-notices.spec.ts` (+9) : `visibilityFailureNotice` →
+409 `RECIPE_NOT_PRIVATE` `warning` « Seule une recette privée peut être réservée à un groupe. »,
+422 `GROUP_UNAVAILABLE` `error` « Ce groupe n’est plus disponible. », 404 `warning` « Cette
+recette n’existe plus. » ; génériques (`it.each`) : 409 d'un autre code (conflit), 401, 403, 429,
+réseau, 500.
+
+**Gateway** — `src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.spec.ts`
+(+5) : `change(id, { kind: 'public' })` et `change(id, { kind: 'group', groupId })` en `PUT
+/api/recipes/:id/visibility`, corps exact, recette servie rendue ; identifiant encodé
+(`a%2Fb%3Fc`) ; réponse hors schéma → `ZodError` ; refus 409 transmis en `HttpErrorResponse`.
+
+**Panneau** — `src/app/features/recipe-visibility/ui/recipe-visibility-panel.spec.ts` (+40, fiche
+du shell rendue avec `ConfirmDialog` et `ToastStack`, `HttpTestingController`) :
+
+- actions : privée de l'autrice → `['Rendre publique', 'Réserver à un groupe']` et phrase
+  « Privée … » ; de groupe → `['Rendre publique']` et phrase du groupe ; boutons décrits par
+  « Carnet de mamie » ; admin autrice → les deux actions ; **aucune** action (`it.each`, 6) pour
+  l'autrice d'une publique, un membre non auteur, un visiteur, l'admin non autrice (groupe,
+  privée), une recette de démonstration ;
+- chargement à la demande (`DeferBlockBehavior.Manual`, `it.each`, 7) : 2 blocs différés pour
+  l'autrice d'une privée ou d'une recette de groupe, 1 pour une publique, un membre non auteur, un
+  visiteur, 2 pour l'admin non autrice (modération), 3 pour l'admin autrice ; panneau affiché sans
+  lecture `GET /api/groups` (privée, groupe) ;
+- publication : confirmation modale nommée, message en description, boutons `['Annuler', 'Rendre
+publique']`, focus sur « Annuler », rien d'envoyé ; confirmée (privée puis groupe) → corps
+  `{ kind: 'public' }`, badge retiré, panneau et boutons retirés, recette publique au catalogue,
+  toast exact « Recette publiée : tout le monde peut la voir. » ; focus sur le titre de la fiche ;
+  annulée par « Annuler » / Échap → aucune requête, badge « Privée », focus rendu à « Rendre
+  publique » ; ouverture au clavier (Entrée) ;
+- échecs (`WRITE_FAILURES`, 7) : toast exact, badge et actions gardés, catalogue inchangé, focus
+  sur « Rendre publique » ; 404 → `warning` « Cette recette n’existe plus. », fiche fermée, retirée
+  du catalogue ; nouvelle publication acceptée après un 403 ;
+- « Mes recettes » (application réelle `/compte/recettes`, fiche ouverte depuis la carte) : après
+  publication, cartes `[['Publique'], ['Publique']]` ; après réservation, `[['Groupe Famille
+Martin'], ['Publique']]` — une relecture `GET /api/me/recipes`, si l'écran en fait une, reçoit
+  l'état servi (mise à jour locale ou relecture, au choix du GREEN) ;
+- axe WCAG 2.2 AA (`it.each`, 3) : panneau privé, panneau de groupe, confirmation ouverte.
+
+**Dialogue de réservation** — `src/app/features/recipe-visibility/ui/reserve-dialog.spec.ts` (+27,
+même fiche) :
+
+- ouverture : modale, focus sur « Groupe », boutons `['Réserver', 'Annuler']` ; groupes servis
+  `[Les cousins, Famille Martin]` → `['Famille Martin', 'Les cousins']`, aucun choisi (`['']`),
+  aucune description ; aucune lecture des groupes avant le clic, **une** après ; aucun groupe
+  proposé pendant la lecture ; aucun groupe → description exacte « Rejoignez ou créez un groupe
+  pour partager une recette en privé. », un lien `/groupes`, envoi impossible ; lecture en échec →
+  « Vos groupes n’ont pas pu être chargés. », ni toast ni envoi ;
+- validation : envoi sans choix → description exacte `['Choisissez un groupe.']`, `aria-invalid`
+  vrai, focus sur le champ, aucune requête, dialogue ouvert ; l'erreur disparaît au choix d'un
+  groupe ;
+- réservation : corps `{ kind: 'group', groupId }`, dialogue fermé, badge « Groupe Famille
+  Martin », actions `['Rendre publique']`, phrase du groupe, catalogue à jour, toast exact
+  « Recette réservée à « Famille Martin ». » ; focus sur « Rendre publique » ; double clic → une
+  seule requête ; fermeture par « Annuler », Échap, clic sur le fond (`it.each`) → aucune requête,
+  **fiche toujours ouverte**, focus rendu à « Réserver à un groupe » ;
+- échecs (`it.each`, 8) : 409 `RECIPE_NOT_PRIVATE`, 422 `GROUP_UNAVAILABLE`, 401, 403, 429 ×2,
+  500, réseau → toast exact, dialogue fermé, badge « Privée », phrase et actions gardées, catalogue
+  inchangé, focus sur « Réserver à un groupe » ; 404 → fiche fermée, retirée du catalogue ;
+- axe WCAG 2.2 AA (`it.each`, 4) : groupes proposés, erreur de validation, aucun groupe, lecture
+  en échec.
+
+Verts dès le RED, gardés (10) : les 6 cas « aucune action de visibilité » et les 4 comptes de
+blocs différés à 1 bloc (ils interdisent un panneau offert hors de l'autrice d'une recette non
+publique).
+
+Harnais (qa) : `src/app/features/recipe-visibility/testing/visibility-http.ts` (`visibilityChange`,
+`isVisibilityChange`, `isAnyVisibilityChange`, réponses `recipeNotPrivate`, `groupUnavailable`,
+`recipeGone`) ; `src/app/features/recipe-visibility/testing/visibility-fiche.ts`
+(`openVisibilityFiche`, bâti sur `openModeratedFiche` réutilisé tel quel : panneau, actions,
+phrase d'état, badges, publication, ouverture / choix / envoi de la réservation, `settle` qui
+répond à une éventuelle relecture du catalogue avec l'état servi en dernier ; `publishedFrom`,
+`reservedFrom` par les builders).
+
+Sweeps : nouveau comportement, aucun contrat existant ne change de valeur. Suites qui ouvrent la
+fiche d'une recette non publique dont le lecteur est l'auteur (`recipe-detail-modal.spec.ts`, bloc
+badge : « Privée » et groupe masqué ; `group-recipes.spec.ts`, ouverture d'une carte ;
+`my-recipes-page.spec.ts`, carte ouvrable) : le panneau y apparaîtra, sans requête par contrat
+(lecture des groupes au dialogue seulement) ; aucune ne compte les boutons ni les `group` de la
+fiche. Comptes de blocs différés existants (`recipe-moderation.spec.ts`) portés par des recettes
+publiques ou non modifiables : inchangés. Aucun état seedé ne change de sens. Hors suite (fin de
+tranche) : clavier de bout en bout, 1280 / 375 px, bundle initial (`pnpm build`), `0011` sur
+branche Neon puis production avec l'accord de l'utilisateur.
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 3 erreurs `TS2307` — `./visibility-confirmations`
+(`src/app/features/recipe-visibility/domain/visibility-confirmations.ts`, `publicationRequest`),
+`./visibility-notices` (`src/app/features/recipe-visibility/visibility-notices.ts`,
+`visibilityFailureNotice`), `./http-recipe-visibility.gateway`
+(`src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.ts`,
+`HttpRecipeVisibilityGateway.change`) ; lint : 23 `no-unsafe-*` en cascade dans ces trois specs
+seules ; `tsconfig.app.json` et `tsconfig.server.json` verts ; format vert. Ces trois fichiers sont
+exclus du run jusqu'au GREEN. À faire au GREEN : ces trois modules, `RecipeVisibilityGateway`,
+`RecipeVisibilityFacade`, `RecipeVisibilityPanel` (`@defer (on immediate)` dans la fiche si
+`canEdit` et non publique), `ReserveDialog`, toasts, focus après succès, Échap confiné au dialogue.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude
+src/app/features/recipe-visibility/domain/visibility-confirmations.spec.ts --exclude
+src/app/features/recipe-visibility/visibility-notices.spec.ts --exclude
+src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.spec.ts` le 2026-11-15
+17:02, après `pnpm ng cache clean` : front 57 failed / 2556 total). Nature : 54 ×
+`TestingLibraryElementError: Unable to find an accessible element with the role "group" and name
+"Visibilité"` (la fiche n'offre pas encore le panneau ; requête Testing Library levée à l'arrivée
+de chaque scénario), 3 × `AssertionError: expected [ DeferBlockFixture… ] to have a length of 2|3
+but got 1|2` (bloc différé absent) ; les 16 tests purs et du gateway non chargés jusqu'au GREEN.
+Aucune erreur de harnais (aucun délai de stabilité, aucune requête restée en vol). Tests
+existants : tous verts (2499 passés = 2489 de la tranche 7 + 10 cas verts dès le RED) ; serveur
+non touché.
+
+Correction (au GREEN) : dans le cas « montre la recette réservée avec le nom de son groupe dans la
+liste », le test cherchait l’option « Famille Martin » juste après la réponse `GET /api/groups`,
+alors que la ressource des groupes publie sa valeur après une promesse ; `await app.settle()` est
+ajouté après cette réponse, aucune valeur attendue modifiée. Balayage des autres cas T8 : chaque
+réponse aux groupes est déjà suivie d’un `settle` (`openReservation`, lecture en cours, lecture
+unique). `pnpm run test` le 2026-11-15 17:31 : 2572 / 2572.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1267,6 +1399,7 @@ le RED) ; serveur non touché.
 - **Tranche 5 — badge au catalogue, sur la fiche et dans « Mes recettes » (front)** : GREEN 2428 passed / 2428 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : aucun (seul ajustement sous vert : badge de la grille de résultats passé en `relative` pour s'afficher au-dessus du dégradé de la carte, constaté au navigateur).
 - **Tranche 6 — créer une recette pour un groupe (front)** : GREEN partiel 2446 passed / 2447 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `signale un groupe devenu indisponible et garde la fenêtre remplie, groupe compris` sur `expect(studio.statuses()).toStrictEqual([])` : le toast d'import (« Recette « … » importée … », `success`, région polie) reste annoncé, comme l'épingle le test existant « Fenêtre d’ajout » (`statuses()` = `[Succès : …importée…]`) ; un échec n'annonce qu'en région assertive (contrat de test à reprendre par qa) · refactor : `PHOTO_REFUSALS`/`photoRefusal` renommés `CODED_REFUSALS`/`codedRefusal` (la table porte désormais `GROUP_UNAVAILABLE`) ; valeur « Tout le monde » écrite en littéral `''` dans `VisibleToField` (constante à un seul site retirée). Bundle initial 673,78 → 601,92 kB (fenêtre d'ajout en chunk paresseux de 24,45 kB).
 - **Tranche 7 — recettes sur la page du groupe (front)** : GREEN 2489 passed / 2489 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : `RecipeService` injecté sous le nom `recipeService` (et non `recipes`) dans `GroupFacade` et `InvitationFacade`, pour ne pas le confondre avec la section des recettes. Bundle initial 601,92 → 601,73 kB (section sous la route paresseuse `groupes`).
+- **Tranche 8 — rendre publique et réserver depuis la fiche (front)** : GREEN partiel 2571 passed / 2572 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `montre la recette réservée avec le nom de son groupe dans la liste` (`recipe-visibility-panel.spec.ts`, bloc « Mes recettes ») sur `getByRole('option', { name: 'Famille Martin' })` : après `flush` de `GET /api/groups`, le test cherche l'option sans attendre ; `rxResource` (prescrit pour `MyGroupOptions`) ne publie sa première valeur qu'après une promesse (microtâche), le seul `TestBed.tick()` synchrone du `vi.waitFor` qui retrouve le dialogue passe avant. Prouvé : une source synchrone (`toSignal`) fait passer les 8 fichiers de la feature et la fenêtre d'ajout, essai retiré (contrat de test à reprendre par qa : attendre l'option, ou `app.settle()` après la lecture des groupes ; ou arbitrage du plan sur `rxResource`) · refactor : aide du choix de groupe (`hint`) remontée dans `MyGroupOptions`, consommée par `VisibleToField` et `ReserveDialog` (deux sites), `status` rendu privé. Bundle initial 601,73 → 602,05 kB (+0,32 kB : bloc `@defer` et garde d'Échap de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 8,55 kB).
 
 ## Verify
 
@@ -1425,3 +1558,46 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
   `error`/`exception`. Constat hors tranche, préexistant (fiche du shell) : `Échap` ne ferme pas la
   fiche et sa fermeture ne rend pas le focus à la carte ouvrante.
 - Verdict : **PASS**.
+
+Tranche 8 (front). Surfaces déjà atteignables restructurées : fiche du shell (`RecipeDetailModal` :
+titre focalisable, nouveau bloc différé, Échap venu d'un dialogue de la fiche ignoré) et
+`/compte/recettes` (liste mise à jour par la fiche) ; surfaces nouvelles : panneau « Visibilité »,
+confirmation de publication, dialogue « Réserver à un groupe ».
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local (inscription, lien de vérification
+  du journal de dev, connexion), groupes « Famille Martin », « Les cousins », « Brouillons » ;
+  « Galette des rois » pour « Famille Martin », sept recettes pour « Brouillons » puis départ
+  (recettes privées) ; connexion dans le navigateur, `/compte/recettes` à 1280 px, parcours au
+  clavier (Entrée, Tab, flèches, Échap) : publier « Galette des rois » (groupe), réserver
+  « Carnet de mamie » (Échap dans le dialogue, envoi sans choix, puis « Famille Martin ») ; erreurs
+  provoquées : « Clafoutis 409 » publiée par l'API dialogue ouvert puis réservée (409),
+  « Les cousins » supprimé par l'API dialogue ouvert puis choisi (422), « Soupe 404 » supprimée par
+  l'API fiche ouverte puis publiée (404), API arrêtée puis publication de « Tourte au confit »
+  (502 du proxy) ; fiche et dialogue à 375 px ; arrêt des groupes de processus, `ss -ltnp` sans
+  écouteur sur 3000/3001/4200/4201, aucun process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : panneau de groupe « Visible des membres de « Famille
+  Martin » » + `['Rendre publique']`, boutons décrits par `recipe-detail-title`, aucune lecture
+  `GET /api/groups` à l'affichage ; confirmation modale « Rendre « Galette des rois » publique ? »,
+  focus sur « Annuler », Tab puis Entrée → toast « Succès : Recette publiée : tout le monde peut la
+  voir. », panneau et badge retirés, focus sur le `h2` de la fiche, carte « Publique » dans « Mes
+  recettes » ; « Carnet de mamie » : panneau « Privée : vous seul la voyez » + deux actions ;
+  dialogue modal, une lecture des groupes, focus sur « Groupe », options `['Choisir un groupe',
+'Famille Martin', 'Les cousins']` ; Échap → dialogue fermé, **fiche ouverte**, focus rendu à
+  « Réserver à un groupe » ; envoi sans choix → `aria-invalid="true"`, description « Choisissez un
+  groupe. », focus sur le champ, aucune requête ; flèche bas → erreur retirée ; envoi → dialogue
+  fermé, toast « Succès : Recette réservée à « Famille Martin ». », badge « Groupe Famille Martin »,
+  panneau du groupe, focus sur « Rendre publique », carte « Groupe Famille Martin » dans la liste.
+  Erreurs : 409 → « Avertissement : Seule une recette privée peut être réservée à un groupe. » ;
+  422 → « Erreur : Ce groupe n’est plus disponible. », dialogue fermé, recette toujours privée,
+  focus sur « Réserver à un groupe » ; 404 → « Avertissement : Cette recette n’existe plus. »,
+  fiche fermée ; panne → « Erreur : Le service est indisponible. Réessayez plus tard. », focus sur
+  « Rendre publique ». Le 429 n'a pas pu être provoqué depuis le navigateur (le débit compté par
+  `curl` direct et celui passé par le proxy ne partagent pas la même clé) : couvert par les suites.
+  À 375 px : `scrollWidth` 375, panneau 41–334 px, boutons contenus, dialogue 19–356 px. Couleurs :
+  boutons `zinc-200` sur `zinc-800` (tableau du § 6), phrase `zinc-300` sur `zinc-900` (paire du
+  synopsis de la fiche), dialogue aux classes de `GroupFormDialog`.
+- Console : navigateur, seules les quatre réponses provoquées (« Failed to load resource » 409,
+  422, 404, 502) ; API : 0 ligne `error`/`exception`.
+- Verdict : **PASS** (runtime) ; un test de la tranche reste rouge (cf. journal).

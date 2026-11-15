@@ -76,7 +76,7 @@ async function pgliteHarness(): Promise<PgliteCommentHarness> {
     db,
     queries,
     comments: createDrizzleCommentStore(db),
-    recipes: createDrizzleStore(db),
+    recipes: createDrizzleStore(db, (work) => db.transaction(work)),
     dispose: () => client.close(),
   };
 }

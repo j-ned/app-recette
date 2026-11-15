@@ -616,3 +616,147 @@ hidden_at IS NULL`), annulé exactement après correction en avant ; prévenir l
   Réglages validés : page de 12 recettes (max 48), budget `recipe-visibility` 10/min.
 - **Portée de l'admin** : un appelant de liste qui utiliserait `readScopeOf` exposerait les recettes
   de groupe à l'admin ; c'est refusé par le compilateur (`ListScope`), et le balayage le vérifie.
+
+## Plan de test
+
+Conventions : noms de tests en français, comportement observable. Suites de contrat sur `mémoire`
+(paire `createInMemoryRecipesAndGroups()`) + `Postgres (Drizzle + migrations)` (PGlite, stores
+Drizzle sous un même `transact`). Routes par `app.request()` sur `groupRecipesScene` (PGlite,
+recettes, retours, groupes et authentification sur la même base, sessions réelles, horloge
+figée). Personnes : Ana (autrice, propriétaire de « Famille Martin »), Cléo et Admin Martin
+(membres), Ève (partie du groupe), Bob (propriétaire d'un autre groupe), Admin (membre de rien),
+visiteur.
+
+### Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)
+
+**Portées** — `server/moderation/read-scope.spec.ts` (+3, + test de type) :
+
+- `listScopeOf` : visiteur → `public` ; compte user → `member(id)` ; admin → `moderator(id)`.
+- Type : `ListScope` sur `RecipeStore.getAll`, `FavoriteStore.list` / `merge` ; `ReadScope` sur
+  les lectures par identifiant (inchangées) ; `readScopeOf` → `ReadScope`, `listScopeOf` →
+  `ListScope` ; `UNRESTRICTED_SCOPE` et `ReadScope` **non assignables** à `ListScope`.
+
+**Pur** — `server/recipes/recipe-audience.spec.ts` (+8) : `canReadRecipe`, table de vérité
+`it.each` sur 7 recettes (publique, publique masquée, démonstration masquée, de groupe, de groupe
+masquée, privée, privée masquée) × 8 lecteurs (visiteur, membre hors groupe, membre du groupe,
+autrice membre / sortie du groupe, sans restriction, admin en liste hors / membre du groupe) ;
+ensembles attendus écrits en clair.
+
+**Contrat** — `server/group-audience.spec.ts` (+44 × mémoire / Postgres) : `createInGroup` (audience
+`{ group, groupId, groupName }`, relue par un membre ; `null` sans écriture pour un groupe d'un
+autre, un groupe inconnu, une personne partie) ; `create` publique ; `getAll` × 7 lecteurs de
+liste et `getById` × 6 lecteurs par identifiant (ensembles en clair, l'admin hors groupe ne liste
+que les publiques, masquées comprises) ; nom courant du groupe après renommage ; `listOwnedBy`
+avec audience ; recettes d'un autre groupe invisibles ; `CommentStore` (page / `getById` vides
+pour visiteur, Bob, Ève ; rendus à Cléo, Ana, admin par identifiant ; commentaire refusé à Bob et
+Ève ; cumul du masquage) ; `VoteStore` (`tally` / `cast` idem, cumul) ; `FavoriteStore` (favori
+gardé mais plus listé après départ du groupe, `merge` filtré, favori posé par l'admin par
+identifiant absent de sa liste hors groupe, présent pour l'admin membre).
+
+**Routes** — `server/recipes/group-recipe-creation.spec.ts` (+12) : 201 avec `visibility` de
+groupe (autrice propriétaire et membre arrivé par lien) ; publique sans `visibleTo` et avec
+`{ kind: 'public' }` ; 422 `GROUP_UNAVAILABLE` identiques (corps comparés) pour groupe inconnu
+et groupe d'un autre, rien de créé ; 422 après départ du groupe ; 400 × 4 (privée, UUID mal
+formé, groupe sans identifiant, audience inconnue) ; `ownerId` du corps ignoré ; photo libérée et
+autorisation supprimée sur 422.
+
+**Balayage transverse et garde d'inventaire** — `server/recipes/group-recipe-reads.spec.ts` :
+
+- Garde (+2) : les routes de `app.routes` (hors `ALL`) sous `/api/recipes`, `/api/comments`,
+  `/api/me/favorites`, `/api/me/recipes`, `/api/admin/{recipes,comments,hidden}`,
+  `/api/groups/:id/recipes`, `/photos/` sont **exactement** celles de la table d'inventaire
+  (balayée, ou non balayée avec sa raison) ; chaque route déclarée balayée a au moins une sonde.
+- Balayage (`it.each` sondes × lecteurs, recette de groupe puis recette privée) : lignes 1 (avec
+  et sans `q`), 2, 3, 4, 5, 6, 7 (dont `DELETE …/vote`, qui lit : il rend le décompte ou 404),
+  8, 10, 11 (routes d'administration refusées 401 / 403 aux non-admins). Attendus dérivés d'une
+  table d'accès écrite en clair (par identifiant / en liste / auteur du commentaire) : 404 (ou
+  401 sans session, 403 sans droit) ou absence de la liste ; aucun corps exclu ne contient le
+  titre, le nom du groupe ni le commentaire. Actions destructrices des ayants droit exclues.
+- Fiche avec audience pour chaque lecteur qui la voit par identifiant ; audience dans « Mes
+  recettes » de l'autrice (CA4 côté API) ; cumul du masquage (CA8).
+
+**Migrations** — `server/db/migrations.spec.ts` (+14) : colonnes `group_id` (nullable) et
+`visibility` (`'public'` par défaut, non nulle) ; contraintes exactes (`recipes_group_author_membership_fk`
+composite `(group_id, owner_id) → group_members(group_id, user_id)`, `NO ACTION`, `MATCH SIMPLE`,
+les trois `CHECK`) ; index partiel `recipes_group_page_idx` ; états acceptés (démo publique,
+groupe de l'autrice, privée) et refusés × 7 ; retrait d'adhésion d'une autrice refusé par la clé ;
+suppression du compte en une instruction admise ; `0000 → 0010` : recettes existantes publiques.
+
+**Partagé** — `src/app/core/models/recipe-visibility.model.spec.ts` (+19) : `VisibleToSchema`
+(publique, groupe ; refuse privée, UUID mal formé, sans identifiant, inconnue ; écarte
+`groupName`), `RecipeVisibilitySchema` (3 états, nom 1..60), `NewRecipeRequestSchema` (défaut
+public, groupe gardé, privée refusée). `src/app/core/models/recipe.model.spec.ts` (+3) :
+`visibility` requise et lue (groupe, privée).
+
+**Adaptations au nouveau contrat (recalibrées, rouges)** : `server/store.spec.ts` (lecture par id
+et création rendent `audience: { kind: 'public' }` ; liste de l'admin = `moderator`) ;
+`server/favorite-store.spec.ts` (liste de l'admin = `moderator`) ; `recipe.model.spec.ts`
+(réponses avec `visibility`). `server/db/migrations.spec.ts` : la clé `owner_id → users` est
+filtrée sur `users` (le nouvel invariant composite est épinglé à part).
+
+Adaptation mécanique : `createDrizzleStore(db)` → `createDrizzleStore(db, transact)` (8 fichiers) ;
+`getAll` / `favorites.list` / `merge` en `unrestrictedScope` → `publicScope` ou `memberScope` du
+titulaire sur données toutes publiques (`store.spec`, `app.spec`, `favorite-store.spec`,
+`account-erasure.spec`, `recipe-photo-lifecycle.spec`) ; `createInGroup` délégué dans les deux
+doublures de `RecipeStore` (`uploads.spec`, `recipe-photo-lifecycle.spec`) ; builder front
+`visibility` publique par défaut — aucune valeur attendue modifiée.
+
+Harnais (qa) : `server/testing/group-audience.ts` (paires mémoire / Postgres, scène
+d'audience), `server/testing/groups.ts` (`groupRecipesScene`, `markPrivate`),
+`server/testing/read-scopes.ts` (`AudienceScope`, `moderatorScope`), `server/testing/recipe-builder.ts`
+(`audience` publique par défaut, `aGroupRecipe`, `aPrivateRecipe`).
+
+Écarts au plan, justifiés : la matrice des quatre stores est dans **un** fichier de contrat
+(`server/group-audience.spec.ts`) et non dans chaque suite : sa paire mémoire importe un module
+absent, ce qui aurait empêché de charger les quatre suites existantes au RED. La recette privée
+n'est produite qu'en Postgres, par `markPrivate` (le départ qui privatise arrive en tranche 3) ;
+la traduction mémoire du cas privé est couverte par `canReadRecipe`. `aGroupRecipe` /
+`aPrivateRecipe` côté front attendent leur premier usage (tranche 5). `test-app.ts` garde
+`createInMemoryStore()` : basculer sur la paire avant que le module existe casserait les 77
+fichiers serveur — **dû au GREEN** (adaptation mécanique, qa).
+
+À faire au GREEN : `read-scope.ts` (`AudienceScope`, `ListScope`, `listScopeOf`) ;
+`recipes/recipe-audience.ts` (`canReadRecipe`, `StoredAudienceSchema`, `GroupDirectory`) ;
+`groups/in-memory-recipes-and-groups.ts` ; `StoredRecipeSchema.audience`,
+`RecipeStore.getAll(ListScope)` et `createInGroup` ; `createDrizzleStore(db, transact)` ;
+`FavoriteStore.list` / `merge` en `ListScope` ; `0011` par `pnpm db:generate` ;
+`recipe-visibility.model.ts`, `RecipeSchema.visibility`, `NewRecipeRequestSchema` ; `POST
+/api/recipes` ; `toRecipeView`. Typecheck attendu sans scaffold : `tsconfig.server.json` 52
+erreurs (`TS2305` / `TS2307` des symboles et modules ci-dessus, `TS2554` du second argument de
+`createDrizzleStore`, `TS2339` / `TS2353` de `audience` et `createInGroup`, `TS7006` en cascade,
+et les assertions de type de `read-scope.spec.ts`) ; `tsconfig.spec.json` 2 (`NewRecipeRequestSchema`,
+`./recipe-visibility.model`) ; `tsconfig.app.json` vert. Lint : 217 `no-unsafe-*` /
+`no-redundant-type-constituents` en cascade de ces types absents, aucun autre ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-15 09:32, 77 failed / 2430 total, 155 skipped, après `pnpm ng cache clean` ; et `pnpm run
+test --exclude src/app/core/models/recipe-visibility.model.spec.ts` le 2026-11-15 09:37, 5 failed
+/ 2382 total ; `pnpm run test` complet : échec de construction attendu, `Could not resolve
+"./recipe-visibility.model"`). Nature : `AssertionError` (statuts 200/201/204 au lieu de 404 / 422 /
+400, recette de groupe présente dans les listes des exclus, `visibility` / `audience` absentes,
+`expected [Function] to throw … but got 'column "visibility" … does not exist'`) ; échecs
+d'import attendus de `server/group-audience.spec.ts` (`../groups/in-memory-recipes-and-groups.js`)
+et `server/recipes/recipe-audience.spec.ts` (`./recipe-audience.js`) ; `TypeError: listScopeOf is
+not a function` × 3 ; balayage de la recette privée : `beforeAll` en échec sur `column
+"visibility" does not exist` (`markPrivate`), 155 cas non joués. Aucune erreur de harnais. Tests
+existants : tous verts hors les 6 recalibrés ci-dessus (référence : 2089 / 2089 avant RED) ;
+front : 2377 verts, seuls les 5 tests de `recipe.model.spec.ts` liés à `visibility` échouent.
+
+## Journal des tranches
+
+- **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
+
+## Verify
+
+Tranche 1 (serveur seul, aucune surface UI). Surface déjà atteignable restructurée : `GET
+/api/recipes` (portée de liste) et `POST /api/recipes` (corps `NewRecipeRequestSchema`).
+
+- Étapes : `DATABASE_URL= PORT=3001 pnpm exec tsx server/index.ts` (store mémoire, aucune base
+  Neon touchée) ; `curl http://localhost:3001/api/recipes` ; `curl -X POST …/api/recipes` sans
+  session avec `visibleTo` de groupe ; arrêt du serveur, `ss -ltnp` sans écouteur sur
+  3000/3001/4200/4201.
+- Capture (sortie) : `9 recettes; visibilités: ['{"kind": "public"}']` ; POST sans session →
+  `401`.
+- Console : `Store : mémoire`, `API démarrée sur http://localhost:3001`, `GET /api/health 200`,
+  `GET /api/recipes 200`, `POST /api/recipes 401` — aucune erreur.
+- Verdict : **PASS**.

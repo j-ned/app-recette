@@ -6,7 +6,7 @@ import { UserIdSchema, type UserId } from './auth/auth-service.js';
 import { createDrizzleStore } from './db/drizzle-store.js';
 import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
-import type { ReadScope } from './moderation/read-scope.js';
+import type { ListScope, ReadScope } from './moderation/read-scope.js';
 import { createInMemoryStore, type RecipeStore, type StoredRecipe } from './store.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { migratedPglite } from './testing/pglite.js';
@@ -16,7 +16,12 @@ import {
   UNTOUCHED_DEMO_IDS,
   type RecipeVisibilityMatrix,
 } from './testing/moderation.js';
-import { memberScope, publicScope, unrestrictedScope } from './testing/read-scopes.js';
+import {
+  memberScope,
+  moderatorScope,
+  publicScope,
+  unrestrictedScope,
+} from './testing/read-scopes.js';
 
 const pizza = {
   title: 'Pizza Margherita Napolitaine',
@@ -34,6 +39,7 @@ const pizza = {
 
 const owner: UserId = UserIdSchema.parse('user-ana');
 const otherAuthor: UserId = UserIdSchema.parse('user-bob');
+const administrator: UserId = UserIdSchema.parse('user-admin');
 
 interface StoreHarness {
   readonly store: RecipeStore;
@@ -48,7 +54,10 @@ async function pgliteHarness(): Promise<StoreHarness> {
     { id: owner, name: 'Ana', email: 'ana@famille.example' },
     { id: otherAuthor, name: 'Bob', email: 'bob@famille.example' },
   ]);
-  return { store: createDrizzleStore(db), dispose: () => client.close() };
+  return {
+    store: createDrizzleStore(db, (work) => db.transaction(work)),
+    dispose: () => client.close(),
+  };
 }
 
 const harnesses: Record<string, () => Promise<StoreHarness>> = {
@@ -71,7 +80,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   });
 
   it('retourne les recettes initiales', async () => {
-    const list = await store.getAll(unrestrictedScope);
+    const list = await store.getAll(publicScope);
 
     expect(list).toHaveLength(INITIAL_RECIPES.length);
   });
@@ -82,11 +91,16 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
 
     const recipe = await store.getById(expected.id, unrestrictedScope);
 
-    expect(recipe).toEqual({ ...expected, ownerId: null, hiddenAt: null });
+    expect(recipe).toEqual({
+      ...expected,
+      ownerId: null,
+      hiddenAt: null,
+      audience: { kind: 'public' },
+    });
   });
 
   it('sert les recettes initiales sans auteur', async () => {
-    const list = await store.getAll(unrestrictedScope);
+    const list = await store.getAll(publicScope);
 
     expect(list.map((recipe) => recipe.ownerId)).toEqual(INITIAL_RECIPES.map(() => null));
   });
@@ -97,7 +111,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(created.ownerId).toBe(owner);
     expect((await store.getById(created.id, unrestrictedScope))?.ownerId).toBe(owner);
     expect(
-      (await store.getAll(unrestrictedScope)).find((recipe) => recipe.id === created.id)?.ownerId,
+      (await store.getAll(publicScope)).find((recipe) => recipe.id === created.id)?.ownerId,
     ).toBe(owner);
   });
 
@@ -105,10 +119,15 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(await store.getById('inconnu', unrestrictedScope)).toBeNull();
   });
 
-  it('crée une recette avec id, date et valeurs par défaut', async () => {
+  it('crée une recette publique avec id, date et valeurs par défaut', async () => {
     const created = await store.create(pizza, owner);
 
-    expect(created).toMatchObject({ ...pizza, matchPercentage: 98, hiddenAt: null });
+    expect(created).toMatchObject({
+      ...pizza,
+      matchPercentage: 98,
+      hiddenAt: null,
+      audience: { kind: 'public' },
+    });
     expect(await store.getById(created.id, unrestrictedScope)).toEqual(created);
   });
 
@@ -121,7 +140,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   it('liste les recettes les plus récentes d’abord', async () => {
     const created = await store.create(pizza, owner);
 
-    const [first] = await store.getAll(unrestrictedScope);
+    const [first] = await store.getAll(publicScope);
 
     expect(first?.id).toBe(created.id);
   });
@@ -156,7 +175,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   it('ne porte aucun favori sur les recettes lues : le favori appartient au compte', async () => {
     const created = await store.create(pizza, owner);
 
-    const all = await store.getAll(unrestrictedScope);
+    const all = await store.getAll(publicScope);
     const byId = await store.getById(created.id, unrestrictedScope);
 
     expect(all.filter((recipe) => 'isFavorite' in recipe).map((recipe) => recipe.id)).toEqual([]);
@@ -188,7 +207,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
 
       expect(await store.listOwnedBy(owner, 10)).toEqual([]);
       expect(await store.listOwnedBy(otherAuthor, 10)).toEqual([others]);
-      expect(sortedIds(await store.getAll(unrestrictedScope))).toEqual(
+      expect(sortedIds(await store.getAll(publicScope))).toEqual(
         [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
       );
     });
@@ -204,7 +223,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
       await store.deleteAllOwnedBy(owner);
 
       expect(await store.listOwnedBy(owner, 10)).toEqual([]);
-      expect(sortedIds(await store.getAll(unrestrictedScope))).toEqual(
+      expect(sortedIds(await store.getAll(publicScope))).toEqual(
         [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
       );
     });
@@ -217,7 +236,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
 
       await store.deleteAllOwnedBy(owner);
 
-      expect(sortedIds(await store.getAll(unrestrictedScope))).toEqual(
+      expect(sortedIds(await store.getAll(publicScope))).toEqual(
         [...demoIds, others.id].sort((a, b) => a.localeCompare(b)),
       );
     });
@@ -303,7 +322,7 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     const FIRST_HIDING = new Date('2026-11-12T09:30:00.000Z');
     const SECOND_HIDING = new Date('2026-11-12T18:45:00.000Z');
     const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompare(b));
-    const idsOf = async (scope: ReadScope) =>
+    const idsOf = async (scope: ListScope) =>
       sorted((await store.getAll(scope)).map((recipe) => recipe.id));
     const foundById = async (scope: ReadScope, m: RecipeVisibilityMatrix) => ({
       demoVisible: (await store.getById(m.demoVisible, scope)) !== null,
@@ -357,10 +376,10 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
       );
     });
 
-    it('rend toutes les recettes, masquées comprises, sans restriction', async () => {
+    it('liste à l’administration toutes les recettes publiques, masquées comprises, et les rend toutes par identifiant', async () => {
       const m = await seedRecipeVisibilityMatrix(store, owner);
 
-      expect(await idsOf(unrestrictedScope)).toEqual(
+      expect(await idsOf(moderatorScope(administrator))).toEqual(
         sorted([...UNTOUCHED_DEMO_IDS, m.demoVisible, m.demoHidden, m.anaVisible, m.anaHidden]),
       );
       expect(await foundById(unrestrictedScope, m)).toEqual({

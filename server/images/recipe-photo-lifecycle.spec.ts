@@ -11,7 +11,7 @@ import { createR2ImageStorage } from './r2-image-storage.js';
 import { createInMemoryUploadStore, type UploadStore } from './upload-store.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
-import { unrestrictedScope } from '../testing/read-scopes.js';
+import { publicScope, unrestrictedScope } from '../testing/read-scopes.js';
 import { aTestUser, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp, type TestApp } from '../testing/test-app.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
@@ -65,6 +65,7 @@ function storeWithFailingWrite() {
     countHidden: () => healthy.countHidden(),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: (data, ownerId) => healthy.create(data, ownerId),
+    createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),
     update: (id, data) => {
       if (!fails('update')) return healthy.update(id, data);
       return failing?.outcome === 'vanished' ? Promise.resolve(null) : outage();
@@ -403,7 +404,7 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
     });
 
     it('ne supprime rien pour une recette de démonstration, que personne ne peut retirer', async () => {
-      const demo = (await recipes.store.getAll(unrestrictedScope)).find(
+      const demo = (await recipes.store.getAll(publicScope)).find(
         (recipe) => recipe.ownerId === null,
       );
       expect(demo).toBeDefined();

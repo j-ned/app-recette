@@ -94,7 +94,7 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   const client = await migratedPglite();
   const db = drizzle({ client, schema });
   await seedRecipes(db, INITIAL_RECIPES);
-  const recipes = createDrizzleStore(db);
+  const recipes = createDrizzleStore(db, (work) => db.transaction(work));
   const favorites = createDrizzleFavoriteStore(db);
   const feedback = drizzleFeedback(db);
   const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
@@ -746,7 +746,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
       ...withPhotoLibrary(
         { kind: 'drizzle', db },
         {
-          recipes: createDrizzleStore(db),
+          recipes: createDrizzleStore(db, (work) => db.transaction(work)),
           favorites: createDrizzleFavoriteStore(db),
           groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
           ...drizzleFeedback(db),

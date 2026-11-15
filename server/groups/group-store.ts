@@ -7,6 +7,7 @@ import {
   type UpdateGroupInput,
 } from '../../src/app/core/models/group.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
+import type { GroupDirectory } from '../recipes/recipe-audience.js';
 import {
   decideCreation,
   decideJoin,
@@ -169,7 +170,7 @@ const lastJoinedFirst = (a: Membership, b: Membership): number =>
   a.joinedAt === b.joinedAt ? b.seq - a.seq : a.joinedAt < b.joinedAt ? 1 : -1;
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
-export function createInMemoryGroupStore(): GroupStore {
+export function createInMemoryGroupStore(): GroupStore & GroupDirectory {
   let groups: readonly GroupRecord[] = [];
   let memberships: readonly Membership[] = [];
   let invitations: readonly InvitationRecord[] = [];
@@ -259,6 +260,14 @@ export function createInMemoryGroupStore(): GroupStore {
 
   // Aucun `await` entre lecture et écriture : chaque opération est atomique dans la boucle d'événements.
   return {
+    isMember(groupId, userId) {
+      return roleOf(groupId, userId) !== undefined;
+    },
+
+    nameOf(groupId) {
+      return groups.find((group) => group.id === groupId)?.name ?? null;
+    },
+
     listFor(userId) {
       return Promise.resolve(
         [...membershipsOf(userId)].sort(lastJoinedFirst).flatMap(({ groupId, role }) => {

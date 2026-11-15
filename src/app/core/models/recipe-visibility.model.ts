@@ -1,0 +1,27 @@
+import * as z from 'zod';
+import { GROUP_NAME_MAX } from './group.model.js';
+
+/** Qui peut lire une recette : tout le monde, les membres d'un groupe de l'auteur, ou l'auteur seul. */
+export const RecipeVisibilitySchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('public') }).readonly(),
+  z
+    .object({
+      kind: z.literal('group'),
+      groupId: z.uuid(),
+      groupName: z.string().min(1).max(GROUP_NAME_MAX),
+    })
+    .readonly(),
+  z.object({ kind: z.literal('private') }).readonly(),
+]);
+
+type RecipeVisibility = z.infer<typeof RecipeVisibilitySchema>;
+
+export type RecipeVisibilityKind = RecipeVisibility['kind'];
+
+/** Cible choisie par l'auteur ; une recette ne devient privée qu'en perdant son groupe. */
+export const VisibleToSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('public') }).readonly(),
+  z.object({ kind: z.literal('group'), groupId: z.uuid() }).readonly(),
+]);
+
+export type VisibleTo = z.infer<typeof VisibleToSchema>;

@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -24,6 +25,7 @@ import type { CommentKind } from '../../src/app/core/models/recipe-comment.model
 import type { VoteValue } from '../../src/app/core/models/recipe-vote.model.js';
 import type { UserRole } from '../../src/app/core/models/user-role.model.js';
 import type { GroupRole } from '../../src/app/core/models/group.model.js';
+import type { RecipeVisibilityKind } from '../../src/app/core/models/recipe-visibility.model.js';
 
 export const recipes = pgTable(
   'recipes',
@@ -56,6 +58,8 @@ export const recipes = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     ownerId: text('owner_id').references(() => users.id, { onDelete: 'cascade' }),
     hiddenAt: timestamp('hidden_at', { withTimezone: true, precision: 3 }),
+    groupId: text('group_id'),
+    visibility: text('visibility').$type<RecipeVisibilityKind>().notNull().default('public'),
   },
   (t) => [
     index('recipes_created_at_idx').on(t.createdAt.desc()),
@@ -63,6 +67,24 @@ export const recipes = pgTable(
     index('recipes_hidden_at_idx')
       .on(t.hiddenAt.desc(), t.id.desc())
       .where(sql`${t.hiddenAt} IS NOT NULL`),
+    index('recipes_group_page_idx')
+      .on(t.groupId, t.createdAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.groupId} IS NOT NULL`),
+    check('recipes_visibility_check', sql`${t.visibility} IN ('public', 'group', 'private')`),
+    check(
+      'recipes_group_visibility_check',
+      sql`(${t.visibility} = 'group') = (${t.groupId} IS NOT NULL)`,
+    ),
+    check(
+      'recipes_restricted_owner_check',
+      sql`${t.visibility} = 'public' OR ${t.ownerId} IS NOT NULL`,
+    ),
+    // Sans cascade : retirer l'adhésion d'une autrice sans privatiser ses recettes échoue au lieu de fuiter.
+    foreignKey({
+      name: 'recipes_group_author_membership_fk',
+      columns: [t.groupId, t.ownerId],
+      foreignColumns: [groupMembers.groupId, groupMembers.userId],
+    }),
   ],
 );
 

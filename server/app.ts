@@ -7,26 +7,27 @@ import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
-  CreateRecipeSchema,
+  NewRecipeRequestSchema,
   RecipeCategorySchema,
   UpdateRecipeSchema,
   type CreateRecipeInput,
   type RecipeContent,
 } from '../src/app/core/models/recipe.model.js';
+import type { VisibleTo } from '../src/app/core/models/recipe-visibility.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
 import { accountRoutes } from './account/account-routes.js';
 import { adminRoutes } from './admin/admin-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
-import type { AuthService, Viewer } from './auth/auth-service.js';
+import type { AuthService, UserId, Viewer } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import { groupRoutes } from './groups/group-routes.js';
-import type { GroupStore } from './groups/group-store.js';
+import { GroupIdSchema, type GroupStore } from './groups/group-store.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
-import { readScopeOf } from './moderation/read-scope.js';
+import { listScopeOf, readScopeOf } from './moderation/read-scope.js';
 import { decideWrite } from './recipes/authorization.js';
 import { removeRecipe } from './recipes/recipe-removal.js';
 import { toRecipeView } from './recipes/recipe-view.js';
@@ -100,6 +101,11 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
+/** Même réponse pour un groupe inconnu, d'un autre ou quitté : rien ne révèle son existence. */
+function groupUnavailable(c: Context): Response {
+  return problem(c, { title: 'Groupe indisponible', status: 422, code: 'GROUP_UNAVAILABLE' });
+}
+
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
 const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, s-maxage=31536000, immutable';
 /** Sans `s-maxage`, le CDN ne garde pas le 404 : chaque redemande irait jusqu'à R2. */
@@ -126,6 +132,21 @@ async function writeAsAuthor(
       return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
     case 'allowed':
       return write(decision.recipe);
+  }
+}
+
+/** `null` : le groupe visé n'accueille pas cette recette, rien n'est créé. */
+function createVisibleTo(
+  store: RecipeStore,
+  content: CreateRecipeInput,
+  ownerId: UserId,
+  visibleTo: VisibleTo,
+): Promise<StoredRecipe | null> {
+  switch (visibleTo.kind) {
+    case 'public':
+      return store.create(content, ownerId);
+    case 'group':
+      return store.createInGroup(content, ownerId, GroupIdSchema.parse(visibleTo.groupId));
   }
 }
 
@@ -214,7 +235,7 @@ export function createApp(deps: AppDeps) {
     // La réponse dépend du rôle et de l'auteur : aucun cache partagé ne doit la servir.
     c.header('cache-control', 'no-store');
     return c.json(
-      (await store.getAll(readScopeOf(viewer)))
+      (await store.getAll(listScopeOf(viewer)))
         .filter((r) => matchesQuery(r, query))
         .map((r) => toRecipeView(r, viewer)),
     );
@@ -231,22 +252,25 @@ export function createApp(deps: AppDeps) {
     '/api/recipes',
     writeLimit,
     signedIn,
-    validate('json', CreateRecipeSchema),
+    validate('json', NewRecipeRequestSchema),
     async (c) => {
       const { viewer } = c.var;
-      const input = c.req.valid('json');
-      const created = (recipe: StoredRecipe) => c.json(toRecipeView(recipe, viewer), 201);
-      if (!photos) return created(await store.create(input, viewer.id));
+      const { visibleTo, ...input } = c.req.valid('json');
+      const record = (content: CreateRecipeInput) =>
+        createVisibleTo(store, content, viewer.id, visibleTo);
+      const created = (recipe: StoredRecipe | null) =>
+        recipe ? c.json(toRecipeView(recipe, viewer), 201) : groupUnavailable(c);
+      if (!photos) return created(await record(input));
       const photo = await photos.attachImageUrl(viewer.id, 'recipe', input.imageUrl);
       switch (photo.kind) {
         case 'rejected':
           return photoRefused(c, photo.reason);
         case 'external':
-          return created(await store.create(input, viewer.id));
+          return created(await record(input));
         case 'attached':
           return created(
             await withPhotoReleasedOnFailure(photos, photo, () =>
-              store.create({ ...input, imageUrl: photo.publicUrl }, viewer.id),
+              record({ ...input, imageUrl: photo.publicUrl }),
             ),
           );
       }
@@ -311,7 +335,7 @@ export function createApp(deps: AppDeps) {
   app.route('/api/me', accountRoutes({ ...deps, authLimit, writeLimit, audit: audit.audit }));
 
   app.get('/api/me/favorites', signedIn, async (c) =>
-    c.json({ recipeIds: await favorites.list(c.var.viewer.id, readScopeOf(c.var.viewer)) }),
+    c.json({ recipeIds: await favorites.list(c.var.viewer.id, listScopeOf(c.var.viewer)) }),
   );
 
   app.put(
@@ -346,7 +370,7 @@ export function createApp(deps: AppDeps) {
         recipeIds: await favorites.merge(
           c.var.viewer.id,
           c.req.valid('json').recipeIds,
-          readScopeOf(c.var.viewer),
+          listScopeOf(c.var.viewer),
         ),
       }),
   );

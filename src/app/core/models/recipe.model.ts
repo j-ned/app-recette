@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { RecipeVisibilitySchema, VisibleToSchema } from './recipe-visibility.model.js';
 
 export const RecipeIngredientSchema = z.object({
   name: z.string().min(1, "Le nom de l'ingrédient est requis"),
@@ -52,10 +53,11 @@ export const RecipeContentSchema = RecipeFieldsSchema.extend({
   tags: TagsSchema.default([]),
 });
 
-/** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, et son masquage. */
+/** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, son masquage et son audience. */
 export const RecipeSchema = RecipeContentSchema.extend({
   canEdit: z.boolean(),
   hiddenAt: z.iso.datetime().nullable(),
+  visibility: RecipeVisibilitySchema,
 });
 
 export const CreateRecipeSchema = RecipeContentSchema.omit({
@@ -64,6 +66,11 @@ export const CreateRecipeSchema = RecipeContentSchema.omit({
   matchPercentage: true,
 }).extend({
   matchPercentage: MatchPercentageSchema.optional(),
+});
+
+/** Corps de création : sans cible, la recette est publique. */
+export const NewRecipeRequestSchema = CreateRecipeSchema.extend({
+  visibleTo: VisibleToSchema.default({ kind: 'public' }),
 });
 
 /** Mise à jour partielle : l'identité (`id`, `createdAt`) n'est jamais modifiable par le client. */

@@ -17,14 +17,13 @@ import type { ServerEnv } from './env.js';
 import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
 import { createInMemoryCommentStore } from './feedback/comment-store.js';
 import { createInMemoryVoteStore } from './feedback/vote-store.js';
-import { createInMemoryGroupStore } from './groups/group-store.js';
+import { createInMemoryRecipesAndGroups } from './groups/in-memory-recipes-and-groups.js';
 import { createPhotoLibrary } from './images/photo-library.js';
 import { createR2ImageStorage } from './images/r2-image-storage.js';
 import { createInMemoryUploadStore } from './images/upload-store.js';
 import { importRecipeFromUrl } from './importer.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
 import { consoleSecurityLog } from './security-log.js';
-import { createInMemoryStore } from './store.js';
 
 export interface ComposeOptions {
   readonly env: ServerEnv;
@@ -37,14 +36,14 @@ export interface ComposeOptions {
 export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
-  const store = db ? createDrizzleStore(db) : createInMemoryStore();
+  const transact = env.databaseUrl ? neonTransactions(env.databaseUrl) : undefined;
+  const { store, groups } =
+    db && transact
+      ? { store: createDrizzleStore(db, transact), groups: createDrizzleGroupStore(db, transact) }
+      : createInMemoryRecipesAndGroups();
   const favorites = db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store);
   const votes = db ? createDrizzleVoteStore(db) : createInMemoryVoteStore(store);
   const comments = db ? createDrizzleCommentStore(db) : createInMemoryCommentStore(store);
-  const groups =
-    db && env.databaseUrl
-      ? createDrizzleGroupStore(db, neonTransactions(env.databaseUrl))
-      : createInMemoryGroupStore();
   const photos = env.r2
     ? createPhotoLibrary({
         storage: createR2ImageStorage({ r2: env.r2, fetch }),

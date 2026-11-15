@@ -1,10 +1,14 @@
 import type { UserId, Viewer } from '../auth/auth-service.js';
 
-/** Ce qu'un lecteur peut voir d'un contenu masqué : rien, le sien, ou tout. */
-export type ReadScope =
-  | { readonly kind: 'public' }
-  | { readonly kind: 'member'; readonly userId: UserId }
-  | { readonly kind: 'unrestricted' };
+/** Ce que voit un lecteur ordinaire : le public, ou en plus le sien et celui de ses groupes. */
+export type AudienceScope =
+  { readonly kind: 'public' } | { readonly kind: 'member'; readonly userId: UserId };
+
+/** Lecture par identifiant : l'administration y lit tout. */
+export type ReadScope = AudienceScope | { readonly kind: 'unrestricted' };
+
+/** Lecture de liste : l'administration y voit l'audience d'un membre, masquage ignoré. */
+export type ListScope = AudienceScope | { readonly kind: 'moderator'; readonly userId: UserId };
 
 /** Masquer un contenu déjà masqué garde sa première date ; `null` le rétablit. */
 export type Hiding = { readonly at: Date } | null;
@@ -15,6 +19,12 @@ export const UNRESTRICTED_SCOPE: ReadScope = { kind: 'unrestricted' };
 export function readScopeOf(viewer: Viewer): ReadScope {
   if (viewer.kind === 'anonymous') return { kind: 'public' };
   if (viewer.role === 'admin') return UNRESTRICTED_SCOPE;
+  return { kind: 'member', userId: viewer.id };
+}
+
+export function listScopeOf(viewer: Viewer): ListScope {
+  if (viewer.kind === 'anonymous') return { kind: 'public' };
+  if (viewer.role === 'admin') return { kind: 'moderator', userId: viewer.id };
   return { kind: 'member', userId: viewer.id };
 }
 

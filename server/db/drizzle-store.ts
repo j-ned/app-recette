@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, isNotNull } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -6,33 +6,74 @@ import type {
 } from '../../src/app/core/models/recipe.model.js';
 import type { UserId } from '../auth/auth-service.js';
 import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
+import type { StoredAudience } from '../recipes/recipe-audience.js';
 import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store.js';
 import * as schema from './schema.js';
-import { recipes, type NewRecipeRow, type RecipeRow } from './schema.js';
+import { groupMembers, groups, recipes, type NewRecipeRow, type RecipeRow } from './schema.js';
+import type { Transact } from './transactions.js';
 import { hiddenAtAfter, recipeVisibleTo } from './visibility.js';
 
 /** Base Drizzle Postgres, quel que soit le driver (Neon HTTP en prod, PGlite en test). */
 export type AppDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
 
+type RecipeWithGroupRow = RecipeRow & { readonly groupName: string | null };
+
 /** La base est une frontière : chaque ligne est revalidée avant de sortir du store. */
-function toStoredRecipe(row: RecipeRow): StoredRecipe {
+function toStoredRecipe({
+  visibility,
+  groupId,
+  groupName,
+  ...row
+}: RecipeWithGroupRow): StoredRecipe {
   return StoredRecipeSchema.parse({
     ...row,
     bannerUrl: row.bannerUrl ?? undefined,
     caloriesPerServing: row.caloriesPerServing ?? undefined,
     createdAt: row.createdAt.toISOString(),
     hiddenAt: row.hiddenAt?.toISOString() ?? null,
+    audience: visibility === 'group' ? { kind: 'group', groupId, groupName } : { kind: visibility },
   });
 }
 
-export function toRow(recipe: StoredRecipe): NewRecipeRow {
+function audienceColumns(audience: StoredAudience): Pick<NewRecipeRow, 'visibility' | 'groupId'> {
+  return audience.kind === 'group'
+    ? { visibility: 'group', groupId: audience.groupId }
+    : { visibility: audience.kind, groupId: null };
+}
+
+export function toRow({ audience, ...recipe }: StoredRecipe): NewRecipeRow {
   return {
     ...recipe,
+    ...audienceColumns(audience),
     bannerUrl: recipe.bannerUrl ?? null,
     caloriesPerServing: recipe.caloriesPerServing ?? null,
     createdAt: new Date(recipe.createdAt),
     hiddenAt: recipe.hiddenAt === null ? null : new Date(recipe.hiddenAt),
   };
+}
+
+/** Recettes avec le nom courant de leur groupe. */
+const selectRecipes = (db: AppDatabase) =>
+  db
+    .select({ ...getTableColumns(recipes), groupName: groups.name })
+    .from(recipes)
+    .leftJoin(groups, eq(groups.id, recipes.groupId));
+
+const newRecipe = (data: CreateRecipeInput, ownerId: UserId, audience: StoredAudience) =>
+  StoredRecipeSchema.parse({
+    ...data,
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    ownerId,
+    hiddenAt: null,
+    audience,
+  });
+
+async function insertAndRead(db: AppDatabase, recipe: StoredRecipe): Promise<StoredRecipe> {
+  await db.insert(recipes).values(toRow(recipe));
+  const [row] = await selectRecipes(db).where(eq(recipes.id, recipe.id)).limit(1);
+  if (!row) throw new Error('Recette insérée introuvable');
+  return toStoredRecipe(row);
 }
 
 function definedFields(patch: UpdateRecipeInput): Partial<NewRecipeRow> {
@@ -43,39 +84,36 @@ function definedFields(patch: UpdateRecipeInput): Partial<NewRecipeRow> {
   return fields;
 }
 
-export function createDrizzleStore(db: AppDatabase): RecipeStore {
-  return {
+export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeStore {
+  const readAfterWrite = async (written: readonly unknown[], id: string) =>
+    written.length === 0 ? null : store.getById(id, UNRESTRICTED_SCOPE);
+
+  const store: RecipeStore = {
     async getAll(scope) {
-      const rows = await db
-        .select()
-        .from(recipes)
+      const rows = await selectRecipes(db)
         .where(recipeVisibleTo(scope))
         .orderBy(desc(recipes.createdAt));
       return rows.map(toStoredRecipe);
     },
 
     async getById(id, scope) {
-      const [row] = await db
-        .select()
-        .from(recipes)
+      const [row] = await selectRecipes(db)
         .where(and(eq(recipes.id, id), recipeVisibleTo(scope)))
         .limit(1);
       return row ? toStoredRecipe(row) : null;
     },
 
     async setHidden(id, hidden) {
-      const [row] = await db
+      const written = await db
         .update(recipes)
         .set({ hiddenAt: hiddenAtAfter(recipes.hiddenAt, hidden) })
         .where(eq(recipes.id, id))
-        .returning();
-      return row ? toStoredRecipe(row) : null;
+        .returning({ id: recipes.id });
+      return readAfterWrite(written, id);
     },
 
     async listHidden(limit) {
-      const rows = await db
-        .select()
-        .from(recipes)
+      const rows = await selectRecipes(db)
         .where(isNotNull(recipes.hiddenAt))
         .orderBy(desc(recipes.hiddenAt), desc(recipes.id))
         .limit(limit);
@@ -91,33 +129,46 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
     },
 
     async listOwnedBy(ownerId, limit) {
-      const rows = await db
-        .select()
-        .from(recipes)
+      const rows = await selectRecipes(db)
         .where(eq(recipes.ownerId, ownerId))
         .orderBy(desc(recipes.createdAt), desc(recipes.id))
         .limit(limit);
       return rows.map(toStoredRecipe);
     },
 
-    async create(data: CreateRecipeInput, ownerId: UserId) {
-      const recipe = StoredRecipeSchema.parse({
-        ...data,
-        id: crypto.randomUUID(),
-        createdAt: new Date().toISOString(),
-        ownerId,
-        hiddenAt: null,
+    create(data, ownerId) {
+      return insertAndRead(db, newRecipe(data, ownerId, { kind: 'public' }));
+    },
+
+    // Verrou du groupe avant l'écriture : même ordre que les départs, l'adhésion ne bouge pas entre-temps.
+    createInGroup(data, ownerId, groupId) {
+      return transact(async (tx) => {
+        const [group] = await tx
+          .select({ name: groups.name })
+          .from(groups)
+          .where(eq(groups.id, groupId))
+          .for('update');
+        const [membership] = await tx
+          .select({ userId: groupMembers.userId })
+          .from(groupMembers)
+          .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, ownerId)));
+        if (!group || !membership) return null;
+        return insertAndRead(
+          tx,
+          newRecipe(data, ownerId, { kind: 'group', groupId, groupName: group.name }),
+        );
       });
-      const [row] = await db.insert(recipes).values(toRow(recipe)).returning();
-      if (!row) throw new Error('Insertion de recette sans ligne retournée');
-      return toStoredRecipe(row);
     },
 
     async update(id, patch) {
       const fields = definedFields(patch);
-      if (Object.keys(fields).length === 0) return this.getById(id, UNRESTRICTED_SCOPE);
-      const [row] = await db.update(recipes).set(fields).where(eq(recipes.id, id)).returning();
-      return row ? toStoredRecipe(row) : null;
+      if (Object.keys(fields).length === 0) return store.getById(id, UNRESTRICTED_SCOPE);
+      const written = await db
+        .update(recipes)
+        .set(fields)
+        .where(eq(recipes.id, id))
+        .returning({ id: recipes.id });
+      return readAfterWrite(written, id);
     },
 
     async delete(id) {
@@ -129,4 +180,5 @@ export function createDrizzleStore(db: AppDatabase): RecipeStore {
       await db.delete(recipes).where(eq(recipes.ownerId, ownerId));
     },
   };
+  return store;
 }

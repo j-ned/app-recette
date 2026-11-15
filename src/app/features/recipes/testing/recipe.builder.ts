@@ -30,5 +30,6 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     matchPercentage: 98,
     canEdit: true,
     hiddenAt: null,
+    visibility: { kind: 'public' },
     ...overrides,
   });

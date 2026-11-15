@@ -46,7 +46,7 @@ async function pgliteHarness(): Promise<PgliteVoteHarness> {
   return {
     db,
     votes: createDrizzleVoteStore(db),
-    recipes: createDrizzleStore(db),
+    recipes: createDrizzleStore(db, (work) => db.transaction(work)),
     dispose: () => client.close(),
   };
 }

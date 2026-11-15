@@ -1,16 +1,41 @@
-import { type Column, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
-import type { Hiding, ReadScope } from '../moderation/read-scope.js';
-import { recipeComments, recipes } from './schema.js';
+import { and, type Column, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { QueryBuilder } from 'drizzle-orm/pg-core';
+import type { UserId } from '../auth/auth-service.js';
+import type { Hiding, ListScope, ReadScope } from '../moderation/read-scope.js';
+import { groupMembers, recipeComments, recipes } from './schema.js';
 
-/** Traduction SQL de `isVisibleTo` pour une recette ; `undefined` : aucune condition. */
-export function recipeVisibleTo(scope: ReadScope): SQL | undefined {
+const isPublic = () => eq(recipes.visibility, 'public');
+
+// Sous-requête non corrélée : évaluée une fois par instruction, quel que soit le nombre de recettes.
+const inAudienceOf = (userId: UserId) =>
+  or(
+    isPublic(),
+    and(
+      eq(recipes.visibility, 'group'),
+      inArray(
+        recipes.groupId,
+        new QueryBuilder()
+          .select({ groupId: groupMembers.groupId })
+          .from(groupMembers)
+          .where(eq(groupMembers.userId, userId)),
+      ),
+    ),
+  );
+
+/** Traduction SQL de `canReadRecipe` ; `undefined` : aucune condition. */
+export function recipeVisibleTo(scope: ReadScope | ListScope): SQL | undefined {
   switch (scope.kind) {
     case 'unrestricted':
       return undefined;
     case 'public':
-      return isNull(recipes.hiddenAt);
+      return and(isNull(recipes.hiddenAt), isPublic());
     case 'member':
-      return or(isNull(recipes.hiddenAt), eq(recipes.ownerId, scope.userId));
+      return or(
+        eq(recipes.ownerId, scope.userId),
+        and(isNull(recipes.hiddenAt), inAudienceOf(scope.userId)),
+      );
+    case 'moderator':
+      return or(eq(recipes.ownerId, scope.userId), inAudienceOf(scope.userId));
   }
 }
 

@@ -92,7 +92,7 @@ async function erasureScene(): Promise<ErasureScene> {
   const client = await migratedPglite();
   const db = drizzle({ client, schema });
   await seedRecipes(db, INITIAL_RECIPES);
-  const recipes = createDrizzleStore(db);
+  const recipes = createDrizzleStore(db, (work) => db.transaction(work));
   const favorites = createDrizzleFavoriteStore(db);
   const comments = createDrizzleCommentStore(db);
   const votes = createDrizzleVoteStore(db);

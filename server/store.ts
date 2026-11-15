@@ -33,6 +33,12 @@ export const StoredRecipeSchema = RecipeContentSchema.extend({
 
 export type StoredRecipe = z.infer<typeof StoredRecipeSchema>;
 
+export type ReservationOutcome =
+  | { readonly kind: 'reserved'; readonly recipe: StoredRecipe }
+  | { readonly kind: 'not-private' }
+  | { readonly kind: 'group-unavailable' }
+  | { readonly kind: 'not-found' };
+
 export interface RecipeStore {
   getAll(scope: ListScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
@@ -55,6 +61,10 @@ export interface RecipeStore {
     ownerId: UserId,
     groupId: GroupId,
   ): Promise<StoredRecipe | null>;
+  /** Idempotent, définitif, masquage conservé ; `null` si la recette n'existe pas ou n'est pas à `ownerId`. */
+  publish(id: string, ownerId: UserId): Promise<StoredRecipe | null>;
+  /** Seule une recette privée de `ownerId` se réserve, et seulement à un groupe dont il est membre. */
+  reserveForGroup(id: string, ownerId: UserId, groupId: GroupId): Promise<ReservationOutcome>;
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
   deleteAllOwnedBy(ownerId: UserId): Promise<void>;
@@ -148,6 +158,28 @@ class InMemoryStore implements RecipeStore {
     return Promise.resolve(this.insert(data, ownerId, { kind: 'group', groupId, groupName }));
   }
 
+  publish(id: string, ownerId: UserId): Promise<StoredRecipe | null> {
+    if (!this.ownedBy(id, ownerId)) return Promise.resolve(null);
+    return Promise.resolve(
+      this.replace(id, (current) => ({ ...current, audience: { kind: 'public' } })),
+    );
+  }
+
+  reserveForGroup(id: string, ownerId: UserId, groupId: GroupId): Promise<ReservationOutcome> {
+    const owned = this.ownedBy(id, ownerId);
+    if (!owned) return Promise.resolve({ kind: 'not-found' });
+    if (owned.audience.kind !== 'private') return Promise.resolve({ kind: 'not-private' });
+    const groupName = this.directory.nameOf(groupId);
+    if (groupName === null || !this.directory.isMember(groupId, ownerId)) {
+      return Promise.resolve({ kind: 'group-unavailable' });
+    }
+    const recipe = this.replace(id, (current) => ({
+      ...current,
+      audience: { kind: 'group', groupId, groupName },
+    }));
+    return Promise.resolve(recipe ? { kind: 'reserved', recipe } : { kind: 'not-found' });
+  }
+
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null> {
     return Promise.resolve(this.replace(id, (current) => applyPatch(current, data)));
   }
@@ -207,6 +239,10 @@ class InMemoryStore implements RecipeStore {
     // Même garde que la clé étrangère composite : un groupe disparu sans privatisation est un bug.
     if (groupName === null) throw new Error('Recette rattachée à un groupe inexistant');
     return { ...recipe, audience: { ...audience, groupName } };
+  }
+
+  private ownedBy(id: string, ownerId: UserId): StoredRecipe | undefined {
+    return this.recipes.find((r) => r.id === id && r.ownerId === ownerId);
   }
 
   private hidden(): StoredRecipe[] {

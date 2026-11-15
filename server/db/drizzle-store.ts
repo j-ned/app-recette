@@ -8,7 +8,12 @@ import type { UserId } from '../auth/auth-service.js';
 import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { StoredAudience } from '../recipes/recipe-audience.js';
-import { type RecipeStore, type StoredRecipe, StoredRecipeSchema } from '../store.js';
+import {
+  type RecipeStore,
+  type ReservationOutcome,
+  type StoredRecipe,
+  StoredRecipeSchema,
+} from '../store.js';
 import * as schema from './schema.js';
 import { groupMembers, groups, recipes, type NewRecipeRow, type RecipeRow } from './schema.js';
 import type { Transact } from './transactions.js';
@@ -70,11 +75,15 @@ const newRecipe = (data: CreateRecipeInput, ownerId: UserId, audience: StoredAud
     audience,
   });
 
+async function readWritten(db: AppDatabase, id: string): Promise<StoredRecipe> {
+  const [row] = await selectRecipes(db).where(eq(recipes.id, id)).limit(1);
+  if (!row) throw new Error('Recette écrite introuvable');
+  return toStoredRecipe(row);
+}
+
 async function insertAndRead(db: AppDatabase, recipe: StoredRecipe): Promise<StoredRecipe> {
   await db.insert(recipes).values(toRow(recipe));
-  const [row] = await selectRecipes(db).where(eq(recipes.id, recipe.id)).limit(1);
-  if (!row) throw new Error('Recette insérée introuvable');
-  return toStoredRecipe(row);
+  return readWritten(db, recipe.id);
 }
 
 function definedFields(patch: UpdateRecipeInput): Partial<NewRecipeRow> {
@@ -175,6 +184,49 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
           tx,
           newRecipe(data, ownerId, { kind: 'group', groupId, groupName: group.name }),
         );
+      });
+    },
+
+    async publish(id, ownerId) {
+      const written = await db
+        .update(recipes)
+        .set({ visibility: 'public', groupId: null })
+        .where(and(eq(recipes.id, id), eq(recipes.ownerId, ownerId)))
+        .returning({ id: recipes.id });
+      return readAfterWrite(written, id);
+    },
+
+    // Groupe puis recette verrouillés : même ordre que les départs, aucune réservation pendant un départ.
+    reserveForGroup(id, ownerId, groupId) {
+      return transact(async (tx): Promise<ReservationOutcome> => {
+        const [group] = await tx
+          .select({ id: groups.id })
+          .from(groups)
+          .where(eq(groups.id, groupId))
+          .for('update');
+        const [membership] = await tx
+          .select({ userId: groupMembers.userId })
+          .from(groupMembers)
+          .where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, ownerId)));
+        const [recipe] = await tx
+          .select({ visibility: recipes.visibility })
+          .from(recipes)
+          .where(and(eq(recipes.id, id), eq(recipes.ownerId, ownerId)))
+          .for('update');
+        if (!recipe) return { kind: 'not-found' };
+        if (recipe.visibility !== 'private') return { kind: 'not-private' };
+        if (!group || !membership) return { kind: 'group-unavailable' };
+        await tx
+          .update(recipes)
+          .set({ visibility: 'group', groupId })
+          .where(
+            and(
+              eq(recipes.id, id),
+              eq(recipes.ownerId, ownerId),
+              eq(recipes.visibility, 'private'),
+            ),
+          );
+        return { kind: 'reserved', recipe: await readWritten(tx, id) };
       });
     },
 

@@ -18,7 +18,7 @@ import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
 import { accountRoutes } from './account/account-routes.js';
 import { adminRoutes } from './admin/admin-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
-import type { AuthService, UserId, Viewer } from './auth/auth-service.js';
+import type { AuthService, UserId } from './auth/auth-service.js';
 import { loadViewer, requireUser } from './auth/session.js';
 import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
@@ -28,9 +28,11 @@ import { GroupIdSchema, type GroupStore } from './groups/group-store.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
 import { listScopeOf, readScopeOf } from './moderation/read-scope.js';
-import { decideWrite } from './recipes/authorization.js';
+import { groupUnavailable } from './recipes/group-unavailable.js';
 import { removeRecipe } from './recipes/recipe-removal.js';
 import { toRecipeView } from './recipes/recipe-view.js';
+import { visibilityRoutes } from './recipes/visibility-routes.js';
+import { writeAsAuthor } from './recipes/write-as-author.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
 import type { PhotoLibrary } from './images/photo-library.js';
 import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.js';
@@ -62,6 +64,8 @@ const MINUTE_MS = 60_000;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
+/** Un changement de visibilité est rare : budget propre, qui borne aussi le sondage d'identifiants de groupe. */
+const VISIBILITY_CHANGES_PER_MINUTE = 10;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
 const UPLOADS_PER_MINUTE = 20;
 const VOTES_PER_MINUTE = 30;
@@ -101,11 +105,6 @@ function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
 }
 
-/** Même réponse pour un groupe inconnu, d'un autre ou quitté : rien ne révèle son existence. */
-function groupUnavailable(c: Context): Response {
-  return problem(c, { title: 'Groupe indisponible', status: 422, code: 'GROUP_UNAVAILABLE' });
-}
-
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
 const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, s-maxage=31536000, immutable';
 /** Sans `s-maxage`, le CDN ne garde pas le 404 : chaque redemande irait jusqu'à R2. */
@@ -115,24 +114,6 @@ function photoNotFound(c: Context): Response {
   c.header('cache-control', MISSING_PHOTO_CACHE_CONTROL);
   c.header('x-content-type-options', 'nosniff');
   return notFound(c);
-}
-
-/** L'existence passe avant le droit : 404 pour un id inconnu ou masqué au lecteur, 403 ensuite. */
-async function writeAsAuthor(
-  c: Context,
-  store: RecipeStore,
-  { id, viewer }: { readonly id: string; readonly viewer: Viewer },
-  write: (current: StoredRecipe) => Promise<Response>,
-): Promise<Response> {
-  const decision = decideWrite(await store.getById(id, readScopeOf(viewer)), viewer);
-  switch (decision.kind) {
-    case 'not-found':
-      return notFound(c);
-    case 'forbidden':
-      return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
-    case 'allowed':
-      return write(decision.recipe);
-  }
 }
 
 /** `null` : le groupe visé n'accueille pas cette recette, rien n'est créé. */
@@ -321,6 +302,14 @@ export function createApp(deps: AppDeps) {
         (await removeRecipe(deps, current)) ? c.json({ id }) : notFound(c),
       );
     },
+  );
+
+  app.route(
+    '/api',
+    visibilityRoutes({
+      ...deps,
+      visibilityLimit: limit('recipe-visibility', VISIBILITY_CHANGES_PER_MINUTE),
+    }),
   );
 
   app.route(

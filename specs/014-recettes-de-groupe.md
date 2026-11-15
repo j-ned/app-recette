@@ -910,11 +910,102 @@ resolving`) ; en Postgres, le store lève la violation `recipes_group_author_mem
 sans privatisation). Aucune erreur de harnais. Tests existants : tous verts (2582 passés = 2564 de
 la tranche 2 + 16 du curseur désormais chargés + 2 cas mémoire d'effacement).
 
+### Tranche 4 — rendre publique, réserver à un groupe (serveur)
+
+Ports attendus : `publish(id, ownerId)` rend la recette (audience `public`) ou `null` (inconnue, pas
+à `ownerId`, démonstration) ; `reserveForGroup(id, ownerId, groupId)` rend `{ kind: 'reserved';
+recipe }`, `{ kind: 'not-private' }`, `{ kind: 'group-unavailable' }` ou `{ kind: 'not-found' }`.
+Recette privée produite par le chemin réel : l'autrice crée un groupe « Brouillons », y partage la
+recette puis le quitte (dernier membre, recette privatisée).
+
+**Contrat** — `server/recipe-visibility-change.spec.ts` (+20 × mémoire / Postgres, scène
+d'audience + recettes privées d'Ana, Cléo, Ève) :
+
+- `publish` : recette de groupe → `public`, lue par visiteur (`getById`, `getAll`) et Bob ; privée
+  → `public` ; déjà publique → rendue égale à sa relecture (idempotent) ; masquée → `public`,
+  `hiddenAt` conservé, toujours absente pour un visiteur ; `null` sans changement pour Cléo sur la
+  recette d'Ana, Bob sur la privée d'Ana, une recette inconnue, une démonstration ; commentaire et
+  vote de Cléo lus par un visiteur après publication (`page`, `tally` `{ up: 1, down: 0 }`).
+- `reserveForGroup` : privée d'Ana → `reserved` avec audience `{ group, Martin, nom }`, lue par
+  Cléo (`getById`, `pageInGroup`), pas par Bob ; privée de Cléo (membre non propriétaire) →
+  `reserved` ; `not-private` pour publique, de groupe, de groupe masquée (inchangées) ;
+  `group-unavailable` pour groupe inconnu, groupe de Bob, groupe quitté par Ève (recette restée
+  `private`) ; `not-found` pour recette inconnue et pour Bob visant la privée d'Ana vers son
+  propre groupe ; recette réservée redevenue `private` au départ de son autrice.
+
+**Routes** — `server/recipes/visibility-routes.spec.ts` (+25, `groupRecipesScene`, sessions réelles,
+horloge à `:30`) :
+
+- Publier : 200 `application/json`, corps égal à la fiche relue par Ana (`visibility` publique,
+  `canEdit`), lue par un visiteur et au catalogue public ; privée → publique pour Bob ; déjà
+  publique → 200, corps inchangé ; masquée publiée par l'autrice → reste 404 au visiteur et à Cléo.
+- Réserver : privée → 200 `{ group, Martin, « Famille Martin » }`, lue par Cléo, 404 pour Bob ;
+  409 `RECIPE_NOT_PRIVATE` (publique, déjà de groupe), inchangées ; 422 `GROUP_UNAVAILABLE`
+  **identiques** (corps complets comparés) pour groupe inconnu, groupe de Bob, groupe supprimé ;
+  recette restée privée.
+- Autorisation : 401 sans session (× 2 corps) ; 403 à Cléo et à l'admin non autrice, **corps égal**
+  à celui de `PUT /api/recipes/:id` ; 403 à l'admin qui réserve la privée d'Ana ; 404 à Bob égal
+  (texte) au 404 d'une recette inconnue, sans « Martin » ni « Carnet » (× 2 recettes) ; 404 à
+  Cléo sur la recette masquée ; 403 sur une démonstration (× 2 corps).
+- Validation : 400 `problem+json` × 5 corps (privée, groupe sans id, UUID mal formé, inconnue,
+  vide), rien changé ; 400 identifiant de 129 caractères.
+- Débit : 10 × 200 puis 429, `RateLimit-Limit: 10`, `Retry-After: 30`, autre IP 200, `PUT
+/api/recipes/:id` de la même IP 200 (budget distinct de `write`).
+
+**Balayage et garde** — `server/recipes/group-recipe-reads.spec.ts` : `PUT
+/api/recipes/:id/visibility` déclarée balayée (ligne 3) ; sonde `{ kind: 'public' }` × lecteurs hors
+Ana × 2 recettes (401 visiteur, 403 lecteurs non auteurs, 404 sinon, aucun secret dans un corps
+exclu). Action de l'ayant droit exclue (elle rendrait la recette publique pour les sondes
+suivantes).
+
+Non testé, justifié : la course « réserver pendant que l'autrice quitte » n'est pas reproductible en
+process (PGlite = une connexion, transactions sérialisées) ; l'ordre groupe `FOR UPDATE` → recettes
+relève de la revue. Son issue séquentielle est épinglée (`group-unavailable` après départ ; retour
+à `private` après réservation puis départ).
+
+Verts dès le RED (route absente → 404 du `notFound`), gardés pour l'absence de fuite : 3 cas de
+route (Bob × 2, Cléo sur masquée) et 5 sondes 404 du balayage.
+
+Correction après GREEN (défaut de harnais du test, pas de contrat) : le cas « 403 sur une recette de
+démonstration (réserver) » lisait `martin` dans la table `it.each`, évaluée à la collecte avant le
+`beforeEach` ; le corps partait sans `groupId` (400 de validation). Les corps passent désormais par
+une fonction appelée dans le test ; attendu (403) inchangé. Aucune autre table `it.each` des
+tranches 1 à 4 ne lit une variable remplie en `beforeEach` / `beforeAll`.
+
+Adaptation mécanique : `publish` et `reserveForGroup` délégués dans les deux doublures de
+`RecipeStore` (`server/images/uploads.spec.ts`, `server/images/recipe-photo-lifecycle.spec.ts`) —
+2 sites, aucune valeur attendue modifiée.
+
+Sweeps : aucun contrat existant ne change de valeur ; la seule suite existante touchée est la garde
+d'inventaire (route nouvelle, rouge voulue). `grep` `RecipeStore` (implémentations : mémoire,
+Drizzle, deux doublures), budgets `rateLimit` (aucune suite n'énumère les buckets), `app.routes`
+(seule la garde). Aucun état seedé ne change de sens.
+
+Scaffold dû au GREEN (`tsconfig.server.json`, 30 erreurs, aucune autre) : `TS2339` / `TS2353`
+`publish`, `reserveForGroup` absents de `RecipeStore` (`server/store.ts`), `TS7006` en cascade dans
+les doublures. `tsconfig.spec.json`, `tsconfig.app.json`, format verts. Lint : 31 `no-unsafe-*` en
+cascade, dans les trois seuls fichiers qui appellent ces méthodes. À faire au GREEN :
+`ReservationOutcome`, `publish` / `reserveForGroup` (mémoire + Drizzle sous `transact`),
+`server/recipes/write-as-author.ts`, `server/recipes/visibility-routes.ts` (`VisibleToSchema`,
+`IdParamSchema`, `writeAsAuthor`, `RECIPE_NOT_PRIVATE` 409, `GROUP_UNAVAILABLE` 422), budget
+`recipe-visibility` 10/min.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check`, `pnpm
+typecheck` (scaffold seul), `pnpm lint` (cascade seule), `pnpm test` et `pnpm test:server` le 2026-11-15 13:48, après `pnpm ng cache
+clean` : serveur 70 failed / 2688 total ; front 2401 / 2401 verts). Nature : `AssertionError`
+(`expected 404 to be 200` / `403` / `401` / `400` / `422`, `{ status: 404 } to deeply equal {
+status: 409 }`, dix 404 au lieu de dix 200, inventaire `[…28]` au lieu de `[…29]`) ; `TypeError:
+harness.recipes.publish is not a function` / `reserveForGroup is not a function` (40 cas du
+contrat, beforeEach Postgres et mémoire passés). Aucune erreur de harnais. Tests existants : tous
+verts hors la garde d'inventaire (2618 passés = 2611 de la tranche 3 − la garde + 8 cas verts dès le
+RED).
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
 - **Tranche 2 — lister les recettes d'un groupe (serveur)** : GREEN **SERVER** · refactor : page par clé générique (`KeysetPage`, `KeysetPageRequest`, `toKeysetPage`, `newestFirst`, `isPast`) dans `server/pagination/keyset-cursor.ts`, consommée par les stores de commentaires et de recettes (mémoire et Drizzle) ; problème `invalidCursor` partagé (`server/pagination/invalid-cursor.ts`) par les routes de commentaires et de groupe.
 - **Tranche 3 — départ, retrait, suppression rendent privé (serveur)** : GREEN 2611 passed / 2611 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : aucun (seul ajustement sous vert : `NO_GROUP_RECIPES` gardé privé dans `server/groups/group-store.ts`, son unique consommateur, au lieu de `recipe-audience.ts` : l'importer comme valeur y créait un cycle d'import avec `GroupIdSchema` qui laissait `StoredAudienceSchema` indéfini au chargement).
+- **Tranche 4 — rendre publique, réserver à un groupe (serveur)** : GREEN partiel 2687 passed / 2688 total (serveur, PGlite compris ; front 2401 / 2401) — reste rouge `refuse 403 sur une recette de démonstration sans autrice (réserver)` : la table `it.each` lit `martin` à la collecte (`undefined`), le corps envoyé est donc invalide et la route répond le 400 de validation (contrat de test à reprendre par qa) · refactor : aucun (`writeAsAuthor` et `groupUnavailable` sortis de `app.ts` par le plan, deux consommateurs chacun).
 
 ## Verify
 
@@ -973,4 +1064,25 @@ désormais les recettes de groupe concernées avant de retirer l'adhésion.
   `302` attendus ; aucune ligne d'erreur (0 `error`/`exception`). Trois `400` et deux `404` viennent
   d'un premier essai du script (création de groupe sans `description`, puis identifiants vides),
   rejoué correctement — aucune erreur applicative.
+- Verdict : **PASS**.
+
+Tranche 4 (serveur seul, aucune surface UI). Surfaces déjà atteignables restructurées : `PUT
+/api/recipes/:id` et `DELETE /api/recipes/:id` (`writeAsAuthor` déplacé), `POST /api/recipes`
+(`groupUnavailable` déplacé) ; surface nouvelle : `PUT /api/recipes/:id/visibility`.
+
+- Étapes : `DATABASE_URL= PORT=3001 setsid pnpm exec tsx server/index.ts` (store mémoire, aucune
+  base Neon) ; compte de test local (inscription, lien de vérification du journal de dev,
+  connexion) ; groupe « Brouillons » + recette de groupe, départ de l'unique membre (recette
+  privée) ; groupe « Famille verif » ; `PUT …/visibility` sans session, cible `private`, groupe
+  inconnu, réservation, publication, re-réservation de la publique, démonstration ; `PUT
+/api/recipes/:id` par l'autrice ; `POST /api/recipes` vers un groupe inconnu ; arrêt du groupe
+  de processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201, aucun process `tsx` restant.
+- Capture (sortie) : départ `200`, fiche `{'kind': 'private'}` ; sans session `401` ; cible
+  privée `400` ; groupe inconnu `422 GROUP_UNAVAILABLE` ; réserver `200` `{'kind': 'group', …,
+'groupName': 'Famille verif'}`, `canEdit` vrai ; publier `200` `{'kind': 'public'}` ;
+  re-réserver `409 RECIPE_NOT_PRIVATE` ; fiche sans session `200` ; démonstration `403` ; `PUT
+/api/recipes/:id` `200` ; `POST /api/recipes` groupe inconnu `422 GROUP_UNAVAILABLE` (corps
+  identique à celui de la route de visibilité).
+- Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `403` / `409` / `422`
+  attendues ; 0 ligne `error`/`exception`.
 - Verdict : **PASS**.

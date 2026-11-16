@@ -15,11 +15,7 @@ type CopyDecision =
 
 const isDemo = (recipe: StoredRecipe): boolean => recipe.ownerId === null;
 
-/**
- * Le droit passe avant l'état, pour ne rien révéler d'une recette d'autrui. Seule une recette
- * publique non masquée se copie : copier une recette de groupe contournerait « un seul groupe »,
- * copier une recette masquée blanchirait la modération.
- */
+/** Le droit passe avant l'état, pour ne rien révéler d'une recette d'autrui (ADR-0019, amendement). */
 export function copyRefusal(recipe: StoredRecipe, viewer: Viewer): CopyRefusal | null {
   if (viewer.kind !== 'user' || !(isAuthor(recipe, viewer) || isDemo(recipe))) return 'forbidden';
   if (recipe.audience.kind !== 'public') return 'not-public';

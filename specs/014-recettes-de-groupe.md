@@ -2376,46 +2376,43 @@ Martin']`, focus sur `group-picker-group`, boutons `['Copier', 'Annuler']` (capt
 
 ## Review code
 
-Portée : branche `feat/ajout-recette-depuis-groupe` (`git diff main...HEAD`, 7 commits, T9 à T10 bis : CA11–CA13). Remplace la revue T1–T8 du 2026-11-15 (APPROVED, déjà en production).
+Portée : branche `feat/ajout-recette-depuis-groupe` (`git diff main...HEAD`, 8 commits, T9 à T10 bis : CA11–CA13, plus le correctif de revue `1238a2e`). Re-revue après REJECTED du 2026-11-16 (2 points) ; remplace aussi la revue T1–T8 du 2026-11-15 (APPROVED, déjà en production).
 
-**Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — après `pnpm ng cache clean` : `pnpm run check:quick` exit 0 (icônes, format, `tsc --noEmit` app + spec + server, `eslint .` muet, `ng test` 114 fichiers / 2674 tests, `test:server:quick` 2193 passés + 497 ignorés, `ng build` initial 602,48 kB, fonction Vercel `/api/health` 200) ; `pnpm run test:server` complet exit 0 : 85 fichiers / 2762 tests (PGlite compris).
-**Checks mécaniques** : `10 hit(s) — securite immutabilite altitude presenter` — `securite` : `server/app.ts:167` préexistant (`guardrail-allow`) ; `immutabilite` : `push`/`splice` de `add-recipe-modal.ts:601-620`, lignes non touchées ; `altitude`/`presenter` : `add-recipe-modal`, `recipe-detail-modal` (dette préexistante, +1 l. chacun), `recipe-visibility-panel` (2 `computed` simples) — advisory. Motif d'archéologie du profil : 0 hit.
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — après `pnpm ng cache clean` : `pnpm run check:quick` exit 0 (icônes, format, `tsc --noEmit` app + spec + server, `eslint .` muet, `ng test` 114 fichiers / 2674 tests, `test:server:quick` 2195 passés + 497 ignorés, `ng build` initial 602,48 kB, fonction Vercel `/api/health` 200) ; `pnpm run test:server` complet exit 0 : 85 fichiers / 2764 tests (PGlite compris).
+**Checks mécaniques** : `10 hit(s) — securite immutabilite altitude presenter` — `securite` : `server/app.ts:167` préexistant (`guardrail-allow`) ; `immutabilite` : `push`/`splice` de `add-recipe-modal.ts:601-620`, lignes non touchées ; `altitude`/`presenter` : `add-recipe-modal`, `recipe-detail-modal` (dette préexistante, +1 l. chacun), `recipe-visibility-panel` (2 `computed` simples) — advisory. Motif d'archéologie du profil : 0 hit. Aucun `any`, `!`, `disable`, `.only`/`.skip`, `console.log` ajouté.
 **Warnings de gate** : aucun
 **Rendu compilé** : N/A (aucun fichier `shared/ui/**` ni page touché ; aucun sélecteur attribut nouveau)
-**Preuve de verify runtime** : ✅ (`## Verify` T9, T9 bis, T10, T10 bis : steps, PASS, captures/relevés, console propre, 3001/4201 et `ss -ltnp` ; cohérente avec le diff ; aucun écouteur 3000/3001/4200/4201 constaté à la revue)
+**Preuve de verify runtime** : ✅ (`## Verify` T9, T9 bis, T10, T10 bis : steps, PASS, captures/relevés, console propre, 3001/4201 et `ss -ltnp` ; cohérente avec le diff — le correctif ne change qu'une branche inatteignable du serveur et un type ; aucun écouteur 3000/3001/4200/4201 constaté à la revue)
 **Score de mutation** : N/A (profil sans outil : commande de mutation non câblée)
-**Conventions Angular 20+** : ❌ (point 1)
+**Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
 **Tests** : ✅
 **Sécurité** : ✅
-**Alignement spec** : ✅ (sauf invariant d'inventaire, point 2)
+**Alignement spec** : ✅
+
+**Correctifs vérifiés** (`1238a2e`) :
+
+1. `visibility-actions.ts:3` — `VisibilityAction` a désormais son consommateur : `picking = signal<Exclude<VisibilityAction, 'publish'> | null>` (`recipe-visibility-panel.ts:97`) ; la redéfinition littérale disparaît. Levé.
+2. `photo-library.ts:263-266` — `claim` rendant `null` ⇒ ligne retirée, `unavailable`, aucun `storage.copy` ; aligné sur `attach`. Test de régression (`photo-duplicate.spec.ts`, « unavailable sans rien copier quand la ligne de la copie ne peut être réclamée ») rouge avant le correctif (2763 / 2764, consigné), qui tuerait un `claim` de nouveau ignoré (opération `copy` au journal). Test d'ordre (`InventoryWitnessStorage`) : l'inventaire relevé au `copy` contient la copie `attached`, il tuerait une inversion ligne/objet — l'advisory précédent est couvert. Levé.
 
 **Constats par priorité de la demande** :
 
 - Redirection ouverte : sortie construite par `router.navigate(['/groupes', id])` depuis `z.uuid().safeParse(groupe)` et `depuis === 'groupe'` ; aucune adresse lue ne devient destination ; 8 origines hostiles épinglées. Sûr.
 - Route de copie : `visibilityLimit` partagé (une instance, `app.ts`), `requireUser`, Zod (param + corps), `writeAsAuthor` (404 avant 403, lecture sous la portée du lecteur), `not-public` avant `hidden`, `GROUP_UNAVAILABLE` au corps identique (inconnu, d'un autre, supprimé, quitté — même chemin, duplication puis libération dans les deux cas). Garde d'inventaire et sonde 7 lecteurs × 2 recettes étendues. Sûr.
-- `PhotoLibrary.duplicate` : ligne créée avant l'objet, libération sur `source-missing`/`source-changed` et sur panne, `AggregateError` si la libération échoue, `ifMatch` sur l'ETag du `head` ; effacement utilisateur et admin prouvés à deux objets. `console.error('Photo à copier introuvable', { key })` : clé `recipes/<uuid>.<ext>` seule, aucune donnée personnelle, même motif que `discard` du même fichier — conforme (la règle vise `console.log`/résidus de debug). Seul écart : point 2.
+- `PhotoLibrary.duplicate` : ligne créée et réclamée avant l'objet, libération sur `source-missing`/`source-changed` et sur panne, `AggregateError` si la libération échoue, `ifMatch` sur l'ETag du `head` ; effacement utilisateur et admin prouvés à deux objets. `console.error('Photo à copier introuvable', { key })` : clé seule, aucune donnée personnelle, même motif que `discard` du même fichier — conforme (la règle vise `console.log`/résidus de debug).
 - Front : `visibilityActions` exhaustive, condition unique fiche/panneau ; dialogue `aria-describedby` conditionnel, focus rendu, `@defer` conservé (chunk 11,49 kB) ; effet de présélection nommé, auto-détruit à la première liste non vide, `untracked` sur l'entrée — ne réécrase pas un choix. Table `CODED_FAILURES` indexée par code sans statut : risque faible (chaque code n'est émis qu'en un seul site serveur, avec un seul statut, même origine) — advisory. Bundle initial 602,48 kB (≤ 669,49 kB de CA10).
 - Corrections d'oracle : T9 bis (`STUDIO_FOR_GROUP` + `&depuis=groupe`, égalité stricte gardée, 3 tests) et T10 bis (panneau d'une publique, blocs différés 1 → 2, publication → `[COPY]`) sont des changements de contrat tracés dans le plan de test, non des affaiblissements ; `[COPIED]` : la pile relance un toast identique (spec 009), preuve compensée par deux requêtes distinctes et le catalogue à 4 éléments. Légitimes.
 
 **Tests notables** :
 
-- ⚠️ `server/images/photo-duplicate.spec.ts:217` — l'ordre « ligne avant objet » n'est pas épinglé : déplacer `uploads.create`/`claim` après `storage.copy` laisserait la suite verte (la panne de copie aboutit à « aucune ligne » dans les deux ordres). Suggestion : capturer l'état de l'inventaire dans la doublure au moment de `copy`.
+- ✨ `server/images/photo-duplicate.spec.ts` — « inventorie la copie, réclamée, avant d'écrire l'objet » : l'invariant d'inventaire est épinglé par un témoin au moment du `copy`, pas déduit de l'état final.
 - ✨ `server/recipes/group-recipe-reads.spec.ts:160` — nouvelle route sondée pour 7 lecteurs, garde d'inventaire rouge tant qu'une route n'est pas déclarée.
 - ✨ `src/app/features/recipe-visibility/ui/group-picker-dialog.spec.ts:516` — seconde copie prouvée par deux requêtes distinctes et le catalogue, pas par le toast dédupliqué.
-
-**Duplication / dérivation** (advisory) :
-
-- ⚠️ `src/app/features/recipe-visibility/ui/recipe-visibility-panel.ts:97` — `signal<'reserve' | 'copy' | null>` redéfinit en littéraux un sous-ensemble de `VisibilityAction` ; à dériver (`Exclude<VisibilityAction, 'publish'>`), cf. point 1.
 
 **Risque résiduel** (advisory, § 8) :
 
 - réversibilité : code seul, aucune migration ; repli vers un déploiement pré-014 toujours proscrit (ADR-0019) · monitoring : Vercel Observability, à mettre en place.
 - la duplication R2 réelle (`HEAD` + `CopyObject` avec `x-amz-copy-source-if-match` vers une nouvelle clé) n'est éprouvée qu'en doublure mémoire et sans R2 au verify : à constater sur un preview avec R2 avant ou juste après fusion (photo copiée servie, deux objets, suppression de l'une sans effet sur l'autre).
 - une copie coûte un objet R2 de plus (≤ 1,5 Mio) ; borné par 10/min et par IP.
-
-**Points à corriger** :
-
-1. `src/app/features/recipe-visibility/domain/visibility-actions.ts:3` — `export type VisibilityAction` n'a aucun consommateur hors du fichier (convention « pas d'export sans consommateur », précédent `GroupOption` privé dans `group-options.ts`). Correction : soit retirer `export`, soit lui donner son consommateur légitime en typant `picking` du panneau (`recipe-visibility-panel.ts:97`) par `Exclude<VisibilityAction, 'publish'> | null` — la seconde option règle aussi la redéfinition littérale ci-dessus.
-2. `server/images/photo-library.ts:263` — le résultat de `uploads.claim(…)` est ignoré, alors qu'`attach` (l. 166) le vérifie. Si la réclamation échouait, la ligne resterait `pending` et `eraseAllOf` effacerait `tmpKey(id)` au lieu de la clé définitive : la copie R2 survivrait à l'effacement du compte, contrairement à l'invariant d'ADR-0011 et de l'amendement d'ADR-0019 (« inventoriée avant l'écriture »). Inatteignable en pratique (même `now`, ligne fraîche), mais l'invariant ne doit pas reposer sur cette coïncidence. Correction : ne rien copier si `claim` rend `null` (retirer la ligne et lever une erreur, ou rendre `unavailable`), avec un test qui fait échouer `claim`.
+- mineur : sur `claim` refusé, le journal dit « Photo à copier introuvable » (message imprécis pour ce cas inatteignable, sans donnée personnelle).

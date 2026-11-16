@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
 import { asDialog } from '../../../../testing/dialog-polyfill';
 import type { Recipe } from '../../../core/models/recipe.model';
+import { RecipeService } from '../../../core/services/recipe.service';
 import { visibilityLabelsIn } from '../../../shared/ui/testing/visibility-badges';
 import { type Reply, refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
@@ -15,7 +16,12 @@ import {
 import { openModeratedFiche } from '../../moderation/testing/moderated-fiche';
 import { FAMILLE_MARTIN, aGroupRecipe, aRecipe } from '../../recipes/testing/recipe.builder';
 import { LIST } from '../../recipes/testing/write-failures';
-import { isAnyVisibilityChange, isVisibilityChange } from './visibility-http';
+import {
+  isAnyCopyRequest,
+  isAnyVisibilityChange,
+  isCopyRequest,
+  isVisibilityChange,
+} from './visibility-http';
 
 export const ANA = aSessionBody();
 export const SOUPE = aRecipe({ id: 'r-2', title: 'Soupe au pistou', canEdit: false });
@@ -32,6 +38,8 @@ export const PUBLISH = 'Rendre publique';
 export const RESERVE = 'Réserver à un groupe';
 export const RESERVE_SUBMIT = 'Réserver';
 export const GROUP_FIELD = 'Groupe';
+export const COPY = 'Copier dans un groupe';
+export const COPY_SUBMIT = 'Copier';
 
 const NBSP = '\u00a0';
 
@@ -41,6 +49,9 @@ export const publishedFrom = (recipe: Recipe): Recipe =>
   aRecipe({ ...recipe, visibility: { kind: 'public' } });
 
 export const reservedFrom = (recipe: Recipe): Recipe => aGroupRecipe(FAMILLE_MARTIN, recipe);
+
+export const copiedFrom = (recipe: Recipe, id: string): Recipe =>
+  aGroupRecipe(FAMILLE_MARTIN, { ...recipe, id, hiddenAt: null });
 
 export const groupsServed =
   (groups: readonly GroupSummaryBody[]): Reply =>
@@ -72,17 +83,24 @@ export async function openVisibilityFiche(
   const root = fixture.nativeElement as HTMLElement;
 
   let current = recipe;
+  let copiesServed: readonly Recipe[] = [];
   const served =
     (updated: Recipe): Reply =>
     (req) => {
       current = updated;
       req.flush(updated);
     };
+  const copied =
+    (copy: Recipe): Reply =>
+    (req) => {
+      copiesServed = [copy, ...copiesServed];
+      req.flush(copy, { status: 201, statusText: 'Created' });
+    };
 
   // Une relecture du catalogue, si l'écran en fait une, reçoit l'état servi en dernier.
   const answerRereads = (): void => {
     TestBed.tick();
-    for (const req of httpMock.match(LIST)) req.flush([current, ...otherRecipes]);
+    for (const req of httpMock.match(LIST)) req.flush([...copiesServed, current, ...otherRecipes]);
   };
   const settle = async (): Promise<void> => {
     answerRereads();
@@ -107,7 +125,9 @@ export async function openVisibilityFiche(
   const actions = async () => fiche.namesOf(within(await panel()).getAllByRole('button'));
   const action = async (name: string) => within(await panel()).getByRole('button', { name });
   const visibilityButtons = () =>
-    view.queryAllByRole('button', { name: /^(Rendre publique|Réserver à un groupe)$/ });
+    view.queryAllByRole('button', {
+      name: /^(Rendre publique|Réserver à un groupe|Copier dans un groupe)$/,
+    });
   const statement = async (): Promise<string> => {
     const clone = (await panel()).cloneNode(true) as HTMLElement;
     for (const button of Array.from(clone.querySelectorAll('button'))) button.remove();
@@ -124,6 +144,12 @@ export async function openVisibilityFiche(
     return httpMock.match(isAnyVisibilityChange);
   };
   const change = () => nextRequest(isVisibilityChange(recipe.id));
+  const copies = () => {
+    TestBed.tick();
+    return httpMock.match(isAnyCopyRequest);
+  };
+  const copyRequest = () => nextRequest(isCopyRequest(recipe.id));
+  const shownRecipeId = () => TestBed.inject(RecipeService).selectedRecipe()?.id ?? null;
   const ficheHeading = () => view.getByRole('heading', { level: 2, name: recipe.title });
 
   const askToPublish = async () => {
@@ -146,8 +172,8 @@ export async function openVisibilityFiche(
     return { opener, request };
   };
 
-  const reservationDialog = async (opener: HTMLElement) => {
-    const dialog = await loaded(() => asDialog(view.getByRole('dialog', { name: RESERVE })));
+  const groupPicker = async (opener: HTMLElement, heading: string, submitName: string) => {
+    const dialog = await loaded(() => asDialog(view.getByRole('dialog', { name: heading })));
     const inside = within(dialog);
     const field = () => inside.getByRole('combobox', { name: GROUP_FIELD });
     const select = () => field() as HTMLSelectElement;
@@ -159,7 +185,7 @@ export async function openVisibilityFiche(
     const choose = async (name: string): Promise<void> => {
       await userEvent.selectOptions(field(), inside.getByRole('option', { name }));
     };
-    const submit = () => inside.getByRole('button', { name: RESERVE_SUBMIT });
+    const submit = () => inside.getByRole('button', { name: submitName });
     const described = () => describedTexts(field()).map(spoken);
     const links = () =>
       (field().getAttribute('aria-describedby') ?? '')
@@ -183,6 +209,9 @@ export async function openVisibilityFiche(
     };
   };
 
+  const reservationDialog = (opener: HTMLElement) => groupPicker(opener, RESERVE, RESERVE_SUBMIT);
+  const copyDialog = (opener: HTMLElement) => groupPicker(opener, COPY, COPY_SUBMIT);
+
   const openReservation = async (reply: Reply = groupsServed([COUSINS_GROUP, FAMILLE_GROUP])) => {
     const opener = await action(RESERVE);
     await userEvent.click(opener);
@@ -201,10 +230,29 @@ export async function openVisibilityFiche(
     return { ...dialog, request };
   };
 
+  const openCopy = async (reply: Reply = groupsServed([COUSINS_GROUP, FAMILLE_GROUP])) => {
+    const opener = await action(COPY);
+    await userEvent.click(opener);
+    reply(await nextRequest(isGroupsRead));
+    await settle();
+    return copyDialog(opener);
+  };
+
+  const copy = async (groupName: string, reply: Reply) => {
+    const dialog = await openCopy();
+    await dialog.choose(groupName);
+    await userEvent.click(dialog.submit());
+    const request = await copyRequest();
+    reply(request);
+    await settle();
+    return { ...dialog, request };
+  };
+
   return {
     ...fiche,
     root,
     served,
+    copied,
     settle,
     panel,
     panels,
@@ -217,12 +265,18 @@ export async function openVisibilityFiche(
     groupsReads,
     changes,
     change,
+    copies,
+    copyRequest,
+    shownRecipeId,
     ficheHeading,
     askToPublish,
     publish,
     reservationDialog,
     openReservation,
     reserve,
+    copyDialog,
+    openCopy,
+    copy,
   };
 }
 

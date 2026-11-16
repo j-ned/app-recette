@@ -2,7 +2,11 @@ import { INITIAL_RECIPES } from '../data/initial-recipes';
 import { aCreateRecipeInput } from '../../features/recipes/testing/recipe.builder';
 import { GROUP_NAME_MAX } from './group.model';
 import { NewRecipeRequestSchema } from './recipe.model';
-import { RecipeVisibilitySchema, VisibleToSchema } from './recipe-visibility.model';
+import {
+  RecipeCopyRequestSchema,
+  RecipeVisibilitySchema,
+  VisibleToSchema,
+} from './recipe-visibility.model';
 
 const GROUP_ID = '0b6f1e2a-4c3d-4e5f-8a9b-1c2d3e4f5a6b';
 
@@ -90,5 +94,31 @@ describe('NewRecipeRequestSchema (corps de création)', () => {
     expect(NewRecipeRequestSchema.parse({ ...content, isFavorite: true })).not.toHaveProperty(
       'isFavorite',
     );
+  });
+});
+
+describe('RecipeCopyRequestSchema (copie d’une recette publique dans un groupe)', () => {
+  it('accepte le groupe visé', () => {
+    expect(RecipeCopyRequestSchema.parse({ groupId: GROUP_ID })).toEqual({ groupId: GROUP_ID });
+  });
+
+  it.each([
+    ['un corps vide', {}],
+    ['un groupe mal formé', { groupId: 'pas-un-uuid' }],
+    ['un groupe nul', { groupId: null }],
+    ['une cible de visibilité', { kind: 'group', groupId: undefined }],
+  ] as const)('refuse %s', (_case, body) => {
+    expect(RecipeCopyRequestSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('écarte tout contenu, auteur ou audience envoyé avec le groupe', () => {
+    expect(
+      RecipeCopyRequestSchema.parse({
+        groupId: GROUP_ID,
+        title: 'Titre imposé',
+        ownerId: 'user-bob',
+        kind: 'public',
+      }),
+    ).toEqual({ groupId: GROUP_ID });
   });
 });

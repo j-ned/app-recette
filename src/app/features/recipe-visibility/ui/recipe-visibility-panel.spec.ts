@@ -18,6 +18,7 @@ import {
 import { WRITE_FAILURES } from '../../recipes/testing/write-failures';
 import {
   ANA,
+  COPY,
   PANEL,
   PUBLISH,
   RESERVE,
@@ -46,6 +47,13 @@ const GALETTE = aGroupRecipe(FAMILLE_MARTIN, {
   canEdit: true,
 });
 const TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: true });
+const HIDDEN_TARTE = aRecipe({
+  id: 'r-1',
+  title: 'Tarte publique',
+  canEdit: true,
+  hiddenAt: '2026-11-13T09:30:00.000Z',
+});
+const OTHERS_TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: false });
 const DEMO = aRecipe({ id: 'r-1', title: 'Pizza de démonstration', canEdit: false });
 const OTHERS_GALETTE = aGroupRecipe(FAMILLE_MARTIN, {
   id: 'r-1',
@@ -56,6 +64,7 @@ const OTHERS_CARNET = aPrivateRecipe({ id: 'r-1', title: 'Carnet de mamie', canE
 
 const PRIVATE_STATEMENT = 'Privée : vous seul la voyez';
 const GROUP_STATEMENT = `Visible des membres de ${quoted('Famille Martin')}`;
+const PUBLIC_STATEMENT = 'Visible de tous';
 const PUBLISH_TITLE = `Rendre ${quoted('Carnet de mamie')} publique ?`;
 const PUBLISH_MESSAGE =
   'Tout le monde pourra la voir, avec ses commentaires et ses votes. Cette action est définitive.';
@@ -90,6 +99,27 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
     expect(await fiche.statement()).toBe(GROUP_STATEMENT);
   });
 
+  it('propose à l’autrice d’une recette publique de la copier dans un groupe', async () => {
+    const fiche = await openVisibilityFiche(TARTE);
+
+    expect(await fiche.actions()).toEqual([COPY]);
+    expect(await fiche.statement()).toBe(PUBLIC_STATEMENT);
+  });
+
+  it('décrit « Copier dans un groupe » par le titre de la fiche', async () => {
+    const fiche = await openVisibilityFiche(TARTE);
+
+    const buttons = within(await fiche.panel()).getAllByRole('button');
+
+    expect(buttons.map(fiche.describedTexts)).toEqual([['Tarte publique']]);
+  });
+
+  it('propose la copie à l’admin quand elle est l’autrice de la recette publique', async () => {
+    const fiche = await openVisibilityFiche(TARTE, { session: ADMIN });
+
+    expect(await fiche.actions()).toEqual([COPY]);
+  });
+
   it('décrit chaque action par le titre de la fiche', async () => {
     const fiche = await openVisibilityFiche(CARNET);
 
@@ -105,7 +135,12 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
   });
 
   it.each([
-    { reader: 'l’autrice d’une recette publique', session: ANA, recipe: TARTE },
+    { reader: 'l’autrice d’une recette publique masquée', session: ANA, recipe: HIDDEN_TARTE },
+    {
+      reader: 'l’admin non autrice d’une recette publique',
+      session: ADMIN,
+      recipe: OTHERS_TARTE,
+    },
     {
       reader: 'un membre du groupe qui n’en est pas l’auteur',
       session: ANA,
@@ -134,7 +169,20 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
   it.each([
     { reader: 'l’autrice d’une recette privée', session: ANA, recipe: CARNET, blocks: 2 },
     { reader: 'l’autrice d’une recette de groupe', session: ANA, recipe: GALETTE, blocks: 2 },
-    { reader: 'l’autrice d’une recette publique', session: ANA, recipe: TARTE, blocks: 1 },
+    { reader: 'l’autrice d’une recette publique', session: ANA, recipe: TARTE, blocks: 2 },
+    {
+      reader: 'l’autrice d’une recette publique masquée',
+      session: ANA,
+      recipe: HIDDEN_TARTE,
+      blocks: 1,
+    },
+    { reader: 'l’admin autrice d’une recette publique', session: ADMIN, recipe: TARTE, blocks: 3 },
+    {
+      reader: 'l’admin non autrice d’une recette publique',
+      session: ADMIN,
+      recipe: OTHERS_TARTE,
+      blocks: 2,
+    },
     {
       reader: 'un membre non auteur',
       session: ANA,
@@ -159,6 +207,7 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
   it.each([
     { state: 'privée', recipe: CARNET, offered: [PUBLISH, RESERVE] },
     { state: 'de groupe', recipe: GALETTE, offered: [PUBLISH] },
+    { state: 'publique', recipe: TARTE, offered: [COPY] },
   ])(
     'affiche le panneau d’une recette $state sans lire les groupes de l’autrice',
     async ({ recipe, offered }) => {
@@ -190,7 +239,7 @@ describe('RecipeVisibilityPanel — rendre publique', () => {
     expect(fiche.changes()).toEqual([]);
   });
 
-  it('publie la recette privée confirmée : corps envoyé, badge retiré, panneau retiré, catalogue à jour, toast', async () => {
+  it('publie la recette privée confirmée : corps envoyé, badge retiré, seule la copie reste proposée, catalogue à jour, toast', async () => {
     const fiche = await openVisibilityFiche(CARNET);
     expect(fiche.badges()).toEqual(['Privée']);
 
@@ -198,8 +247,9 @@ describe('RecipeVisibilityPanel — rendre publique', () => {
 
     expect(request.request.body).toEqual({ kind: 'public' });
     expect(fiche.badges()).toEqual([]);
-    expect(fiche.panels()).toEqual([]);
-    expect(fiche.visibilityButtons()).toEqual([]);
+    expect(await fiche.actions()).toEqual([COPY]);
+    expect(await fiche.statement()).toBe(PUBLIC_STATEMENT);
+    expect(fiche.visibilityButtons()).toHaveLength(1);
     expect(fiche.shownInCatalogue('r-1')?.visibility).toEqual({ kind: 'public' });
     expect(fiche.notices()).toEqual([PUBLISHED]);
     expect(fiche.confirmations()).toEqual([]);
@@ -217,7 +267,7 @@ describe('RecipeVisibilityPanel — rendre publique', () => {
     expect(fiche.notices()).toEqual([PUBLISHED]);
   });
 
-  it('porte le focus sur le titre de la fiche une fois le panneau retiré', async () => {
+  it('porte le focus sur le titre de la fiche une fois la recette publiée', async () => {
     const fiche = await openVisibilityFiche(CARNET);
 
     await fiche.publish(fiche.served(publishedFrom(CARNET)));
@@ -399,6 +449,7 @@ const A11Y_STATES: readonly {
 }[] = [
   { state: 'panneau d’une recette privée', recipe: CARNET, reach: (fiche) => fiche.actions() },
   { state: 'panneau d’une recette de groupe', recipe: GALETTE, reach: (fiche) => fiche.actions() },
+  { state: 'panneau d’une recette publique', recipe: TARTE, reach: (fiche) => fiche.actions() },
   {
     state: 'confirmation de publication ouverte',
     recipe: CARNET,

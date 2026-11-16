@@ -1,4 +1,4 @@
-import { Component, computed, inject, model } from '@angular/core';
+import { Component, computed, effect, inject, input, model, untracked } from '@angular/core';
 import type { FormValueControl } from '@angular/forms/signals';
 import { RouterLink } from '@angular/router';
 import type { VisibleTo } from '../../../core/models/recipe-visibility.model';
@@ -48,6 +48,18 @@ export class VisibleToField implements FormValueControl<VisibleTo> {
   protected readonly groups = inject(MyGroupOptions);
 
   readonly value = model<VisibleTo>({ kind: 'public' });
+  readonly proposedGroupId = input<string | null>(null);
+
+  // Appliquée une seule fois, à la première lecture réussie : ne réécrase jamais un choix ultérieur.
+  private readonly proposalEffect = effect(() => {
+    const options = this.groups.options();
+    if (options.length === 0) return;
+    this.proposalEffect.destroy();
+    const proposed = untracked(this.proposedGroupId);
+    if (proposed !== null && options.some((option) => option.id === proposed)) {
+      this.value.set({ kind: 'group', groupId: proposed });
+    }
+  });
 
   protected readonly chosenGroupId = computed(() => {
     const target = this.value();

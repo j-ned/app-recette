@@ -135,9 +135,13 @@ export class RecipeService {
 
   createRecipe(request: NewRecipeRequest): Promise<Recipe | null> {
     return this.send(this.gateway.create(request), (saved) => {
-      if (this.catalogue.hasValue()) this.catalogue.update((current) => [saved, ...current]);
+      this.addRecipe(saved);
       this.notifications.notify(createdNotice(saved));
     });
+  }
+
+  addRecipe(recipe: Recipe): void {
+    if (this.catalogue.hasValue()) this.catalogue.update((current) => [recipe, ...current]);
   }
 
   async deleteRecipe(id: string): Promise<boolean> {

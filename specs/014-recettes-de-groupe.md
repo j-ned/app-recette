@@ -41,6 +41,15 @@ groupe reste l'objet de la spec 015.
     restriction), pour pouvoir modérer ;
   - réglages validés : 12 recettes par page sur la page du groupe, 10 changements de visibilité
     par minute.
+- 2026-11-15, après la mise en production (CA11 à CA13) :
+  - bouton « Ajouter une recette » sur la page du groupe, groupe présélectionné, et retour sur la
+    page du groupe en sortie de la fenêtre ;
+  - une recette publique existante ne passe pas dans un groupe (publier reste définitif) : on la
+    **copie** dans le groupe, l'originale reste publique avec ses avis et favoris ;
+  - copies multiples de la même recette vers le même groupe autorisées (pas de migration) ;
+    titre de la copie identique (le badge suffit) ; après la copie, on reste sur la fiche de
+    l'originale ; « Mes recettes » et la page du groupe montrent la copie à leur prochaine
+    lecture ; copier une recette de groupe vers un autre groupe reste hors périmètre.
 
 ### Critères d'acceptation
 
@@ -77,10 +86,31 @@ groupe reste l'objet de la spec 015.
 - **CA10 — Accessibilité, rendu, poids** : aucune violation axe, contraste AA, parcours clavier,
   rendu à 1280 et 375 px ; le bundle initial (669,49 kB, avertissement à 750 kB) n'augmente que
   du strict nécessaire.
+- **CA11 — Ajouter depuis le groupe** (2026-11-15, après mise en production : la page du groupe
+  n'offrait aucun moyen d'ajouter une recette) : la section « Recettes du groupe » propose
+  « Ajouter une recette », qui ouvre la fenêtre de création avec ce groupe déjà choisi dans
+  « Visible par » ; un visiteur passe par la connexion puis revient. Le groupe transmis à la
+  fenêtre (paramètre d'URL) n'est qu'une préférence : identifiant mal formé, groupe inconnu ou dont
+  la personne n'est pas membre → « Tout le monde », sans message ni requête supplémentaire ; le
+  serveur reste seul juge (CA1).
+- **CA12 — Retour au groupe** (2026-11-15, demande de l'utilisateur) : quand la fenêtre de
+  création a été ouverte depuis la page d'un groupe, la fermer ou y publier une recette ramène à
+  la page de ce groupe (`/groupes/<id>`) au lieu de l'accueil ; ouverte autrement, rien ne change.
+  L'origine n'est jamais une URL libre lue dans l'adresse (pas de redirection ouverte).
+- **CA13 — Copier une recette publique dans un groupe** (2026-11-15, demande de l'utilisateur :
+  « un bouton sur les recettes déjà existantes pour la mettre dans le groupe » ; « publier est
+  définitif » reste vrai) : sur la fiche d'une de ses recettes **publiques** non masquées, l'auteur
+  choisit « Copier dans un groupe » puis l'un de ses groupes. Une **nouvelle** recette, réservée à
+  ce groupe, reprend le contenu et la photo de l'originale ; l'originale reste publique et
+  inchangée, avec ses commentaires, votes et favoris (la copie n'en a aucun). Les deux vivent
+  ensuite indépendamment : supprimer l'une ne touche ni l'autre ni sa photo. Les recettes de
+  démonstration, celles d'autrui, les recettes masquées, de groupe ou privées ne se copient pas ;
+  un groupe dont l'auteur n'est pas membre est refusé comme en CA1, sans révéler son existence.
 
 ### Hors périmètre
 
-- Partage d'une recette avec plusieurs groupes, ou d'une recette publique avec un groupe.
+- Partage d'une recette avec plusieurs groupes, ou d'une recette publique avec un groupe (la copie
+  de CA13 crée une **autre** recette : l'originale n'est partagée avec aucun groupe).
 - Retour d'une recette publique vers un groupe.
 - Écran « Modifier une recette » (spec dédiée) ; seule la visibilité change ici.
 - Photos servies par l'API après contrôle d'accès.
@@ -389,21 +419,21 @@ group_id = $g WHERE id = $id AND owner_id = $u AND visibility = 'private'` → i
 
 **Inventaire exhaustif des lectures** (base du test transverse, § 8) :
 
-| #   | Chemin                                                                                       | Lecture                                       | Portée                               |
-| --- | -------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------ |
-| 1   | `GET /api/recipes` (catalogue, `q`, `category` ; front : similaires, « Mes favoris », héros) | `store.getAll`                                | **liste**                            |
-| 2   | `GET /api/recipes/:id`                                                                       | `store.getById`                               | lecteur                              |
-| 3   | `PUT` / `DELETE /api/recipes/:id`, `PUT /api/recipes/:id/visibility`                         | `writeAsAuthor` → `store.getById`             | lecteur (404 avant 403)              |
-| 4   | `GET /api/recipes/:id/comments`                                                              | `store.getById` + `comments.page`             | lecteur                              |
-| 5   | `POST /api/recipes/:id/comments`                                                             | `comments.create` (`INSERT … SELECT … WHERE`) | lecteur                              |
-| 6   | `PATCH` / `DELETE /api/comments/:id`                                                         | `comments.getById` + `store.getById`          | lecteur                              |
-| 7   | `GET /api/recipes/:id/votes`, `PUT` / `DELETE …/vote`                                        | `votes.tally` / `votes.cast`                  | lecteur                              |
-| 8   | `GET /api/me/favorites`, `PUT /api/me/favorites/:id`, `POST …/merge`                         | `favorites.list` / `merge` ; `add`            | **liste** ; lecteur                  |
-| 9   | `GET /api/groups/:id/recipes`                                                                | `groups.getForMember` + `store.pageInGroup`   | adhésion puis **liste**              |
-| 10  | `GET /api/me/recipes`                                                                        | `store.listOwnedBy`                           | auteur par construction              |
-| 11  | `/api/admin/**` (modération, contenus masqués)                                               | `UNRESTRICTED_SCOPE`                          | admin                                |
-| 12  | `DELETE /api/me/favorites/:id`, retrait de vote                                              | aucune lecture rendue (204 constant)          | sans oracle                          |
-| 13  | `/photos/:folder/:file`                                                                      | aucune                                        | **non filtré** (risque accepté, § 9) |
+| #   | Chemin                                                                                                     | Lecture                                       | Portée                               |
+| --- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------ |
+| 1   | `GET /api/recipes` (catalogue, `q`, `category` ; front : similaires, « Mes favoris », héros)               | `store.getAll`                                | **liste**                            |
+| 2   | `GET /api/recipes/:id`                                                                                     | `store.getById`                               | lecteur                              |
+| 3   | `PUT` / `DELETE /api/recipes/:id`, `PUT /api/recipes/:id/visibility`, `POST /api/recipes/:id/copies` (T10) | `writeAsAuthor` → `store.getById`             | lecteur (404 avant 403)              |
+| 4   | `GET /api/recipes/:id/comments`                                                                            | `store.getById` + `comments.page`             | lecteur                              |
+| 5   | `POST /api/recipes/:id/comments`                                                                           | `comments.create` (`INSERT … SELECT … WHERE`) | lecteur                              |
+| 6   | `PATCH` / `DELETE /api/comments/:id`                                                                       | `comments.getById` + `store.getById`          | lecteur                              |
+| 7   | `GET /api/recipes/:id/votes`, `PUT` / `DELETE …/vote`                                                      | `votes.tally` / `votes.cast`                  | lecteur                              |
+| 8   | `GET /api/me/favorites`, `PUT /api/me/favorites/:id`, `POST …/merge`                                       | `favorites.list` / `merge` ; `add`            | **liste** ; lecteur                  |
+| 9   | `GET /api/groups/:id/recipes`                                                                              | `groups.getForMember` + `store.pageInGroup`   | adhésion puis **liste**              |
+| 10  | `GET /api/me/recipes`                                                                                      | `store.listOwnedBy`                           | auteur par construction              |
+| 11  | `/api/admin/**` (modération, contenus masqués)                                                             | `UNRESTRICTED_SCOPE`                          | admin                                |
+| 12  | `DELETE /api/me/favorites/:id`, retrait de vote                                                            | aucune lecture rendue (204 constant)          | sans oracle                          |
+| 13  | `/photos/:folder/:file`                                                                                    | aucune                                        | **non filtré** (risque accepté, § 9) |
 
 **Front — réactivité et comportements** (signals d'abord ; `rxResource` + `firstValueFrom`) :
 
@@ -593,6 +623,25 @@ le sprite (aucun `pnpm icons:build`).
   bundle. **Fin** : CA5, CA6 côté UI, CA10 ; `pnpm check` complet vert ; puis, **avec l'accord de
   l'utilisateur et avant fusion**, `0011` répétée sur branche Neon jetable et appliquée en
   production (CA9) — étape d'exploitation, hors agents.
+- **Tranche 9 — ajouter une recette depuis la page du groupe (front)** : bouton « Ajouter une
+  recette » dans `GroupRecipes` (lien vers `/recettes/nouvelle?groupe=<id>`, y compris en état
+  vide), présélection du groupe dans `VisibleToField` / la fenêtre d'ajout une fois les options
+  lues, repli silencieux sur « Tout le monde » si le paramètre n'est pas un groupe proposé ;
+  `returnUrl` conservé par `requireSession`. Sans migration. **Fin** : CA11.
+- **Tranche 9 bis — retour sur la page du groupe (front)** : sortie de la fenêtre d'ajout
+  (fermeture, Échap, publication réussie) vers `/groupes/<id>` quand elle a été ouverte depuis la
+  section du groupe, sinon comportement actuel ; destination construite à partir d'un identifiant
+  validé, jamais d'une URL. **Fin** : CA12.
+- **Tranche 10 — copier une recette publique dans un groupe (serveur)** : `copyDecision`
+  (pur), `PhotoLibrary.duplicate` (copie R2 côté stockage, nouvelle clé inventoriée),
+  `POST /api/recipes/:id/copies` sur `createInGroup`, budget `recipe-visibility` partagé, ligne 3 du
+  balayage et garde d'inventaire. Sans migration (§ 10). **Fin** : CA13 côté serveur, cycle de vie
+  des deux photos prouvé (suppression de l'une, effacement du compte).
+- **Tranche 10 bis — copier depuis la fiche (front)** : `visibilityActions` (pur), panneau offert à
+- **Correctifs de revue (points 1 et 2 de la `## Review code`)** : GREEN serveur complet 2764 passed / 2764 total (PGlite compris ; front 2674 / 2674, `check:quick` exit 0) · `duplicate` vérifie `uploads.claim(…)` comme `attach` : réclamation refusée → ligne de la copie retirée, `unavailable`, aucun `storage.copy` · refactor : `picking` du panneau typé `Exclude<VisibilityAction, 'publish'> | null` (le type exporté gagne son consommateur, redéfinition littérale `'reserve' | 'copy'` retirée). Bundle initial 602,48 kB, inchangé.
+  l'auteur d'une recette publique non masquée, `ReserveDialog` renommé `GroupPickerDialog` et
+  paramétré, `RecipeVisibilityGateway.copyToGroup`, `RecipeVisibilityFacade.copyToGroup`,
+  `RecipeService.addRecipe`, notices. **Fin** : CA13 côté UI ; axe, clavier, 1280 / 375 px, bundle.
 
 ### 9. Risques & retour arrière
 
@@ -616,6 +665,216 @@ hidden_at IS NULL`), annulé exactement après correction en avant ; prévenir l
   Réglages validés : page de 12 recettes (max 48), budget `recipe-visibility` 10/min.
 - **Portée de l'admin** : un appelant de liste qui utiliserait `readScopeOf` exposerait les recettes
   de groupe à l'admin ; c'est refusé par le compilateur (`ListScope`), et le balayage le vérifie.
+
+### 10. Copie d'une recette publique dans un groupe (CA13, tranches 10 et 10 bis)
+
+Décision structurante consignée en amendement d'ADR-0019 (« Amendement — copie dans un groupe »).
+Aucune migration : la copie est une création pour un groupe (`createInGroup`, T1) et la nouvelle
+photo passe par l'inventaire `uploads` existant (ADR-0011).
+
+**Décisions tranchées**
+
+- **Qui : l'auteur seul, d'une recette publique non masquée.** Confirmé.
+  - Recette d'autrui exclue : la copie appartiendrait à celui qui copie, photo comprise ; l'auteur
+    qui efface son compte (ADR-0009, `eraseAllOf`) laisserait son contenu et sa photo vivre sous un
+    autre compte (RGPD), et la règle « écriture réservée à l'auteur » tomberait. Recette de
+    démonstration exclue : personne n'en est l'auteur (`decideWrite`). L'admin non auteur est
+    traité comme tout non-auteur (403) : la modération ne copie pas.
+  - Recette de groupe ou privée exclue (409 `RECIPE_NOT_PUBLIC`) : la privée se réserve (CA6), la
+    copie d'une recette de groupe vers un autre groupe contournerait « un seul groupe, sinon
+    publique » (décision du 2026-11-14).
+  - Recette masquée exclue (409 `RECIPE_HIDDEN`) : la copie naît avec `hidden_at NULL` ; copier
+    une recette masquée **blanchirait** la modération (CA8). L'auteur voit sa recette masquée, d'où
+    un 409 et non un 404.
+  - Contrainte variable (audience et masquage sont des données) → garde runtime dans une fonction
+    pure, pas de type.
+- **Où : le panneau « Visibilité » de T8, étendu** plutôt qu'une action séparée. Il porte déjà
+  la phrase d'état (« Visible de tous » existe dans `statementOf`), le `@defer` à fournisseurs
+  locaux, le dialogue de groupe et la mécanique de la facade ; une seconde zone d'actions dupliquerait
+  tout cela. Les actions offertes deviennent une **dérivation pure** `visibilityActions(recipe)` :
+  privée → `['publish', 'reserve']`, groupe → `['publish']`, publique non masquée → `['copy']`,
+  publique masquée ou `canEdit` faux → `[]`. La fiche rend le panneau si et seulement si cette
+  liste est non vide (une seule règle pour la fiche et le panneau).
+- **Dialogue : `ReserveDialog` réutilisé, renommé `GroupPickerDialog`** (`git mv`, deux
+  consommateurs : le nom « Reserve » mentirait), paramétré par `heading`, `submitLabel` et
+  `explanation: string | null` (entrées requises, aucune valeur par défaut qui coderait un usage).
+  `MyGroupOptions`, validation, aides « aucun groupe » / « échec » et focus inchangés.
+- **Après la copie : on reste sur la fiche de l'originale.** L'action porte sur l'originale ; ouvrir
+  la copie remplacerait la fiche par une fiche au titre identique, sans repère sur ce qui a changé.
+  Toast de succès au nom du groupe, focus rendu à « Copier dans un groupe » (le bouton reste : la
+  recette est toujours publique), copie ajoutée au catalogue en mémoire (`RecipeService.addRecipe`,
+  avec son badge de groupe). La page du groupe et « Mes recettes » la montrent à leur prochaine
+  lecture (question ouverte n° 2).
+- **Serveur, pas client.** Une copie côté client (`GET` puis `POST /api/recipes` avec le contenu)
+  enverrait l'adresse de photo hébergée de l'originale : `attachImageUrl` la refuse (ce n'est pas un
+  envoi `pending`), et l'accepter ferait partager l'objet R2 par deux recettes. Elle laisserait aussi
+  le client choisir le contenu « copié ». Côté serveur : une requête, le contenu relu sous la portée
+  du lecteur, la photo dupliquée par le stockage, la création sous le verrou du groupe
+  (`createInGroup`, même ordre groupe → recettes que T1/T3 : aucune course avec un départ).
+- **Photo : copie de l'objet R2 côté stockage, nouvelle clé inventoriée.** Aujourd'hui
+  `removeRecipe` et le remplacement appellent `photos.discard(auteur, 'recipe', imageUrl)`, qui
+  supprime l'objet **et** sa ligne `uploads` dès que l'auteur possède la photo. Une référence
+  partagée ferait donc perdre sa photo à la survivante dès la suppression de l'autre.
+  - Retenu — **duplication** par `ImageStorage.copy({ from, to, ifMatch })`, déjà en production
+    (`PUT` + `x-amz-copy-source` + `x-amz-copy-source-if-match`, `server/images/r2-image-storage.ts`,
+    utilisé par `attach`), après `ImageStorage.head` pour l'ETag. Invariant d'ADR-0011 conservé :
+    **un objet inventorié ⇔ une recette**. Suppression, remplacement et effacement du compte restent
+    inchangés et justes ; les deux objets appartiennent à l'auteur, `eraseAllOf` efface les deux.
+    Coût : un `HEAD` et un `CopyObject` par copie, puis le stockage d'une photo de plus, au plus
+    `UPLOAD_LIMITS.recipe.maxBytes` = 1 572 864 o (1,5 Mio). Formule :
+    `n × 1,5 Mio × tarif R2 au Go-mois` ; pour 1 000 copies, 1 000 × 1 572 864 o = 1,46 Gio
+    (tarif public R2 à vérifier au moment de l'exploitation, négligeable au volume familial).
+  - Rejeté — **référence partagée + suppression conditionnelle** (comptage des recettes qui citent
+    l'adresse) : change la sémantique de `discard` sur ses deux chemins de recette
+    (suppression, remplacement), compte non atomique avec la suppression sur le driver HTTP
+    (course : deux suppressions concurrentes gardent ou perdent l'objet), et la ligne `uploads` ne
+    dit plus qui « possède » l'objet. Plus de risque sur un chemin critique, sans gain réel.
+  - Rejeté — **copie sans photo** : `imageUrl` est requis (`z.url`, `RecipeFieldsSchema`) ; il
+    faudrait une image de remplacement et la copie perdrait ce qui la rend reconnaissable.
+- **Migration : aucune.** Ni colonne `copied_from` (pas de lien affiché, pas d'unicité imposée :
+  question ouverte n° 1), ni changement d'`uploads`.
+
+**Architecture**
+
+```
+Fiche ── RecipeVisibilityPanel (visibilityActions) ── GroupPickerDialog ── MyGroupOptions
+                    └─ RecipeVisibilityFacade.copyToGroup ── RecipeVisibilityGateway.copyToGroup
+                                                              └─ RecipeService.addRecipe + toast
+POST /api/recipes/:id/copies { groupId }
+  recipe-visibility (10/min, partagé avec PUT …/visibility) → requireUser → validate(param, json)
+  → writeAsAuthor (404 avant 403) → copyDecision (409) → photos.duplicate (422 photo)
+  → withPhotoReleasedOnFailure(createInGroup) (null → photo libérée, 422 GROUP_UNAVAILABLE) → 201
+```
+
+**Fichiers**
+
+| Fichier                                                                                  | Action              | Rôle                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app/core/models/recipe-visibility.model.ts` (+ spec)                                | modifier            | `RecipeCopyRequestSchema = z.object({ groupId: z.uuid() })`.                                                                                                                                                                                                                         |
+| `server/recipes/recipe-copy.ts` (+ spec, carve-out pur)                                  | créer               | `copyDecision(source: StoredRecipe): CopyDecision` ; `CopyDecision = { kind: 'copyable'; content: CreateRecipeInput } \| { kind: 'not-public' } \| { kind: 'hidden' }` ; contenu = `CreateRecipeSchema.parse(source)` (retire `id`, `createdAt`, `ownerId`, `hiddenAt`, `audience`). |
+| `server/images/photo-library.ts`                                                         | modifier            | `duplicate(ownerId, purpose, url): Promise<DuplicateResult>` (ci-dessous).                                                                                                                                                                                                           |
+| `server/recipes/recipe-copy-routes.ts`                                                   | créer               | `recipeCopyRoutes({ auth, store, photos, visibilityLimit })` : `POST /recipes/:id/copies`.                                                                                                                                                                                           |
+| `server/app.ts`                                                                          | modifier            | Un seul `visibilityLimit = limit('recipe-visibility', VISIBILITY_CHANGES_PER_MINUTE)` passé aux deux routes ; montage de `recipeCopyRoutes`.                                                                                                                                         |
+| `src/app/features/recipe-visibility/domain/visibility-actions.ts` (+ spec)               | créer               | `visibilityActions(recipe: Pick<Recipe, 'canEdit' \| 'visibility' \| 'hiddenAt'>): readonly VisibilityAction[]`.                                                                                                                                                                     |
+| `src/app/components/recipe-detail-modal/recipe-detail-modal.ts`                          | modifier            | Condition du `@defer` : `visibilityActions(r).length > 0`.                                                                                                                                                                                                                           |
+| `src/app/features/recipe-visibility/ui/reserve-dialog.ts` → `group-picker-dialog.ts`     | déplacer (`git mv`) | `GroupPickerDialog`, sélecteur `app-group-picker-dialog`, entrées requises `heading`, `submitLabel`, `explanation`.                                                                                                                                                                  |
+| `src/app/features/recipe-visibility/ui/recipe-visibility-panel.ts`                       | modifier            | Boutons dérivés de `visibilityActions` ; `picking = signal<'reserve' \| 'copy' \| null>(null)` remplace `reserving` (un seul dialogue à la fois, par construction).                                                                                                                  |
+| `src/app/features/recipe-visibility/domain/recipe-visibility.gateway.ts`, `infra/http-…` | modifier            | `copyToGroup(recipeId, groupId): Observable<Recipe>` : `POST /api/recipes/:id/copies`, id encodé, `RecipeSchema.parse`.                                                                                                                                                              |
+| `src/app/features/recipe-visibility/recipe-visibility.facade.ts`                         | modifier            | `copyToGroup(recipe, groupId)` ; `change` généralisé en `perform({ request, confirmation?, onSuccess, notice })`.                                                                                                                                                                    |
+| `src/app/features/recipe-visibility/visibility-notices.ts` (+ spec)                      | modifier            | `copiedNotice(copy)` ; codes `RECIPE_NOT_PUBLIC`, `RECIPE_HIDDEN`, `PHOTO_UNAVAILABLE`.                                                                                                                                                                                              |
+| `src/app/core/services/recipe.service.ts`                                                | modifier            | `addRecipe(recipe)` (tête du catalogue s'il est chargé) ; `createRecipe` le réutilise (refactor sous vert).                                                                                                                                                                          |
+| Harnais (qa)                                                                             | modifier            | `server/testing/group-audience.ts`, `in-memory-image-storage.ts` (si un échec de `copy` doit être injecté), `visibility-http.ts` (`copyRequest`, `isCopyRequest`, réponses des nouveaux codes), `visibility-fiche.ts` (ouverture / envoi de la copie).                               |
+
+**Modèle et contrat de `PhotoLibrary.duplicate`**
+
+```ts
+type DuplicateResult =
+  | ({ readonly kind: 'attached' } & AttachedPhoto) // nouvel objet, nouvelle ligne `attached` de l'auteur
+  | { readonly kind: 'kept' } // adresse reprise telle quelle : aucun chemin de l'auteur ne la supprime
+  | { readonly kind: 'unavailable' }; // photo inventoriée de l'auteur introuvable : rien n'est copié
+```
+
+- Adresse externe, hébergée non canonique (`hosted-unknown`), ou photo définitive **non
+  inventoriée pour l'auteur** → `kept`, aucun appel au stockage : `discard(auteur)` ne la
+  supprime jamais (test existant « photo hébergée d'un autre membre portée par la recette »), la
+  copie hérite exactement de l'état de l'originale.
+- Photo définitive inventoriée pour l'auteur (`attached`, même usage et même type) : `head(clé)` →
+  `null` ⇒ `unavailable` ; sinon nouvel identifiant (`crypto.randomUUID`, précédent `issueTicket`),
+  `uploads.create` puis `uploads.claim` (la ligne existe **avant** l'objet : un objet écrit est
+  toujours inventorié, donc effacé avec le compte), puis `storage.copy({ from, to: finalKey(…),
+ifMatch: head.etag })`. `copied` ⇒ `attached` ; `source-missing` / `source-changed` ⇒ `release`
+  puis `unavailable` ; exception (`R2Failure`) ⇒ `release` puis relance (agrégée si `release`
+  échoue, précédent `withPhotoReleasedOnFailure`).
+- Aucune nouvelle méthode de `UploadStore` (contrat de persistance inchangé).
+- `photos` absent (R2 non configuré, dev) : adresse reprise telle quelle, comme `POST /api/recipes`
+  (et `removeRecipe` ne supprime rien sans `photos`).
+
+**API**
+
+| Route                          | Débit                                       | Réponses                                                                                                                                                                                                                                                                                 |
+| ------------------------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/recipes/:id/copies` | `recipe-visibility` 10/min, compteur commun | 201 `Recipe` (la copie, `visibility: group`, `canEdit: true`, `hiddenAt: null`) ; 400 ; 401 ; 403 (non-auteur, démonstration, admin non auteur) ; 404 ; 409 `RECIPE_NOT_PUBLIC` ; 409 `RECIPE_HIDDEN` ; 422 `GROUP_UNAVAILABLE` (corps identique à CA1) ; 422 `PHOTO_UNAVAILABLE` ; 429. |
+
+- Copié : tout le contenu de `CreateRecipeSchema` (titre identique, `bannerUrl` reprise telle quelle
+  : jamais supprimée par l'application, ADR-0011 § 3). Non copié : identifiant, date (nouvelle),
+  masquage, audience, commentaires, votes, favoris (clés par identifiant de recette).
+- Budget **partagé** avec `PUT …/visibility` (même seau, même clé `recipe-visibility:<ip>`) : les
+  deux routes sondent un `groupId` ; deux seaux doubleraient le débit de sondage.
+- Ordre des refus : 404/403 (`writeAsAuthor`), puis `not-public` avant `hidden`, puis photo, puis
+  groupe. Un refus de groupe coûte une copie R2 aussitôt supprimée (même ordre que `POST
+/api/recipes`, borné par le débit) ; pas de pré-lecture de l'adhésion hors verrou.
+- Journaux : aucun événement d'audit (action d'auteur) ; `PHOTO_UNAVAILABLE` signale une
+  incohérence d'inventaire, journalisée par `console.error` avec la seule clé (précédent `discard`).
+
+**Réactivité et comportements (front)**
+
+- `RecipeVisibilityFacade.copyToGroup(recipe, groupId)` : exclusif avec les autres actions (même
+  `acting`), sans confirmation (le dialogue en tient lieu), `PendingTasks` sur la requête ; succès →
+  `RecipeService.addRecipe(copy)` puis `copiedNotice(copy)` ; échec → `visibilityFailureNotice` ; 404
+  → `forgetRecipe(original)` (l'originale a disparu).
+- Panneau : `picking()` choisit le dialogue ; `GroupPickerDialog` lit les groupes à l'ouverture
+  seulement (contrat T8 conservé). Focus : succès ou échec de copie → « Copier dans un groupe » ;
+  Échap ferme le dialogue sans fermer la fiche (contrat T8).
+
+**Accessibilité, textes**
+
+- Bouton « Copier dans un groupe », décrit par le titre de la fiche (`aria-describedby`, comme les
+  deux autres). Phrase d'état « Visible de tous ».
+- Dialogue : titre « Copier dans un groupe », explication reliée au dialogue par
+  `aria-describedby` : « La copie ne sera visible que des membres du groupe. La recette publique
+  reste inchangée, avec ses commentaires, ses votes et ses favoris. » ; `combobox` « Groupe » ;
+  boutons « Copier » puis « Annuler ».
+- Toasts : succès « Recette copiée dans « X ». » ; `RECIPE_NOT_PUBLIC` (`warning`) « Seule une
+  recette publique peut être copiée dans un groupe. » ; `RECIPE_HIDDEN` (`warning`) « Une recette
+  masquée ne peut pas être copiée. » ; `PHOTO_UNAVAILABLE` (`error`) « La photo de cette recette est
+  introuvable : la copie n’a pas été faite. » ; `GROUP_UNAVAILABLE`, 404, génériques inchangés.
+- Contrastes : aucune nouvelle paire (boutons et dialogue reprennent les classes de T8).
+
+**Tests (contrat pour `qa`)**
+
+- Pur : `copyDecision` (publique → contenu sans `id`/`createdAt`/`ownerId`/`hiddenAt`/`audience`,
+  `bannerUrl`, `tags`, `matchPercentage` gardés ; groupe, privée → `not-public` ; publique masquée →
+  `hidden` ; privée masquée → `not-public`) ; `visibilityActions` (table complète) ;
+  `RecipeCopyRequestSchema` ; notices.
+- `PhotoLibrary.duplicate` (stockage en mémoire, journal d'opérations) : externe / non canonique /
+  non inventoriée → `kept` sans appel ; inventoriée → nouvelle clé, octets identiques, nouvelle ligne
+  `attached` de l'auteur, source intacte ; `head` nul, `source-missing`, `source-changed` →
+  `unavailable`, ni objet ni ligne laissés ; panne de `copy` → relancée, ligne retirée.
+- Routes (`app.request()`, scène PGlite des recettes de groupe) : chaque code du tableau ;
+  copie listée par `GET /api/groups/:id/recipes`, lisible des membres, 404 pour un visiteur et un
+  non-membre ; originale inchangée (publique, mêmes commentaires et compte de votes, favori
+  conservé) ; copie sans commentaire ni vote ; 422 `GROUP_UNAVAILABLE` identiques (inconnu,
+  non-membre, groupe quitté) et photo dupliquée libérée (aucun objet ni ligne en plus) ; débit
+  commun (10 changements de visibilité puis une copie → 429).
+- Cycle de vie (`recipe-photo-lifecycle.spec.ts`) : supprimer l'originale laisse la photo de la
+  copie servie (`/photos/…` 200) et inversement ; remplacer la photo de l'une ne touche pas
+  l'autre ; effacement du compte (utilisateur et admin) → aucun objet ni ligne restants.
+- CA7 : l'auteur quitte le groupe → la copie devient privée, l'originale reste publique.
+- Balayage transverse : `POST /api/recipes/:id/copies` ajoutée à la table (la garde d'inventaire
+  couvre toutes les méthodes sous `/api/recipes` et casse tant qu'elle n'y est pas) : lecteur exclu
+  d'une recette de groupe ou privée → 404, sans titre ni nom de groupe dans le corps.
+- UI (fiche du shell, `ConfirmDialog` et `ToastStack` rendus) : autrice d'une publique →
+  `['Copier dans un groupe']` et « Visible de tous » ; publique masquée, non-auteur, visiteur,
+  démonstration, admin non autrice → aucun panneau ; dialogue (titre, explication en description,
+  boutons, groupes triés, aucun groupe, échec de lecture) ; succès (corps `{ groupId }`, toast exact,
+  fiche toujours sur l'originale sans badge, copie en tête du catalogue avec badge de groupe, focus) ;
+  échecs (`it.each`) ; double clic → une requête ; axe (dialogue ouvert, panneau public).
+- **Changements de contrat T8** (pas des adaptations mécaniques) : dans
+  `recipe-visibility-panel.spec.ts`, la ligne « l’autrice d’une recette publique » quitte le
+  `it.each` « aucune action » (elle reçoit `['Copier dans un groupe']`) et son compte de blocs
+  différés passe de 1 à 2. Les scénarios de réservation (`reserve-dialog.spec.ts`) interrogent par
+  rôle et nom : le renommage du composant ne les touche pas.
+
+**Risques & retour arrière**
+
+- Copies multiples vers le même groupe possibles (aucune unicité sans migration) ; course rare : une
+  suppression concurrente de l'originale peut donner une copie dont la photo non inventoriée
+  (`kept`) est déjà effacée, ou un 422 `PHOTO_UNAVAILABLE`.
+- Un masquage posé entre la lecture et la création laisse une copie non masquée : la fenêtre est
+  celle d'une copie faite une seconde plus tôt, acceptée.
+- Retour arrière : code seul, sans état nouveau ; une copie est une recette de groupe ordinaire avec
+  une photo inventoriée, qu'un repli vers T9 bis laisse intacte et cohérente. Le repli vers un
+  déploiement antérieur à 014 reste proscrit (ADR-0019).
 
 ## Plan de test
 
@@ -1390,6 +1649,394 @@ ajouté après cette réponse, aucune valeur attendue modifiée. Balayage des au
 réponse aux groupes est déjà suivie d’un `settle` (`openReservation`, lecture en cours, lecture
 unique). `pnpm run test` le 2026-11-15 17:31 : 2572 / 2572.
 
+### Tranche 9 — ajouter une recette depuis la page du groupe (front)
+
+Contrat fixé ici (le plan laisse ouverts quatre détails) : le lien `link` « Ajouter une
+recette » (nom exact) est le **seul** lien de la section, hors de la liste, `href`
+`/recettes/nouvelle?groupe=<id du groupe>` ; il n'apparaît qu'une fois la liste lue, **avec ou sans
+recettes** (`ready`, `empty`), **jamais** pendant la lecture ni sur un échec de première page (la
+seule action y reste « Réessayer » : un lien qui paraît puis disparaît pendant le chargement
+n'aide personne, et l'échec garde une action unique) ; le paramètre s'appelle `groupe` ; il est
+appliqué **une seule fois**, à la première lecture des groupes réussie, et seulement si son
+identifiant figure parmi les options proposées — sinon (mal formé, UUID non proposé, vide, lecture
+en échec) « Tout le monde » reste choisi, sans alerte, sans notification, et **aucune** requête
+`/api/groups…` autre que la lecture de la liste. Le paramètre n'est pas retiré de l'adresse.
+
+**Section** — `src/app/features/groups/ui/group-recipes.spec.ts`, bloc « ajouter une recette »
+(+5, application réelle à `/groupes/:id`) :
+
+- avec des recettes, puis sans recette (`it.each`, 2) : liens de la section = `['Ajouter une
+recette']`, `href` exact `/recettes/nouvelle?groupe=<GROUP_ID>` ;
+- pendant la lecture de la première page : aucun lien ; présent après la réponse (vide) ;
+- échec de première page : aucun lien, « Réessayer » présent ;
+- clic (aboutissement) : fenêtre d'ajout ouverte, `Location.path(true)` =
+  `/recettes/nouvelle?groupe=<GROUP_ID>`, groupes servis `[Amis du jeudi, Famille Martin]` →
+  « Famille Martin » sélectionné dans « Visible par ».
+
+**Fenêtre d'ajout** — `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts`, bloc
+« groupe proposé par l’adresse » imbriqué dans « Fenêtre d’ajout — visible par » (+9) :
+
+- `?groupe=<Famille Martin>`, groupes `[Les cousins, Famille Martin]` : options inchangées, « Famille
+  Martin » sélectionné, adresse gardée ;
+- envoi sans autre choix : corps `visibleTo` = `{ kind: 'group', groupId: FAMILLE_MARTIN.id }` ;
+- groupe proposé puis « Les cousins » choisi → `{ kind: 'group', groupId: COUSINS.id }` ;
+- groupe proposé puis « Tout le monde » choisi, import Marmiton ensuite (nouveaux cycles de
+  détection) → « Tout le monde » toujours choisi, corps `{ kind: 'public' }` (le paramètre ne
+  réécrase pas un choix de la personne) ;
+- repli silencieux (`it.each`, 4) — identifiant mal formé (`pas-un-uuid`), UUID d'un groupe non
+  proposé, paramètre vide, lecture des groupes en échec (500) avec l'identifiant de Famille
+  Martin : à l'arrivée « Tout le monde » choisi, `alert` vides, aucune pile de notifications ;
+  corps `{ kind: 'public' }` ; requêtes `/api/groups…` envoyées = `['GET /api/groups']` (journal
+  `recordRequests`) ;
+- visiteur : `/recettes/nouvelle?groupe=<id>` → `/connexion`, `returnUrl` lu par `searchParams` =
+  `/recettes/nouvelle?groupe=<id>` ; connexion (`signInAs`) → `Location.path(true)` =
+  `/recettes/nouvelle?groupe=<id>`, « Famille Martin » sélectionné.
+
+Accessibilité : les axe existants de la section (`it.each` « liste à compléter » et « aucune
+recette partagée », autrice) et de la fenêtre d'ajout analysent la page entière : ils couvriront
+le lien dès qu'il existe ; aucun doublon ajouté.
+
+Verts dès le RED, gardés (5) : les 4 replis silencieux (ils interdisent une préselection hors des
+options, une alerte ou une lecture de groupe supplémentaire) et l'absence de lien sur échec. Dans
+le test du visiteur, la redirection et le `returnUrl` passent déjà (`requireSession` garde la
+query, prouvé aussi par `require-session.guard.spec.ts`) ; le test échoue sur la présélection au
+retour.
+
+Adaptation mécanique : `add-recipe-modal.spec.ts` — `openStudioWithGroups` scindé en
+`withStudio(app)` + ouverture paramétrée (`url`, `providers`, défauts identiques), aucune valeur
+attendue modifiée. Sweeps : nouveau comportement, aucun contrat existant ne change de valeur ;
+aucun état seedé ne change de sens. Suites qui comptent des liens ou des boutons sur la page du
+groupe (`group-page`, `groups-page`, `invitation-page`, `invitation-panel`) : aucune ne compte les
+liens de `main` (requêtes par nom : « Mes groupes », « Voir le groupe ») ; les comptes de boutons ne
+voient pas un lien. `answerBackground` répond déjà à `GET /api/groups` pour toute adresse qui
+commence par `/recettes/nouvelle` (query comprise). Aucun scaffold : typecheck, lint et format
+verts.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check && pnpm
+lint && pnpm typecheck && pnpm run test` le 2026-11-15 19:45, après `pnpm ng cache clean` : front
+9 failed / 2586 total). Nature : 5 × `AssertionError` sur la sélection de « Visible par »
+(`expected [ 'Tout le monde' ] to deeply equal [ 'Famille Martin' ]`) ou le corps envoyé
+(`expected { kind: 'public' } to deeply equal { kind: 'group', … }`), 2 ×
+`TestingLibraryElementError: Unable to find an accessible element with the role "link"`, 1 ×
+`expected null not to be null` (lien absent après la lecture), 1 × précondition du test « lien
+« Ajouter une recette » attendu » (lien absent avant le clic). Aucune erreur de harnais. Tests
+existants : tous verts (2577 passés = 2572 de la tranche 8 + 5 cas verts dès le RED) ; serveur non
+touché, `pnpm test:server` 2688 / 2688.
+
+### Tranche 9 bis — retour sur la page du groupe (front)
+
+Contrat fixé ici (le plan laisse ouvert **comment** la fenêtre sait d'où elle vient) : l'origine est
+un **paramètre d'URL dédié**, `depuis=groupe`, à valeur **énumérée** (jamais une adresse), ajouté
+par le lien de la section : `href` = `/recettes/nouvelle?groupe=<id>&depuis=groupe` (ordre
+`groupe` puis `depuis`). Destination de sortie : `/groupes/<groupe>` **si et seulement si**
+`depuis` vaut exactement `groupe` **et** `groupe` est un UUID (même validation que la
+présélection) ; dans tout autre cas, `/` comme aujourd'hui. La destination ne dépend **pas** des
+groupes lus (lecture en échec → retour au groupe quand même) : la page du groupe gère seule un
+groupe inconnu. Sorties concernées : « Fermer », « Annuler », Échap, clic sur le fond, publication
+réussie (quel que soit « Visible par »). Échec de publication : fenêtre ouverte, adresse inchangée.
+
+Pourquoi ce choix :
+
+- **paramètre d'URL plutôt qu'état de navigation** : l'état d'historique ne survit ni au détour par
+  la connexion (`returnUrl` ne transporte qu'une adresse) ni à une ouverture dans un nouvel onglet ;
+  la query survit au rechargement et au `returnUrl` (`requireSession` la garde, prouvé en T9) ;
+- **paramètre dédié plutôt que `groupe` seul** : CA11 fait de `groupe` une simple _préférence_ de
+  visibilité à repli silencieux ; lui faire porter aussi l'origine couplerait deux contrats, ferait
+  sortir vers une page de groupe tout lien direct `?groupe=` (CA12 : « ouverte autrement, rien ne
+  change ») et ferait atterrir sur la page du groupe les tests de CA11 qui publient ; une valeur
+  énumérée ne peut pas devenir une redirection ouverte, la destination n'étant construite que depuis
+  l'identifiant validé.
+
+**Fenêtre d'ajout** — `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts`, bloc
+« retour à la page du groupe » imbriqué dans « Fenêtre d’ajout — visible par » (+18) :
+
+- fermeture (`it.each`, 4 : « Fermer », « Annuler », Échap, fond) depuis
+  `?groupe=<Famille Martin>&depuis=groupe` → `Location.path(true)` = `/groupes/<id>`, fenêtre
+  absente, région « Recettes du groupe » rendue ;
+- publication réussie (`it.each`, 2 : « Famille Martin », « Tout le monde ») → `/groupes/<id>`,
+  fenêtre absente ;
+- publication refusée (`it.each`, 2 : 422 `GROUP_UNAVAILABLE`, 500) → fenêtre ouverte, titre
+  gardé, adresse = adresse d'arrivée ;
+- groupes de la personne en échec (500) puis « Fermer » → `/groupes/<id>` ;
+- origine invalide (`it.each`, 7 — `groupe` mal formé, `//evil.example`,
+  `https://evil.example/groupes`, `<id>/../../admin`, `depuis=//evil.example`, `depuis` sans
+  `groupe`, `groupe` sans `depuis`) puis « Fermer » → `router.url` = `/`, fenêtre absente, une
+  seule origine dans les entrées de `PlatformNavigation` (aucune navigation hors du site) ;
+- publication réussie avec `groupe=//evil.example&depuis=groupe` → `/`, même origine ;
+- visiteur : `returnUrl` = adresse complète (deux paramètres), adresse après connexion identique,
+  puis « Fermer » → `/groupes/<id>`.
+
+**Section** — `src/app/features/groups/ui/group-recipes.spec.ts`, bloc « retour sur la page du
+groupe » dans « ajouter une recette » (+2, application réelle) :
+
+- lien → fenêtre → « Fermer » → `/groupes/<id>`, fenêtre absente, section relue, titres
+  `['Soupe au pistou']` ;
+- lien → import Marmiton → publication (201, recette du groupe) → `/groupes/<id>`, première page
+  relue au retour et servie avec la recette créée : titres `[recette créée, 'Soupe au pistou']`
+  (observable dans le harnais : la section est recréée et relit sa première page).
+
+Changement de contrat (pas une adaptation mécanique) : `STUDIO_FOR_GROUP` passe à
+`/recettes/nouvelle?groupe=<id>&depuis=groupe` ; les 3 tests de T9 qui l'assertent (`href` × 2,
+adresse après clic) deviennent rouges sur cette valeur. Sweep `groupe=` / `depuis=` sur `src/` :
+aucun autre consommateur. Gardes de « ouverte autrement » déjà en place et inchangés :
+`app.spec.ts` (fermetures de `/recettes/nouvelle` → `/`, menu « Créer Recette » avec focus rendu),
+`add-recipe-modal.spec.ts` (publication sans origine → `router.url` = `/`). Aucun état seedé ne
+change de sens : les tests de CA11 (`?groupe=` seul) gardent leur sortie vers `/`.
+
+Verts dès le RED, gardés (10) : 2 échecs de publication, 7 origines invalides, publication avec
+adresse hostile — ils interdisent toute navigation sur échec et toute sortie construite depuis
+autre chose qu'un UUID accompagné de `depuis=groupe`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check && pnpm
+lint && pnpm typecheck && pnpm run test` le 2026-11-15 20:22, après `pnpm ng cache clean` : front
+13 failed / 2606 total). Nature : 13 × `AssertionError` — 10 sur l'adresse de sortie
+(`expected '' to be '/groupes/<id>'` : la fenêtre ramène encore à l'accueil), 3 sur la valeur du
+lien (`expected '/recettes/nouvelle?groupe=<id>' to be '…&depuis=groupe'`). Aucune erreur de
+harnais. Tests existants : tous verts (2593 passés = 2586 de la tranche 9 − 3 dont le contrat
+change + 10 cas verts dès le RED) ; format, lint, typecheck verts ; aucun scaffold dû au GREEN ;
+serveur non touché, `pnpm test:server` 2688 / 2688.
+
+### Tranche 10 — copier une recette publique dans un groupe (serveur)
+
+Contrat fixé ici (le plan laisse ces points ouverts) : la ligne d'inventaire de la photo dupliquée
+porte le `byteSize` de la source et `attachedAt` = horloge injectée ; `duplicate` lit l'objet
+source (`head`) puis le copie (`copy`), sans aucune suppression sur le chemin nominal ;
+`PHOTO_UNAVAILABLE` est journalisé par `console.error(<message>, { key: <clé source> })`, seul
+appel, sans email ni identifiant ; sur la sonde de balayage, l'autrice reçoit 409
+`RECIPE_NOT_PUBLIC` (recette de groupe ou privée), sans titre ni nom de groupe dans le corps.
+
+**Partagé** — `src/app/core/models/recipe-visibility.model.spec.ts` (+6) :
+`RecipeCopyRequestSchema` accepte `{ groupId }` ; refuse corps vide, UUID mal formé, `null`, cible
+de visibilité sans identifiant ; écarte titre, auteur et audience envoyés avec le groupe.
+
+**Pur** — `server/recipes/recipe-copy.spec.ts` (+6, carve-out) : `copyDecision` — publique non
+masquée → `{ copyable, content }` **strictement égal** à `aCreateRecipeInput` du même contenu
+(`bannerUrl`, `caloriesPerServing`, `matchPercentage: 87`, `tags` gardés ; ni `id`, `createdAt`,
+`ownerId`, `hiddenAt`, `audience`) ; photo hébergée reprise telle quelle ; `not-public` × 4 (groupe,
+privée, groupe masquée, privée masquée : `not-public` passe avant `hidden`) ; publique masquée →
+`hidden`.
+
+**Photo** — `server/images/photo-duplicate.spec.ts` (+13, stockage en mémoire, journal
+d'opérations) : `kept` sans aucune opération de stockage pour une adresse externe, une adresse
+hébergée hors clé, la photo inventoriée de Bob (gardée), une clé définitive sans ligne, l'avatar
+d'Ana présenté comme photo de recette ; inventoriée → `attached`, nouvel UUID ≠ source, clé
+`recipes/<id>.webp`, adresse publique, octets et type identiques, source intacte, nouvelle ligne
+`attached` d'Ana ; opérations exactes `[head(source), copy(source)]` ; deux copies → deux clés ;
+`unavailable` (objet absent au `head`, `source-missing`, `source-changed`) sans objet ni ligne
+laissés ; panne de `copy` relancée telle quelle, ligne retirée ; panne de `copy` puis de la
+libération → `AggregateError([copie, suppression])`. Doublure : sous-classe locale
+`FailingCopyStorage` (mode dégradé à un seul fichier).
+
+**Routes** — `server/recipes/recipe-copy-routes.spec.ts` (+30, `groupRecipesScene` PGlite,
+photos sur doublures, horloge à `:30`) :
+
+- 201 `application/json`, corps **égal** à la fiche relue par Ana (`canEdit`, `hiddenAt: null`,
+  `visibility` de groupe, titre identique, id nouveau) ; contenu égal à l'originale hors identité,
+  photo et audience ; photo hébergée propre (adresse ≠, servie 200, mêmes octets, deux lignes
+  `attached` d'Ana) ; photo externe reprise sans opération de stockage ; copie sur la page du
+  groupe pour Cléo, 404 visiteur et Bob, présente dans « Mes recettes » ; originale inchangée
+  (fiche égale avant / après, publique, commentaire, `{ up: 1, down: 0, mine: 1 }`, favori de
+  Cléo) et copie sans commentaire ni vote ni favori ; deux copies vers le même groupe ; CA7 :
+  départ de l'autrice → copie `private`, 404 à Cléo, originale publique ; sans R2 : adresse reprise.
+- 401 ; 403 Cléo et admin non autrice (corps égal au 403 de `PUT /api/recipes/:id`), 403
+  démonstration ; 404 Bob × 2 (texte égal au 404 d'une recette inconnue, sans « Martin » ni
+  « Carnet »), 404 Cléo sur publique masquée ; 409 `RECIPE_NOT_PUBLIC` × 4 (groupe, privée, groupe
+  masquée, groupe + groupe inconnu : refus avant le groupe) ; 409 `RECIPE_HIDDEN` ; 422
+  `GROUP_UNAVAILABLE` **identiques** (corps complets) pour groupe inconnu, d'un autre, supprimé,
+  quitté, photo dupliquée libérée ; 422 `PHOTO_UNAVAILABLE` ; 400 × 4. Chaque refus vérifie
+  l'empreinte inchangée (« Mes recettes », page du groupe, objets, lignes d'Ana).
+- Débit commun : 10 `PUT …/visibility` puis copie → 429 (`RateLimit-Limit: 10`,
+  `Retry-After: 30`), autre IP 201 ; 10 copies puis `PUT …/visibility` → 429, `PUT
+/api/recipes/:id` 200.
+
+**Cycle de vie** — `server/images/recipe-photo-lifecycle.spec.ts` (+8, mémoire + Postgres) :
+supprimer l'originale ou la copie efface sa photo (404, objet et ligne) et laisse l'autre servie
+à l'identique ; remplacer la photo de l'une laisse l'autre servie. Effacement :
+`server/account/account-deletion.spec.ts` (+2, utilisateur, mémoire + Postgres) et
+`server/admin/admin-account-delete.spec.ts` (+1, admin, Postgres) — après une copie (deux objets),
+aucun objet ni ligne restants. Écart au plan justifié : ces trois cas vivent dans les fichiers qui
+câblent déjà `eraseAccountData` avec un `PhotoLibrary`.
+
+**Balayage et garde** — `server/recipes/group-recipe-reads.spec.ts` : `POST
+/api/recipes/:id/copies` déclarée balayée (ligne 3) ; sonde `{ groupId }` × 7 lecteurs × 2
+recettes (401 visiteur, 409 Ana, 403 lecteurs non auteurs, 404 sinon, aucun secret dans un corps
+exclu). Aucune table `it.each` ne lit une variable remplie en `beforeEach` / `beforeAll` (corps
+et identifiants passés par des fonctions).
+
+Verts dès le RED (route absente → 404 du `notFound`), gardés pour l'absence de fuite : 3 cas de
+route (Bob × 2, Cléo sur masquée) et 5 sondes 404 du balayage.
+
+Sweeps : aucun contrat existant ne change de valeur ; seule suite existante touchée, la garde
+d'inventaire (route nouvelle, rouge voulue). `grep` `PhotoLibrary` (une implémentation, aucune
+doublure du port à étendre), `recipe-visibility` (aucune suite n'énumère les budgets),
+`app.routes` (seule la garde), `discard` / `eraseAllOf` (comportements inchangés). Aucun état
+seedé ne change de sens ; aucune adaptation mécanique.
+
+Scaffold dû au GREEN : `tsconfig.server.json` 13 erreurs (`TS2339` `duplicate` absent de
+`PhotoLibrary` × 12, `TS2307` `./recipe-copy.js`) ; `tsconfig.spec.json` 1 (`TS2305`
+`RecipeCopyRequestSchema`) ; `tsconfig.app.json` et format verts ; lint : 53 `no-unsafe-*` en
+cascade, dans les trois seuls fichiers qui référencent ces symboles. À faire au GREEN :
+`RecipeCopyRequestSchema`, `server/recipes/recipe-copy.ts` (`copyDecision`),
+`PhotoLibrary.duplicate`, `server/recipes/recipe-copy-routes.ts`, montage dans `server/app.ts`
+avec un seul `visibilityLimit` partagé.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check`, `pnpm
+typecheck` (scaffold seul), `pnpm lint` (cascade seule), `pnpm run test:server` et `pnpm run test`
+le 2026-11-16 16:22–16:29, après `pnpm ng cache clean` : serveur 60 failed / 2755 total ; front :
+`pnpm run test` complet en échec de construction attendu, `No matching export … for import
+"RecipeCopyRequestSchema"`, et `pnpm run test --exclude
+src/app/core/models/recipe-visibility.model.spec.ts` 2587 / 2587 verts). Nature : `AssertionError`
+(`expected 404 to be 201` / `401` / `403` / `400` / `409` / `422`, `{ status: 404 } to deeply equal
+{ status: 409 }`, dix 404 au lieu de dix 201, `copie refusée (404)` dans les `beforeEach` du cycle
+de vie, inventaire `[…29]` au lieu de `[…30]`) ; `TypeError: photos.photos.duplicate is not a
+function` (13 cas) ; import attendu en échec de `server/recipes/recipe-copy.spec.ts`
+(`./recipe-copy.js`, 6 cas non joués). Aucune erreur de harnais. Tests existants : tous verts hors
+la garde d'inventaire (2695 passés = 2688 de la tranche 9 bis − la garde + 8 cas verts dès le RED).
+
+Correctif de revue (point 2 et advisory de la `## Review code`) — `server/images/photo-duplicate.spec.ts`
+(+2) : `unavailable sans rien copier quand la ligne de la copie ne peut être réclamée` (inventaire
+dont `claim` rend `null` après la mise en place de la source → `{ kind: 'unavailable' }`, aucune
+opération `copy` au journal, objets `[source]`, lignes d'Ana `[[source, attached]]`) ; `inventorie
+la copie, réclamée, avant d'écrire l'objet` (doublure locale `InventoryWitnessStorage` qui relève
+l'inventaire au moment du `copy` : `[[source, attached], [copie, attached]]`, verte, épingle
+l'ordre « ligne puis objet »). Contrat : `unavailable`, aligné sur `attach` qui rend un refus
+(`rejected('not-found')`) et non une exception quand `claim` rend `null` ; l'issue de refus de
+`duplicate` est `unavailable` (→ 422 `PHOTO_UNAVAILABLE`), la ligne créée par `duplicate` est
+retirée. Harnais : `withPhotos` accepte un `uploads` injecté (défaut inchangé). RED confirmé via
+`pnpm typecheck`, `eslint`, `prettier --check` et `pnpm run test:server` le 2026-11-16 17:57,
+serveur 1 failed / 2764 total (84 fichiers verts sur 85, les 2763 autres tests verts, dont les 13 existants de `photo-duplicate.spec.ts` et le test d'ordre) ; nature : `AssertionError: expected { kind: 'attached', …(3) } to strictly equal
+{ kind: 'unavailable' }`, aucune erreur de harnais.
+
+### Tranche 10 bis — copier depuis la fiche (front)
+
+Contrat fixé ici (le plan laisse ouverts quatre détails) : `visibilityActions` garde le
+comportement de T8 pour une recette masquée **non publique** (privée masquée → `['publish',
+'reserve']`, groupe masquée → `['publish']`) ; seule la publique masquée perd toute action ;
+**après une publication**, la recette devenue publique garde le panneau avec la seule action
+« Copier dans un groupe » et la phrase « Visible de tous », et le focus reste porté sur le titre `h2`
+de la fiche (valeur T8 inchangée : le bouton activé disparaît) ; le dialogue de réservation n'a
+**aucune** description (explication `null`) ; `copiedNotice` d'une copie servie sans groupe →
+« Recette copiée dans un groupe. ». Le dialogue de copie reprend l'aide « aucun groupe » et l'aide
+d'échec de lecture de T8 telles quelles.
+
+**Pur** — `src/app/features/recipe-visibility/domain/visibility-actions.spec.ts` (+9, `it.each`) :
+privée, privée masquée → `['publish', 'reserve']` ; groupe, groupe masquée → `['publish']` ;
+publique → `['copy']` ; publique masquée, privée / groupe / publique d'autrui → `[]`.
+`src/app/features/recipe-visibility/visibility-notices.spec.ts` (+5) : 409 `RECIPE_NOT_PUBLIC`
+`warning` « Seule une recette publique peut être copiée dans un groupe. », 409 `RECIPE_HIDDEN`
+`warning` « Une recette masquée ne peut pas être copiée. », 422 `PHOTO_UNAVAILABLE` `error` « La
+photo de cette recette est introuvable : la copie n’a pas été faite. » ; `copiedNotice` → `success`
+« Recette copiée dans « Famille Martin ». » (insécables), repli sans groupe.
+
+**Gateway** — `src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.spec.ts`
+(+4) : `copyToGroup('r-1', groupId)` en `POST /api/recipes/r-1/copies`, corps `{ groupId }`, copie
+servie rendue ; identifiant encodé (`a%2Fb%3Fc`) ; réponse hors schéma → `ZodError` ; refus 409
+transmis en `HttpErrorResponse`.
+
+**Catalogue** — `src/app/core/services/recipe.service.spec.ts` (+3) : `addRecipe` place la recette
+en tête du catalogue chargé, sans annonce ni requête ; pendant le chargement, le catalogue servi
+ensuite est intact ; catalogue indisponible → reste indisponible, vide.
+
+**Panneau** — `src/app/features/recipe-visibility/ui/recipe-visibility-panel.spec.ts` (+11 nets,
+fiche du shell) : autrice d'une publique → `['Copier dans un groupe']` et « Visible de tous » ;
+bouton décrit par « Tarte publique » ; admin autrice d'une publique → la copie ; aucune action pour
+l'autrice d'une publique masquée et l'admin non autrice d'une publique ; blocs différés : 2 pour
+l'autrice d'une publique, 1 pour une publique masquée, 3 pour l'admin autrice d'une publique, 2
+pour l'admin non autrice d'une publique ; panneau public affiché sans lecture `GET /api/groups` ;
+axe sur le panneau public.
+
+**Dialogue** — `src/app/features/recipe-visibility/ui/group-picker-dialog.spec.ts` (renommé depuis
+`reserve-dialog.spec.ts`, +1 réservation, +29 copie, même fiche) :
+
+- réservation : dialogue sans description ;
+- copie, ouverture : modale `dialog` nommée « Copier dans un groupe », titre, `aria-modal`, focus sur
+  « Groupe », boutons `['Copier', 'Annuler']` ; explication exacte reliée au dialogue ; groupes triés,
+  aucun choisi, champ sans description ; aucune lecture des groupes avant le clic, une après ;
+  ouverture au clavier (Entrée) ; aucun groupe (aide, lien `/groupes`, envoi impossible) ; lecture en
+  échec (aide, ni toast ni envoi) ; envoi sans choix → « Choisissez un groupe. », champ invalide et
+  focalisé, aucune requête ;
+- copie réussie : corps `{ groupId }`, dialogue fermé, toast exact, catalogue `['r-copie', 'r-1',
+'r-2']` (copie en tête, visibilité du groupe ; originale publique), aucun `PUT …/visibility` ;
+  fiche toujours sur l'originale (`selectedRecipe` = `r-1`, sans badge, « Visible de tous »,
+  `['Copier dans un groupe']`) ; focus sur « Copier dans un groupe » ; seconde copie vers le même
+  groupe acceptée ; double clic → une requête ; fermeture par « Annuler », Échap, fond (`it.each`) →
+  aucune requête, fiche ouverte, catalogue inchangé, focus rendu ;
+- échecs (`it.each`, 10) : 409 `RECIPE_NOT_PUBLIC`, 409 `RECIPE_HIDDEN`, 422 `PHOTO_UNAVAILABLE`, 422
+  `GROUP_UNAVAILABLE`, 401, 403, 429 ×2, 500, réseau → toast exact, dialogue fermé, catalogue
+  inchangé, sans badge, phrase et action gardées, focus sur « Copier dans un groupe » ; 404 → fiche
+  fermée, originale retirée du catalogue ; nouvelle copie acceptée après un échec ;
+- axe WCAG 2.2 AA (`it.each`, 3) : groupes proposés, erreur de validation, aucun groupe.
+
+**Changements de contrat T8** (pas des adaptations mécaniques) dans
+`recipe-visibility-panel.spec.ts` : la ligne « l’autrice d’une recette publique » quitte le
+`it.each` « aucune action » (−1 cas : elle reçoit désormais l'action de copie, prouvée par le test
+neuf) ; son compte de blocs différés passe de 1 à 2 ; le test « publie la recette privée confirmée »
+n'attend plus « panneau et boutons retirés » mais `['Copier dans un groupe']`, « Visible de tous » et
+un seul bouton de visibilité dans la fiche (la recette publiée est publique non masquée de
+l'autrice) ; le test de focus après publication est renommé (« une fois la recette publiée »),
+valeur attendue inchangée (titre `h2`).
+
+Adaptation mécanique : `reserve-dialog.spec.ts` → `group-picker-dialog.spec.ts` (déplacé, intitulés
+`describe` « ReserveDialog — » → « GroupPickerDialog en réservation — », type local
+`ReservationFailure` → `PickerFailure`) — 6 sites repointés, aucune valeur attendue modifiée.
+Harnais : `visibility-fiche.ts` étendu (`COPY`, `COPY_SUBMIT`, `copiedFrom`, `copied` — 201, ajoutée
+au catalogue servi aux relectures —, `copies`, `copyRequest`, `shownRecipeId`, `openCopy`, `copy`,
+dialogue de groupe paramétré par titre et bouton ; `visibilityButtons` reconnaît aussi « Copier dans
+un groupe », ce qui renforce les gardes « aucune action ») ; `visibility-http.ts` (`copyPathOf`,
+`copyRequest`, `isCopyRequest`, `isAnyCopyRequest`, `recipeNotPublic`, `recipeHidden`,
+`photoUnavailable`, corps calqués sur `server/recipes/recipe-copy-routes.ts`).
+
+Sweeps : état seedé dont le sens change — `aRecipe` crée par défaut une recette **publique, non
+masquée, `canEdit: true`** : toute fiche ouverte avec ces défauts montrera le panneau (bouton
+« Copier dans un groupe », bloc différé de plus, aucune requête à l'affichage). `grep` des suites qui
+ouvrent la fiche (`recipe-detail-modal.spec.ts`, `recipe-feedback.spec.ts`,
+`recipe-moderation.spec.ts`, `comment-moderation.spec.ts`, specs d'application via les cartes) :
+boutons comptés seulement dans des conteneurs scopés (confirmation, « Modération », titres
+similaires), aucun `group` non nommé ni `Tab` dans la fiche, comptes de blocs différés de
+`recipe-moderation.spec.ts` portés par `canEdit: false`, `renderDeferred` de
+`recipe-feedback.spec.ts` rend tous les blocs sans en compter ; aucun nom « Copier dans un groupe » /
+« Copier » / « Visible de tous » ailleurs (seul « Copier le lien », panneau d'invitation, autre
+écran). Sonde runtime (condition de la fiche modifiée le temps d'un run) refusée par le garde-fou
+de l'environnement : ce balayage repose sur `grep`, le GREEN le confirmera. `ReserveDialog` /
+`reserve-dialog` : aucun consommateur de test hors le fichier déplacé.
+
+Verts dès le RED, gardés (5) : aucune action pour l'autrice d'une publique masquée et pour l'admin
+non autrice d'une publique, leurs comptes de blocs différés (1 et 2), dialogue de réservation sans
+description — ils interdisent une copie offerte hors de l'autrice d'une publique non masquée et une
+explication de copie fuyant dans la réservation.
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 9 erreurs — `TS2307` `./visibility-actions`
+(`src/app/features/recipe-visibility/domain/visibility-actions.ts`, `visibilityActions`), `TS2305`
+`copiedNotice` (`visibility-notices.ts`), `TS2339` `copyToGroup` × 4
+(`HttpRecipeVisibilityGateway`), `TS2339` `addRecipe` × 3 (`RecipeService`) ; lint : 14
+`no-unsafe-*` en cascade dans ces quatre specs seules ; `tsconfig.app.json`, `tsconfig.server.json`
+et format verts. Le compilateur Angular de `ng test` vérifiant les types, ces quatre fichiers sont
+exclus du run jusqu'au GREEN (21 tests neufs non joués). À faire au GREEN : `visibilityActions`,
+condition de la fiche, `GroupPickerDialog` (`git mv`, entrées `heading`, `submitLabel`,
+`explanation`), panneau (`picking`), `copyToGroup` (port + HTTP), `RecipeVisibilityFacade.copyToGroup`,
+`copiedNotice` et les trois codes, `RecipeService.addRecipe`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check`, `pnpm
+typecheck` (scaffold seul), `pnpm lint` (cascade seule) et `pnpm run test --exclude
+src/app/features/recipe-visibility/domain/visibility-actions.spec.ts --exclude
+src/app/features/recipe-visibility/visibility-notices.spec.ts --exclude
+src/app/core/services/recipe.service.spec.ts --exclude
+src/app/features/recipe-visibility/infra/http-recipe-visibility.gateway.spec.ts` le 2026-11-16
+17:01, après `pnpm ng cache clean` : front 39 failed / 2585 total). Nature : 37 ×
+`TestingLibraryElementError: Unable to find an accessible element with the role "group" and name
+"Visibilité"` (la fiche n'offre pas de panneau sur une recette publique, ni après publication),
+2 × `AssertionError: expected [ DeferBlockFixture… ] to have a length of 2|3 but got 1|2`. Aucune
+erreur de harnais. Rouges = 37 tests neufs + 2 dont le contrat change (publication, blocs différés
+de l'autrice d'une publique). Tests existants du run : tous verts (2546 passés = 2541 existants + 5
+verts dès le RED) ; serveur non touché.
+
+Correction (au GREEN) : dans « copie une seconde fois la même recette dans le même groupe », l'oracle
+attendait deux toasts `[COPIED, COPIED]` alors que la pile de notifications relance un message
+identique au lieu de l'empiler (contrat de la spec 009, `notice-stack.spec.ts`,
+`notification-store.spec.ts`) ; attendu ramené à `[COPIED]`, et la preuve de la seconde copie
+renforcée : deux requêtes `POST …/copies` distinctes, aucune restée en vol, catalogue `['r-copie-2',
+'r-copie', 'r-1', 'r-2']`. `pnpm run test` le 2026-11-16 17:30 : 2674 / 2674.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1400,6 +2047,10 @@ unique). `pnpm run test` le 2026-11-15 17:31 : 2572 / 2572.
 - **Tranche 6 — créer une recette pour un groupe (front)** : GREEN partiel 2446 passed / 2447 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `signale un groupe devenu indisponible et garde la fenêtre remplie, groupe compris` sur `expect(studio.statuses()).toStrictEqual([])` : le toast d'import (« Recette « … » importée … », `success`, région polie) reste annoncé, comme l'épingle le test existant « Fenêtre d’ajout » (`statuses()` = `[Succès : …importée…]`) ; un échec n'annonce qu'en région assertive (contrat de test à reprendre par qa) · refactor : `PHOTO_REFUSALS`/`photoRefusal` renommés `CODED_REFUSALS`/`codedRefusal` (la table porte désormais `GROUP_UNAVAILABLE`) ; valeur « Tout le monde » écrite en littéral `''` dans `VisibleToField` (constante à un seul site retirée). Bundle initial 673,78 → 601,92 kB (fenêtre d'ajout en chunk paresseux de 24,45 kB). **Vert ensuite** : oracle corrigé par qa (`[Succès : import]` en égalité stricte), front 2447 / 2447.
 - **Tranche 7 — recettes sur la page du groupe (front)** : GREEN 2489 passed / 2489 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : `RecipeService` injecté sous le nom `recipeService` (et non `recipes`) dans `GroupFacade` et `InvitationFacade`, pour ne pas le confondre avec la section des recettes. Bundle initial 601,92 → 601,73 kB (section sous la route paresseuse `groupes`). Écart au plan § 2 (relevé en revue) : `GroupRecipesFacade` n'est pas `@Injectable()` fournie par le composant mais créée par `new` dans `GroupRecipes` (contexte d'injection), comme `RecipeCommentsFacade`, pour lire l'input `groupId` sans détour.
 - **Tranche 8 — rendre publique et réserver depuis la fiche (front)** : GREEN partiel 2571 passed / 2572 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `montre la recette réservée avec le nom de son groupe dans la liste` (`recipe-visibility-panel.spec.ts`, bloc « Mes recettes ») sur `getByRole('option', { name: 'Famille Martin' })` : après `flush` de `GET /api/groups`, le test cherche l'option sans attendre ; `rxResource` (prescrit pour `MyGroupOptions`) ne publie sa première valeur qu'après une promesse (microtâche), le seul `TestBed.tick()` synchrone du `vi.waitFor` qui retrouve le dialogue passe avant. Prouvé : une source synchrone (`toSignal`) fait passer les 8 fichiers de la feature et la fenêtre d'ajout, essai retiré (contrat de test à reprendre par qa : attendre l'option, ou `app.settle()` après la lecture des groupes ; ou arbitrage du plan sur `rxResource`) · refactor : aide du choix de groupe (`hint`) remontée dans `MyGroupOptions`, consommée par `VisibleToField` et `ReserveDialog` (deux sites), `status` rendu privé. Bundle initial 601,73 → 602,05 kB (+0,32 kB : bloc `@defer` et garde d'Échap de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 8,55 kB). **Vert ensuite** : `app.settle()` ajouté par qa après la lecture des groupes, aucune valeur attendue modifiée, front 2572 / 2572.
+- **Tranche 9 — ajouter une recette depuis la page du groupe (front)** : GREEN 2586 passed / 2586 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : groupe de l'adresse validé par `z.uuid().safeParse(…).data ?? null` au lieu de `.nullable().catch(null).parse(…)` (même résultat, une chaîne de schéma de moins) ; `ActivatedRoute` lu une fois (`query`) pour `import` et `groupe`. Bundle initial 602,05 → 602,17 kB (+0,12 kB : liaison `[queryParams]` du lien de la section, mesurée en retirant le seul changement de `GroupRecipes` → 602,05 kB ; fenêtre d'ajout toujours en chunk paresseux, 24,33 kB). Choix laissés au specialist : présélection portée par `VisibleToField` (entrée `proposedGroupId`, effet nommé détruit à la première liste d'options non vide), lien placé sous le contenu de la section (après la liste ou le message d'état vide).
+- **Tranche 9 bis — retour sur la page du groupe (front)** : GREEN 2606 passed / 2606 total (front ; serveur `test:server:quick` 2124 passed / 492 skipped, serveur non touché, `test:server` complet non relancé) · refactor : aucun (diff de 6 lignes : `exitCommands` calculé une fois depuis `proposedGroupId` déjà validé par `z.uuid()` et `depuis === 'groupe'`, sortie par `router.navigate(['/groupes', id])` ; lien de la section avec `depuis: 'groupe'`). Bundle initial 602,17 kB, inchangé.
+- **Tranche 10 — copier une recette publique dans un groupe (serveur)** : GREEN 2762 passed / 2762 total (serveur complet, PGlite compris ; front 2612 / 2612) · refactor : test de possession d'une photo définitive (`ownedUpload`) partagé par `discard` et `duplicate`, `release` sorti en fonction locale réutilisée par `duplicate` ; un seul `visibilityLimit` construit dans `app.ts` et passé aux deux routes. Bundle initial 602,17 → 602,23 kB (+0,06 kB : `RecipeCopyRequestSchema`, seul fichier front touché).
+- **Tranche 10 bis — copier depuis la fiche (front)** : GREEN partiel 2673 passed / 2674 total (front ; serveur : voir récap) — reste rouge `copie une seconde fois la même recette dans le même groupe` (`group-picker-dialog.spec.ts`) sur `expect(fiche.notices()).toEqual([COPIED, COPIED])` : la pile de notifications fusionne un message identique à une notice affichée (`push` de `notice-stack.ts`, épinglé par `notice-stack.spec.ts` et `notification-store.spec.ts` « message identique à une notice affichée ») ; la seconde copie relance le toast existant, la pile n'en montre qu'un (contrat de test à reprendre par qa) · refactor : `change` de la facade généralisé en `perform({ request, confirmation?, onSuccess, notice })` (trois actions) ; codes d'échec de visibilité en table (`RECIPE_NOT_PRIVATE`, `RECIPE_NOT_PUBLIC`, `RECIPE_HIDDEN`, `PHOTO_UNAVAILABLE`) ; `createRecipe` réutilise `addRecipe` ; explication de copie gardée en champ du panneau (constante à un seul site retirée). Bundle initial 602,23 → 602,48 kB (+0,25 kB : `visibilityActions` et condition de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 11,49 kB). **Vert ensuite** : oracle corrigé par qa (`[COPIED]`, notice identique relancée par la pile — spec 009 — et seconde requête `POST …/copies` prouvée), front 2674 / 2674.
 
 ## Verify
 
@@ -1602,14 +2253,137 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
   422, 404, 502) ; API : 0 ligne `error`/`exception`.
 - Verdict : **PASS** (runtime) ; un test de la tranche reste rouge (cf. journal). Corrigé depuis : la suite front est verte (2572 / 2572).
 
+Tranche 9 (front). Surface déjà atteignable restructurée : section « Recettes du groupe »
+(`GroupRecipes`, nouveau lien) et fenêtre d'ajout (`AddRecipeModalComponent` lit `groupe`,
+`VisibleToField` présélectionne).
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local (inscription, lien de vérification
+  du journal de dev), groupes « Famille Martin » et « Les cousins » créés par l'API. Visiteur :
+  `/recettes/nouvelle?groupe=<Famille Martin>` → connexion dans le navigateur → retour ; page
+  `/groupes/<Famille Martin>` (état vide) → clic sur « Ajouter une recette » → fenêtre remplie à la
+  main (titre, synopsis, deux ingrédients, une étape ; l'exemple Marmiton n'est pas utilisé pour ne
+  pas appeler un site tiers) → « Publier sur RecetteFlix » → retour à la page du groupe ;
+  paramètres `pas-un-uuid`, UUID non proposé, vide ; à 1280 puis 375 px (lien activé au clavier,
+  Entrée) ; arrêt des groupes de processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201, aucun
+  process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : visiteur → `/connexion?returnUrl=%2Frecettes%2Fnouvelle%3Fgroupe%3D<id>`,
+  après connexion `/recettes/nouvelle?groupe=<id>`, options `['Tout le monde', 'Famille Martin',
+'Les cousins']`, sélection `['Famille Martin']`. Section vide : texte « Aucune recette n’est encore
+  partagée avec ce groupe. » puis le lien, seul lien de la section, `href`
+  `/recettes/nouvelle?groupe=<id>` ; clic → adresse gardée, sélection `['Famille Martin']` ; envoi →
+  `POST /api/recipes` 201, toast « Succès : Recette « Tarte du groupe T9 » partagée avec « Famille
+  Martin ». » ; page du groupe : carte « Tarte du groupe T9 », lien hors de la liste. Paramètres
+  invalides (les trois cas) : sélection `['Tout le monde']`, aucune alerte dans la fenêtre, aucun
+  statut, requêtes `/api/groups…` = `['/api/groups']` (Resource Timing), adresse gardée. À 375 px :
+  `scrollWidth` 375, lien 16–185 px (36 px de haut), `zinc-200` sur `zinc-800` (paire des boutons
+  secondaires du groupe) ; fenêtre ouverte au clavier, `scrollWidth` 375, « Visible par » 35–340 px,
+  « Famille Martin » choisi.
+- Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
+  `error`/`exception`. Constat hors tranche, préexistant : après l'envoi, la fenêtre ramène à
+  l'accueil (`/`) et non à la page du groupe (navigation de sortie inchangée, hors périmètre T9).
+- Verdict : **PASS**.
+
+Tranche 9 bis (front). Surface déjà atteignable restructurée : sortie de la fenêtre d'ajout
+(`AddRecipeModalComponent.close`, toutes les fermetures et la publication réussie) et lien de la
+section « Recettes du groupe ».
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` avec un proxy `/api`
+  → 3001 (fichier temporaire hors dépôt) ; compte de test local, groupe « Famille Martin » et
+  recette de groupe « Soupe au pistou » créés par l'API ; connexion dans le navigateur. Page
+  `/groupes/<id>` → « Ajouter une recette » → « Fermer » ; de nouveau → Échap ; de nouveau →
+  fenêtre remplie à la main (sans l'exemple Marmiton) → « Publier sur RecetteFlix » ; menu « Créer
+  Recette » → « Fermer » ; adresses piégées puis « Fermer » : `groupe=//evil.example`,
+  `groupe=https://evil.example/groupes`, `groupe=<id>/../../admin`, `depuis=//evil.example`,
+  `depuis` sans `groupe`, `groupe` sans `depuis`, `groupe=pas-un-uuid` ; arrêt des groupes de
+  processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201, aucun process `tsx` / `ng serve`.
+- Capture (relevés DOM et capture d'écran) : lien `href`
+  `/recettes/nouvelle?groupe=<id>&depuis=groupe` ; fenêtre ouverte, « Visible par » = « Famille
+  Martin » ; « Fermer » → `/groupes/<id>`, fenêtre absente, « Soupe au pistou » affichée ; Échap →
+  `/groupes/<id>`, fenêtre absente, focus sur le titre « Famille Martin » ; publication →
+  `/groupes/<id>`, toast « Succès : Recette « Tarte du retour T9bis » partagée avec « Famille
+  Martin ». », section `['Tarte du retour T9bis', 'Soupe au pistou']` (capture : page du groupe avec
+  les deux cartes et le toast) ; menu « Créer Recette » → `/recettes/nouvelle` → « Fermer » → `/` ;
+  les sept adresses piégées → `http://localhost:4201/`, fenêtre absente, aucune sortie du site.
+- Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
+  `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 10 (serveur seul, aucune surface UI). Surface déjà atteignable restructurée : `PUT
+/api/recipes/:id/visibility` (limiteur `recipe-visibility` désormais construit une fois et partagé) ;
+surface nouvelle : `POST /api/recipes/:id/copies`.
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon, aucun R2 : photos non configurées, adresse
+  reprise) ; compte de test local (inscription, lien de vérification du journal de dev,
+  connexion) ; groupe « Famille verif » ; recette publique « Tarte verif T10 » (photo externe) ;
+  copie vers le groupe ; page du groupe ; originale sans session ; copie d'une recette de groupe ;
+  groupe inconnu ; recette de démonstration ; sans session ; corps invalide ; copie lue sans
+  session ; `PUT …/visibility` sur la copie ; arrêt du groupe de processus, `ss -ltnp` sans
+  écouteur sur 3000/3001/4200/4201.
+- Capture (sortie) : copie `201`, id nouveau, titre identique, `{'kind': 'group', …, 'groupName':
+'Famille verif'}`, `canEdit` vrai, `hiddenAt` nul, photo externe reprise ; page du groupe
+  `[('Tarte verif T10', 'group')]` ; originale sans session `200` `{'kind': 'public'}` ; recette de
+  groupe `409 RECIPE_NOT_PUBLIC` ; groupe inconnu `422 GROUP_UNAVAILABLE` ; démonstration `403` ;
+  sans session `401` ; `groupId` invalide `400` ; copie sans session `404` ; `PUT …/visibility`
+  `200` `{'kind': 'public'}`.
+- Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `403` / `404` / `409` /
+  `422` attendues ; 0 ligne `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 10 bis (front). Surface déjà atteignable restructurée : la fiche de **toute** recette
+publique non masquée de son auteur (panneau « Visibilité » désormais rendu), le panneau des recettes
+privées et de groupe (boutons dérivés de `visibilityActions`, dialogue renommé `GroupPickerDialog`),
+la facade (`change` généralisé en `perform`) et `RecipeService.createRecipe` (`addRecipe`).
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon, aucun R2 : photo externe reprise) ;
+  `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier temporaire hors dépôt) ; compte de
+  test local (inscription, lien de vérification du journal de dev), groupe « Famille Martin » et
+  recette publique « Tarte verif T10bis » créés par l'API ; connexion dans le navigateur. Au
+  clavier : carte focalisée → Entrée (fiche) → « Copier dans un groupe » → Entrée → Flèche bas
+  (« Famille Martin ») → Tab → Entrée ; Échap (fiche fermée) : catalogue ; page `/groupes/<id>` ;
+  422 réel : groupe « Groupe éphémère » créé, dialogue ouvert, groupe supprimé par l'API, puis
+  « Copier » vers lui ; 409 `RECIPE_NOT_PUBLIC` : aucune recette non publique n'offre la copie dans
+  l'interface (refus serveur couvert par la tranche 10), réponse 409 du serveur émulée dans la page
+  au niveau `XMLHttpRequest` pour la seule adresse `…/copies` (corps calqué sur
+  `recipe-copy-routes.ts`), puis restaurée ; dialogue ouvert à 375 px puis Échap ; dialogue à
+  1280 px ; arrêt des groupes de processus, `ss -ltnp` sans écouteur sur 3000/3001/4200/4201, aucun
+  process `tsx` / `ng serve` restant.
+- Capture (relevés DOM et captures d'écran) : panneau `['Copier dans un groupe']`, « Visible de
+  tous », bouton décrit par `recipe-detail-title` (« Tarte verif T10bis ») ; dialogue « Copier dans
+  un groupe », description reliée = l'explication exacte, options `['Choisir un groupe', 'Famille
+Martin']`, focus sur `group-picker-group`, boutons `['Copier', 'Annuler']` (capture : dialogue
+  ouvert sur la fiche) ; après la copie : `POST …/copies` 201, dialogue fermé, statut « Succès :
+  Recette copiée dans « Famille Martin ». », fiche toujours sur l'originale (« Visible de tous »,
+  aucun badge), focus sur « Copier dans un groupe » (capture : fiche + toast) ; catalogue : copie
+  en tête avec le badge « Groupe Famille Martin », originale ensuite sans badge ; page du groupe :
+  « Tarte verif T10bis » dans « Recettes du groupe » ; 422 : `POST …/copies` 422, alerte « Erreur :
+  Ce groupe n’est plus disponible. », dialogue fermé, focus sur « Copier dans un groupe » ; 409 :
+  « Avertissement : Seule une recette publique peut être copiée dans un groupe. », dialogue fermé,
+  focus sur « Copier dans un groupe ». À 375 px : `scrollWidth` 375, dialogue 24–351 px, bouton
+  « Copier dans un groupe » 33–223 px (36 px de haut) ; Échap ferme le dialogue, fiche ouverte,
+  focus rendu (capture : dialogue à 375 px). À 1280 px : `scrollWidth` 1280, dialogue 423–857 px.
+  Écart de manipulation : une première tentative d'émulation du 409 par `fetch` n'a pas pris
+  (l'application est en `withXhr()`), la requête est partie vers l'API et a créé une seconde copie
+  (201, permis par CA13).
+- Console : navigateur — seule erreur, la ligne réseau du 422 provoqué (`Failed to load resource …
+422`), aucune erreur applicative ; API : `POST …/copies` 201 / 422 / 201, 0 ligne
+  `error`/`exception`.
+- Verdict : **PASS** (runtime) ; tests verts depuis la correction d’oracle (2674 / 2674).
+
 ## Review code
 
+Portée : branche `feat/ajout-recette-depuis-groupe` (`git diff main...HEAD`, 8 commits, T9 à T10 bis : CA11–CA13, plus le correctif de revue `1238a2e`). Re-revue après REJECTED du 2026-11-16 (2 points) ; remplace aussi la revue T1–T8 du 2026-11-15 (APPROVED, déjà en production).
+
 **Verdict** : APPROVED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — après `pnpm ng cache clean` : `pnpm run check:quick` exit 0 (icônes, format, `tsc --noEmit` app + spec + server, `eslint .` muet, `ng test` 113 fichiers / 2572 tests, `test:server:quick` 2124 passés + 492 ignorés, `ng build` initial 602,05 kB, fonction Vercel `/api/health` 200) ; `pnpm run test:server` complet exit 0 : 82 fichiers / 2688 tests (PGlite compris).
-**Checks mécaniques** : `18 hit(s) — securite immutabilite altitude presenter` — triés : `securite` (`server/app.ts:166`, `console.log` du logger, préexistant, `guardrail-allow`) ; `immutabilite` : `sort` sur tableaux neufs (`filter`/`map`) ou lignes préexistantes non touchées, aucun writable exposé ; `altitude`/`presenter` : `add-recipe-modal`, `recipe-detail-modal`, `row-slider`, dette préexistante (advisory).
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — après `pnpm ng cache clean` : `pnpm run check:quick` exit 0 (icônes, format, `tsc --noEmit` app + spec + server, `eslint .` muet, `ng test` 114 fichiers / 2674 tests, `test:server:quick` 2195 passés + 497 ignorés, `ng build` initial 602,48 kB, fonction Vercel `/api/health` 200) ; `pnpm run test:server` complet exit 0 : 85 fichiers / 2764 tests (PGlite compris).
+**Checks mécaniques** : `10 hit(s) — securite immutabilite altitude presenter` — `securite` : `server/app.ts:167` préexistant (`guardrail-allow`) ; `immutabilite` : `push`/`splice` de `add-recipe-modal.ts:601-620`, lignes non touchées ; `altitude`/`presenter` : `add-recipe-modal`, `recipe-detail-modal` (dette préexistante, +1 l. chacun), `recipe-visibility-panel` (2 `computed` simples) — advisory. Motif d'archéologie du profil : 0 hit. Aucun `any`, `!`, `disable`, `.only`/`.skip`, `console.log` ajouté.
 **Warnings de gate** : aucun
-**Rendu compilé** : ✅ (badge, fiche, page du groupe, dialogue relevés au navigateur en T5–T8 ; aucun sélecteur attribut nouveau)
-**Preuve de verify runtime** : ✅ (section `## Verify`, T1–T8, steps + PASS + relevés/captures + console, cohérents avec le diff)
+**Rendu compilé** : N/A (aucun fichier `shared/ui/**` ni page touché ; aucun sélecteur attribut nouveau)
+**Preuve de verify runtime** : ✅ (`## Verify` T9, T9 bis, T10, T10 bis : steps, PASS, captures/relevés, console propre, 3001/4201 et `ss -ltnp` ; cohérente avec le diff — le correctif ne change qu'une branche inatteignable du serveur et un type ; aucun écouteur 3000/3001/4200/4201 constaté à la revue)
 **Score de mutation** : N/A (profil sans outil : commande de mutation non câblée)
 **Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
@@ -1617,19 +2391,28 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
 **Sécurité** : ✅
 **Alignement spec** : ✅
 
+**Correctifs vérifiés** (`1238a2e`) :
+
+1. `visibility-actions.ts:3` — `VisibilityAction` a désormais son consommateur : `picking = signal<Exclude<VisibilityAction, 'publish'> | null>` (`recipe-visibility-panel.ts:97`) ; la redéfinition littérale disparaît. Levé.
+2. `photo-library.ts:263-266` — `claim` rendant `null` ⇒ ligne retirée, `unavailable`, aucun `storage.copy` ; aligné sur `attach`. Test de régression (`photo-duplicate.spec.ts`, « unavailable sans rien copier quand la ligne de la copie ne peut être réclamée ») rouge avant le correctif (2763 / 2764, consigné), qui tuerait un `claim` de nouveau ignoré (opération `copy` au journal). Test d'ordre (`InventoryWitnessStorage`) : l'inventaire relevé au `copy` contient la copie `attached`, il tuerait une inversion ligne/objet — l'advisory précédent est couvert. Levé.
+
+**Constats par priorité de la demande** :
+
+- Redirection ouverte : sortie construite par `router.navigate(['/groupes', id])` depuis `z.uuid().safeParse(groupe)` et `depuis === 'groupe'` ; aucune adresse lue ne devient destination ; 8 origines hostiles épinglées. Sûr.
+- Route de copie : `visibilityLimit` partagé (une instance, `app.ts`), `requireUser`, Zod (param + corps), `writeAsAuthor` (404 avant 403, lecture sous la portée du lecteur), `not-public` avant `hidden`, `GROUP_UNAVAILABLE` au corps identique (inconnu, d'un autre, supprimé, quitté — même chemin, duplication puis libération dans les deux cas). Garde d'inventaire et sonde 7 lecteurs × 2 recettes étendues. Sûr.
+- `PhotoLibrary.duplicate` : ligne créée et réclamée avant l'objet, libération sur `source-missing`/`source-changed` et sur panne, `AggregateError` si la libération échoue, `ifMatch` sur l'ETag du `head` ; effacement utilisateur et admin prouvés à deux objets. `console.error('Photo à copier introuvable', { key })` : clé seule, aucune donnée personnelle, même motif que `discard` du même fichier — conforme (la règle vise `console.log`/résidus de debug).
+- Front : `visibilityActions` exhaustive, condition unique fiche/panneau ; dialogue `aria-describedby` conditionnel, focus rendu, `@defer` conservé (chunk 11,49 kB) ; effet de présélection nommé, auto-détruit à la première liste non vide, `untracked` sur l'entrée — ne réécrase pas un choix. Table `CODED_FAILURES` indexée par code sans statut : risque faible (chaque code n'est émis qu'en un seul site serveur, avec un seul statut, même origine) — advisory. Bundle initial 602,48 kB (≤ 669,49 kB de CA10).
+- Corrections d'oracle : T9 bis (`STUDIO_FOR_GROUP` + `&depuis=groupe`, égalité stricte gardée, 3 tests) et T10 bis (panneau d'une publique, blocs différés 1 → 2, publication → `[COPY]`) sont des changements de contrat tracés dans le plan de test, non des affaiblissements ; `[COPIED]` : la pile relance un toast identique (spec 009), preuve compensée par deux requêtes distinctes et le catalogue à 4 éléments. Légitimes.
+
 **Tests notables** :
 
-- ✨ `server/recipes/group-recipe-reads.spec.ts:355` — garde d'inventaire sur `app.routes` + balayage lecteurs × routes : toute nouvelle lecture sous les préfixes surveillés casse la suite.
-- ✨ `server/group-recipe-release.spec.ts:340` — atomicité prouvée par un déclencheur qui refuse le `DELETE` : la privatisation est annulée avec le départ.
-- ⚠️ `src/app/components/add-recipe-modal/add-recipe-modal.spec.ts:412` — oracle recalibré au GREEN (`[]` → `[Succès : import]`) : légitime (statut d'import antérieur, égalité stricte conservée), pas un affaiblissement.
+- ✨ `server/images/photo-duplicate.spec.ts` — « inventorie la copie, réclamée, avant d'écrire l'objet » : l'invariant d'inventaire est épinglé par un témoin au moment du `copy`, pas déduit de l'état final.
+- ✨ `server/recipes/group-recipe-reads.spec.ts:160` — nouvelle route sondée pour 7 lecteurs, garde d'inventaire rouge tant qu'une route n'est pas déclarée.
+- ✨ `src/app/features/recipe-visibility/ui/group-picker-dialog.spec.ts:516` — seconde copie prouvée par deux requêtes distinctes et le catalogue, pas par le toast dédupliqué.
 
-**Risque résiduel** :
+**Risque résiduel** (advisory, § 8) :
 
-- réversibilité : code continu **mais** repli Vercel vers un déploiement pré-014 proscrit (fuite) ; migration `0011` irréversible en production · monitoring : Vercel Observability, à mettre en place.
-- `0011` : `ADD CONSTRAINT` (FK + 3 `CHECK`) et `CREATE INDEX` non concurrent dans une transaction : verrou exclusif bref sur `recipes` (volume familial) ; à appliquer hors pic.
-- non couvert par les gates : courses réelles sous le pool WebSocket Neon (ordre groupe → recettes jugé sur lecture) ; garde d'inventaire limitée aux préfixes de son expression régulière.
-
-**Points à corriger** (non bloquants, avant fusion) :
-
-1. `specs/014-recettes-de-groupe.md` — journal T4/T6/T8 « GREEN partiel » et Verify T8 « un test reste rouge » périmés : les trois corrections sont vertes (2572 / 2572, 2688 / 2688) ; mettre à jour ces lignes.
-2. `src/app/features/groups/group-recipes.facade.ts` — facade instanciée par `new` dans `GroupRecipes` au lieu de `@Injectable()` fournie par le composant (plan § 2) : fonctionne en contexte d'injection, écart à tracer ou aligner.
+- réversibilité : code seul, aucune migration ; repli vers un déploiement pré-014 toujours proscrit (ADR-0019) · monitoring : Vercel Observability, à mettre en place.
+- la duplication R2 réelle (`HEAD` + `CopyObject` avec `x-amz-copy-source-if-match` vers une nouvelle clé) n'est éprouvée qu'en doublure mémoire et sans R2 au verify : à constater sur un preview avec R2 avant ou juste après fusion (photo copiée servie, deux objets, suppression de l'une sans effet sur l'autre).
+- une copie coûte un objet R2 de plus (≤ 1,5 Mio) ; borné par 10/min et par IP.
+- mineur : sur `claim` refusé, le journal dit « Photo à copier introuvable » (message imprécis pour ce cas inatteignable, sans donnée personnelle).

@@ -1,3 +1,6 @@
+import { Location, PlatformNavigation } from '@angular/common';
+import type { HttpRequest } from '@angular/common/http';
+import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
@@ -10,10 +13,13 @@ import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import { toastStackOf } from '../../core/notifications/testing/toast-stack';
 import type { ExpectedRequest } from '../../features/account/testing/account-app.harness';
 import {
+  aGroupDetail,
   aGroupSummary,
   groupProblem,
   groupsList,
+  isGroupRead,
   isGroupsRead,
+  serveJson,
 } from '../../features/groups/testing/groups-http';
 import {
   FAMILLE_MARTIN,
@@ -21,6 +27,7 @@ import {
   aGroupRecipe,
   aRecipe,
 } from '../../features/recipes/testing/recipe.builder';
+import { recordRequests } from '../../features/groups/testing/group-page.harness';
 import { CREATE, IMPORT } from '../../features/recipes/testing/write-failures';
 import { ImageEncoder } from '../../features/uploads/domain/image-encoder';
 import {
@@ -279,6 +286,7 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
   );
 });
 
+const STUDIO_URL = '/recettes/nouvelle';
 const VISIBLE_TO = 'Visible par';
 const SAMPLE_TITLE = 'Tarte aux poireaux de Mamie';
 const GROUPS_READ_FAILURE = 'Vos groupes n’ont pas pu être chargés.';
@@ -306,11 +314,7 @@ describe('Fenêtre d’ajout — visible par', () => {
     sessionStorage.clear();
   });
 
-  const openStudioWithGroups = async (groupsRead: ExpectedRequest) => {
-    const app = await openAccountApp('/recettes/nouvelle', aSessionBody(), [
-      availability(false),
-      groupsRead,
-    ]);
+  const withStudio = (app: Awaited<ReturnType<typeof openAccountApp>>) => {
     const studio = () => app.view.getByRole('dialog', { name: STUDIO });
     const dialog = within(studio());
     const visibleTo = () => dialog.getByRole('combobox', { name: VISIBLE_TO });
@@ -355,6 +359,15 @@ describe('Fenêtre d’ajout — visible par', () => {
       statuses: () => announced('status'),
     };
   };
+
+  const openStudioWithGroups = async (
+    groupsRead: ExpectedRequest,
+    url = STUDIO_URL,
+    providers: readonly (Provider | EnvironmentProviders)[] = [],
+  ) =>
+    withStudio(
+      await openAccountApp(url, aSessionBody(), [availability(false), groupsRead], providers),
+    );
 
   it('propose « Tout le monde » par défaut, puis les groupes de la personne connectée', async () => {
     const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]));
@@ -462,4 +475,328 @@ describe('Fenêtre d’ajout — visible par', () => {
       ).toEqual([]);
     },
   );
+
+  describe('groupe proposé par l’adresse', () => {
+    const OTHER_GROUP_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    const studioFor = (groupe: string) => `${STUDIO_URL}?groupe=${encodeURIComponent(groupe)}`;
+    const addressBar = () => TestBed.inject(Location).path(true);
+    const groupRequestsIn = (sent: readonly HttpRequest<unknown>[]): string[] =>
+      sent
+        .filter((req) =>
+          new URL(req.urlWithParams, 'http://localhost').pathname.startsWith('/api/groups'),
+        )
+        .map((req) => `${req.method} ${req.urlWithParams}`);
+    const notifications = (studio: { root: HTMLElement }) =>
+      toastStackOf(studio.root).queryByRole('list', { name: 'Notifications' });
+
+    it('choisit d’avance le groupe transmis, une fois les groupes de la personne lus', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+
+      expect(studio.options()).toEqual(['Tout le monde', 'Famille Martin', 'Les cousins']);
+      expect(studio.selected()).toEqual(['Famille Martin']);
+      expect(addressBar()).toBe(studioFor(FAMILLE_MARTIN.id));
+    });
+
+    it('partage la recette avec le groupe transmis sans autre choix de la personne', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      await studio.fillFromSample();
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(sent).toEqual({ kind: 'group', groupId: FAMILLE_MARTIN.id });
+    });
+
+    it('laisse la personne choisir un autre groupe que celui transmis', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      const proposed = studio.selected();
+      await studio.fillFromSample();
+      await studio.choose('Les cousins');
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(proposed).toEqual(['Famille Martin']);
+      expect(sent).toEqual({ kind: 'group', groupId: COUSINS.id });
+    });
+
+    it('garde « Tout le monde » choisi par la personne au lieu du groupe transmis', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioFor(FAMILLE_MARTIN.id),
+      );
+      const proposed = studio.selected();
+      await studio.choose('Tout le monde');
+      await studio.fillFromSample();
+      const kept = studio.selected();
+
+      const creation = await studio.publish();
+      const sent = sentVisibleTo(creation.request.body);
+      creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await studio.settle();
+
+      expect(proposed).toEqual(['Famille Martin']);
+      expect(kept).toEqual(['Tout le monde']);
+      expect(sent).toEqual({ kind: 'public' });
+    });
+
+    it.each([
+      ['un identifiant mal formé', 'pas-un-uuid', groupsList([COUSINS, FAMILLE])],
+      [
+        'un groupe que la personne ne peut pas choisir',
+        OTHER_GROUP_ID,
+        groupsList([COUSINS, FAMILLE]),
+      ],
+      ['un paramètre vide', '', groupsList([COUSINS, FAMILLE])],
+      [
+        'des groupes qui n’ont pas pu être lus',
+        FAMILLE_MARTIN.id,
+        { request: isGroupsRead, reply: groupProblem(500, 'INTERNAL', 'Erreur interne') },
+      ],
+    ])(
+      'revient sans bruit à « Tout le monde » pour %s',
+      async (_case: string, groupe: string, groupsRead: ExpectedRequest) => {
+        const log = recordRequests();
+        const studio = await openStudioWithGroups(groupsRead, studioFor(groupe), [log.provider]);
+        const selectedOnArrival = studio.selected();
+        const alertsOnArrival = studio.alerts();
+        const notificationsOnArrival = notifications(studio);
+        await studio.fillFromSample();
+
+        const creation = await studio.publish();
+        const sent = sentVisibleTo(creation.request.body);
+        creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+          status: 201,
+          statusText: 'Created',
+        });
+        await studio.settle();
+
+        expect(selectedOnArrival).toEqual(['Tout le monde']);
+        expect(alertsOnArrival).toStrictEqual([]);
+        expect(notificationsOnArrival).toBeNull();
+        expect(sent).toEqual({ kind: 'public' });
+        expect(groupRequestsIn(log.sent())).toEqual(['GET /api/groups']);
+      },
+    );
+
+    it('envoie un visiteur se connecter, puis le ramène sur la fenêtre avec le groupe choisi', async () => {
+      const app = await openAccountApp(studioFor(FAMILLE_MARTIN.id), null);
+      const signInAddress = new URL(addressBar(), 'http://localhost');
+
+      await app.signInAs(aSessionBody(), [groupsList([COUSINS, FAMILLE])]);
+      const studio = withStudio(app);
+
+      expect(signInAddress.pathname).toBe('/connexion');
+      expect(signInAddress.searchParams.get('returnUrl')).toBe(studioFor(FAMILLE_MARTIN.id));
+      expect(addressBar()).toBe(studioFor(FAMILLE_MARTIN.id));
+      expect(studio.selected()).toEqual(['Famille Martin']);
+    });
+  });
+
+  describe('retour à la page du groupe', () => {
+    const FROM_GROUP = `${STUDIO_URL}?groupe=${FAMILLE_MARTIN.id}&depuis=groupe`;
+    const GROUP_PAGE = `/groupes/${FAMILLE_MARTIN.id}`;
+    const studioAt = (query: Record<string, string>) =>
+      `${STUDIO_URL}?${new URLSearchParams(query).toString()}`;
+    const addressBar = () => TestBed.inject(Location).path(true);
+    // Sous TestBed, le routeur écrit dans la navigation de plate-forme simulée, jamais dans window.history.
+    const visitedOrigins = () =>
+      TestBed.inject(PlatformNavigation)
+        .entries()
+        .map((entry) => new URL(entry.url ?? 'about:blank').origin);
+
+    type Studio = ReturnType<typeof withStudio>;
+    const closeWith = (dialog: HTMLElement, name: string) =>
+      userEvent.click(within(dialog).getByRole('button', { name }));
+    const backOnGroupPage = async (studio: Studio): Promise<void> => {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(addressBar()).toBe(GROUP_PAGE);
+      });
+      await studio.respond({
+        request: isGroupRead(FAMILLE_MARTIN.id),
+        reply: serveJson(aGroupDetail({ id: FAMILLE_MARTIN.id, name: FAMILLE_MARTIN.name })),
+      });
+    };
+    const backHome = async (studio: Studio): Promise<void> => {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(studio.router.url).toBe('/');
+      });
+      await studio.settle();
+    };
+
+    it.each([
+      ['le bouton « Fermer »', (dialog: HTMLElement) => closeWith(dialog, 'Fermer')],
+      ['le bouton « Annuler »', (dialog: HTMLElement) => closeWith(dialog, 'Annuler')],
+      [
+        'la touche Échap',
+        async () => {
+          await userEvent.keyboard('{Escape}');
+        },
+      ],
+      [
+        'un clic sur le fond',
+        async (dialog: HTMLElement) => {
+          const backdrop = dialog.parentElement;
+          if (backdrop === null) throw new Error('fenêtre d’ajout sans fond');
+          await userEvent.click(backdrop);
+        },
+      ],
+    ])(
+      'ramène sur la page du groupe quand on ferme la fenêtre par %s',
+      async (_case: string, close: (dialog: HTMLElement) => Promise<void>) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+
+        await close(studio.studio());
+        await backOnGroupPage(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(studio.main().getByRole('region', { name: 'Recettes du groupe' })).toBeTruthy();
+      },
+    );
+
+    it.each([
+      {
+        choice: 'Famille Martin',
+        created: () => aGroupRecipe(FAMILLE_MARTIN, { id: 'r-groupe', title: SAMPLE_TITLE }),
+      },
+      {
+        choice: 'Tout le monde',
+        created: () => aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }),
+      },
+    ])(
+      'ramène sur la page du groupe après une publication réussie pour « $choice »',
+      async ({ choice, created }) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+        await studio.fillFromSample();
+        await studio.choose(choice);
+
+        const creation = await studio.publish();
+        creation.flush(created(), { status: 201, statusText: 'Created' });
+        await backOnGroupPage(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+      },
+    );
+
+    it.each([
+      { failure: '422 groupe indisponible', status: 422, code: 'GROUP_UNAVAILABLE' },
+      { failure: '500 erreur interne', status: 500, code: 'INTERNAL' },
+    ])(
+      'garde la fenêtre ouverte, sans navigation, quand la publication échoue ($failure)',
+      async ({ status, code }) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), FROM_GROUP);
+        await studio.fillFromSample();
+
+        const creation = await studio.publish();
+        groupProblem(status, code, 'Refus')(creation);
+        await studio.settle();
+
+        expect(studio.studio()).toBeTruthy();
+        expect(studio.dialog.getByLabelText('Titre de la recette *')).toHaveProperty(
+          'value',
+          SAMPLE_TITLE,
+        );
+        expect(addressBar()).toBe(FROM_GROUP);
+      },
+    );
+
+    it('ramène sur la page du groupe même quand ses groupes n’ont pas pu être lus', async () => {
+      const studio = await openStudioWithGroups(
+        { request: isGroupsRead, reply: groupProblem(500, 'INTERNAL', 'Erreur interne') },
+        FROM_GROUP,
+      );
+
+      await closeWith(studio.studio(), 'Fermer');
+      await backOnGroupPage(studio);
+
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+    });
+
+    it.each([
+      ['un identifiant de groupe mal formé', { groupe: 'pas-un-uuid', depuis: 'groupe' }],
+      [
+        'une adresse sans schéma à la place du groupe',
+        { groupe: '//evil.example', depuis: 'groupe' },
+      ],
+      [
+        'une adresse absolue à la place du groupe',
+        { groupe: 'https://evil.example/groupes', depuis: 'groupe' },
+      ],
+      [
+        'un chemin qui remonte depuis le groupe',
+        { groupe: `${FAMILLE_MARTIN.id}/../../admin`, depuis: 'groupe' },
+      ],
+      ['une origine inconnue', { groupe: FAMILLE_MARTIN.id, depuis: '//evil.example' }],
+      ['une origine sans groupe', { depuis: 'groupe' }],
+      ['un groupe sans origine', { groupe: FAMILLE_MARTIN.id }],
+    ])(
+      'revient à l’accueil, sans quitter le site, pour %s',
+      async (_case: string, query: Record<string, string>) => {
+        const studio = await openStudioWithGroups(groupsList([COUSINS, FAMILLE]), studioAt(query));
+
+        await closeWith(studio.studio(), 'Fermer');
+        await backHome(studio);
+
+        expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+        expect(new Set(visitedOrigins()).size).toBe(1);
+      },
+    );
+
+    it('revient à l’accueil après publication quand une adresse remplace le groupe', async () => {
+      const studio = await openStudioWithGroups(
+        groupsList([COUSINS, FAMILLE]),
+        studioAt({ groupe: '//evil.example', depuis: 'groupe' }),
+      );
+      await studio.fillFromSample();
+
+      const creation = await studio.publish();
+      creation.flush(aRecipe({ id: 'r-publique', title: SAMPLE_TITLE }), {
+        status: 201,
+        statusText: 'Created',
+      });
+      await backHome(studio);
+
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+      expect(new Set(visitedOrigins()).size).toBe(1);
+    });
+
+    it('ramène sur la page du groupe un visiteur passé par la connexion', async () => {
+      const app = await openAccountApp(FROM_GROUP, null);
+      const signInAddress = new URL(addressBar(), 'http://localhost');
+      await app.signInAs(aSessionBody(), [groupsList([COUSINS, FAMILLE])]);
+      const studio = withStudio(app);
+      const afterSignIn = addressBar();
+
+      await closeWith(studio.studio(), 'Fermer');
+      await backOnGroupPage(studio);
+
+      expect(signInAddress.searchParams.get('returnUrl')).toBe(FROM_GROUP);
+      expect(afterSignIn).toBe(FROM_GROUP);
+      expect(studio.view.queryByRole('dialog', { name: STUDIO })).toBeNull();
+    });
+  });
 });

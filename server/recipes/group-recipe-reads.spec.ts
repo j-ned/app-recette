@@ -158,6 +158,17 @@ const PROBES: readonly Probe[] = [
       world.send(reader, `${recipePath(world)}/visibility`, jsonRequest('PUT', { kind: 'public' })),
   },
   {
+    route: 'POST /api/recipes/:id/copies',
+    applies: everyone,
+    expected: (reader, target) => signedInStatus(reader, target, (r) => (r === 'Ana' ? 409 : 403)),
+    request: (world, reader) =>
+      world.send(
+        reader,
+        `${recipePath(world)}/copies`,
+        jsonRequest('POST', { groupId: world.groupId }),
+      ),
+  },
+  {
     route: 'GET /api/recipes/:id/comments',
     applies: everyone,
     expected: (reader, target) => readStatus(reader, target, 200),
@@ -304,6 +315,7 @@ const RECIPE_READ_ROUTES: Record<string, Inventoried> = {
   'PUT /api/recipes/:id': { line: 3, swept: true },
   'DELETE /api/recipes/:id': { line: 3, swept: true },
   'PUT /api/recipes/:id/visibility': { line: 3, swept: true },
+  'POST /api/recipes/:id/copies': { line: 3, swept: true },
   'GET /api/recipes/:id/comments': { line: 4, swept: true },
   'POST /api/recipes/:id/comments': { line: 5, swept: true },
   'PATCH /api/comments/:id': { line: 6, swept: true },

@@ -13,6 +13,7 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
 import { SessionStore } from '../../features/auth/session.store';
 import { RecipeModeration } from '../../features/moderation/ui/recipe-moderation';
 import { RecipeVisibilityPanel } from '../../features/recipe-visibility/ui/recipe-visibility-panel';
+import { visibilityActions } from '../../features/recipe-visibility/domain/visibility-actions';
 
 @Component({
   selector: 'app-recipe-detail-modal',
@@ -131,7 +132,7 @@ import { RecipeVisibilityPanel } from '../../features/recipe-visibility/ui/recip
 
           <!-- Corps de la modale -->
           <div class="p-6 sm:p-8 space-y-8">
-            @if (r.canEdit && r.visibility.kind !== 'public') {
+            @if (visibilityActions(r).length > 0) {
               @defer (on immediate) {
                 <app-recipe-visibility-panel [recipe]="r" [titleId]="titleId" />
               }
@@ -325,6 +326,7 @@ export class RecipeDetailModalComponent {
   protected readonly isAdmin = inject(SessionStore).isAdmin;
   protected readonly titleId = 'recipe-detail-title';
   protected readonly visibilityLabel = visibilityLabel;
+  protected readonly visibilityActions = visibilityActions;
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
   // Servings multiplier

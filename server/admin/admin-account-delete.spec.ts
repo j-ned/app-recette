@@ -384,6 +384,25 @@ describe('DELETE /api/admin/accounts/:id — supprimer un compte', () => {
     expect(scene.storage.keys).toEqual(carlKeys);
   });
 
+  it('efface la photo d’une recette et celle de sa copie dans un groupe', async () => {
+    const bob = await openSession(scene, BOB);
+    const family = await createGroup(bob, aCreateGroupInput({ name: 'Famille Martin' }));
+    const photo = await sendPhoto(scene, bob, 'recipe');
+    const tarte = await publish(bob, 'Tarte de Bob', photo.publicUrl);
+    const copied = await bob.request(
+      `/api/recipes/${tarte}/copies`,
+      json('POST', { groupId: family }),
+    );
+    assert(copied.status === 201, `copie refusée (${String(copied.status)})`);
+    expect(scene.storage.keys).toHaveLength(2);
+
+    const res = await deleteAccount(admin, bob.userId);
+
+    expect(res.status).toBe(204);
+    expect(scene.storage.keys).toEqual([]);
+    expect((await rowsOf(scene, bob.userId)).uploads).toBe(0);
+  });
+
   it('garde les recettes de démonstration et les contenus d’un autre compte, et retire ceux posés sous ses recettes', async () => {
     const { bob, carl, tarte, gratin } = await twoActiveMembers(scene);
 

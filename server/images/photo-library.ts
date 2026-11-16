@@ -41,7 +41,14 @@ type AttachResult =
   | ({ readonly kind: 'attached' } & AttachedPhoto)
   | { readonly kind: 'rejected'; readonly reason: RefusalReason };
 
+type HostedPhoto = NonNullable<ReturnType<typeof hostedPhotoAt>>;
+
 type AttachImageUrlResult = AttachResult | { readonly kind: 'external' };
+
+type DuplicateResult =
+  | ({ readonly kind: 'attached' } & AttachedPhoto)
+  | { readonly kind: 'kept' }
+  | { readonly kind: 'unavailable' };
 
 interface PhotoLibraryDeps {
   readonly storage: ImageStorage;
@@ -65,6 +72,12 @@ export interface PhotoLibrary {
   ): Promise<AttachImageUrlResult>;
   /** Défait une association dont l'usage n'a pas pu être enregistré. */
   release(photo: AttachedPhoto): Promise<void>;
+  /**
+   * Copie la photo que le membre possède pour cet usage vers un nouvel objet inventorié à son nom ;
+   * toute autre adresse est rendue `kept` sans solliciter le stockage : aucun chemin du membre ne
+   * la supprime.
+   */
+  duplicate(ownerId: UserId, purpose: UploadPurpose, url: string): Promise<DuplicateResult>;
   /**
    * Supprime la photo hébergée que le membre n'utilise plus, seulement si elle lui appartient
    * pour cet usage. Une panne est signalée sans être relancée : l'écriture qui l'a remplacée a eu
@@ -162,8 +175,24 @@ export function createPhotoLibrary({
     return { kind: 'attached', id, key, publicUrl: `${publicBaseUrl}/${key}` };
   };
 
+  /** Ligne définitive du membre pour cette photo ; `undefined` s'il ne la possède pas. */
+  const ownedUpload = async (ownerId: UserId, photo: HostedPhoto) =>
+    (await uploads.listOwnedBy(ownerId)).find(
+      (upload) =>
+        upload.id === photo.id &&
+        upload.purpose === photo.purpose &&
+        upload.contentType === photo.contentType &&
+        upload.status === 'attached',
+    );
+
+  const release = async ({ id, key }: AttachedPhoto) => {
+    await storage.delete(key);
+    await uploads.remove(id);
+  };
+
   return {
     attach,
+    release,
 
     async issueTicket(ownerId, { purpose, contentType, size }) {
       const now = new Date(clock.now());
@@ -208,9 +237,50 @@ export function createPhotoLibrary({
       }
     },
 
-    async release({ id, key }) {
-      await storage.delete(key);
-      await uploads.remove(id);
+    async duplicate(ownerId, purpose, url) {
+      const source = hostedPhotoAt(url, publicBaseUrl);
+      const sourceUpload =
+        source?.purpose === purpose ? await ownedUpload(ownerId, source) : undefined;
+      if (!source || !sourceUpload) return { kind: 'kept' };
+      const unavailable = () => {
+        console.error('Photo à copier introuvable', { key: source.key });
+        return { kind: 'unavailable' } as const;
+      };
+      const head = await storage.head(source.key);
+      if (!head) return unavailable();
+      const now = new Date(clock.now());
+      const id = UploadIdSchema.parse(crypto.randomUUID());
+      // La ligne précède l'objet : tout objet écrit est inventorié, donc effacé avec le compte.
+      await uploads.create({
+        id,
+        ownerId,
+        purpose,
+        contentType: source.contentType,
+        byteSize: sourceUpload.byteSize,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + TICKET_LIFETIME_MS),
+      });
+      if (!(await uploads.claim({ id, ownerId, purpose, now }))) {
+        await uploads.remove(id);
+        return unavailable();
+      }
+      const key = finalKey(purpose, id, source.contentType);
+      const photo: AttachedPhoto = { id, key, publicUrl: `${publicBaseUrl}/${key}` };
+      const outcome = await storage
+        .copy({ from: source.key, to: photo.key, ifMatch: head.etag })
+        .catch(async (error: unknown) => {
+          try {
+            await release(photo);
+          } catch (releaseError) {
+            throw new AggregateError([error, releaseError], 'Photo non copiée, ni libérée', {
+              cause: releaseError,
+            });
+          }
+          throw error;
+        });
+      if (outcome === 'copied') return { kind: 'attached', ...photo };
+      await release(photo);
+      return unavailable();
     },
 
     async discard(ownerId, purpose, url) {
@@ -218,14 +288,7 @@ export function createPhotoLibrary({
       if (photo?.purpose !== purpose) return;
       const { key } = photo;
       try {
-        const owned = (await uploads.listOwnedBy(ownerId)).some(
-          (upload) =>
-            upload.id === photo.id &&
-            upload.purpose === purpose &&
-            upload.contentType === photo.contentType &&
-            upload.status === 'attached',
-        );
-        if (!owned) return;
+        if (!(await ownedUpload(ownerId, photo))) return;
         await storage.delete(key);
         await uploads.remove(photo.id);
       } catch (error) {

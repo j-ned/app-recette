@@ -30,3 +30,6 @@ export const GroupRecipePageQuerySchema = z.object({
   cursor: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(48).default(12),
 });
+
+/** Copie d'une recette publique de l'auteur : seul le groupe visé vient du client. */
+export const RecipeCopyRequestSchema = z.object({ groupId: z.uuid() });

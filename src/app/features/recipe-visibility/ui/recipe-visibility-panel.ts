@@ -2,9 +2,10 @@ import { Component, DOCUMENT, computed, inject, input, signal, viewChild } from 
 import type { ElementRef } from '@angular/core';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeVisibilityGateway } from '../domain/recipe-visibility.gateway';
+import { visibilityActions } from '../domain/visibility-actions';
 import { HttpRecipeVisibilityGateway } from '../infra/http-recipe-visibility.gateway';
 import { RecipeVisibilityFacade } from '../recipe-visibility.facade';
-import { ReserveDialog } from './reserve-dialog';
+import { GroupPickerDialog } from './group-picker-dialog';
 
 const statementOf = (visibility: Recipe['visibility']): string => {
   switch (visibility.kind) {
@@ -19,7 +20,7 @@ const statementOf = (visibility: Recipe['visibility']): string => {
 
 @Component({
   selector: 'app-recipe-visibility-panel',
-  imports: [ReserveDialog],
+  imports: [GroupPickerDialog],
   providers: [
     RecipeVisibilityFacade,
     { provide: RecipeVisibilityGateway, useClass: HttpRecipeVisibilityGateway },
@@ -28,43 +29,76 @@ const statementOf = (visibility: Recipe['visibility']): string => {
   template: `
     <p class="text-sm text-zinc-300">{{ statement() }}</p>
     <div class="flex flex-wrap gap-3">
-      <button
-        #publishButton
-        type="button"
-        (click)="publish()"
-        [attr.aria-describedby]="titleId()"
-        [class]="actionClass"
-      >
-        Rendre publique
-      </button>
-      @if (recipe().visibility.kind === 'private') {
+      @if (actions().includes('publish')) {
+        <button
+          #publishButton
+          type="button"
+          (click)="publish()"
+          [attr.aria-describedby]="titleId()"
+          [class]="actionClass"
+        >
+          Rendre publique
+        </button>
+      }
+      @if (actions().includes('reserve')) {
         <button
           type="button"
-          (click)="reserving.set(true)"
+          (click)="picking.set('reserve')"
           [attr.aria-describedby]="titleId()"
           [class]="actionClass"
         >
           Réserver à un groupe
         </button>
       }
+      @if (actions().includes('copy')) {
+        <button
+          #copyButton
+          type="button"
+          (click)="picking.set('copy')"
+          [attr.aria-describedby]="titleId()"
+          [class]="actionClass"
+        >
+          Copier dans un groupe
+        </button>
+      }
     </div>
-    @if (reserving()) {
-      <app-reserve-dialog (confirmed)="reserve($event)" (dismissed)="reserving.set(false)" />
+    @switch (picking()) {
+      @case ('reserve') {
+        <app-group-picker-dialog
+          heading="Réserver à un groupe"
+          submitLabel="Réserver"
+          [explanation]="null"
+          (confirmed)="reserve($event)"
+          (dismissed)="picking.set(null)"
+        />
+      }
+      @case ('copy') {
+        <app-group-picker-dialog
+          heading="Copier dans un groupe"
+          submitLabel="Copier"
+          [explanation]="copyExplanation"
+          (confirmed)="copy($event)"
+          (dismissed)="picking.set(null)"
+        />
+      }
     }
   `,
 })
 export class RecipeVisibilityPanel {
   readonly recipe = input.required<Recipe>();
-  /** Id du titre de la fiche : il décrit chaque action et reçoit le focus quand le panneau disparaît. */
+  /** Id du titre de la fiche : il décrit chaque action et reçoit le focus quand le bouton activé disparaît. */
   readonly titleId = input.required<string>();
 
   private readonly visibility = inject(RecipeVisibilityFacade);
   private readonly document = inject(DOCUMENT);
-  private readonly publishButton =
-    viewChild.required<ElementRef<HTMLButtonElement>>('publishButton');
+  private readonly publishButton = viewChild<ElementRef<HTMLButtonElement>>('publishButton');
+  private readonly copyButton = viewChild<ElementRef<HTMLButtonElement>>('copyButton');
 
-  protected readonly reserving = signal(false);
+  protected readonly picking = signal<'reserve' | 'copy' | null>(null);
+  protected readonly actions = computed(() => visibilityActions(this.recipe()));
   protected readonly statement = computed(() => statementOf(this.recipe().visibility));
+  protected readonly copyExplanation =
+    'La copie ne sera visible que des membres du groupe. La recette publique reste inchangée, avec ses commentaires, ses votes et ses favoris.';
 
   protected readonly actionClass =
     'cursor-pointer rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 transition-colors hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
@@ -76,9 +110,16 @@ export class RecipeVisibilityPanel {
   }
 
   protected async reserve(groupId: string): Promise<void> {
-    this.reserving.set(false);
+    this.picking.set(null);
     if (await this.visibility.reserve(this.recipe(), groupId)) {
-      this.publishButton().nativeElement.focus();
+      this.publishButton()?.nativeElement.focus();
+    }
+  }
+
+  protected async copy(groupId: string): Promise<void> {
+    this.picking.set(null);
+    if (await this.visibility.copyToGroup(this.recipe(), groupId)) {
+      this.copyButton()?.nativeElement.focus();
     }
   }
 }

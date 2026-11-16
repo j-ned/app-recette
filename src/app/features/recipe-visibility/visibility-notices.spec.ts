@@ -1,5 +1,6 @@
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
-import { visibilityFailureNotice } from './visibility-notices';
+import { FAMILLE_MARTIN, aGroupRecipe, aPrivateRecipe } from '../recipes/testing/recipe.builder';
+import { copiedNotice, visibilityFailureNotice } from './visibility-notices';
 
 const refusal = (
   status: number,
@@ -26,6 +27,27 @@ describe('visibilityFailureNotice (échec d’un changement de visibilité)', ()
     expect(visibilityFailureNotice(refusal(422, problem(422, 'GROUP_UNAVAILABLE')))).toEqual({
       kind: 'error',
       text: 'Ce groupe n’est plus disponible.',
+    });
+  });
+
+  it('explique que seule une recette publique se copie dans un groupe (409 RECIPE_NOT_PUBLIC)', () => {
+    expect(visibilityFailureNotice(refusal(409, problem(409, 'RECIPE_NOT_PUBLIC')))).toEqual({
+      kind: 'warning',
+      text: 'Seule une recette publique peut être copiée dans un groupe.',
+    });
+  });
+
+  it('explique qu’une recette masquée ne se copie pas (409 RECIPE_HIDDEN)', () => {
+    expect(visibilityFailureNotice(refusal(409, problem(409, 'RECIPE_HIDDEN')))).toEqual({
+      kind: 'warning',
+      text: 'Une recette masquée ne peut pas être copiée.',
+    });
+  });
+
+  it('dit que la photo est introuvable et que rien n’a été copié (422 PHOTO_UNAVAILABLE)', () => {
+    expect(visibilityFailureNotice(refusal(422, problem(422, 'PHOTO_UNAVAILABLE')))).toEqual({
+      kind: 'error',
+      text: 'La photo de cette recette est introuvable : la copie n’a pas été faite.',
     });
   });
 
@@ -72,5 +94,21 @@ describe('visibilityFailureNotice (échec d’un changement de visibilité)', ()
     },
   ])('rend le message générique d’un échec $label', ({ cause, notice }) => {
     expect(visibilityFailureNotice(cause)).toEqual(notice);
+  });
+});
+
+describe('copiedNotice (copie réussie)', () => {
+  it('nomme le groupe qui reçoit la copie', () => {
+    expect(copiedNotice(aGroupRecipe(FAMILLE_MARTIN))).toEqual({
+      kind: 'success',
+      text: 'Recette copiée dans «\u00a0Famille Martin\u00a0».',
+    });
+  });
+
+  it('reste générique pour une copie servie sans groupe', () => {
+    expect(copiedNotice(aPrivateRecipe())).toEqual({
+      kind: 'success',
+      text: 'Recette copiée dans un groupe.',
+    });
   });
 });

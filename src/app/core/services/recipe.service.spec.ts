@@ -419,6 +419,44 @@ describe('RecipeService', () => {
   });
 });
 
+describe('RecipeService — ajout d’une recette créée ailleurs', () => {
+  const COPY = aRecipe({ id: 'r-copie', title: 'Tarte publique' });
+
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('place la recette en tête du catalogue chargé, sans annonce ni requête', async () => {
+    const { httpMock, service, notifications } = await startService();
+
+    service.addRecipe(COPY);
+
+    expect(service.recipes()).toEqual([COPY, ...DEMO_CATALOGUE]);
+    expect(shownNotices(notifications)).toEqual([]);
+    httpMock.verify();
+  });
+
+  it('ne touche pas au catalogue encore en chargement', async () => {
+    const { httpMock, service } = await startWithoutCatalogue();
+
+    service.addRecipe(COPY);
+    httpMock.expectOne(LIST).flush(DEMO_CATALOGUE);
+    await TestBed.inject(ApplicationRef).whenStable();
+
+    expect(service.recipes()).toEqual(DEMO_CATALOGUE);
+  });
+
+  it('laisse indisponible un catalogue dont la lecture a échoué', async () => {
+    const { service } = await startWithoutCatalogue(networkFailure);
+
+    service.addRecipe(COPY);
+
+    expect(service.catalogueUnavailable()).toBe(true);
+    expect(service.recipes()).toEqual([]);
+  });
+});
+
 describe('RecipeService — le catalogue suit le lecteur', () => {
   const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
   const SERVED_TO_ANA = [OWN_RECIPE];

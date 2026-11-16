@@ -35,3 +35,34 @@ export const recipeGone = refuse(404, {
   title: 'Ressource introuvable',
   status: 404,
 });
+
+const COPY_PATH = /^\/api\/recipes\/[^/]+\/copies$/;
+
+export const copyPathOf = (recipeId: string): string =>
+  `/api/recipes/${encodeURIComponent(recipeId)}/copies`;
+
+export const copyRequest = (recipeId: string) => ({ method: 'POST', url: copyPathOf(recipeId) });
+
+export const isCopyRequest =
+  (recipeId: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'POST' && urlOf(req).pathname === copyPathOf(recipeId);
+
+export const isAnyCopyRequest = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'POST' && COPY_PATH.test(urlOf(req).pathname);
+
+export const recipeNotPublic = visibilityProblem(
+  409,
+  'RECIPE_NOT_PUBLIC',
+  'Seule une recette publique peut être copiée dans un groupe',
+);
+export const recipeHidden = visibilityProblem(
+  409,
+  'RECIPE_HIDDEN',
+  'Une recette masquée ne peut pas être copiée',
+);
+export const photoUnavailable = visibilityProblem(
+  422,
+  'PHOTO_UNAVAILABLE',
+  'Photo de la recette introuvable',
+);

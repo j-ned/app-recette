@@ -14,4 +14,10 @@ export class HttpRecipeVisibilityGateway implements RecipeVisibilityGateway {
       .put<unknown>(`/api/recipes/${encodeURIComponent(recipeId)}/visibility`, target)
       .pipe(map((body) => RecipeSchema.parse(body)));
   }
+
+  copyToGroup(recipeId: string, groupId: string): Observable<Recipe> {
+    return this.http
+      .post<unknown>(`/api/recipes/${encodeURIComponent(recipeId)}/copies`, { groupId })
+      .pipe(map((body) => RecipeSchema.parse(body)));
+  }
 }

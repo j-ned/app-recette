@@ -2242,6 +2242,136 @@ identique au lieu de l'empiler (contrat de la spec 009, `notice-stack.spec.ts`,
 renforcée : deux requêtes `POST …/copies` distinctes, aucune restée en vol, catalogue `['r-copie-2',
 'r-copie', 'r-1', 'r-2']`. `pnpm run test` le 2026-11-16 17:30 : 2674 / 2674.
 
+### Tranche 11 — copier une recette de démonstration dans un groupe (serveur + front)
+
+Contrat fixé ici (le plan laisse ouverts ces points) : `copyDecision(null, …)` → `not-found` quel
+que soit le lecteur ; une démonstration masquée → `hidden` pour toute personne connectée dans la
+fonction pure (la route répond 404 au membre parce qu'il ne la lit pas) ; la copie d'une
+démonstration servie au front est éditable (`canEdit: true`, `canCopy: false`). Le builder front
+exporte `COPYABLE` (`{ canCopy: true }`) : les fixtures l'étalent (`aRecipe({ …, ...COPYABLE })`),
+forme qui compile avant comme après l'ajout du champ à `RecipeSchema`, sans conversion de type ;
+`aGroupRecipe` / `aPrivateRecipe` forcent `canCopy: false` (invariant serveur) ; `aRecipe` vaut
+`canCopy: false` par défaut.
+
+**Pur** — `server/recipes/recipe-copy.spec.ts` (+19, carve-out ; 7 existants repointés sur
+`copyDecision(source, ana)`, valeurs inchangées) : `copyDecision` — démonstration × membre, × admin
+→ `copyable`, contenu strictement égal à `aCreateRecipeInput` du même contenu (sans auteur) ;
+démonstration × visiteur → `forbidden` ; publique d'Ana × Cléo, × admin, groupe d'Ana × admin →
+`forbidden` ; `null` → `not-found`. `copyRefusal` (table, 12) : `null` pour l'autrice sur sa
+publique, un membre et l'admin sur une démonstration ; `forbidden` pour le visiteur (démonstration,
+publique d'autrice), Cléo et l'admin sur la publique d'Ana, l'admin sur la recette de groupe ou
+privée d'Ana (avant `not-public`) ; `not-public` pour la recette de groupe masquée de l'autrice
+(avant `hidden`) ; `hidden` pour la publique masquée de l'autrice et la démonstration masquée × admin.
+
+**Vue** — `server/recipes/recipe-copy-right.spec.ts` (+8, `groupRecipesScene`) : `canCopy` vrai sur
+chaque démonstration du catalogue pour Cléo et pour l'admin, faux pour le visiteur ; pour l'autrice,
+`{ tarte: true, hiddenTarte: false, groupRecipe: false, privateRecipe: false }` ; faux pour Cléo et
+l'admin sur la publique d'Ana ; faux pour l'admin sur une démonstration masquée ; aucune clé du
+catalogue hors `RecipeSchema.shape` (aucun auteur).
+
+**Routes** — `server/recipes/recipe-copy-routes.spec.ts` (+12, describe « copie d’une recette de
+démonstration ») : Cléo → 201, corps `{ title, imageUrl de la démonstration, canEdit: true, canCopy:
+false, hiddenAt: null, visibility de groupe }`, égal à sa fiche relue et au contenu de la
+démonstration hors identité et droits, « Mes recettes » de Cléo `[copie]`, page du groupe vue par
+Ana, démonstration servie au visiteur inchangée, **aucune opération de stockage** ; l'admin membre
+→ 201 ; Bob et l'admin non membres → même 422 `GROUP_UNAVAILABLE` (corps complet), rien créé ;
+visiteur 401 ; démonstration masquée → 404 à Cléo (texte égal à une recette inconnue), 409
+`RECIPE_HIDDEN` à l'admin ; `PUT`, `DELETE`, `PUT …/visibility` sur la démonstration → 403 à Cléo ;
+cycle de vie : Cléo supprime sa copie (démonstration identique, aucune opération de stockage),
+l'admin supprime la démonstration (`DELETE /api/admin/recipes/:id`, copie de Cléo identique, aucune
+opération), Cléo quitte le groupe (copie privée, `canEdit`, 404 à Ana).
+**Effacement** — `server/account/account-deletion.spec.ts` (+2, mémoire + Postgres) : Cléo copie
+une démonstration puis supprime son compte → catalogue = démonstrations seules, démonstration servie
+à l'identique, aucune opération de stockage.
+
+**Front** — `src/app/core/models/recipe.model.spec.ts` (+2) : `canCopy` requis, booléen.
+`src/app/features/recipe-visibility/domain/visibility-actions.spec.ts` (+5) : publique copiable non
+éditable (démonstration) → `['copy']` ; publique éditable sans `canCopy` → `[]` ; `canCopy` ignoré
+sur groupe et privée (3 lignes, objets étalés hors builder).
+`recipe-visibility-panel.spec.ts` (+7) : `COPYABLE_DEMO` (`canEdit: false`, `canCopy: true`) →
+`['Copier dans un groupe']` + « Visible de tous » pour une personne connectée et pour l'admin ;
+bouton décrit par « Pizza de démonstration » ; blocs différés 2 (membre) et 3 (admin) ; panneau sans
+lecture des groupes ; axe. `group-picker-dialog.spec.ts` (+3) : copie de la démonstration
+(`POST /api/recipes/r-1/copies`, corps `{ groupId }`, toast exact, catalogue `['r-copie', 'r-1',
+'r-2']`, copie `canEdit: true` du groupe, fiche restée sur la démonstration, phrase, action et focus
+gardés) ; membre sans groupe → aide « Rejoignez ou créez un groupe… » et lien `/groupes`, aucun
+envoi ; axe, dialogue ouvert. **Bout en bout** —
+`src/app/features/recipe-visibility/demo-recipe-copy.spec.ts` (+1, application complète
+`openAccountApp('/')`) : Ana ouvre la démonstration depuis sa carte du catalogue, « Copier dans un
+groupe », « Famille Martin », « Copier » → corps `{ groupId }`, toast, catalogue servi
+`['r-copie', 'r-1', 'r-2']`, cartes du titre portant un badge = `['Groupe Famille Martin']` (au
+moins une). Parcours du harnais vérifié avant le RED sur une fixture d'autrice (copie déjà offerte),
+sonde retirée.
+
+**Changements de contrat** (pas des adaptations mécaniques) :
+
+- `recipe-copy-routes.spec.ts` : « refuse 403 sur une recette de démonstration sans autrice »
+  devient « copie pour l’autrice, à son nom, une recette de démonstration sans autrice » (201,
+  empreinte = « Mes recettes » et page du groupe augmentées de la copie, photos inchangées) ;
+  « reprend tout le contenu de l’originale » attend `canCopy: false` sur la copie (l'originale,
+  publique de l'autrice, porte `canCopy: true`).
+- `visibility-actions.spec.ts` : les lignes « publique de l’auteur » / « publique et masquée de
+  l’auteur » se décrivent par le droit (`...COPYABLE` → `['copy']` ; masquée sans droit → `[]`).
+- `recipe-visibility-panel.spec.ts`, `group-picker-dialog.spec.ts` : `TARTE` porte `...COPYABLE`.
+- `recipe.model.spec.ts` : « lit canEdit… » devient « lit canEdit et canCopy… » (`canEdit: false,
+canCopy: true` lus, auteur écarté).
+- Harnais `visibility-fiche.ts` : `publishedFrom` pose `...COPYABLE` (vue servie à l'autrice après
+  publication) ; `copiedFrom` pose `canEdit: true` (la copie appartient au copieur ; valeur déjà
+  vraie pour `TARTE`, aucune attente existante ne bouge) ; nouvelle fixture `COPYABLE_DEMO`.
+
+Adaptation mécanique : `recipe.model.spec.ts` — 7 sites (fixtures littérales passées à
+`RecipeSchema`) reçoivent `canCopy: false`, aucune valeur attendue modifiée (les attentes
+`toEqual(response)` et `success: false` restent les mêmes ; sans ce champ, chaque refus deviendrait
+non discriminant après le GREEN). `recipe-copy.spec.ts` — 7 sites repointés sur
+`copyDecision(source, ana)`, aucune valeur attendue modifiée.
+
+Sweeps : contrat `Recipe` élargi (`canCopy` requis) — `grep canEdit` serveur : seuls des
+`toMatchObject` (inchangés), `account-routes.spec.ts` en `strictObject(RecipeSchema.shape)` (suit le
+schéma), égalité complète entre deux vues seulement dans `recipe-copy-routes.spec.ts` (contrat
+ci-dessus) ; front : toutes les recettes servies passent par `aRecipe` / `aGroupRecipe` /
+`aPrivateRecipe` sauf `recipe.model.spec.ts` (adapté) ; `aHiddenRecipe` relève d'un autre schéma.
+État seedé dont le sens change : `aRecipe({ canEdit: true })` public **n'offre plus** la copie
+après le GREEN — suites qui ouvrent une telle fiche (`recipe-detail-modal.spec.ts`,
+`recipe-moderation.spec.ts`, `recipe-feedback.spec.ts`, `catalog-page.spec.ts`, specs du shell) :
+le panneau disparaît, retour à l'état antérieur à la tranche 10 bis, aucune ne compte le bouton ni
+les blocs différés d'une publique éditable (balayage de T10 bis, en sens inverse) ; seules les
+suites du panneau et du dialogue l'attendaient (`TARTE` adaptée). `copyDecision(` : deux
+appelants, la spec pure et la route. `group-recipe-reads.spec.ts` (sonde `copies` sur recettes de
+groupe et privées) : résultats inchangés par l'ordre `forbidden → not-public → hidden`. `decideWrite`
+(`authorization.spec.ts`, démonstration 403) : inchangé, voulu.
+
+Verts dès le RED, gardés (11) : serveur — démonstration × membre, × admin → `copyable` (la fonction
+actuelle ignore le lecteur), visiteur 401, 404 de Cléo sur démonstration masquée, 3 refus 403
+d'écriture sur la démonstration, aucune clé hors schéma ; front — 3 lignes « `canCopy` ignoré sur
+groupe et privée ».
+
+Scaffold dû au GREEN : `tsconfig.server.json` 9 erreurs (`TS2305` `copyRefusal`, `TS2554`
+`copyDecision` à deux arguments × 8, `server/recipes/recipe-copy.ts`) ; `tsconfig.app.json` et
+`tsconfig.spec.json` verts ; lint : 2 `no-unsafe-call` en cascade dans `recipe-copy.spec.ts` seul ;
+format vert. À faire au GREEN : `copyRefusal` / `copyDecision(found, viewer)`, `recipeNotFound` /
+`authorOnly` exportés de `write-as-author.ts`, route sans `writeAsAuthor`, `canCopy` dans
+`toRecipeView` et `RecipeSchema`, `visibilityActions` sur `canCopy`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check`, `pnpm
+typecheck` (scaffold serveur seul), `eslint` (cascade seule), `pnpm run test` et `pnpm run
+test:server` le 2026-11-16 19:21–19:31, après `pnpm ng cache clean` : front 19 failed / 2692 total,
+serveur 35 failed / 2805 total). Nature front : 9 × `TestingLibraryElementError: Unable to find an
+accessible element with the role "group" and name "Visibilité"` (aucun panneau sur une
+démonstration), 2 × `expected [ DeferBlockFixture… ] to have a length of 2|3 but got 1|2`,
+`expected [] to deeply equal [ 'copy' ]`, `expected [ 'copy' ] to deeply equal []`, 4 ×
+`expected { … (18) } to deeply equal { … (19) }` (`canCopy` écarté par le schéma), 2 × `expected
+true to be false` (`canCopy` absent ou non booléen accepté). Nature serveur : `AssertionError`
+(`expected 403 to be 201`, `[403, …] to deeply equal [422, …]`, `{ status: 403 } to deeply equal {
+status: 409 }`, `copie refusée (403)` × 5, `canCopy` `undefined` au lieu de `true` / `false`, `{
+kind: 'copyable' | 'not-public' } to strictly equal { kind: 'forbidden' }`, copie à 19 clés au lieu
+de 20) ; `TypeError: copyRefusal is not a function` (12, export absent) et `Cannot read properties of
+null (reading 'audience')` (`copyDecision(null, …)`, signature de T10). Aucune erreur de harnais.
+Tests existants : front 2673 passés = 2674 de T10 bis − 4 du modèle (contrat ci-dessus) + 3 verts
+dès le RED ; serveur 2770 passés = 2764 − 2 (contrats de `recipe-copy-routes.spec.ts`) + 8 verts dès
+le RED.
+
+Correction (au GREEN) : dans « laisse la copie de Cléo intacte quand l’admin supprime la démonstration », l'oracle attendait `200` sur `DELETE /api/admin/recipes/:id`, alors que la route répond `204` (contrat existant, épinglé par `content-removal.spec.ts`) ; attendu ramené à `204`, aucune autre assertion touchée. Les trois assertions suivantes, jamais jouées au RED (404 au visiteur, copie de Cléo identique, aucune opération de stockage), passent : `pnpm run test:server` le 2026-11-16 19:48, 2805 / 2805, et run ciblé `--reporter=verbose` du test seul : 1 passed.
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -2257,6 +2387,7 @@ renforcée : deux requêtes `POST …/copies` distinctes, aucune restée en vol,
 - **Tranche 10 — copier une recette publique dans un groupe (serveur)** : GREEN 2762 passed / 2762 total (serveur complet, PGlite compris ; front 2612 / 2612) · refactor : test de possession d'une photo définitive (`ownedUpload`) partagé par `discard` et `duplicate`, `release` sorti en fonction locale réutilisée par `duplicate` ; un seul `visibilityLimit` construit dans `app.ts` et passé aux deux routes. Bundle initial 602,17 → 602,23 kB (+0,06 kB : `RecipeCopyRequestSchema`, seul fichier front touché).
 - **Tranche 10 bis — copier depuis la fiche (front)** : GREEN partiel 2673 passed / 2674 total (front ; serveur : voir récap) — reste rouge `copie une seconde fois la même recette dans le même groupe` (`group-picker-dialog.spec.ts`) sur `expect(fiche.notices()).toEqual([COPIED, COPIED])` : la pile de notifications fusionne un message identique à une notice affichée (`push` de `notice-stack.ts`, épinglé par `notice-stack.spec.ts` et `notification-store.spec.ts` « message identique à une notice affichée ») ; la seconde copie relance le toast existant, la pile n'en montre qu'un (contrat de test à reprendre par qa) · refactor : `change` de la facade généralisé en `perform({ request, confirmation?, onSuccess, notice })` (trois actions) ; codes d'échec de visibilité en table (`RECIPE_NOT_PRIVATE`, `RECIPE_NOT_PUBLIC`, `RECIPE_HIDDEN`, `PHOTO_UNAVAILABLE`) ; `createRecipe` réutilise `addRecipe` ; explication de copie gardée en champ du panneau (constante à un seul site retirée). Bundle initial 602,23 → 602,48 kB (+0,25 kB : `visibilityActions` et condition de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 11,49 kB). **Vert ensuite** : oracle corrigé par qa (`[COPIED]`, notice identique relancée par la pile — spec 009 — et seconde requête `POST …/copies` prouvée), front 2674 / 2674.
 - **Correctifs de revue (points 1 et 2 de la `## Review code`)** : GREEN serveur complet 2764 passed / 2764 total (PGlite compris ; front 2674 / 2674, `check:quick` exit 0) · `duplicate` vérifie `uploads.claim(…)` comme `attach` : réclamation refusée → ligne de la copie retirée, `unavailable`, aucun `storage.copy` · refactor : `picking` du panneau typé `Exclude<VisibilityAction, 'publish'> | null` (le type exporté gagne son consommateur, redéfinition littérale `'reserve' | 'copy'` retirée). Bundle initial 602,48 kB, inchangé.
+- **Tranche 11 — copier une recette de démonstration dans un groupe (serveur + front)** : GREEN partiel serveur 2804 passed / 2805 total (complet, PGlite compris) ; front 2692 / 2692 — reste rouge `laisse la copie de Cléo intacte quand l’admin supprime la démonstration` (`recipe-copy-routes.spec.ts:682`) sur `expect(res.status).toBe(200)` : `DELETE /api/admin/recipes/:id` répond **204** (`moderation-routes.ts:180`, épinglé par `content-removal.spec.ts:170` et `:292`), route non touchée par la tranche ; les trois assertions suivantes du test (404 au visiteur, copie de Cléo identique, aucune opération de stockage) ne sont pas exécutées (contrat de test à reprendre par qa) · refactor : aucun (problèmes 404 / 403 extraits par le plan en `recipeNotFound` / `authorOnly`, deux consommateurs chacun : `writeAsAuthor` et la route de copie). Bundle initial 602,48 → 602,49 kB (+0,01 kB : `canCopy` du schéma et `visibilityActions`).
 
 ## Verify
 
@@ -2579,6 +2710,50 @@ Martin']`, focus sur `group-picker-group`, boutons `['Copier', 'Annuler']` (capt
 422`), aucune erreur applicative ; API : `POST …/copies` 201 / 422 / 201, 0 ligne
   `error`/`exception`.
 - Verdict : **PASS** (runtime) ; tests verts depuis la correction d’oracle (2674 / 2674).
+
+Tranche 11 (serveur + front). Surfaces déjà atteignables restructurées : **toute** réponse `Recipe`
+(champ `canCopy` produit par `toRecipeView`), la fiche de toute recette publique (panneau désormais
+décidé par `canCopy`, plus par `canEdit`), la route `POST /api/recipes/:id/copies` (sans
+`writeAsAuthor`).
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon, aucun R2) ; `ng serve --port 4201` avec un
+  proxy `/api` → 3001 (fichier temporaire hors dépôt) ; comptes de test locaux « Ana T11 » et
+  « Sam T11 » (inscription et vérification par le journal de dev), groupe « Famille Martin » créé
+  par l'API pour Ana ; connexion dans le navigateur par lien magique local. Visiteur : catalogue,
+  fiche « Smash Burger Signature & Frites Maison » (démonstration `recette-1`). Ana à 1280 px :
+  même fiche → « Copier dans un groupe » → Flèche bas (« Famille Martin ») → Tab → Entrée ; Échap ;
+  catalogue ; `/compte/recettes` ; `/groupes/<id>`. Sam (sans groupe) à 375 px : même fiche →
+  « Copier dans un groupe » → « Copier » sans choix → Échap ; rechargement à 1280 px, fiche
+  rouverte, console relevée. Arrêt des groupes de processus.
+- Capture (relevés DOM et captures d'écran) : API — catalogue visiteur `canCopy: false` sur les 9
+  démonstrations, `canCopy: true` pour Ana et Sam, `POST …/recette-1/copies` sans session → 401 ;
+  visiteur — fiche ouverte, aucun panneau, ni « Visibilité » ni « Visible de tous » dans la page
+  (capture : fiche sans panneau). Ana — panneau `Visible de tous` + `['Copier dans un groupe']`,
+  bouton décrit par `recipe-detail-title` (capture : fiche avec panneau) ; dialogue « Copier dans
+  un groupe », options `['Choisir un groupe', 'Famille Martin']`, focus sur `group-picker-group`,
+  boutons `['Copier', 'Annuler']`, 416–864 px (capture : dialogue ouvert) ; après la copie :
+  `POST …/recette-1/copies` 201, dialogue fermé, statut « Succès : Recette copiée dans « Famille
+  Martin ». », fiche restée sur la démonstration (« Visible de tous »), focus sur « Copier dans un
+  groupe » (capture : fiche + toast) ; catalogue servi : copie en tête (`group`, `canEdit: true`,
+  `canCopy: false`), puis la démonstration (`public`, `canEdit: false`, `canCopy: true`), clés de
+  la vue = celles de `RecipeSchema` (aucun auteur), badge « Groupe Famille Martin » sur la carte de
+  tête (capture : catalogue) ; « Mes recettes » : `Smash Burger … · Groupe Famille Martin ·
+Supprimer` ; page du groupe : la copie dans « Recettes du groupe » (capture). Sam à 375 px —
+  panneau offert, dialogue 24–351 px, `scrollWidth` 375, aide « Rejoignez ou créez un groupe pour
+  partager une recette en privé. » avec lien `/groupes` (capture : dialogue à 375 px) ; « Copier »
+  sans groupe : aucune requête `…/copies` (journal de l'API : un seul `POST …/copies` 201, celui
+  d'Ana) ; Échap : dialogue fermé, fiche ouverte, focus rendu à « Copier dans un groupe ».
+- Console : navigateur, dernier chargement (Sam, 1280 px, fiche ouverte) — aucune erreur (journal
+  Angular / Vite seulement) ; plus tôt, un 404 provoqué par une sonde de vérification sur une
+  adresse erronée (`/api/account/recipes`) et une ligne 422 absente du journal de l'API de cette
+  session (tampon d'un onglet antérieur). API : 0 ligne `error` / `exception` ; refus observés :
+  401 / 400 de la préparation par `curl`, 401 visiteur, 404 de la sonde. Fin : `ss -ltnp` sans
+  écouteur sur 3000/3001/4200/4201, aucun process `tsx` / `ng serve` restant.
+- Non vérifié au navigateur : démonstration masquée (404 / 409) et admin, couverts par les tests
+  serveur verts de la tranche.
+- Verdict : **PASS** (runtime) ; suite serveur 2804 / 2805, seul rouge l'oracle 200 au lieu de 204
+  de la suppression admin (journal ci-dessus).
 
 ## Review code
 

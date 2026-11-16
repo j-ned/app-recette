@@ -911,6 +911,25 @@ describe.each(Object.entries(photoHarnesses))(
       expect(await ticketsOf(session)).toEqual([]);
     });
 
+    it('efface avec le compte la copie d’une démonstration, sans toucher à la démonstration ni au stockage', async () => {
+      const session = await openSession(harness, cleo);
+      const family = await createGroup(session, aCreateGroupInput({ name: 'Famille Martin' }));
+      const demoBefore: unknown = await (await harness.app.request(`/api/recipes/${demo}`)).json();
+      const copied = await session.request(
+        `/api/recipes/${demo}/copies`,
+        json({ groupId: family }),
+      );
+      assert(copied.status === 201, `copie refusée (${String(copied.status)})`);
+      const operations = harness.storage.operations.length;
+
+      const res = await deleteAccount(session, { password: cleo.password });
+
+      expect(res.status).toBe(200);
+      expect(await catalogueIds(harness)).toEqual(sorted(demoIds));
+      expect(await (await harness.app.request(`/api/recipes/${demo}`)).json()).toEqual(demoBefore);
+      expect(harness.storage.operations.slice(operations)).toEqual([]);
+    });
+
     it('supprime les photos du compte dix à la fois au plus', async () => {
       const session = await openSession(harness, ana);
       for (const title of ['Tarte aux pommes', 'Soupe au pistou', 'Gratin dauphinois']) {

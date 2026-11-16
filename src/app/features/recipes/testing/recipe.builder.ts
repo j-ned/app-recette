@@ -31,6 +31,12 @@ export const aNewRecipeRequest = (
   overrides: Partial<NewRecipeRequestBody> = {},
 ): NewRecipeRequestBody => NewRecipeRequestSchema.parse({ ...defaults, ...overrides });
 
+/** Droit de copie accordé par le serveur ; un builder ne l'accorde jamais par défaut. */
+export const COPYABLE = { canCopy: true } as const;
+
+// Le serveur n'accorde la copie que sur une recette publique.
+const NOT_COPYABLE = { canCopy: false } as const;
+
 export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
   RecipeSchema.parse({
     ...defaults,
@@ -38,6 +44,7 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     createdAt: '2026-11-07T10:00:00.000Z',
     matchPercentage: 98,
     canEdit: true,
+    canCopy: false,
     hiddenAt: null,
     visibility: { kind: 'public' },
     ...overrides,
@@ -53,8 +60,9 @@ export const FAMILLE_MARTIN: GroupRef = {
 export const aGroupRecipe = (group: GroupRef, overrides: Partial<Recipe> = {}): Recipe =>
   aRecipe({
     ...overrides,
+    ...NOT_COPYABLE,
     visibility: { kind: 'group', groupId: group.id, groupName: group.name },
   });
 
 export const aPrivateRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
-  aRecipe({ ...overrides, visibility: { kind: 'private' } });
+  aRecipe({ ...overrides, ...NOT_COPYABLE, visibility: { kind: 'private' } });

@@ -22,7 +22,7 @@ import {
   problemResponse,
   receivedProblem,
 } from '../testing/groups.js';
-import { hideRecipe } from '../testing/moderation.js';
+import { adminRecipePath, hideRecipe } from '../testing/moderation.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
@@ -214,6 +214,7 @@ describe('POST /api/recipes/:id/copies', () => {
         createdAt: duplicate.createdAt,
         imageUrl: duplicate.imageUrl,
         visibility: duplicate.visibility,
+        canCopy: false,
       });
       expect(duplicate).toMatchObject(tarteContent);
     });
@@ -355,13 +356,17 @@ describe('POST /api/recipes/:id/copies', () => {
       },
     );
 
-    it('refuse 403 sur une recette de démonstration sans autrice', async () => {
+    it('copie pour l’autrice, à son nom, une recette de démonstration sans autrice', async () => {
       const before = await footprint();
 
       const res = await copy(ana, DEMO_RECIPE.id, { groupId: martin });
 
-      expect(await receivedProblem(res)).toEqual(problemResponse(403));
-      expect(await footprint()).toEqual(before);
+      const { id } = await copiedFrom(res);
+      expect(await footprint()).toEqual({
+        ...before,
+        mine: sorted([...before.mine, id]),
+        group: sorted([...before.group, id]),
+      });
     });
 
     it.each([
@@ -537,6 +542,160 @@ describe('POST /api/recipes/:id/copies', () => {
       expect(statuses).toEqual(Array<number>(10).fill(201));
       expect(await receivedProblem(blocked)).toEqual(problemResponse(429));
       expect(edit.status).toBe(200);
+    });
+  });
+  describe('copie d’une recette de démonstration', () => {
+    const demoPath = recipePath(DEMO_RECIPE.id);
+
+    const demoAsVisitor = async (): Promise<unknown> => {
+      const res = await scene.app.request(demoPath);
+      assert(res.status === 200, `démonstration illisible (${String(res.status)})`);
+      return res.json();
+    };
+
+    it('201 : Cléo copie la démonstration dans son groupe, copie à son nom, photo reprise sans stockage', async () => {
+      const demo = await ficheOf(cleo, DEMO_RECIPE.id);
+      const shownBefore = await demoAsVisitor();
+      const operations = photos.storage.operations.length;
+
+      const res = await copy(cleo, DEMO_RECIPE.id, { groupId: martin });
+
+      expect(res.status).toBe(201);
+      const body: unknown = await res.json();
+      const duplicate = RecipeSchema.parse(body);
+      expect(body).toMatchObject({
+        title: DEMO_RECIPE.title,
+        imageUrl: DEMO_RECIPE.imageUrl,
+        canEdit: true,
+        canCopy: false,
+        hiddenAt: null,
+        visibility: { kind: 'group', groupId: martin, groupName: MARTIN_NAME },
+      });
+      expect(duplicate).toEqual({
+        ...demo,
+        id: duplicate.id,
+        createdAt: duplicate.createdAt,
+        canEdit: true,
+        canCopy: false,
+        visibility: duplicate.visibility,
+      });
+      expect(body).toEqual(await (await cleo.request(recipePath(duplicate.id))).json());
+      expect(await myRecipeIds(cleo)).toEqual([duplicate.id]);
+      expect(await groupPageIds(ana)).toEqual(sorted([duplicate.id, groupRecipe]));
+      expect(await demoAsVisitor()).toEqual(shownBefore);
+      expect(photos.storage.operations.slice(operations)).toEqual([]);
+    });
+
+    it('201 : l’admin copie la démonstration dans un groupe dont elle est membre', async () => {
+      await joinWith(admin, await issueLink(ana, martin));
+
+      const res = await copy(admin, DEMO_RECIPE.id, { groupId: martin });
+
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({
+        title: DEMO_RECIPE.title,
+        canEdit: true,
+        visibility: { kind: 'group', groupId: martin, groupName: MARTIN_NAME },
+      });
+    });
+
+    it('répond le même 422 GROUP_UNAVAILABLE à Bob et à l’admin, qui ne sont pas membres du groupe visé, sans rien créer', async () => {
+      const before = await footprint();
+
+      const byBob = await copy(bob, DEMO_RECIPE.id, { groupId: martin });
+      const byAdmin = await copy(admin, DEMO_RECIPE.id, { groupId: martin });
+
+      const unavailable = {
+        type: 'about:blank',
+        title: 'Groupe indisponible',
+        status: 422,
+        code: 'GROUP_UNAVAILABLE',
+      };
+      expect([byBob.status, await byBob.json()]).toEqual([422, unavailable]);
+      expect([byAdmin.status, await byAdmin.json()]).toEqual([422, unavailable]);
+      expect([await myRecipeIds(bob), await myRecipeIds(admin)]).toEqual([[], []]);
+      expect(await footprint()).toEqual(before);
+    });
+
+    it('refuse 401 au visiteur', async () => {
+      const res = await scene.app.request(
+        copiesPath(DEMO_RECIPE.id),
+        browserRequest(jsonRequest('POST', { groupId: martin })),
+      );
+
+      expect(await receivedProblem(res)).toEqual(problemResponse(401));
+    });
+
+    it('répond à Cléo, pour une démonstration masquée, le 404 d’une recette inconnue', async () => {
+      await hideRecipe(admin, DEMO_RECIPE.id);
+
+      const res = await copy(cleo, DEMO_RECIPE.id, { groupId: martin });
+      const unknown = await copy(cleo, 'recette-inconnue', { groupId: martin });
+
+      expect(res.status).toBe(404);
+      expect(await res.text()).toBe(await unknown.text());
+    });
+
+    it('refuse 409 RECIPE_HIDDEN à l’admin, qui lit la démonstration masquée', async () => {
+      await hideRecipe(admin, DEMO_RECIPE.id);
+      await joinWith(admin, await issueLink(ana, martin));
+
+      const res = await copy(admin, DEMO_RECIPE.id, { groupId: martin });
+
+      expect(await receivedProblem(res)).toEqual(problemResponse(409, 'RECIPE_HIDDEN'));
+    });
+
+    it.each([
+      ['la modifier', () => jsonRequest('PUT', { title: 'Démonstration détournée' }), ''],
+      ['la supprimer', () => ({ method: 'DELETE' }), ''],
+      [
+        'en changer la visibilité',
+        () => jsonRequest('PUT', { kind: 'group', groupId: martin }),
+        '/visibility',
+      ],
+    ])('laisse refusé à Cléo (403) de %s', async (_case, init, suffix) => {
+      const res = await cleo.request(`${demoPath}${suffix}`, init());
+
+      expect(await receivedProblem(res)).toEqual(problemResponse(403));
+    });
+
+    it('laisse la démonstration servie à l’identique quand Cléo supprime sa copie, sans rien supprimer du stockage', async () => {
+      const duplicate = await copiedFrom(await copy(cleo, DEMO_RECIPE.id, { groupId: martin }));
+      const shownBefore = await demoAsVisitor();
+      const operations = photos.storage.operations.length;
+
+      const res = await cleo.request(recipePath(duplicate.id), { method: 'DELETE' });
+
+      expect(res.status).toBe(200);
+      expect(await statusFor(cleo, duplicate.id)).toBe(404);
+      expect(await demoAsVisitor()).toEqual(shownBefore);
+      expect(photos.storage.operations.slice(operations)).toEqual([]);
+    });
+
+    it('laisse la copie de Cléo intacte quand l’admin supprime la démonstration', async () => {
+      const duplicate = await copiedFrom(await copy(cleo, DEMO_RECIPE.id, { groupId: martin }));
+      const copyBefore = await ficheOf(cleo, duplicate.id);
+      const operations = photos.storage.operations.length;
+
+      const res = await admin.request(adminRecipePath(DEMO_RECIPE.id), { method: 'DELETE' });
+
+      expect(res.status).toBe(204);
+      expect(await statusFor(null, DEMO_RECIPE.id)).toBe(404);
+      expect(await ficheOf(cleo, duplicate.id)).toEqual(copyBefore);
+      expect(photos.storage.operations.slice(operations)).toEqual([]);
+    });
+
+    it('rend privée à Cléo sa copie quand elle quitte le groupe', async () => {
+      const duplicate = await copiedFrom(await copy(cleo, DEMO_RECIPE.id, { groupId: martin }));
+
+      const left = await cleo.request(`${groupPath(martin)}/membership`, { method: 'DELETE' });
+
+      expect(left.status).toBe(200);
+      expect(await ficheOf(cleo, duplicate.id)).toMatchObject({
+        canEdit: true,
+        visibility: PRIVATE,
+      });
+      expect(await statusFor(ana, duplicate.id)).toBe(404);
     });
   });
 });

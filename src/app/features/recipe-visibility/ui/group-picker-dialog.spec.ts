@@ -6,11 +6,12 @@ import { openedAsModal } from '../../../../testing/dialog-polyfill';
 import type { NoticeKind } from '../../../core/notifications/notice';
 import type { Reply } from '../../auth/testing/auth-page.harness';
 import { isGroupsRead } from '../../groups/testing/groups-http';
-import { aPrivateRecipe, aRecipe } from '../../recipes/testing/recipe.builder';
+import { COPYABLE, aPrivateRecipe, aRecipe } from '../../recipes/testing/recipe.builder';
 import { WRITE_FAILURES } from '../../recipes/testing/write-failures';
 import {
   COPY,
   COPY_SUBMIT,
+  COPYABLE_DEMO,
   FAMILLE_GROUP,
   GROUP_FIELD,
   PUBLISH,
@@ -358,7 +359,7 @@ describe('GroupPickerDialog en réservation — accessibilité', () => {
   );
 });
 
-const TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: true });
+const TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: true, ...COPYABLE });
 const TARTE_COPY = copiedFrom(TARTE, 'r-copie');
 const SECOND_COPY = copiedFrom(TARTE, 'r-copie-2');
 
@@ -694,4 +695,64 @@ describe('GroupPickerDialog en copie — accessibilité', () => {
       ).toEqual([]);
     },
   );
+});
+
+const DEMO_COPY = copiedFrom(COPYABLE_DEMO, 'r-copie');
+
+describe('GroupPickerDialog en copie — recette de démonstration', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('copie la démonstration dans le groupe choisi : copie éditable en tête du catalogue, toast, fiche restée sur la démonstration', async () => {
+    const fiche = await openVisibilityFiche(COPYABLE_DEMO);
+
+    const { request } = await fiche.copy('Famille Martin', fiche.copied(DEMO_COPY));
+
+    expect(request.request.method).toBe('POST');
+    expect(request.request.url).toBe('/api/recipes/r-1/copies');
+    expect(request.request.body).toEqual({ groupId: FAMILLE_GROUP.id });
+    expect(fiche.view.queryAllByRole('dialog', { name: COPY })).toEqual([]);
+    expect(fiche.notices()).toEqual([COPIED]);
+    expect(fiche.catalogue().map((recipe) => recipe.id)).toEqual(['r-copie', 'r-1', 'r-2']);
+    expect(fiche.shownInCatalogue('r-copie')).toMatchObject({
+      canEdit: true,
+      visibility: DEMO_COPY.visibility,
+    });
+    expect(fiche.shownInCatalogue('r-1')?.visibility).toEqual({ kind: 'public' });
+    expect(fiche.shownRecipeId()).toBe('r-1');
+    expect(fiche.badges()).toEqual([]);
+    expect(await fiche.statement()).toBe(PUBLIC_STATEMENT);
+    expect(await fiche.actions()).toEqual([COPY]);
+    expect(document.activeElement).toBe(await fiche.action(COPY));
+  });
+
+  it('invite une personne sans groupe à en rejoindre ou en créer un, sans rien envoyer', async () => {
+    const fiche = await openVisibilityFiche(COPYABLE_DEMO);
+    const { groupOptions, described, links, submit } = await fiche.openCopy(groupsServed([]));
+    const help = described();
+
+    await userEvent.click(submit());
+    await fiche.settle();
+
+    expect(groupOptions()).toEqual([]);
+    expect(help).toEqual([NO_GROUP_HELP]);
+    expect(links().map((link) => link.getAttribute('href'))).toEqual(['/groupes']);
+    expect(fiche.copies()).toEqual([]);
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe, dialogue de copie ouvert sur une démonstration', async () => {
+    const fiche = await openVisibilityFiche(COPYABLE_DEMO);
+    await fiche.openCopy();
+    TestBed.tick();
+
+    const results = await axe.run(fiche.root, AXE_OPTIONS);
+
+    expect(fiche.view.getAllByRole('dialog', { name: COPY })).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
 });

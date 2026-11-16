@@ -6,13 +6,14 @@ import { requireUser } from '../auth/session.js';
 import { type GroupId, GroupIdSchema } from '../groups/group-store.js';
 import type { PhotoLibrary } from '../images/photo-library.js';
 import { withPhotoReleasedOnFailure } from '../images/photo-usage.js';
+import { readScopeOf } from '../moderation/read-scope.js';
 import { problem } from '../problem.js';
 import type { RecipeStore, StoredRecipe } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 import { groupUnavailable } from './group-unavailable.js';
 import { copyDecision } from './recipe-copy.js';
 import { toRecipeView } from './recipe-view.js';
-import { writeAsAuthor } from './write-as-author.js';
+import { authorOnly, recipeNotFound } from './write-as-author.js';
 
 interface RecipeCopyRoutesDeps {
   readonly auth: AuthService;
@@ -80,17 +81,19 @@ export function recipeCopyRoutes({ auth, store, photos, visibilityLimit }: Recip
       const { id } = c.req.valid('param');
       const groupId = GroupIdSchema.parse(c.req.valid('json').groupId);
       const { viewer } = c.var;
-      return writeAsAuthor(c, store, { id, viewer }, async (source) => {
-        const decision = copyDecision(source);
-        switch (decision.kind) {
-          case 'not-public':
-            return notPublic(c);
-          case 'hidden':
-            return hidden(c);
-          case 'copyable':
-            return createdIn(c, viewer, groupId, decision.content);
-        }
-      });
+      const decision = copyDecision(await store.getById(id, readScopeOf(viewer)), viewer);
+      switch (decision.kind) {
+        case 'not-found':
+          return recipeNotFound(c);
+        case 'forbidden':
+          return authorOnly(c);
+        case 'not-public':
+          return notPublic(c);
+        case 'hidden':
+          return hidden(c);
+        case 'copyable':
+          return createdIn(c, viewer, groupId, decision.content);
+      }
     },
   );
 }

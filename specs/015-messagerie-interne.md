@@ -26,6 +26,21 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
 - **Modération** : chacun peut supprimer ses propres messages ; pas d'accès de l'administration aux
   conversations privées.
 
+**2026-11-16, après le plan technique** (réponses aux questions ouvertes du plan) :
+
+- **Politique de confidentialité complète, maintenant** : une page `/confidentialite`, chargée à la
+  demande et liée depuis le pied de page, décrit **tous** les traitements réels de l'application,
+  inventoriés depuis le code et la configuration ; les informations que seul l'utilisateur détient
+  (responsable de traitement, contact…) sont des valeurs qu'il fournit, jamais inventées (CA11).
+- **Compte supprimé** : la conversation disparaît pour les deux participants, messages de l'autre
+  compris.
+- **Citer une recette** : seulement depuis le formulaire d'envoi (aucun bouton sur la fiche).
+- **Réglages validés** : 1 000 caractères par message ; extrait de 120 ; pages de 20
+  conversations et 30 messages ; pastille relue toutes les 10 min onglet visible et au plus une
+  fois par minute au retour sur l'onglet ; 30 envois par minute et par IP ; « 99+ » ; « 1 an » =
+  date anniversaire ; conversation vide purgée après 24 h ; suppression de ses propres messages
+  possible en lecture seule ; rubrique « Messages » aussi dans l'espace compte.
+
 ### Critères d'acceptation
 
 - **CA1 — Écrire** : depuis la page d'un groupe (liste des membres) ou depuis une conversation, une
@@ -51,7 +66,8 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
   toast spec 009) ; il disparaît pour les deux.
 - **CA8 — Conservation et comptes** : les messages de plus d'un an sont effacés par une tâche
   planifiée ; la suppression d'un compte (spec 003, et par l'administration, spec 004) efface ses
-  messages ; la politique de confidentialité mentionne la messagerie et sa durée.
+  messages, et les conversations disparaissent pour les deux participants ; la politique de
+  confidentialité (CA11) mentionne la messagerie et sa durée.
 - **CA9 — Serveur et base** : routes Hono validées par Zod, erreurs RFC 9457, authentification
   requise, autorisation vérifiée à chaque requête, limite de débit sur l'envoi ; pas de N+1 sur la
   liste des conversations ; migration **additive**, répétée sur une branche Neon jetable puis
@@ -59,6 +75,14 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
 - **CA10 — Accessibilité, rendu, poids** : aucune violation axe, contraste AA, parcours clavier,
   rendu à 1280 et 375 px ; les pages de messagerie sont chargées à la demande et le bundle initial
   (602,49 kB, avertissement à 750 kB) n'augmente que du strict nécessaire (pastille).
+- **CA11 — Politique de confidentialité** : une page `/confidentialite`, chargée à la demande et
+  liée depuis le pied de page (à la place du texte simple actuel), décrit chaque traitement réel de
+  l'application tel qu'il ressort du code et de la configuration (données, finalité, destinataires,
+  sous-traitants et régions connues, durée de conservation, cookies et stockage du navigateur),
+  les droits des personnes et la façon de les exercer ; elle précise qu'elle n'est pas un avis
+  juridique ; toute information que le code ne permet pas d'établir (responsable de traitement,
+  contact, éditeur, hébergeur légal…) est fournie par l'utilisateur, jamais inventée. Aucune
+  violation axe, rendu à 1280 et 375 px.
 
 ### Hors périmètre
 
@@ -67,3 +91,772 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
 - Photos ou pièces jointes, emojis riches, modification d'un message envoyé.
 - Notifications par email ou push.
 - Blocage ou signalement d'un correspondant, accès de l'administration aux messages.
+
+## Plan technique
+
+Décision structurante : cf. ADR-0020
+(`docs/adr/0020-messagerie-interne-paire-normalisee-droit-d-ecrire-par-groupe-commun.md`, statut
+« proposé »). S'appuie sur ADR-0004 (404 avant 403), ADR-0009 (`eraseAccountData`, étapes
+idempotentes), ADR-0014 (`ModalDialog`, `ConfirmationFacade`), ADR-0015 (existence vérifiée par
+l'écriture), ADR-0016 (suppression par l'admin), ADR-0017 / ADR-0019 (portée obligatoire,
+`ListScope`, garde d'inventaire), ADR-0018 (adhésions ; ici **aucune** transaction interactive).
+
+**Contradiction relevée dans la `## Description`** : CA8 suppose une politique de confidentialité
+existante. Il n'y en a pas : le pied de page (`src/app/app.html`) affiche « Confidentialité &
+Données » en texte mort (`<p class="cursor-pointer">`, ni lien ni route). Résolu par l'utilisateur
+le 2026-11-16 : politique **complète** (CA11), § 11 et tranche 1.
+
+### 1. Architecture
+
+```
+Front
+  Navbar (initial) ── MessagesLink ── UnreadMessagesStore (root) ── UnreadMessagesGateway → GET /api/messages/unread
+                                          ▲ accept(count) après lecture
+  /messages (lazy, requireSession) ── messages.routes.ts ── MessagesGateway → HttpMessagesGateway
+     ''                 ConversationsPage ── ConversationsFacade ── ConversationList
+     'ecrire/:memberId' NewConversationPage ── NewConversationFacade ── open(memberId) → /messages/:id
+     ':id'              ConversationPage ── ConversationFacade ── MessageThread · MessageItem · CitedRecipe
+                                                               └─ MessageComposer ── RecipePickerDialog (RecipeService.recipes)
+  /groupes/:id ── GroupMembers : lien « Écrire » → /messages/ecrire/:memberId (aucune dépendance au chunk messages)
+  /confidentialite (lazy) ── PrivacyPage ; pied de page du shell : lien
+
+API Hono  app.route('/api', messageRoutes(deps))
+  POST /conversations · GET /conversations · GET|POST /conversations/:id/messages
+  DELETE /conversations/:id/messages/:messageId · PUT /conversations/:id/read · GET /messages/unread
+     │ règles pures (message-rules.ts) · vues (message-view.ts)
+     ▼
+MessageStore ── mémoire (CoMembership du store de groupes) │ Drizzle : driver HTTP, une instruction par écriture
+RecipeStore.listVisibleAmong(ids, ListScope) ── cartes citées (prédicat unique ADR-0017/0019)
+     ▼
+conversations · messages (0012, additive)
+eraseAccountData ── messages.eraseParticipant(userId)
+GitHub Actions (planifié, quotidien) ── scripts/purge-expired-messages.mts ── MessageStore.purge
+```
+
+- **Serveur** : sous-routeur `messageRoutes(deps)` (`server/messages/message-routes.ts`) monté sur
+  `/api` (précédent `groupRoutes`). Chaîne : débit → `signedIn` → `validate(param|query|json)` →
+  store → vue. Les handlers traduisent des issues typées (`assertNever` par `switch` exhaustif).
+- **Autorisation, une seule règle** : « partagent au moins un groupe » =
+  `EXISTS (SELECT 1 FROM group_members a JOIN group_members b ON a.group_id = b.group_id WHERE
+a.user_id = $1 AND b.user_id = $2)` (clé primaire `(group_id, user_id)` et
+  `group_members_user_id_idx` : au plus 10 lignes de chaque côté). Évaluée **dans l'instruction**
+  qui ouvre une conversation et dans celle qui insère un message ; calculée à chaque lecture d'une
+  conversation pour exposer `canWrite`. Traduction mémoire unique : `CoMembership.shareGroup(a, b)`
+  exposé par le store mémoire des groupes (précédent `GroupDirectory`). Lecture et suppression :
+  réservées aux deux participants (`user_low = $u OR user_high = $u`), 404 identique sinon.
+- **Pas de transaction** (point 7 du brief, tranché) : ouvrir = `INSERT … SELECT … WHERE EXISTS
+(groupe commun) ON CONFLICT (user_low, user_high) DO NOTHING` puis relecture de la paire
+  (idempotent : deux ouvertures simultanées convergent sur la même ligne) ; envoyer, supprimer,
+  marquer lu = **une** instruction chacune. Aucune règle ne compte ni ne lie deux instructions
+  (contrairement aux quotas d'ADR-0018) ; un envoi concurrent du départ du dernier groupe commun
+  est tranché par l'instantané de l'instruction, sans invariant de base à protéger. Aucun
+  `Transact`, aucune poignée de main WebSocket.
+- **Citations** : stockage de l'identifiant seul (`messages.recipe_id`, sans clé étrangère, cf.
+  ADR-0020) ; à la lecture d'une page, la route collecte les identifiants cités, appelle
+  `RecipeStore.listVisibleAmong(ids, listScopeOf(lecteur))` (une requête par page, aucun N+1) et
+  la vue rend `{ kind: 'recipe', recipeId }` (carte, recette jointe dans `recipes`) ou
+  `{ kind: 'unavailable' }` (sans identifiant, titre ni photo). L'admin est lu en `moderator` :
+  aucun accès privilégié (« pas d'accès de l'administration aux conversations privées »).
+- **Non-lus** : compte plafonné (`LIMIT 100` dans une sous-requête, « 99+ »), relu par un store
+  racine au démarrage de la session, au retour sur l'onglet (au plus une fois par 60 s) et toutes
+  les 10 min onglet visible ; `PUT …/read` renvoie le nouveau compte (aucune relecture de plus).
+- **Conservation** : tâche planifiée GitHub Actions quotidienne (environnement `production`
+  existant, secret `DATABASE_URL_UNPOOLED` déjà posé par l'utilisateur : **aucun nouveau secret**),
+  qui exécute `scripts/purge-expired-messages.mts` → `runRetention({ store, clock })`. Rejetés
+  (ADR-0020) : Vercel Cron (nouveau secret `CRON_SECRET` à poser, route publique de plus, Hobby
+  limité à un passage par jour), purge paresseuse (une conversation jamais rouverte ne serait
+  jamais effacée).
+- **Front** : tout est lazy sauf `MessagesLink` + `UnreadMessagesStore` + son gateway minimal et
+  leur schéma (`unread-messages.model.ts`, fichier séparé pour qu'aucun autre schéma de messagerie
+  n'entre dans le bundle initial). Le lien « Écrire » des groupes est un simple `routerLink` vers
+  `/messages/ecrire/:memberId` : le chunk des groupes n'importe rien de la messagerie.
+- **Frontière presenter / view-model** (précédent specs 013/014, fonctions pures, pas de classe
+  presenter) : `features/messages/domain/` — `toConversationRow` (extrait, « Vous : », date
+  relative, libellé non lu), `toMessageRow` (expéditeur, date, citation résolue), état du fil
+  `withOlderPage` / `withSent` / `withoutMessage` / `chronological`, `pickableRecipes` (recherche
+  du sélecteur), `unreadBadge` (`'3'` / `'99+'`, texte lu), `messageDeletionRequest`. Les facades
+  portent les `computed` d'écran ; les composants ne gardent que la glue DOM (focus, défilement,
+  dialogue).
+- **Décomposition** : `ConversationsPage` = `h1` + `ConversationList` (présentationnelle) +
+  « Afficher plus » ; `ConversationPage` = `h1` (correspondant) + `MessageThread` (liste, « Messages
+  précédents ») + `MessageItem` (bulle, date, « Supprimer ») + `CitedRecipe` (carte ou mention) +
+  `MessageComposer` (formulaire) ou `ReadOnlyNotice` ; `RecipePickerDialog` ; `NewConversationPage`
+  (état « impossible d'écrire ») ; `MessagesLink`. Aucun composant ne mêle dérivation et
+  interaction DOM.
+- **Landmarks** : le shell porte `header` (navbar), `main` et `footer` ; les nouvelles pages
+  rendent une `<section aria-labelledby>` avec `h1`, sans `header` / `main` / `footer` (précédent
+  `GroupPage`). `MessagesLink` vit dans le `header` existant, sans nouveau `nav`.
+
+### 2. Fichiers à créer / modifier
+
+Serveur :
+
+| Fichier                                                                              | Action                | Rôle                                                                                                                                                       |
+| ------------------------------------------------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/db/schema.ts`                                                                | modifier              | `conversations`, `messages` (§ 3).                                                                                                                         |
+| `server/db/migrations/0012_*.sql` + `meta/0012_snapshot.json` + `meta/_journal.json` | générer               | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre le contrat § 3.                                                                              |
+| `server/db/migrations.spec.ts`                                                       | modifier (qa)         | Tables, clés, cascades, `CHECK`, index, 0000 → 0012 sans perte.                                                                                            |
+| `server/messages/message-store.ts`                                                   | créer                 | `ConversationIdSchema`, `MessageIdSchema`, schémas `Stored*`, issues, port `MessageStore`, `CoMembership`, `createInMemoryMessageStore(co: CoMembership)`. |
+| `server/messages/message-rules.ts`                                                   | créer                 | Pur : `pairOf(a, b)` (`null` si égaux), `retentionCutoffs(nowMs)`, `clampReadMark(through, now)`.                                                          |
+| `server/messages/message-view.ts`                                                    | créer                 | `toConversationSummaryView`, `toMessageView(stored, viewerId, readable)`, `toThreadPageView`, extrait (espaces repliés).                                   |
+| `server/messages/message-routes.ts`                                                  | créer                 | Les 7 routes (§ 4).                                                                                                                                        |
+| `server/messages/retention.ts`                                                       | créer                 | `runRetention({ store, clock })` : seuils purs → `store.purge` → rapport `{ messages, conversations }`.                                                    |
+| `server/db/drizzle-message-store.ts`                                                 | créer                 | `createDrizzleMessageStore(db)` : driver HTTP, instructions du § 4.                                                                                        |
+| `server/groups/group-store.ts`                                                       | modifier              | Le store mémoire expose `CoMembership` (`shareGroup`, `knownName`, registre des noms vus à la création et à l'adhésion).                                   |
+| `server/groups/in-memory-recipes-and-groups.ts`                                      | modifier              | Type de retour `groups: GroupStore & CoMembership`.                                                                                                        |
+| `server/store.ts`, `server/db/drizzle-store.ts`                                      | modifier              | `RecipeStore.listVisibleAmong(ids, scope: ListScope)` (mémoire : `canReadRecipe` ; Drizzle : `id IN (…) AND recipeVisibleTo(scope)`).                      |
+| `server/account/account-erasure.ts`                                                  | modifier              | Port `messages: Pick<MessageStore, 'eraseParticipant'>`, étape après `groups.leaveAll`.                                                                    |
+| `server/app.ts`                                                                      | modifier              | `AppDeps.messages` ; montage ; budget `message` 30/min.                                                                                                    |
+| `server/compose.ts`                                                                  | modifier              | Drizzle : `createDrizzleMessageStore(db)` ; mémoire : `createInMemoryMessageStore(groups)` ; passé à `createApp` et `eraseAccountData`.                    |
+| `server/testing/test-app.ts`, `server/testing/messages.ts`                           | modifier / créer (qa) | Store mémoire par défaut ; scène PGlite (auth + groupes + messages Drizzle), `openConversation`, `sendMessage`.                                            |
+| `server/recipes/group-recipe-reads.spec.ts`                                          | modifier (qa)         | Garde d'inventaire : `READS_RECIPES` couvre `api/conversations/:id/messages` ; deux entrées `swept: false` renvoyant à `message-citations.spec.ts`.        |
+| `server/moderation/read-scope.spec.ts`                                               | modifier (qa)         | `expectTypeOf` : `listVisibleAmong` prend `ListScope`.                                                                                                     |
+| Specs (qa)                                                                           | créer                 | `server/message-store.spec.ts` (contrat), `server/messages/*.spec.ts`.                                                                                     |
+
+Partagé :
+
+| Fichier                                                       | Action | Rôle                                                                             |
+| ------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------- |
+| `src/app/core/models/message.model.ts` (+ `.spec.ts`)         | créer  | Schémas et constantes § 3.                                                       |
+| `src/app/core/models/unread-messages.model.ts` (+ `.spec.ts`) | créer  | `UNREAD_CAP`, `UnreadCountSchema` (seul schéma de messagerie du bundle initial). |
+
+Front :
+
+| Fichier                                                                                                                                                    | Action              | Rôle                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/app.routes.ts`                                                                                                                                    | modifier            | `messages` (`canActivate: [requireSession]`, `loadChildren`) ; `confidentialite` (`loadComponent`).                                       |
+| `src/app/app.config.ts`                                                                                                                                    | modifier            | `{ provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway }` (racine : consommé par le menu).                                |
+| `src/app/core/time/relative-time.ts` (+ spec)                                                                                                              | déplacer (`git mv`) | Depuis `features/recipe-feedback/domain/` : second consommateur ; import de `comment-row.ts` mis à jour, sans changement de comportement. |
+| `src/app/features/messages/messages.routes.ts`                                                                                                             | créer               | `''`, `'ecrire/:memberId'`, `':id'` ; fournisseur `MessagesGateway`.                                                                      |
+| `src/app/features/messages/domain/messages.gateway.ts`                                                                                                     | créer               | Port `MessagesGateway` (§ 5).                                                                                                             |
+| `src/app/features/messages/domain/unread-messages.gateway.ts`                                                                                              | créer               | Port `UnreadMessagesGateway.count(): Observable<UnreadCount>`.                                                                            |
+| `src/app/features/messages/infra/http-messages.gateway.ts` (+ spec)                                                                                        | créer               | Zod sur chaque réponse, ids par `encodeURIComponent`.                                                                                     |
+| `src/app/features/messages/infra/http-unread-messages.gateway.ts` (+ spec)                                                                                 | créer               | `GET /api/messages/unread`, Zod.                                                                                                          |
+| `src/app/features/messages/domain/unread-badge.ts` (+ spec)                                                                                                | créer               | `unreadBadge(count) → { text, label } \| null`.                                                                                           |
+| `src/app/features/messages/domain/conversation-row.ts` (+ spec)                                                                                            | créer               | `toConversationRow(summary, nowMs)`, `mergeConversationPages` (dédoublonnage par id).                                                     |
+| `src/app/features/messages/domain/message-thread.ts` (+ spec)                                                                                              | créer               | État du fil et ses transitions pures, `chronological`, `toMessageRow`.                                                                    |
+| `src/app/features/messages/domain/recipe-picker.ts` (+ spec)                                                                                               | créer               | `pickableRecipes(recipes, query, limit = 20)` (titre, insensible à la casse et aux accents, `localeCompare('fr')`).                       |
+| `src/app/features/messages/domain/message-confirmations.ts` (+ spec)                                                                                       | créer               | `messageDeletionRequest(row)` (`ConfirmationRequest`, type seul).                                                                         |
+| `src/app/features/messages/messages-notices.ts` (+ spec)                                                                                                   | créer               | Toasts, `messageFailureNotice(cause)` (codes § 4, puis `failureNotice`).                                                                  |
+| `src/app/features/messages/unread-messages.store.ts` (+ spec)                                                                                              | créer               | `UnreadMessagesStore` (racine, § 4).                                                                                                      |
+| `src/app/features/messages/conversations.facade.ts`                                                                                                        | créer               | `ConversationsFacade` (pages cumulées, précédent `GroupRecipesFacade`).                                                                   |
+| `src/app/features/messages/conversation.facade.ts`                                                                                                         | créer               | `ConversationFacade` (fil, envoi, suppression, lecture).                                                                                  |
+| `src/app/features/messages/new-conversation.facade.ts`                                                                                                     | créer               | `NewConversationFacade` (ouverture puis navigation).                                                                                      |
+| `src/app/features/messages/ui/messages-link.ts` (+ spec)                                                                                                   | créer               | Lien du menu + pastille.                                                                                                                  |
+| `src/app/features/messages/ui/conversations-page.ts` (+ spec), `ui/conversation-list.ts`                                                                   | créer               | « Messages ».                                                                                                                             |
+| `src/app/features/messages/ui/conversation-page.ts` (+ spec), `ui/message-thread.ts`, `ui/message-item.ts`, `ui/cited-recipe.ts`, `ui/read-only-notice.ts` | créer               | Conversation.                                                                                                                             |
+| `src/app/features/messages/ui/message-composer.ts` (+ spec)                                                                                                | créer               | Signal Forms (`form`, `[formRoot]`, `[formField]`, `validateStandardSchema`), précédent `CommentForm`.                                    |
+| `src/app/features/messages/ui/recipe-picker-dialog.ts` (+ spec)                                                                                            | créer               | `dialog[appModalDialog]`, précédent `GroupPickerDialog`.                                                                                  |
+| `src/app/features/messages/ui/new-conversation-page.ts` (+ spec)                                                                                           | créer               | `/messages/ecrire/:memberId`.                                                                                                             |
+| `src/app/features/messages/testing/messages-http.ts`                                                                                                       | créer (qa)          | `aConversationSummary`, `aMessage`, `aThreadPage`, matchers.                                                                              |
+| `src/app/components/navbar/navbar.ts`                                                                                                                      | modifier            | `<app-messages-link />` dans le bloc connecté, avant le lien du compte.                                                                   |
+| `src/app/features/account/ui/account-page.ts`                                                                                                              | modifier            | Rubrique « Messages » (`/messages`) après « Mes groupes ».                                                                                |
+| `src/app/features/groups/domain/group-view.ts`, `ui/group-members.ts`                                                                                      | modifier            | `MemberRow.canWrite` (`!isViewer`) ; lien « Écrire » (`aria-describedby` vers le nom).                                                    |
+| `src/app/features/legal/ui/privacy-page.ts` (+ spec)                                                                                                       | créer               | `/confidentialite` : politique complète (§ 11), section « Messagerie interne » ajoutée en tranche 9.                                      |
+| `src/app/features/legal/domain/privacy-policy.ts` (+ spec)                                                                                                 | créer               | Contenu structuré pur (sections, tableaux de traitements, durées, sous-traitants) et `CONTROLLER` (valeurs fournies par l'utilisateur).   |
+| `src/app/app.html`, `src/app/app.ts`                                                                                                                       | modifier            | « Confidentialité & Données » devient un `routerLink` (import `RouterLink`).                                                              |
+| `src/app/shared/ui/icon/icons.manifest.json` + sprite généré                                                                                               | modifier            | `chat-circle`, `chat-circle-fill` ; `pnpm icons:build`.                                                                                   |
+
+Exploitation :
+
+| Fichier                                    | Action | Rôle                                                                                                                                                                                                                                                                 |
+| ------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/purge-expired-messages.mts`       | créer  | `DATABASE_URL` requis (refus explicite sinon), `createDatabase` + `createDrizzleMessageStore`, `runRetention`, une ligne JSON de comptes (aucun contenu), code de sortie non nul sur erreur.                                                                         |
+| `.github/workflows/messages-retention.yml` | créer  | `schedule: '17 3 * * *'` + `workflow_dispatch` ; `environment: production` ; `DATABASE_URL: secrets.DATABASE_URL_UNPOOLED` ; actions épinglées par SHA (précédent `ci.yml`) ; `permissions: contents: read` ; `concurrency` sans annulation ; `timeout-minutes: 10`. |
+
+### 3. Modèles de données
+
+**Base (`server/db/schema.ts`)** :
+
+```ts
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(), // randomUUID()
+    userLow: text('user_low')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userHigh: text('user_high')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    lowReadAt: timestamp('low_read_at', { withTimezone: true, precision: 3 }),
+    highReadAt: timestamp('high_read_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('conversations_pair_idx').on(t.userLow, t.userHigh),
+    index('conversations_user_high_idx').on(t.userHigh),
+    check(
+      'conversations_pair_order_check',
+      sql`${t.userLow} COLLATE "C" < ${t.userHigh} COLLATE "C"`,
+    ),
+  ],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: text('id').primaryKey(), // randomUUID()
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    senderId: text('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    recipeId: text('recipe_id'), // sans clé étrangère : voulu (ADR-0020, décision 5)
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    index('messages_thread_idx').on(
+      t.conversationId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst(),
+    ),
+    index('messages_sender_id_idx').on(t.senderId),
+    index('messages_created_at_idx').on(t.createdAt),
+    check('messages_body_check', sql`char_length(${t.body}) BETWEEN 1 AND 1000`),
+  ],
+);
+```
+
+- **Contrat SQL attendu de `0012`** : deux `CREATE TABLE`, trois clés étrangères `ON DELETE
+CASCADE`, un index unique, quatre index simples, deux `CHECK` (dont `COLLATE "C"` conservé tel
+  quel par drizzle-kit — à vérifier dans le SQL généré). **Aucun** `ALTER` ni `DROP` sur une table
+  existante. Expand pur : l'ancien code ignore les tables.
+- **Paire** : `user_low` / `user_high` = les deux comptes triés par ordre de code (`pairOf`, `<` sur
+  des chaînes). Les identifiants Better Auth sont ASCII : l'ordre TypeScript et l'ordre `"C"` de la
+  base coïncident ; un identifiant non ASCII ferait refuser la ligne par le `CHECK` (bruyant, pas
+  silencieux). La conversation avec soi-même est non représentable (`<` strict).
+- **Index** : `messages_thread_idx` sert la page du fil, le dernier message (`LATERAL … LIMIT 1`),
+  le non-lu par conversation (`created_at > read_at`) ; `conversations_pair_idx` (préfixe
+  `user_low`) et `conversations_user_high_idx` servent « mes conversations » (`BitmapOr`) ;
+  `messages_sender_id_idx` évite un balayage à la cascade d'une suppression de compte ;
+  `messages_created_at_idx` sert la purge. Horodatages en précision 3, écrits par la `Clock`.
+- **Cascade** : supprimer un compte supprime ses conversations (des deux côtés) et tous leurs
+  messages ; `messages.sender_id` en cascade est redondant par construction (l'expéditeur est
+  toujours participant), gardé comme défense en profondeur.
+
+**Schémas partagés** (`src/app/core/models/message.model.ts`, `.readonly()` sur les sorties) :
+
+- `MESSAGE_BODY_MAX = 1000`, `MESSAGE_EXCERPT_MAX = 120`, `CONVERSATION_PAGE_DEFAULT = 20`,
+  `THREAD_PAGE_DEFAULT = 30`, `PAGE_MAX = 50`.
+- `MessageBodySchema` : `trim`, `min(1, 'Écrivez votre message.')`, `max(1000, 'Le message ne doit
+pas dépasser 1 000 caractères.')`, refus de `\u0000` (précédent `CommentBodySchema` ; retours à la
+  ligne admis). `max` compte en unités UTF-16, `char_length` en points de code : l'API n'accepte
+  jamais ce que la base refuse.
+- `SendMessageSchema = z.object({ body: MessageBodySchema, recipeId: z.string().min(1).max(128).nullable().default(null) }).readonly()`.
+- `OpenConversationSchema = z.object({ recipientId: z.string().min(1).max(128) })` ;
+  `ConversationRefSchema = { id: z.uuid() }`.
+- `CitationSchema = z.discriminatedUnion('kind', [{ kind: 'recipe', recipeId: z.string() }, { kind:
+'unavailable' }]).nullable()` — l'identifiant n'existe que dans la variante lisible (contrainte
+  structurelle encodée dans le type).
+- `MessageSchema = { id: z.uuid(), body, sentAt: z.iso.datetime(), fromViewer: boolean, citation }`.
+- `ConversationHeaderSchema = { id: z.uuid(), correspondentName: z.string(), canWrite: boolean }`.
+- `ThreadPageSchema = { conversation: ConversationHeaderSchema, items: array(MessageSchema).max(50)
+(du plus récent au plus ancien), recipes: array(RecipeSchema) (distinctes, lisibles par le
+lecteur), nextCursor: string | null }`.
+- `SentMessageSchema = { item: MessageSchema, recipes: array(RecipeSchema).max(1) }`.
+- `ConversationSummarySchema = { id, correspondentName, lastMessage: { excerpt: string.max(120),
+sentAt, fromViewer }, unread: boolean }` ; `ConversationListPageSchema = { items, nextCursor }`.
+- `ConversationListQuerySchema`, `ThreadQuerySchema` : `{ cursor?: string 1..200, limit: coerce int
+1..50 }`, défauts 20 et 30 (calque de `CommentPageQuerySchema`).
+- `MarkReadSchema = z.object({ through: z.iso.datetime() })`.
+- `unread-messages.model.ts` : `UNREAD_CAP = 99`, `UnreadCountSchema = { count: int 0..99, more:
+boolean }` (`more` : au moins 100 non lus).
+
+**Serveur** (`server/messages/message-store.ts`) :
+
+- `ConversationIdSchema = z.uuid().brand<'ConversationId'>()`, `MessageIdSchema` idem : un
+  paramètre qui ne les satisfait pas vaut 404 (même réponse qu'un inconnu).
+- `StoredMessage = { id, conversationId, senderId: UserId, body, recipeId: string | null, createdAt }` ;
+  `StoredConversationHeader = { id, correspondent: { id: UserId; name }, canWrite }` ;
+  `StoredConversationSummary = { id, correspondent, lastMessage: { excerpt, sentAt, senderId },
+unread }` (extrait : `left(body, 120)` en SQL, mêmes 120 points de code en mémoire).
+- `CoMembership` (mémoire seulement) : `shareGroup(a: UserId, b: UserId): boolean`,
+  `knownName(id: UserId): string | null`.
+- Port :
+
+```ts
+interface MessageStore {
+  /** Retrouve ou crée la conversation de la paire ; créer exige un groupe commun. */
+  open(viewer: UserId, recipient: UserId, at: Date): Promise<OpenOutcome>;
+  /** `null` : conversation inconnue ou dont `viewer` n'est pas participant. */
+  header(id: ConversationId, viewer: UserId): Promise<StoredConversationHeader | null>;
+  /** Du plus récent au plus ancien ; page vide pour un non-participant. */
+  page(
+    id: ConversationId,
+    viewer: UserId,
+    request: KeysetPageRequest,
+  ): Promise<KeysetPage<StoredMessage>>;
+  /** Par dernier message décroissant puis id décroissant ; une conversation sans message n'apparaît pas. */
+  list(viewer: UserId, request: KeysetPageRequest): Promise<KeysetPage<StoredConversationSummary>>;
+  /** `null` : non-participant, ou plus aucun groupe commun — rien n'est écrit. */
+  send(
+    id: ConversationId,
+    sender: UserId,
+    input: SendMessageInput,
+    at: Date,
+  ): Promise<StoredMessage | null>;
+  remove(id: ConversationId, messageId: MessageId, actor: UserId): Promise<MessageRemovalOutcome>;
+  /** Avance seulement (jamais en arrière) ; `false` pour un non-participant. */
+  markRead(id: ConversationId, viewer: UserId, through: Date): Promise<boolean>;
+  unreadCount(viewer: UserId): Promise<UnreadCount>;
+  /** Idempotent : conversations du compte et tous leurs messages. */
+  eraseParticipant(userId: UserId): Promise<void>;
+  purge(cutoffs: RetentionCutoffs): Promise<PurgeReport>;
+}
+```
+
+- Issues : `OpenOutcome = { kind: 'opened'; id: ConversationId } | { kind: 'unavailable' }` ;
+  `MessageRemovalOutcome = { kind: 'removed' | 'not-found' | 'not-author' }` ;
+  `PurgeReport = { messages: number; conversations: number }`.
+- `open` : `pairOf(viewer, recipient) === null` → `unavailable` ; conversation existante →
+  `opened` (le lecteur en est participant par construction, groupe commun ou non) ; sinon
+  insertion conditionnée au groupe commun → `opened` ou `unavailable`. Un identifiant inconnu n'a
+  aucune adhésion : `unavailable`, sans erreur de clé étrangère (rien n'est inséré).
+- **Non-lu** : message du correspondant dont `created_at > read_at` du lecteur (`NULL` = jamais
+  lu). `unreadCount` : `SELECT count(*) FROM (… LIMIT 100)` → `{ count: min(n, 99), more: n >= 100 }`.
+- **Règles pures** (`message-rules.ts`, carve-out unitaire) :
+  - `pairOf(a, b)` → `{ low, high } | null` ;
+  - `retentionCutoffs(nowMs)` → `{ messagesBefore: même instant un an civil plus tôt (UTC,
+setUTCFullYear ; le 29 février donne le 1ᵉʳ mars de l'année précédente), emptyConversationsBefore:
+nowMs − 86 400 000 }` ;
+  - `clampReadMark(through, now)` → `min(through, now)` (une marque future ne masque pas les
+    messages à venir).
+- **Calibrations** (paris explicites, § 10) : 1 000 caractères ; extrait de 120 ; pages de 20
+  conversations et 30 messages (max 50) ; « 1 an » = année civile ; conversation vide purgée après
+  24 h.
+
+**Immutabilité** : types `readonly` / `ReadonlyArray`, sorties Zod `.readonly()` ; état du fil
+transformé par nouvelles valeurs (`withSent`, `withOlderPage`, `withoutMessage`) ; facades et store
+exposés en `Signal<T>` (`computed` / `.asReadonly()`), jamais `WritableSignal`.
+
+### 4. API, réactivité et comportements
+
+Toutes les lectures : `cache-control: no-store`. Erreurs RFC 9457 (`problem()`).
+
+| Route                                               | Débit            | Réponses                                                                                                                         |
+| --------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/conversations`                           | `message` 30/min | 200 `ConversationRef` ; 400 ; 401 ; 422 `RECIPIENT_UNAVAILABLE` (inconnu, soi-même, sans groupe commun : corps identique) ; 429. |
+| `GET /api/conversations`                            | —                | 200 `ConversationListPage` ; 400 (`INVALID_CURSOR`) ; 401.                                                                       |
+| `GET /api/conversations/:id/messages`               | —                | 200 `ThreadPage` ; 400 ; 401 ; 404 (inconnue, non-participant, id non UUID).                                                     |
+| `POST /api/conversations/:id/messages`              | `message`        | 201 `SentMessage` ; 400 ; 401 ; 404 ; 409 `CONVERSATION_READ_ONLY` ; 422 `RECIPE_UNAVAILABLE` ; 429.                             |
+| `DELETE /api/conversations/:id/messages/:messageId` | `write`          | 204 ; 401 ; 403 `MESSAGE_AUTHOR_ONLY` ; 404 ; 429.                                                                               |
+| `PUT /api/conversations/:id/read`                   | `write`          | 200 `UnreadCount` ; 400 ; 401 ; 404 ; 429.                                                                                       |
+| `GET /api/messages/unread`                          | —                | 200 `UnreadCount` ; 401.                                                                                                         |
+
+- **Désignation du destinataire** (point 2) : `recipientId` = `GroupMember.id`, déjà exposé aux
+  seuls co-membres par `GET /api/groups/:id`. Aucun annuaire, aucune recherche de compte : un
+  identifiant n'est obtenu que d'un groupe partagé. Le 422 identique et le débit `message` bornent
+  le sondage.
+- **Envoi** : `header(id, viewer)` → `null` : 404 ; `canWrite` faux : 409 ; `recipeId` non nul et
+  absent de `listVisibleAmong([recipeId], listScopeOf(viewer))` : 422 ; puis `send` (conditions
+  relues dans l'instruction) → `null` : 409 (le dernier groupe commun a disparu entre-temps).
+  Réponse : le message en vue, la recette citée jointe.
+- **Fil** : `header` → 404 ; `page` ; `listVisibleAmong(ids cités distincts, listScopeOf(viewer))` ;
+  `toThreadPageView`. Trois requêtes au plus par page, quel que soit le nombre de citations.
+- **Lecture** : `markRead(id, viewer, clampReadMark(through, now))` → `false` : 404 ; puis
+  `unreadCount(viewer)` rendu (la pastille se met à jour sans relecture).
+- **Suppression** : participant + expéditeur → 204 ; participant non expéditeur → 403 ;
+  sinon 404. Permise aussi en lecture seule (retirer ses propres propos reste un droit).
+- **Débit** : `message` 30/min **par IP**, partagé par l'ouverture et l'envoi (deux seaux
+  doubleraient le sondage d'identifiants, précédent `recipe-visibility`).
+- **Journaux** : aucun événement d'audit ; aucun contenu de message dans un chemin, une chaîne de
+  requête ou un journal applicatif ; le script de purge n'écrit que des comptes.
+- **Inventaire des lectures de recettes** (spec 014, § 4, étendu) : ligne 14 —
+  `GET` et `POST /api/conversations/:id/messages`, `listVisibleAmong`, **liste** (`listScopeOf`),
+  balayées par `message-citations.spec.ts`.
+- **Conservation** : `runRetention` lit `clock.now()`, calcule `retentionCutoffs`, appelle
+  `purge` : `DELETE FROM messages WHERE created_at < $messagesBefore`, puis `DELETE FROM
+conversations c WHERE c.created_at < $emptyBefore AND NOT EXISTS (SELECT 1 FROM messages m WHERE
+m.conversation_id = c.id)`. Deux instructions idempotentes : une panne entre elles est rattrapée
+  au passage suivant.
+
+**Front — réactivité et comportements** (signals d'abord ; gateways en `Observable`, `rxResource`
+
+- `firstValueFrom`, précédent `GroupRecipesFacade`) :
+
+* `UnreadMessagesStore` (`providedIn: 'root'`) : `count = signal<UnreadCount | null>(null)`
+  exposé en lecture seule, `badge = computed(unreadBadge)`. Un `effect` sur
+  `SessionStore.isAuthenticated()` : connecté → `refresh()` et intervalle de 600 000 ms
+  (`setInterval`, effacé au `DestroyRef` et à la déconnexion) qui ne relit que si
+  `document.visibilityState === 'visible'` ; déconnecté → `null`, intervalle arrêté. Écouteur
+  `visibilitychange` : retour visible et dernière tentative il y a ≥ 60 000 ms (`Clock`) →
+  `refresh()`. `refresh()` exclusif ; en échec, **décision** : la valeur précédente est gardée,
+  sans toast (lecture de fond ; la suivante la rattrape ; un 401 passe déjà par
+  `sessionExpiredInterceptor`). `accept(count)` pour la réponse de `PUT …/read`. Aucune
+  `PendingTasks` ouverte par la relecture de fond.
+* `ConversationsFacade` (`@Injectable()`, fournie par `ConversationsPage`) : première page par
+  `rxResource`, suivantes cumulées dans un `linkedSignal` (`mergeConversationPages`, dédoublonnage
+  par id : une conversation qui remonte en tête pendant la pagination n'apparaît qu'une fois) ;
+  `rows` (`toConversationRow`, horloge `Clock`) ; états `loading | failed | empty | ready` ;
+  `loadMore()` exclusif ; `retry()`.
+* `ConversationFacade` (`@Injectable()`, fournie par `ConversationPage`, `id` par
+  `withComponentInputBinding`) : première page par `rxResource({ params: id })` ; `header`,
+  `notFound` (404), `readFailed` ; état du fil en `linkedSignal` (remis à zéro au changement d'id) ;
+  `rows = computed(chronological → toMessageRow)` ; `loadOlder()` exclusif.
+  - À chaque première page reçue contenant un message du correspondant : `markRead(id, sentAt du
+plus récent)` → `UnreadMessagesStore.accept(count)` ; en échec, **décision** : rien
+    (le compteur se recale à la relecture suivante).
+  - `send(draft)` : exclusif, `PendingTasks`, requête → `withSent` ; 409 → `header.canWrite`
+    devient faux (la page bascule en lecture seule) + toast `warning` ; 422 → erreur rattachée au
+    champ de citation ; 404 → état introuvable ; autre échec → toast `failureNotice`, brouillon
+    conservé.
+  - `remove(row)` : `ConfirmationFacade.ask(messageDeletionRequest(row))` → `PendingTasks` ouverte
+    **après** la confirmation (précédent `ModerationFacade`) → requête → `withoutMessage` → toast ;
+    404 → toast `warning` + rechargement du fil.
+* `NewConversationFacade` : à l'arrivée, `open(memberId)` → `router.navigate(['/messages', id],
+{ replaceUrl: true })` ; 422 → état `unavailable` ; autre échec → `failed` + « Réessayer ».
+* `MessageComposer` : brouillon `{ body: string; recipe: { id; title } | null }` en Signal Forms
+  (`validateStandardSchema` sur un schéma de brouillon dérivé de `MessageBodySchema`), `[formRoot]`,
+  action de soumission asynchrone confiée à la facade ; succès → brouillon vidé, focus sur la zone
+  de texte, statut « Message envoyé. ». Compteur `n/1000`.
+* `RecipePickerDialog` : recherche locale dans `RecipeService.recipes()` (le catalogue déjà chargé
+  est exactement l'audience du lecteur, même portée que le contrôle serveur), 20 résultats au plus ;
+  catalogue indisponible → message et seule action « Fermer ».
+* Clic sur une carte citée → `RecipeService.openRecipeDetail(recipe)` (fiche du shell).
+* `/messages` d'un visiteur : `requireSession` → `/connexion?returnUrl=…` puis retour (CA2).
+
+### 5. État partagé & coordination
+
+- **`UnreadMessagesStore`** : **store** (seuil atteint) — il possède l'état exposé (le compte), le
+  partage entre deux composants non liés (`MessagesLink` du menu, `ConversationFacade` qui le met à
+  jour) et ses mutations sont des commandes internes (`refresh`, `accept`). Signals Angular nus
+  (précédents `SessionStore`, `NotificationStore` ; `@ngrx/signals` non installé, rien ne justifie
+  de l'ajouter pour un compteur).
+- **`ConversationsFacade`**, **`ConversationFacade`**, **`NewConversationFacade`** : facades
+  instance-scopées à leur page (gateway, confirmation, notifications, routeur, store des non-lus).
+  Jamais suffixées `Store`.
+- **Gateways** : `MessagesGateway` (port, `features/messages/domain`) — `list(cursor)`,
+  `open(recipientId) → Observable<ConversationRef>`, `thread(id, cursor) → Observable<ThreadPage>`,
+  `send(id, input) → Observable<SentMessage>`, `remove(id, messageId) → Observable<void>`,
+  `markRead(id, through) → Observable<UnreadCount>` ; fourni au niveau des routes `messages`.
+  `UnreadMessagesGateway` (port séparé, une méthode) fourni à la racine : le bundle initial n'emporte
+  que lui.
+- **Serveur** : `MessageStore` est le gateway de persistance injecté dans `createApp` ;
+  `CoMembership` est un port **mémoire seulement** (Drizzle l'exprime en SQL dans l'instruction) ;
+  `RecipeStore.listVisibleAmong` est la seule voie de lecture d'une recette citée.
+- **Frontières** : `domain/**` n'importe ni `@angular/*` ni `core/http` (`message-confirmations.ts`
+  n'importe que le type `ConfirmationRequest`) ; `messages-notices.ts` à la racine de la feature ;
+  `features/groups/**` n'importe rien de `features/messages/**` ; `core/**` n'importe aucune
+  feature (`relative-time.ts` déplacé est pur).
+
+### 6. Accessibilité, sécurité, rendu
+
+- **Lien du menu** (`MessagesLink`) : `<a routerLink="/messages">`, icône `chat-circle`
+  `aria-hidden`, texte « Messages » (`sr-only sm:not-sr-only`, précédent des liens du menu) ;
+  pastille `aria-hidden` (« 3 », « 99+ ») doublée d'un texte `sr-only` « , 3 messages non lus »
+  (« , plus de 99 messages non lus ») — nom accessible complet sans `aria-label` qui écraserait le
+  nom visible. Aucune annonce `aria-live` du compte (bruit à chaque relecture).
+- **« Messages »** : `h1` « Messages », statut `role="status"` pendant la lecture, liste `<ul>` de
+  liens (nom du correspondant, extrait préfixé « Vous : » pour ses propres messages, date relative
+  avec date exacte en `title` et `<time datetime>`), non lu = texte « Non lu » + graisse (jamais la
+  seule couleur). État vide : « Vous n’avez encore aucune conversation. Écrivez à un membre depuis la
+  page d’un de vos groupes. » + lien `/groupes`. Erreur inline + « Réessayer ». « Afficher plus de
+  conversations », focus sur la première ajoutée.
+- **Conversation** : `h1` « Conversation avec {nom} » (`appFocusOnArrival`) ; fil `<ol
+aria-label="Messages">` du plus ancien au plus récent ; chaque message : « Vous » / nom, texte
+  (`whitespace-pre-line break-words`, interpolé, jamais `[innerHTML]`), `<time>` ; « Supprimer » sur
+  ses messages (`aria-describedby` vers le message). « Afficher les messages précédents » en tête,
+  focus sur le premier message ajouté. À l'ouverture, le dernier message est amené à l'écran
+  (`scrollIntoView`, `behavior: 'auto'` si `prefers-reduced-motion`). Introuvable : `h1`
+  « Conversation introuvable », lien vers `/messages`.
+- **Carte citée** : `<button>` « Voir la recette {titre} » (titre, catégorie, durée — `totalMinutes`
+  réutilisé), photo décorative `alt=""`. Indisponible : texte « Recette indisponible », sans
+  bouton, titre ni photo.
+- **Composeur** : `<label for>` « Votre message », `textarea` (`aria-invalid`, `aria-describedby`
+  vers compteur et erreur), « Citer une recette » (ouvre le dialogue), puce « Recette citée :
+  {titre} » + « Retirer la recette » ; bouton « Envoyer » (`aria-busy`) ; erreurs par champ,
+  `focusFirstInvalidField` ; statut `sr-only` `role="status"` « Message envoyé. ».
+- **Lecture seule** (CA6) : à la place du composeur, « Vous ne partagez plus de groupe avec {nom} :
+  vous pouvez relire cette conversation, mais plus y écrire. »
+- **Dialogue de citation** : `dialog[appModalDialog]`, `aria-labelledby` « Citer une recette »,
+  champ « Rechercher une recette » (focus initial), `fieldset` / `legend` de boutons radio
+  (20 au plus), erreur « Choisissez une recette. », « Citer » / « Annuler », retour du focus à
+  l'ouvreur.
+- **Écrire impossible** (`/messages/ecrire/:id`, 422) : `h1` « Écrire un message », « Vous ne pouvez
+  pas écrire à cette personne : vous ne partagez aucun groupe avec elle. », lien `/groupes`.
+- **Confirmation** : « Supprimer ce message ? » / « Il disparaîtra pour vous deux. Cette action est
+  définitive. » / « Supprimer ». **Toasts** : « Message supprimé. » (`success`) ; échecs
+  (`messageFailureNotice`) : `RECIPIENT_UNAVAILABLE` « Vous ne pouvez pas écrire à cette
+  personne. », `CONVERSATION_READ_ONLY` « Vous ne partagez plus de groupe avec cette personne : la
+  conversation est en lecture seule. » (`warning`), `RECIPE_UNAVAILABLE` « Cette recette n’est plus
+  disponible. », 404 « Cette conversation n’existe plus. » (`warning`), sinon `failureNotice`.
+- **Groupe** : « Écrire » par membre autre que soi (`<a>`, `aria-describedby` vers le nom, précédent
+  « Retirer »).
+- **Politique de confidentialité** : contenu et structure au § 11 (CA11). Section « Messagerie
+  interne » ajoutée en tranche 9 : messages privés entre membres d'un groupe commun ; contenu
+  conservé **un an** (date anniversaire) puis effacé automatiquement (dans les 24 h suivantes en
+  fonctionnement normal) ; conversation effacée pour les deux participants à la suppression du
+  compte de l'un d'eux ; suppression d'un message par son auteur, y compris en lecture seule ;
+  aucun accès de l'administration de l'application ; messages non chiffrés de bout en bout,
+  techniquement accessibles à l'exploitant de la base ; aucun email ni notification externe.
+- **Contrastes** — paires **reprises** des tableaux calculés des specs 004 § 6 / 013 § 6 / 014 § 6
+  (OKLCH de `node_modules/tailwindcss/theme.css` → sRGB → luminance WCAG,
+  `(L1 + 0,05) / (L2 + 0,05)`) ; aucune nouvelle paire :
+
+  | Usage                                         | Couleurs                            | Ratio        | Seuil |
+  | --------------------------------------------- | ----------------------------------- | ------------ | ----- |
+  | Pastille, bouton « Envoyer »                  | `white` / `red-600`                 | 4,77         | 4,5   |
+  | Bulles, puce de citation, boutons secondaires | `zinc-200` / `zinc-800`             | 11,74        | 4,5   |
+  | Noms, extraits, dates, textes d'état          | `zinc-300` · `zinc-400` / `#141414` | 12,46 · 7,02 | 4,5   |
+
+  La pastille pose son propre fond opaque `red-600` (indépendant du fond dégradé du menu). Toute
+  autre paire introduite au GREEN se calcule par la même formule et s'ajoute ici.
+
+- `focus-visible:outline-2 outline-white` ; nouveaux `:hover` sous `@media (hover: hover)`.
+- **Sécurité** : identité du `Viewer` serveur seule (expéditeur jamais lu d'un corps) ; 404 sans
+  fuite (conversation d'autrui = inconnue) ; 422 identique pour tout destinataire refusé ; CSRF
+  `Origin` et `bodyLimit` 64 Ko inchangés ; `no-store` ; textes de tiers interpolés ; aucune route
+  d'administration ne lit `conversations` / `messages` (vérifié par un test qui énumère
+  `/api/admin/**`).
+- **Poids** : bundle initial mesuré avant / après chaque tranche front (`pnpm build`) ; tolérance :
+  **≤ 3 kB** au-dessus de 602,49 kB pour lien + store + gateway + schéma des non-lus ; au-delà,
+  remonter avant de continuer. Avertissement à 750 kB inchangé ; chunk `messages` absent du
+  chargement initial.
+
+### 7. Bibliothèques
+
+Aucune dépendance ajoutée. Réutilisés : Drizzle (`uniqueIndex`, `check`, `sql` pour `LATERAL` et
+`INSERT … SELECT … ON CONFLICT DO NOTHING`), driver HTTP Neon, Zod 4, Hono, `KeysetCursor` /
+`toKeysetPage` / `invalidCursor` (`server/pagination`), `listScopeOf`, `canReadRecipe`,
+`recipeVisibleTo`, `@angular/forms/signals`, `rxResource`, `linkedSignal`, `ModalDialog`,
+`ConfirmationFacade`, `NotificationStore`, `FocusOnArrival`, `focusFirstInvalidField`,
+`relativeTime` / `exactDateTime` (déplacés), `totalMinutes`, `requireSession`, `Clock` (front et
+serveur), `tsx` (script, précédent `groups-transactions-smoke.mts`), actions GitHub déjà épinglées
+dans `ci.yml`.
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+- **Contrat `MessageStore`** (`server/message-store.spec.ts`, mémoire + PGlite migré, horloge
+  figée) : ouverture (crée avec groupe commun, retrouve l'existante dans les deux sens, refuse
+  soi-même / inconnu / sans groupe commun, deux ouvertures simultanées → même id) ; `header` (`canWrite`
+  vrai, puis faux après départ du dernier groupe commun, vrai de nouveau après réadhésion ;
+  non-participant → `null`) ; envoi (refus lecture seule et non-participant, rien d'écrit) ; page
+  (ordre, bornes, curseur) ; liste (ordre par dernier message, conversation sans message absente,
+  extrait 120, non-lu par lecteur, pagination) ; `markRead` (avance seulement) ; `unreadCount`
+  (plafond 99 / `more` aux bornes 99, 100, 101) ; `remove` (trois issues) ; `eraseParticipant` ;
+  `purge` (bornes exactes : un message à `messagesBefore` reste, une milliseconde avant part ;
+  conversation vide de plus de 24 h purgée, plus récente gardée ; conversations non vides
+  intactes). Ensembles attendus écrits en clair. Renommage du correspondant reflété : PGlite seul
+  (le registre mémoire des noms ne suit pas un renommage — divergence assumée, mémoire réservée au
+  développement).
+- **Citations** (`server/messages/message-citations.spec.ts`, `app.request()`, sessions réelles,
+  scène PGlite) : matrice audience de la recette citée (publique, publique masquée, de groupe G,
+  privée de l'expéditeur, privée du destinataire, supprimée après envoi) × lecteur (destinataire
+  membre de G ou non, auteur, admin participant en `moderator`) : carte et recette jointe si et
+  seulement si lisible ; sinon `{ kind: 'unavailable' }` et **aucun** titre ni URL de photo dans le
+  corps (recherche de chaînes) ; à l'envoi, citation d'une recette illisible par l'expéditeur → 422.
+- **Garde d'inventaire** (`group-recipe-reads.spec.ts`) : les deux routes du fil déclarées ; une
+  route de messagerie non déclarée qui lirait une recette casse la suite. **Test de type** :
+  `listVisibleAmong` épinglé sur `ListScope` (`UNRESTRICTED_SCOPE` refusé).
+- **Routes** (`app.request()`, scène PGlite) : chaque code du tableau § 4 ; 401 sur chaque route
+  (`it.each`) ; 422 `RECIPIENT_UNAVAILABLE` identiques (corps comparés) pour inconnu, soi-même,
+  non co-membre ; 404 identiques pour conversation inconnue, d'autrui, id non UUID ; corps vide,
+  espaces seuls, 1 000 et 1 001 caractères, caractère NUL ; débit `message` partagé par ouverture et
+  envoi ; `PUT …/read` rend le compte ; aucune route `/api/admin/**` ne répond avec un contenu de
+  message.
+- **Effacement** : suppression de compte par l'utilisateur **et** par l'admin (scènes existantes)
+  → conversations et messages des deux côtés effacés, l'autre participant n'en voit plus rien ;
+  cascade seule (sans l'étape) prouvée par un `DELETE` brut en PGlite.
+- **Conservation** : `retentionCutoffs` (pur : bornes, 29 février, passage d'année) ;
+  `runRetention` avec store mémoire et horloge figée (rapport exact). Le script et le workflow ne
+  sont pas exerçables en CI (cf. § 9).
+- **Pur** (carve-out) : `pairOf`, `clampReadMark`, schémas partagés (bornes, `recipeId` par défaut
+  `null`, `CitationSchema` sans identifiant pour `unavailable`, `UnreadCountSchema`), domaine front
+  (`unreadBadge` aux bornes 0, 1, 99, `more`, `toConversationRow`, `mergeConversationPages`,
+  transitions et ordre du fil, `toMessageRow`, `pickableRecipes`, `messageDeletionRequest`,
+  `messageFailureNotice`).
+- **Migrations** : tables, cascades, `CHECK` (paire inversée ou égale refusée, corps vide ou de
+  1 001 caractères refusé), index, unicité de la paire, 0000 → 0012.
+- **UI** (Testing Library, `HttpTestingController`, `ConfirmDialog` et `ToastStack` rendus à côté,
+  sessions par le builder ; régime zoneless) : `UnreadMessagesStore` sous `vi.useFakeTimers` (horloge
+  et timers sont des frontières de la liste fermée du profil ; poser les faux timers **avant** la
+  création du store) — relecture au démarrage connecté, aucune requête anonyme, intervalle de
+  10 min onglet visible seulement, retour d'onglet borné à 60 s, arrêt à la déconnexion, échec
+  conservant la valeur ; `MessagesLink` (pastille, texte lu) ; pages (états vide / erreur /
+  introuvable / lecture seule / impossible d'écrire), envoi, citation, suppression confirmée et
+  annulée, marquage lu et mise à jour de la pastille, focus ; « Écrire » sur la page du groupe ;
+  axe. **Attention harnais** : tout test du shell ou de la navbar en session connectée voit
+  désormais `GET /api/messages/unread` (requête HTTP en attente = tâche en attente, `whenStable`
+  bloqué tant qu'elle n'est pas servie) — à servir explicitement.
+- **Politique de confidentialité** (T1, Testing Library + axe) : route lazy chargée, lien du pied de
+  page (un `<a>` nommé « Confidentialité et données », plus aucun `<p class="cursor-pointer">`) ;
+  chaque traitement du tableau § 11 rendu (une section par ligne, `it.each` sur le contenu pur de
+  `privacy-policy.ts`) ; mention « pas un avis juridique » ; tant qu'une valeur fournie par
+  l'utilisateur manque, la page ne s'affiche pas avec un texte inventé : `CONTROLLER` est un type
+  dont les champs sont requis (le build échoue sans eux — contrainte encodée dans le type, pas de
+  valeur de repli). Test de cohérence : les clés `localStorage` citées sont exactement celles des
+  constantes du code (import des constantes, pas de recopie), les durées citées viennent des
+  constantes du code (invitation en attente 1 h, ticket d'envoi 3 h, lien magique 10 min, session 7 jours).
+- **Hors suite** (fin T9) : clavier, 1280 et 375 px, bundle (≤ 3 kB), chunk `messages` absent du
+  chargement initial ; `0012` répétée sur branche Neon jetable (workflow `db-migrate`, cible
+  `repetition` ; purger d'abord les branches `preview/*` des PR fusionnées), puis appliquée en
+  production **avec l'accord de l'utilisateur et avant fusion** ; après fusion, premier passage de
+  `messages-retention` lancé à la main (`workflow_dispatch`) et sa sortie relue.
+
+### Tranches
+
+Ordre : la tranche 1 (politique de confidentialité) est **indépendante** de la messagerie — ni
+migration, ni serveur, ni dépendance aux tranches suivantes — et part **en premier** : elle comble
+un manque existant (traitements déjà en production sans politique) et peut être livrée seule, dans
+sa propre PR si l'utilisateur le souhaite. Elle ne décrit que l'existant ; la section « Messagerie
+interne » n'est ajoutée qu'en tranche 9, quand la messagerie est livrée (une politique ne décrit
+pas un traitement qui n'existe pas encore). Elle est **bloquée** par les valeurs que seul
+l'utilisateur peut fournir (§ 10).
+
+- **Tranche 1 — politique de confidentialité (front, sans migration)** : `privacy-policy.ts`
+  (contenu pur, `CONTROLLER` fourni par l'utilisateur), `PrivacyPage`, route `confidentialite`
+  (`loadComponent`), lien du pied de page (`app.html`, `RouterLink` dans `app.ts`). **Fin** : CA11
+  (hors section messagerie) ; axe, 1280 / 375 px ; bundle initial inchangé à ± 1 kB (route lazy,
+  lien seul dans le shell).
+- **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : `0012` (les deux
+  tables, une seule migration), `message.model.ts` (ouverture, envoi, fil sans citation résolue),
+  `MessageStore` (`open`, `header`, `page`, `send`) mémoire + Drizzle, `CoMembership`, `pairOf`,
+  vues, `POST /api/conversations`, `GET` / `POST /api/conversations/:id/messages`, budget
+  `message`, branchement `compose.ts` / `test-app.ts`. **Fin** : CA1 et CA6 côté serveur (refus
+  identiques, bornes, lecture seule calculée), CA3 côté serveur hors lecture ; `pnpm check:quick`
+  vert.
+- **Tranche 3 — mes conversations et les non-lus (serveur)** : `list` (`LATERAL`, curseur),
+  `markRead`, `unreadCount`, `clampReadMark`, `unread-messages.model.ts`, `GET /api/conversations`,
+  `PUT /api/conversations/:id/read`, `GET /api/messages/unread`. **Fin** : CA2, CA3 (marqué lu) et
+  CA5 côté serveur ; aucun N+1 (une instruction pour la liste).
+- **Tranche 4 — citer une recette (serveur)** : `RecipeStore.listVisibleAmong` (mémoire + Drizzle,
+  test de type), contrôle à l'envoi, `CitationSchema`, `recipes` du fil, garde d'inventaire,
+  `message-citations.spec.ts`. **Fin** : CA4 côté serveur.
+- **Tranche 5 — supprimer, effacement du compte, conservation (serveur + exploitation)** : `remove`,
+  `DELETE …/messages/:messageId`, `eraseParticipant` + étape d'`eraseAccountData`,
+  `retentionCutoffs`, `purge`, `runRetention`, `scripts/purge-expired-messages.mts`,
+  `.github/workflows/messages-retention.yml`. **Fin** : CA7 et CA8 côté serveur (utilisateur et
+  admin) ; CA9 complet côté serveur.
+- **Tranche 6 — « Messages » et la pastille (front)** : `UnreadMessagesGateway` + HTTP (racine),
+  `unreadBadge`, `UnreadMessagesStore`, `MessagesLink` dans la navbar, icônes, routes `/messages`
+  lazy + garde, `MessagesGateway` (`list`), `toConversationRow`, `ConversationsFacade`,
+  `ConversationsPage`, `ConversationList`, rubrique du compte, déplacement de `relative-time.ts`.
+  **Fin** : CA2 et CA5 côté UI (visiteur redirigé puis ramené) ; bundle initial mesuré.
+- **Tranche 7 — ouvrir, lire et écrire une conversation (front)** : `open`, `thread`, `send`,
+  `markRead`, `NewConversationFacade` / `NewConversationPage`, état du fil, `ConversationFacade`,
+  `ConversationPage`, `MessageThread`, `MessageItem`, `MessageComposer`, `ReadOnlyNotice`, mise à
+  jour de la pastille à la lecture, lien « Écrire » des groupes. **Fin** : CA1, CA3 et CA6 côté UI.
+- **Tranche 8 — citer une recette (front)** : `pickableRecipes`, `RecipePickerDialog`, puce du
+  composeur, `CitedRecipe` (carte → fiche, mention neutre), erreur 422 rattachée au champ. **Fin** :
+  CA4 côté UI.
+- **Tranche 9 — supprimer, section messagerie de la politique et finitions (front)** : `remove`,
+  `messageDeletionRequest`, confirmation, toasts, section « Messagerie interne » de
+  `privacy-policy.ts` (et ligne « Messagerie » des tableaux de conservation du § 11) ; axe et
+  clavier de bout en bout, 1280 / 375 px, bundle. **Fin** : CA7 côté UI, CA8 (texte), CA10, CA11
+  complet ;
+  `pnpm check` complet vert ; puis, **avec l'accord de l'utilisateur et avant fusion**, `0012`
+  répétée sur branche Neon jetable et appliquée en production (CA9) ; premier passage de la purge
+  lancé à la main après fusion — étapes d'exploitation, hors agents.
+
+### 9. Risques & retour arrière
+
+- **Tâche planifiée hors CI** : le script et le workflow ne tournent ni en CI (PGlite) ni avant
+  fusion (`schedule:` et `workflow_dispatch` d'un nouveau fichier n'existent que sur la branche par
+  défaut) ; preuve par `runRetention` testé, puis premier passage manuel après fusion. GitHub peut
+  retarder un `schedule:` ; un dépôt rendu public désactiverait la tâche après 60 jours sans
+  activité (dépôt privé vérifié le 2026-11-16). Coût de la relecture : `6 × h` invocations Vercel
+  par personne et par jour (`h` = heures d'onglet visible), chacune lisant session et compte en
+  base. Relecture en échec silencieuse par décision (pastille possiblement périmée jusqu'à 10 min).
+- **Journal d'erreur** : `onError` journalise l'erreur complète ; une erreur Drizzle porte les
+  paramètres de la requête, donc potentiellement le texte d'un message (dette existante, déjà vraie
+  pour les commentaires) ; les bornes Zod rendent une violation de `CHECK` improbable. Non traité
+  ici. **Retour arrière** : migration additive, sûre en avant ; replier le code fait disparaître la
+  messagerie sans fuite (tables ignorées) ; désactiver le workflow si l'on replie durablement ;
+  retirer les tables exige une migration dédiée, destructive. Migration annoncée et appliquée
+  **avant** fusion (incident PR #11).
+- **Calibrations validées par l'utilisateur le 2026-11-16** ; pari restant : le débit `message` est
+  **par IP** (limiteur existant) : un foyer derrière une même box partage 30
+  ouvertures + envois par minute. La marque de lecture vient du client (`through`, bornée par
+  l'horloge serveur) : deux messages dans la même milliseconde que la marque peuvent être comptés
+  lus sans avoir été affichés (négligeable).
+
+### 10. Questions ouvertes pour l'utilisateur
+
+Réponses du 2026-11-16 intégrées (Décisions, CA8, CA11, § 4, § 6, tranches) : politique complète,
+conversation effacée pour les deux à la suppression d'un compte, citation depuis le formulaire
+d'envoi seulement, réglages validés, suppression de ses messages en lecture seule, rubrique
+« Messages » dans l'espace compte.
+
+**Valeurs que seul l'utilisateur peut fournir** (bloquantes pour la tranche 1 ; aucune n'est
+inventée, aucune valeur de repli) :
+
+1. **Responsable de traitement** : nom (personne physique ou morale), statut (particulier,
+   association, entreprise), et, pour une personne morale, forme et numéro d'immatriculation.
+2. **Adresse postale** du responsable de traitement (ou décision explicite de ne publier qu'une
+   adresse électronique, à assumer au regard de vos obligations).
+3. **Contact pour exercer ses droits** : adresse électronique (et, si vous le souhaitez, un
+   formulaire) ; délai de réponse que vous vous engagez à tenir (le RGPD fixe un mois au plus).
+4. **Délégué à la protection des données** : en avez-vous désigné un ? Si oui, ses coordonnées.
+5. **Éditeur et hébergeur** (mentions légales, si vous les placez sur la même page) : nom et
+   coordonnées de l'éditeur, directeur de la publication ; hébergeur (Vercel Inc. : adresse à
+   confirmer par vous depuis vos documents contractuels).
+6. **Régions effectives** des sous-traitants, non établies par le dépôt : région du projet Neon
+   (l'exemple `eu-central-1` de `.env.example` n'est qu'un exemple) ; région d'envoi Resend ;
+   juridiction du bucket R2 en production (le dépôt la suggère européenne, cf. § 11 — à confirmer).
+7. **Durée de conservation des journaux Vercel** de votre offre (journaux de requêtes, journal de
+   sécurité JSON) — dépend du plan souscrit.
+8. **Base légale** retenue pour chaque traitement (proposition à valider : exécution du service
+   pour compte, recettes, groupes, messagerie ; intérêt légitime pour journaux de sécurité et
+   limitation de débit).
+9. **Encadrement des transferts hors UE** (Resend, Google, Vercel si applicable) : mécanisme que
+   vous invoquez (clauses contractuelles types, Data Privacy Framework…) d'après vos contrats.
+10. **Autorité de contrôle** à citer (CNIL si vous êtes établi en France) et pays d'établissement.
+11. **Date d'entrée en vigueur** et numéro de version de la politique.
+12. **Décisions sur trois écarts relevés dans le code** (§ 11) : conservation sans limite des
+    lignes de `rate_limits` (IP en clair dans la clé) ; absence d'export des données (droit à la
+    portabilité non outillé — déclarer « sur demande au contact » ?) ; jetons OAuth Google stockés
+    en base (`accounts.access_token`, `refresh_token`, `id_token`, comportement par défaut de
+    Better Auth). Chacun peut rester tel quel (déclaré honnêtement) ou faire l'objet d'une spec.
+
+### 11. Politique de confidentialité (CA11, tranches 1 et 9)
+
+**Texte informatif, pas un avis juridique** : la page le dit en tête ; le contenu ci-dessous est un
+inventaire **technique** établi depuis le code et la configuration au 2026-11-16 (`3770c02`), que
+l'utilisateur valide et complète (§ 10).
+
+**Architecture** : `src/app/features/legal/domain/privacy-policy.ts` porte le contenu en données
+pures (`readonly`, sections, lignes de traitement `{ données, finalité, destinataires, durée }`) et
+`CONTROLLER` (type à champs requis, valeurs fournies par l'utilisateur : la page ne compile pas
+sans elles). `PrivacyPage` (présentationnelle, `<section aria-labelledby>` + `h1` « Confidentialité
+et données », `h2` par section, tableaux `<table>` avec `<caption>` et `<th scope>` ; sous 640 px,
+une liste de définitions par traitement plutôt qu'un tableau qui déborderait). Les clés de
+stockage et les durées sont importées des constantes du code, jamais recopiées (le test de
+cohérence du § 8 casse si le code change sans la politique). Aucun HTTP, aucun stockage :
+`features/legal` reste sans `infra/`.
+
+**Inventaire des traitements** (sources vérifiées entre parenthèses) :
+
+| Traitement                                           | Données                                                                                                                                                                                                                                                        | Destinataires / sous-traitants                                                                                                                     | Conservation établie par le code                                                                                                              |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compte (Better Auth, `server/auth/auth.ts`)          | nom, email, vérification de l'email, photo de profil, rôle, dates de création / mise à jour ; mot de passe haché (email + mot de passe)                                                                                                                        | Neon (base)                                                                                                                                        | jusqu'à la suppression du compte                                                                                                              |
+| Connexion Google (si `GOOGLE_CLIENT_ID` configuré)   | identifiant du compte Google, jetons OAuth (accès, rafraîchissement, identité) et portée, stockés dans `accounts`                                                                                                                                              | Google (fournisseur d'identité), Neon                                                                                                              | jusqu'à la suppression du compte ou de la liaison                                                                                             |
+| Lien magique, vérification d'email, réinitialisation | adresse email ; jeton (lien magique haché, 10 min ; réinitialisation 1 h, défaut Better Auth)                                                                                                                                                                  | Resend (envoi), Neon                                                                                                                               | durée de validité du jeton ; purge des lignes expirées non établie (à vérifier au GREEN)                                                      |
+| Double authentification (TOTP)                       | secret et codes de secours chiffrés, compteur d'échecs                                                                                                                                                                                                         | Neon                                                                                                                                               | jusqu'à désactivation ou suppression du compte                                                                                                |
+| Sessions                                             | jeton (cookie `HttpOnly`, préfixe `rf`, `Secure` hors local), adresse IP, agent utilisateur, dates                                                                                                                                                             | Neon                                                                                                                                               | 7 jours (défaut Better Auth, `session.expiresIn` non configuré) ; révocables depuis « Sécurité »                                              |
+| Envois d'emails limités                              | empreinte SHA-256 de l'adresse (jamais l'adresse en clair), compteur                                                                                                                                                                                           | Neon (`rate_limits`)                                                                                                                               | **sans limite** (ligne réécrite, jamais purgée) — écart § 10                                                                                  |
+| Limitation de débit des requêtes                     | adresse IP dans la clé `bucket:IP`, compteur, fenêtre                                                                                                                                                                                                          | Neon (`rate_limits`)                                                                                                                               | **sans limite** — écart § 10                                                                                                                  |
+| Recettes                                             | contenu saisi ou importé depuis une URL, auteur, visibilité (publique, groupe, privée), masquage                                                                                                                                                               | Neon ; membres du groupe, auteur ou public selon la visibilité ; administration (modération)                                                       | jusqu'à suppression de la recette ou du compte                                                                                                |
+| Photos (recettes, profil)                            | fichier image, inventaire des envois (propriétaire, type, taille)                                                                                                                                                                                              | Cloudflare R2 (stockage ; bucket en juridiction UE d'après la CSP `connect-src *.eu.r2.cloudflarestorage.com` de `vercel.json`, à confirmer), Neon | jusqu'à suppression ; envoi non associé expiré après 3 h ; une photo est lisible par quiconque détient son adresse (risque accepté, ADR-0019) |
+| Images externes                                      | une recette importée peut afficher une image hébergée par un site tiers : le navigateur la charge depuis ce site (CSP `img-src https:`)                                                                                                                        | site tiers concerné                                                                                                                                | —                                                                                                                                             |
+| Commentaires, votes, favoris                         | texte et type du commentaire, vote ±1, favoris                                                                                                                                                                                                                 | Neon ; lecteurs de la recette                                                                                                                      | jusqu'à suppression ou suppression du compte                                                                                                  |
+| Groupes et invitations                               | nom, description, membres, rôle, date d'adhésion ; empreinte SHA-256 du jeton d'invitation                                                                                                                                                                     | Neon ; membres du groupe                                                                                                                           | jusqu'à départ, suppression du groupe ou du compte ; lien d'invitation 1, 7 ou 30 jours                                                       |
+| Administration                                       | rôle, suspension (motif, échéance), masquage de contenus ; journal d'audit (action, identifiants opaques)                                                                                                                                                      | Neon ; journaux Vercel                                                                                                                             | compte : jusqu'à suppression ; journaux : durée Vercel (§ 10)                                                                                 |
+| Journaux serveur                                     | méthode et chemin de chaque requête, erreurs ; journal de sécurité JSON (action, issue, identifiant opaque du compte, jamais email ni IP)                                                                                                                      | Vercel (journaux)                                                                                                                                  | durée de votre offre Vercel (§ 10)                                                                                                            |
+| Messagerie (tranche 9)                               | messages, recette citée, dates, état de lecture                                                                                                                                                                                                                | Neon ; le correspondant                                                                                                                            | 1 an (date anniversaire), effacée avec le compte de l'un des participants                                                                     |
+| Stockage du navigateur                               | `localStorage` : favoris d'un visiteur (`recetteflix_favorites_v1`), profil « Qui cuisine ce soir ? » (`recetteflix_active_profile_v1`), jeton d'invitation en attente (`recetteflix_pending_invitation_v1`, 1 h au plus) ; cookie de session seul cookie posé | navigateur de la personne                                                                                                                          | jusqu'à effacement par la personne ; invitation 1 h                                                                                           |
+
+- **Ce qui n'existe pas** (vérifié, à dire) : aucun cookie ni outil de mesure d'audience, aucune
+  police ni script tiers (CSP `script-src 'self'`, `font-src 'self'`), aucune publicité, aucune
+  notification par email hors comptes (vérification, réinitialisation, lien magique, changement
+  d'adresse).
+- **Hébergement** : fonctions Vercel en région `fra1` (`vercel.json`) ; régions Neon et Resend :
+  valeurs utilisateur (§ 10).
+- **Droits** (sections de la page) : accès et rectification (espace « Mon compte » : nom, email,
+  photo) ; effacement (suppression du compte, « Sécurité », effacement complet décrit par
+  ADR-0009 : recettes, photos, favoris, votes, commentaires, groupes transmis ou supprimés,
+  messages) ; opposition / limitation / portabilité : par le contact fourni (aucun export
+  automatique, § 10) ; réclamation auprès de l'autorité de contrôle (§ 10).
+- **Liens** : depuis le pied de page (toutes les pages) ; la page n'exige pas de session.

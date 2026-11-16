@@ -50,6 +50,11 @@ groupe reste l'objet de la spec 015.
     titre de la copie identique (le badge suffit) ; après la copie, on reste sur la fiche de
     l'originale ; « Mes recettes » et la page du groupe montrent la copie à leur prochaine
     lecture ; copier une recette de groupe vers un autre groupe reste hors périmètre.
+- 2026-11-16, après la mise en production de CA13 (constat : les 9 recettes du catalogue sont des
+  démonstrations sans auteur, aucune action « Copier dans un groupe » n'apparaît) :
+  - **tout membre connecté** peut copier une **recette de démonstration** publique non masquée
+    dans l'un de ses groupes ; la copie lui appartient ;
+  - les recettes publiques **des autres membres** restent non copiables (RGPD, § 10 maintenu).
 
 ### Critères d'acceptation
 
@@ -103,9 +108,23 @@ groupe reste l'objet de la spec 015.
   choisit « Copier dans un groupe » puis l'un de ses groupes. Une **nouvelle** recette, réservée à
   ce groupe, reprend le contenu et la photo de l'originale ; l'originale reste publique et
   inchangée, avec ses commentaires, votes et favoris (la copie n'en a aucun). Les deux vivent
-  ensuite indépendamment : supprimer l'une ne touche ni l'autre ni sa photo. Les recettes de
-  démonstration, celles d'autrui, les recettes masquées, de groupe ou privées ne se copient pas ;
-  un groupe dont l'auteur n'est pas membre est refusé comme en CA1, sans révéler son existence.
+  ensuite indépendamment : supprimer l'une ne touche ni l'autre ni sa photo. Les recettes
+  d'autrui (hors démonstration, cf. CA14), les recettes masquées, de groupe ou privées ne se
+  copient pas ; un groupe dont l'auteur n'est pas membre est refusé comme en CA1, sans révéler son
+  existence.
+- **CA14 — Copier une recette de démonstration dans un groupe** (2026-11-16, après mise en
+  production : le catalogue ne contient que des démonstrations, CA13 n'offrait donc rien) : sur la
+  fiche d'une recette de démonstration (sans auteur) publique non masquée, **toute personne
+  connectée**, administration comprise, voit la phrase « Visible de tous » et « Copier dans un
+  groupe », avec le même dialogue, les mêmes refus et le même toast que CA13. La copie est une
+  nouvelle recette réservée au groupe choisi, dont la personne qui copie est l'**autrice** (elle la
+  voit dans « Mes recettes », peut la rendre publique ou la supprimer, et la copie devient privée
+  si elle quitte le groupe, CA7) ; elle reprend le contenu et l'adresse de la photo de la
+  démonstration, qui reste inchangée. Un visiteur ne voit pas l'action ; une personne sans groupe
+  la voit et le dialogue l'invite à rejoindre ou créer un groupe. La fiche ne révèle aucune
+  identité : elle sait seulement si la personne peut copier. Les refus de CA13 pour les recettes
+  des autres membres (403), masquées, de groupe ou privées sont inchangés ; une démonstration
+  masquée reste introuvable (404) pour un membre ordinaire. Sans migration.
 
 ### Hors périmètre
 
@@ -115,6 +134,8 @@ groupe reste l'objet de la spec 015.
 - Écran « Modifier une recette » (spec dédiée) ; seule la visibilité change ici.
 - Photos servies par l'API après contrôle d'accès.
 - Chat de groupe (spec 015), modération des groupes par l'administration.
+- Copie d'une recette publique d'un autre membre (RGPD, § 10) ; seule la démonstration, sans
+  auteur, fait exception (CA14). Mise à jour d'une copie quand sa démonstration est modifiée.
 
 ## Plan technique
 
@@ -638,10 +659,18 @@ le sprite (aucun `pnpm icons:build`).
   balayage et garde d'inventaire. Sans migration (§ 10). **Fin** : CA13 côté serveur, cycle de vie
   des deux photos prouvé (suppression de l'une, effacement du compte).
 - **Tranche 10 bis — copier depuis la fiche (front)** : `visibilityActions` (pur), panneau offert à
-- **Correctifs de revue (points 1 et 2 de la `## Review code`)** : GREEN serveur complet 2764 passed / 2764 total (PGlite compris ; front 2674 / 2674, `check:quick` exit 0) · `duplicate` vérifie `uploads.claim(…)` comme `attach` : réclamation refusée → ligne de la copie retirée, `unavailable`, aucun `storage.copy` · refactor : `picking` du panneau typé `Exclude<VisibilityAction, 'publish'> | null` (le type exporté gagne son consommateur, redéfinition littérale `'reserve' | 'copy'` retirée). Bundle initial 602,48 kB, inchangé.
   l'auteur d'une recette publique non masquée, `ReserveDialog` renommé `GroupPickerDialog` et
   paramétré, `RecipeVisibilityGateway.copyToGroup`, `RecipeVisibilityFacade.copyToGroup`,
   `RecipeService.addRecipe`, notices. **Fin** : CA13 côté UI ; axe, clavier, 1280 / 375 px, bundle.
+- **Tranche 11 — copier une recette de démonstration dans un groupe (serveur + front)** : une seule
+  tranche verticale (un comportement : un membre copie une démonstration depuis la fiche), l'action,
+  le dialogue, la facade et `duplicate` existent déjà. `copyRefusal` / `copyDecision(found, viewer)`
+  (pur, démonstration autorisée à toute personne connectée), route sans `writeAsAuthor` (problèmes
+  404 / 403 partagés), `canCopy` dans la vue (`toRecipeView`, `RecipeSchema`), `visibilityActions`
+  sur `canCopy`, builder `canCopy: false` par défaut. Sans migration (§ 11). **Fin** : CA14 ; refus
+  de CA13 inchangés pour les recettes de membres ; cycle de vie de la photo de démonstration prouvé
+  (suppression de la copie, de la démonstration, effacement du compte) ; axe, 1280 / 375 px,
+  bundle.
 
 ### 9. Risques & retour arrière
 
@@ -678,7 +707,8 @@ photo passe par l'inventaire `uploads` existant (ADR-0011).
   - Recette d'autrui exclue : la copie appartiendrait à celui qui copie, photo comprise ; l'auteur
     qui efface son compte (ADR-0009, `eraseAllOf`) laisserait son contenu et sa photo vivre sous un
     autre compte (RGPD), et la règle « écriture réservée à l'auteur » tomberait. Recette de
-    démonstration exclue : personne n'en est l'auteur (`decideWrite`). L'admin non auteur est
+    démonstration exclue : personne n'en est l'auteur (`decideWrite`) — **révisé le 2026-11-16 par
+    CA14 et le § 11** : toute personne connectée copie une démonstration. L'admin non auteur est
     traité comme tout non-auteur (403) : la modération ne copie pas.
   - Recette de groupe ou privée exclue (409 `RECIPE_NOT_PUBLIC`) : la privée se réserve (CA6), la
     copie d'une recette de groupe vers un autre groupe contournerait « un seul groupe, sinon
@@ -875,6 +905,181 @@ ifMatch: head.etag })`. `copied` ⇒ `attached` ; `source-missing` / `source-cha
 - Retour arrière : code seul, sans état nouveau ; une copie est une recette de groupe ordinaire avec
   une photo inventoriée, qu'un repli vers T9 bis laisse intacte et cohérente. Le repli vers un
   déploiement antérieur à 014 reste proscrit (ADR-0019).
+
+### 11. Copie d'une recette de démonstration dans un groupe (CA14, tranche 11)
+
+Décision consignée en second amendement d'ADR-0019 (« Amendement — copie d'une recette de
+démonstration ») : elle ouvre une écriture à un non-auteur et ajoute un droit à la vue publique.
+Aucune migration.
+
+**Faits vérifiés dans le code**
+
+- Démonstration ⇔ `ownerId === null` : c'est déjà la définition du serveur (`isAuthor`,
+  `server/recipes/authorization.ts` ; `removeRecipe`). Aucune recette de membre ne peut devenir sans
+  auteur : `recipes.owner_id` est en `ON DELETE CASCADE` (`0003_recipes_owner.sql`), l'effacement
+  d'un compte supprime ses recettes ; `recipes_restricted_owner_check` (`0011`) impose qu'une recette
+  sans auteur soit **publique**. Une démonstration n'est donc jamais de groupe ni privée.
+- Photo d'une démonstration : toujours une adresse **externe** (`initial-recipes.ts` :
+  `images.unsplash.com`, `assets.afcdn.com`), et la modération refuse toute photo hébergée sur une
+  démonstration (`HOSTED_PHOTO_UNSUPPORTED`, `moderation-routes.ts`).
+- `PhotoLibrary.duplicate(copieur, 'recipe', url)` rend `kept` **sans appel au stockage** pour une
+  adresse externe (`hostedPhotoAt` nul) comme pour une adresse hébergée non inventoriée au nom du
+  copieur (`ownedUpload` absent). Aucun changement de `photo-library.ts`.
+- Chemins de suppression, tous sans effet sur la photo d'une démonstration ou de sa copie :
+  suppression de la copie et remplacement de sa photo → `discard(copieur, url)` ne supprime que ce
+  que le copieur possède (`ownedUpload`), donc rien ; effacement du compte du copieur →
+  `eraseAllOf` ne parcourt que ses lignes `uploads`, et la copie part par cascade ; suppression de
+  la démonstration par l'admin → `removeRecipe` n'appelle pas `discard` quand `ownerId` est nul.
+  Hypothèse future (démonstration à photo hébergée sans inventaire) : `kept`, mêmes garanties.
+- La vue publique ne porte aucun auteur (`toRecipeView` → `RecipeSchema.parse` écarte `ownerId`) ;
+  la fiche ne sait aujourd'hui qu'`canEdit`, faux pour tout le monde sur une démonstration.
+- Le catalogue est relu à chaque changement de session (`RecipeService`, clé `viewerKey()`) : un
+  droit calculé par lecteur s'y met à jour à la connexion et à la déconnexion, comme `canEdit`.
+
+**Décisions tranchées**
+
+- **Serveur : une autorisation propre à la copie, `writeAsAuthor` intact.** La règle d'écriture
+  (`decideWrite`, auteur seul) reste celle de `PUT`/`DELETE /api/recipes/:id` et de
+  `PUT …/visibility` : une démonstration y reste refusée à tous (403). Élargir `decideWrite`
+  rendrait les démonstrations modifiables, supprimables et publiables par n'importe qui. La route de
+  copie cesse d'appeler `writeAsAuthor` et décide par une fonction pure de `recipe-copy.ts` :
+  - `copyRefusal(recipe: StoredRecipe, viewer: Viewer): CopyRefusal | null`, avec
+    `CopyRefusal = 'forbidden' | 'not-public' | 'hidden'`, dans cet ordre :
+    `forbidden` si le lecteur n'est pas connecté, ou n'est ni l'auteur (`isAuthor`) ni devant une
+    démonstration (`recipe.ownerId === null`, prédicat local `isDemo`) ; puis `not-public` ; puis
+    `hidden`. L'ordre « 403 avant 409 » de CA13 est conservé pour les recettes de membres.
+  - `copyDecision(found: StoredRecipe | null, viewer: Viewer): CopyDecision`, avec
+    `CopyDecision = { kind: 'not-found' } | { kind: CopyRefusal } | { kind: 'copyable'; content }`
+    (contenu par `CreateRecipeSchema.parse`, inchangé). Remplace la signature de T10.
+  - La route lit `store.getById(id, readScopeOf(viewer))` puis `copyDecision` ; `not-found` et
+    `forbidden` répondent par les **mêmes** problèmes que `writeAsAuthor` : les deux corps sont
+    extraits de `write-as-author.ts` en fonctions exportées (`recipeNotFound(c)`,
+    `authorOnly(c)`), consommées par `writeAsAuthor` et par la route (deux sites, corps identiques
+    par construction ; le test « refus identique à `PUT` » de T10 le vérifie déjà).
+  - Contrainte variable (l'auteur est une donnée) → garde runtime dans une fonction pure, pas de
+    type.
+- **Qui possède la copie : le copieur.** `createdIn` est inchangé :
+  `store.createInGroup(content, viewer.id, groupId)` — adhésion relue sous le verrou du groupe (422
+  `GROUP_UNAVAILABLE` identique à CA1 pour un groupe inconnu, d'autrui ou quitté). Le copieur en
+  est l'auteur :
+  `canEdit`, « Mes recettes », publication (CA5), suppression, CA7 (copie rendue privée à son
+  départ) et effacement de son compte (cascade) s'appliquent comme à toute recette de groupe.
+  Le contenu de démonstration est un contenu de l'application (fichier versionné, sans donnée
+  personnelle) : l'objection RGPD du § 10 ne s'y applique pas.
+- **Photo : adresse reprise telle quelle** (`kept`), aucune opération de stockage, aucun coût R2.
+  Une démonstration n'ayant jamais de photo hébergée, `PHOTO_UNAVAILABLE` est inatteignable sur ce
+  chemin.
+- **Administration : traitée comme tout membre connecté pour une démonstration** (décision
+  « tout membre connecté »). Elle copie une démonstration non masquée dans un de ses groupes ;
+  elle reste refusée (403) sur la recette publique d'un autre membre (« la modération ne copie
+  pas », § 10). Démonstration masquée : l'admin la lit (`unrestricted`) → 409 `RECIPE_HIDDEN` ;
+  un membre ordinaire ne la lit pas → 404, corps identique à une recette inconnue.
+- **Masquage, débit : inchangés.** La copie naît non masquée ; budget `recipe-visibility` 10/min
+  partagé avec `PUT …/visibility` ; visiteur → 401 (`requireUser`, après le débit, comme T10).
+- **Front : un droit `canCopy` calculé par le serveur dans la vue**, pas un fait `isDemo`.
+  - `RecipeSchema` gagne `canCopy: z.boolean()` (requis, comme `canEdit` : « ce que le lecteur a le
+    droit d'en faire ») ; `toRecipeView` pose `canCopy: copyRefusal(recipe, viewer) === null`. Le
+    serveur reste seul juge : la même fonction pure décide la route et la vue, le front ne
+    réimplémente ni la règle de l'auteur, ni celle de la démonstration, ni le masquage.
+  - Aucune identité : `canCopy` vaut faux pour un visiteur, vrai pour l'auteur d'une publique non
+    masquée et pour toute personne connectée devant une démonstration non masquée. Un membre déduit
+    au plus « cette recette publique n'a pas d'auteur » ; la vue ne porte toujours ni identifiant
+    ni nom d'auteur.
+  - Rejeté — `isDemo: boolean` exposé : le front devrait croiser ce fait avec la session (connue
+    du shell, pas de `visibilityActions`) et dupliquer la règle de masquage ; deux juges pour un
+    droit. Rejeté — exposer `ownerId` : fuite d'identité (§ 6, ADR-0017).
+  - `visibilityActions(recipe: Pick<Recipe, 'canEdit' | 'canCopy' | 'visibility'>)` :
+    privée → `canEdit ? ['publish', 'reserve'] : []` ; groupe → `canEdit ? ['publish'] : []` ;
+    publique → `canCopy ? ['copy'] : []`. `hiddenAt` sort de la signature (le masquage est déjà
+    dans `canCopy`). La condition de la fiche (`visibilityActions(r).length > 0`) et le panneau
+    sont **inchangés** : une démonstration non masquée, ouverte par une personne connectée, montre
+    le panneau « Visibilité » avec « Visible de tous » et « Copier dans un groupe ».
+  - **Visiteur** : `canCopy` faux → aucun panneau (et le catalogue relu à la connexion fait
+    apparaître l'action sans recharger la page). **Membre sans groupe** : le bouton est offert
+    (savoir s'il a des groupes coûterait une lecture à chaque ouverture de fiche) ; le dialogue
+    montre l'aide existante « Rejoignez ou créez un groupe pour partager une recette en privé. »
+    avec son lien vers `/groupes`, contrat T8 inchangé.
+  - Après la copie : comportement de T10 bis (on reste sur la démonstration, toast « Recette copiée
+    dans « X ». », copie en tête du catalogue avec son badge, focus rendu au bouton).
+
+**Fichiers**
+
+| Fichier                                                                    | Action   | Rôle                                                                                                                                                                   |
+| -------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/recipes/recipe-copy.ts` (+ spec)                                   | modifier | `copyRefusal`, `isDemo` (local), `copyDecision(found, viewer)` avec `not-found` et `forbidden`.                                                                        |
+| `server/recipes/write-as-author.ts`                                        | modifier | `recipeNotFound(c)`, `authorOnly(c)` exportés, réutilisés par `writeAsAuthor` (comportement inchangé).                                                                 |
+| `server/recipes/recipe-copy-routes.ts`                                     | modifier | `getById` sous `readScopeOf(viewer)` + `copyDecision` à la place de `writeAsAuthor` ; `createdIn` inchangé.                                                            |
+| `server/recipes/recipe-view.ts`                                            | modifier | `canCopy: copyRefusal(recipe, viewer) === null`.                                                                                                                       |
+| `src/app/core/models/recipe.model.ts` (+ spec)                             | modifier | `RecipeSchema.canCopy: z.boolean()`.                                                                                                                                   |
+| `src/app/features/recipe-visibility/domain/visibility-actions.ts` (+ spec) | modifier | Copie offerte selon `canCopy` ; `hiddenAt` retiré du `Pick`.                                                                                                           |
+| `src/app/features/recipes/testing/recipe.builder.ts`                       | modifier | `aRecipe` : `canCopy: false` par défaut (un builder n'accorde aucun droit en silence) ; `aGroupRecipe` / `aPrivateRecipe` posent `canCopy: false` (invariant serveur). |
+| Harnais (qa)                                                               | modifier | `visibility-fiche.ts` : `publishedFrom` pose `canCopy: true` (vue servie à l'autrice après publication) ; fixture de démonstration copiable.                           |
+
+Aucun changement : `photo-library.ts`, `authorization.ts` (`decideWrite`, `isAuthor`),
+`app.ts`, `recipe-detail-modal.ts`, `recipe-visibility-panel.ts`, `group-picker-dialog.ts`, la facade,
+la gateway, les notices.
+
+**API**
+
+| Route                          | Changement                                                                                                                                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/recipes/:id/copies` | Démonstration publique non masquée + personne connectée → 201 (copie à son nom, `imageUrl` identique). Démonstration masquée → 404 (membre) / 409 `RECIPE_HIDDEN` (admin). Recettes de membres : 401, 403, 404, 409, 422, 429 **inchangés**. |
+| Toute réponse `Recipe`         | Champ `canCopy` ajouté (catalogue, fiche, recherche, similaires, page du groupe, « Mes recettes », modération, réponses d'écriture). Producteur unique : `toRecipeView`.                                                                     |
+
+**Réactivité, a11y** : aucun nouveau signal, aucun nouvel élément ; bouton, dialogue, textes,
+toasts, focus et contrastes de T10 bis. `canCopy` arrive par les lectures existantes.
+
+**Tests (contrat pour `qa`)**
+
+- Pur, `copyRefusal` / `copyDecision` (table) : autrice d'une publique → `copyable` ; démonstration
+  × membre, × admin → `copyable` (contenu de la démonstration, sans `ownerId`) ; démonstration ×
+  visiteur → `forbidden` ; publique d'autrui × membre, × admin → `forbidden` ; recette de groupe ou
+  privée d'autrui × admin → `forbidden` (avant `not-public`, inchangé) ; démonstration masquée ×
+  admin → `hidden` ; `null` → `not-found`.
+- Vue (routes de lecture) : `canCopy` vrai pour un membre et l'admin sur chaque démonstration du
+  catalogue, faux pour un visiteur ; vrai pour l'autrice sur sa publique, faux sur sa publique
+  masquée, sa recette de groupe, sa privée ; faux pour un membre sur la publique d'autrui ; faux pour
+  l'admin sur une démonstration masquée. Aucun champ d'auteur dans le corps.
+- Routes (`groupRecipesScene`) : Cléo copie une démonstration dans « Famille Martin » → 201,
+  `visibility` de groupe, `canEdit: true`, `canCopy: false`, `imageUrl` identique à la
+  démonstration, copie dans « Mes recettes » de Cléo et sur la page du groupe, démonstration
+  inchangée ; **aucune opération de stockage** (journal du stockage en mémoire vide) ; l'admin
+  copie une démonstration dans un groupe dont il est membre → 201 ; Bob vers « Famille Martin » et
+  l'Admin (membre de rien) → 422 `GROUP_UNAVAILABLE` identiques ; visiteur → 401 ; démonstration
+  masquée → 404 pour Cléo (corps identique à une recette inconnue), 409 `RECIPE_HIDDEN` pour
+  l'admin ; non-régression : `PUT`, `DELETE`, `PUT …/visibility` sur une démonstration restent 403
+  pour un membre ; tous les refus de T10 sur les recettes de membres restent verts.
+- Cycle de vie : Cléo supprime sa copie → démonstration servie avec la même `imageUrl`, aucune
+  suppression au stockage ; l'admin supprime la démonstration → copie intacte ; effacement du compte
+  de Cléo → copie disparue, démonstration intacte, aucune opération de stockage. CA7 : Cléo quitte le
+  groupe → sa copie devient privée, toujours à elle.
+- Front : `RecipeSchema` (champ requis, booléen) ; `visibilityActions` (table : `canCopy` seul ouvre
+  `copy` sur une publique, `canCopy` ignoré sur groupe et privée) ; fiche d'une démonstration
+  (`canEdit: false`, `canCopy: true`) → panneau « Visible de tous » + « Copier dans un groupe »,
+  copie de bout en bout (`POST /api/recipes/<démo>/copies`, toast, copie en tête du catalogue) ;
+  démonstration servie au visiteur (`canCopy: false`) → aucun panneau ; membre sans groupe → aide
+  « aucun groupe » avec lien ; axe (panneau d'une démonstration, dialogue ouvert).
+- **Changements de contrat** (pas des adaptations mécaniques) : `recipe-copy-routes.spec.ts`,
+  « refuse 403 sur une recette de démonstration sans autrice » devient une copie réussie (201) ;
+  `visibility-actions.spec.ts`, les lignes « publique de l'auteur » et « publique et masquée de
+  l'auteur » se décrivent par `canCopy` (vrai / faux) ; dans `recipe-visibility-panel.spec.ts` et
+  `group-picker-dialog.spec.ts`, les recettes publiques d'autrice qui attendent « Copier dans un
+  groupe » portent `canCopy: true`. **Adaptation mécanique** : fixtures littérales (hors builders)
+  qui passent par `RecipeSchema` — `canCopy` est requis.
+
+**Risques & retour arrière**
+
+- Hypothèse à vérifier avant fusion (lecture seule, par l'utilisateur) : en production,
+  `SELECT count(*) FROM recipes WHERE owner_id IS NULL` = 9 (les seules lignes sans auteur sont les
+  démonstrations ; une recette antérieure à `0003` sans auteur deviendrait copiable par tous).
+- Une copie fige le contenu de la démonstration ; une modification ultérieure par l'admin ne la
+  suit pas (copie, pas lien). La photo reste celle d'un site tiers : si l'adresse cesse de répondre,
+  la démonstration et ses copies la perdent ensemble.
+- Retour arrière : code seul. Les copies de démonstrations sont des recettes de groupe ordinaires
+  appartenant au copieur ; un repli vers T10 bis les laisse cohérentes. Au déploiement, un onglet
+  resté sur T10 bis ignore `canCopy` (clé retirée par Zod) ; au repli, un onglet resté sur T11 ne lit
+  plus les recettes (champ requis absent) jusqu'à son rechargement. Le repli vers un déploiement
+  antérieur à 014 reste proscrit (ADR-0019).
 
 ## Plan de test
 
@@ -2051,6 +2256,7 @@ renforcée : deux requêtes `POST …/copies` distinctes, aucune restée en vol,
 - **Tranche 9 bis — retour sur la page du groupe (front)** : GREEN 2606 passed / 2606 total (front ; serveur `test:server:quick` 2124 passed / 492 skipped, serveur non touché, `test:server` complet non relancé) · refactor : aucun (diff de 6 lignes : `exitCommands` calculé une fois depuis `proposedGroupId` déjà validé par `z.uuid()` et `depuis === 'groupe'`, sortie par `router.navigate(['/groupes', id])` ; lien de la section avec `depuis: 'groupe'`). Bundle initial 602,17 kB, inchangé.
 - **Tranche 10 — copier une recette publique dans un groupe (serveur)** : GREEN 2762 passed / 2762 total (serveur complet, PGlite compris ; front 2612 / 2612) · refactor : test de possession d'une photo définitive (`ownedUpload`) partagé par `discard` et `duplicate`, `release` sorti en fonction locale réutilisée par `duplicate` ; un seul `visibilityLimit` construit dans `app.ts` et passé aux deux routes. Bundle initial 602,17 → 602,23 kB (+0,06 kB : `RecipeCopyRequestSchema`, seul fichier front touché).
 - **Tranche 10 bis — copier depuis la fiche (front)** : GREEN partiel 2673 passed / 2674 total (front ; serveur : voir récap) — reste rouge `copie une seconde fois la même recette dans le même groupe` (`group-picker-dialog.spec.ts`) sur `expect(fiche.notices()).toEqual([COPIED, COPIED])` : la pile de notifications fusionne un message identique à une notice affichée (`push` de `notice-stack.ts`, épinglé par `notice-stack.spec.ts` et `notification-store.spec.ts` « message identique à une notice affichée ») ; la seconde copie relance le toast existant, la pile n'en montre qu'un (contrat de test à reprendre par qa) · refactor : `change` de la facade généralisé en `perform({ request, confirmation?, onSuccess, notice })` (trois actions) ; codes d'échec de visibilité en table (`RECIPE_NOT_PRIVATE`, `RECIPE_NOT_PUBLIC`, `RECIPE_HIDDEN`, `PHOTO_UNAVAILABLE`) ; `createRecipe` réutilise `addRecipe` ; explication de copie gardée en champ du panneau (constante à un seul site retirée). Bundle initial 602,23 → 602,48 kB (+0,25 kB : `visibilityActions` et condition de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 11,49 kB). **Vert ensuite** : oracle corrigé par qa (`[COPIED]`, notice identique relancée par la pile — spec 009 — et seconde requête `POST …/copies` prouvée), front 2674 / 2674.
+- **Correctifs de revue (points 1 et 2 de la `## Review code`)** : GREEN serveur complet 2764 passed / 2764 total (PGlite compris ; front 2674 / 2674, `check:quick` exit 0) · `duplicate` vérifie `uploads.claim(…)` comme `attach` : réclamation refusée → ligne de la copie retirée, `unavailable`, aucun `storage.copy` · refactor : `picking` du panneau typé `Exclude<VisibilityAction, 'publish'> | null` (le type exporté gagne son consommateur, redéfinition littérale `'reserve' | 'copy'` retirée). Bundle initial 602,48 kB, inchangé.
 
 ## Verify
 

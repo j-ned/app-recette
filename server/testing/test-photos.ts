@@ -1,5 +1,5 @@
 import { createPhotoLibrary } from '../images/photo-library.js';
-import { createInMemoryUploadStore } from '../images/upload-store.js';
+import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
 import { type Clock, systemClock } from '../rate-limit.js';
 import { InMemoryImageStorage } from './in-memory-image-storage.js';
 import { TEST_ORIGIN } from './test-app.js';
@@ -10,8 +10,12 @@ export const TEST_PHOTOS_BASE_URL = `${TEST_ORIGIN}/photos`;
 export function withPhotos({
   clock = systemClock,
   storage = new InMemoryImageStorage(),
-}: { readonly clock?: Clock; readonly storage?: InMemoryImageStorage } = {}) {
-  const uploads = createInMemoryUploadStore();
+  uploads = createInMemoryUploadStore(),
+}: {
+  readonly clock?: Clock;
+  readonly storage?: InMemoryImageStorage;
+  readonly uploads?: UploadStore;
+} = {}) {
   const photos = createPhotoLibrary({
     storage,
     uploads,

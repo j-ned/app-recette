@@ -260,7 +260,10 @@ export function createPhotoLibrary({
         createdAt: now,
         expiresAt: new Date(now.getTime() + TICKET_LIFETIME_MS),
       });
-      await uploads.claim({ id, ownerId, purpose, now });
+      if (!(await uploads.claim({ id, ownerId, purpose, now }))) {
+        await uploads.remove(id);
+        return unavailable();
+      }
       const key = finalKey(purpose, id, source.contentType);
       const photo: AttachedPhoto = { id, key, publicUrl: `${publicBaseUrl}/${key}` };
       const outcome = await storage

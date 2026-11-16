@@ -2,7 +2,7 @@ import { Component, DOCUMENT, computed, inject, input, signal, viewChild } from 
 import type { ElementRef } from '@angular/core';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeVisibilityGateway } from '../domain/recipe-visibility.gateway';
-import { visibilityActions } from '../domain/visibility-actions';
+import { type VisibilityAction, visibilityActions } from '../domain/visibility-actions';
 import { HttpRecipeVisibilityGateway } from '../infra/http-recipe-visibility.gateway';
 import { RecipeVisibilityFacade } from '../recipe-visibility.facade';
 import { GroupPickerDialog } from './group-picker-dialog';
@@ -94,7 +94,7 @@ export class RecipeVisibilityPanel {
   private readonly publishButton = viewChild<ElementRef<HTMLButtonElement>>('publishButton');
   private readonly copyButton = viewChild<ElementRef<HTMLButtonElement>>('copyButton');
 
-  protected readonly picking = signal<'reserve' | 'copy' | null>(null);
+  protected readonly picking = signal<Exclude<VisibilityAction, 'publish'> | null>(null);
   protected readonly actions = computed(() => visibilityActions(this.recipe()));
   protected readonly statement = computed(() => statementOf(this.recipe().visibility));
   protected readonly copyExplanation =

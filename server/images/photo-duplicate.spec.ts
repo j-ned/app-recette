@@ -4,8 +4,8 @@ import type { Clock } from '../rate-limit.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { TEST_PHOTOS_BASE_URL, withPhotos } from '../testing/test-photos.js';
 import { aNewUpload, anUploadId, photoBytes } from '../testing/upload-builder.js';
-import { type CopyOutcome, R2Failure } from './image-storage.js';
-import type { UploadId } from './upload-store.js';
+import { type CopyOutcome, type ImageStorage, R2Failure } from './image-storage.js';
+import { createInMemoryUploadStore, type UploadId, type UploadStore } from './upload-store.js';
 
 const T0 = Date.UTC(2026, 10, 9, 12, 0, 0);
 const clock: Clock = { now: () => T0 };
@@ -42,12 +42,45 @@ class FailingCopyStorage extends InMemoryImageStorage {
   }
 }
 
+/** Relève l'inventaire d'Ana au moment où la copie est demandée au stockage. */
+class InventoryWitnessStorage extends InMemoryImageStorage {
+  rowsAtCopy: readonly (readonly [UploadId, string])[] | null = null;
+
+  constructor(private readonly uploads: UploadStore) {
+    super();
+  }
+
+  override async copy(request: Parameters<ImageStorage['copy']>[0]): Promise<CopyOutcome> {
+    this.rowsAtCopy = (await this.uploads.listOwnedBy(ANA)).map(({ id, status }) => [id, status]);
+    return super.copy(request);
+  }
+}
+
+/** Inventaire en mémoire dont les réclamations sont refusées une fois `refuse()` appelé. */
+const claimsRefusable = () => {
+  const inner = createInMemoryUploadStore();
+  let refusing = false;
+  const store: UploadStore = {
+    ...inner,
+    claim: (claim) => (refusing ? Promise.resolve(null) : inner.claim(claim)),
+  };
+  return {
+    store,
+    refuse: () => {
+      refusing = true;
+    },
+  };
+};
+
 describe('PhotoLibrary.duplicate', () => {
   let photos: ReturnType<typeof withPhotos>;
   const bytes = photoBytes('webp', 180_000);
 
-  const build = (storage: InMemoryImageStorage = new InMemoryImageStorage()) => {
-    photos = withPhotos({ clock, storage });
+  const build = (
+    storage: InMemoryImageStorage = new InMemoryImageStorage(),
+    uploads: UploadStore = createInMemoryUploadStore(),
+  ) => {
+    photos = withPhotos({ clock, storage, uploads });
   };
 
   /** Photo définitive associée à une recette du membre : ligne `attached` et objet présent. */
@@ -175,6 +208,21 @@ describe('PhotoLibrary.duplicate', () => {
       ]);
     });
 
+    it('inventorie la copie, réclamée, avant d’écrire l’objet', async () => {
+      const uploads = createInMemoryUploadStore();
+      const storage = new InventoryWitnessStorage(uploads);
+      build(storage, uploads);
+      await attachedPhoto();
+
+      const result = await photos.photos.duplicate(ANA, 'recipe', SOURCE_URL);
+
+      assert(result.kind === 'attached', `copie attendue, reçu ${result.kind}`);
+      expect(storage.rowsAtCopy).toEqual([
+        [SOURCE_ID, 'attached'],
+        [result.id, 'attached'],
+      ]);
+    });
+
     it('tire une nouvelle clé à chaque copie', async () => {
       await attachedPhoto();
 
@@ -213,6 +261,20 @@ describe('PhotoLibrary.duplicate', () => {
         expect(await rowsOf()).toEqual([[SOURCE_ID, 'attached']]);
       },
     );
+
+    it('unavailable sans rien copier quand la ligne de la copie ne peut être réclamée', async () => {
+      const claims = claimsRefusable();
+      build(new InMemoryImageStorage(), claims.store);
+      await attachedPhoto();
+      claims.refuse();
+
+      const result = await photos.photos.duplicate(ANA, 'recipe', SOURCE_URL);
+
+      expect(result).toStrictEqual({ kind: 'unavailable' });
+      expect(photos.storage.operations.filter(({ op }) => op === 'copy')).toEqual([]);
+      expect(photos.storage.keys).toEqual([SOURCE_KEY]);
+      expect(await rowsOf()).toEqual([[SOURCE_ID, 'attached']]);
+    });
 
     it('relance la panne du stockage après avoir retiré la ligne de la copie', async () => {
       build(new FailingCopyStorage('throws'));

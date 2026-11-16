@@ -56,6 +56,7 @@ export const RecipeContentSchema = RecipeFieldsSchema.extend({
 /** Vue servie par l'API : le contenu, ce que le lecteur a le droit d'en faire, son masquage et son audience. */
 export const RecipeSchema = RecipeContentSchema.extend({
   canEdit: z.boolean(),
+  canCopy: z.boolean(),
   hiddenAt: z.iso.datetime().nullable(),
   visibility: RecipeVisibilitySchema,
 });

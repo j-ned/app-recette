@@ -194,3 +194,46 @@ perdre l'une l'autre.
   survivraient sous un autre compte à l'effacement du sien. Rejeté.
 - **Partager l'originale avec le groupe** (la rendre « publique et de groupe ») : contraire à
   « une recette a une seule audience » et à « publier est définitif ». Rejeté.
+
+## Amendement — 2026-11-16 : copie d'une recette de démonstration (spec 014, CA14)
+
+### Context
+
+En production, les 9 recettes du catalogue sont des démonstrations sans auteur (`owner_id` nul) :
+réservée à l'auteur, la copie de CA13 n'était offerte à personne. L'utilisateur décide que **toute
+personne connectée** copie une démonstration publique non masquée dans l'un de ses groupes, la
+copie lui appartenant ; les recettes publiques des autres membres restent non copiables (RGPD,
+alternative « copie par tout lecteur » rejetée ci-dessus, maintenue).
+
+### Decision
+
+1. **Autorisation propre à la copie** : `POST /api/recipes/:id/copies` ne passe plus par
+   `writeAsAuthor` ; une fonction pure `copyRefusal(recette, lecteur)` refuse (`forbidden`) tout
+   lecteur non connecté, ou qui n'est ni l'auteur ni devant une démonstration (`ownerId === null`),
+   puis applique `not-public` et `hidden` comme avant. `decideWrite` (modifier, supprimer, changer
+   la visibilité) reste réservé à l'auteur : une démonstration y reste refusée à tous. Les corps
+   404 / 403 sont partagés avec `writeAsAuthor`.
+2. **La copie appartient au copieur** (`createInGroup(contenu, copieur, groupe)`, inchangé) ; la
+   photo externe d'une démonstration est reprise telle quelle (`duplicate` → `kept`, aucune
+   opération de stockage).
+3. **Droit exposé dans la vue** : `canCopy` (booléen requis de `RecipeSchema`), calculé par
+   `copyRefusal(…) === null` dans `toRecipeView`. Le front offre « Copier dans un groupe » selon ce
+   seul champ ; il ne connaît ni l'auteur ni la règle.
+
+### Consequences
+
+- Démonstration ⇔ `owner_id` nul reste sûr : FK en `ON DELETE CASCADE` (aucune recette de membre
+  orpheline) et contrainte `recipes_restricted_owner_check` (une recette sans auteur est publique).
+- Aucun chemin de suppression ne touche la photo d'une démonstration ou de sa copie : `discard` ne
+  supprime que ce que le compte désigné possède, `removeRecipe` ne l'appelle pas sans auteur, et
+  la modération refuse toute photo hébergée sur une démonstration.
+- Toute réponse `Recipe` porte `canCopy` ; producteur unique `toRecipeView`.
+- Retour arrière : code seul ; les copies sont des recettes de groupe ordinaires.
+
+### Alternatives considered
+
+- **Élargir `decideWrite` aux démonstrations** : les rendrait modifiables, supprimables et
+  publiables par n'importe qui. Rejeté.
+- **Exposer `isDemo`** : le front croiserait ce fait avec la session et le masquage ; deux juges
+  pour un droit. Rejeté.
+- **Exposer l'auteur (`ownerId`)** : fuite d'identité (ADR-0017). Rejeté.

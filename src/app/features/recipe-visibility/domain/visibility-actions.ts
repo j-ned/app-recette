@@ -2,17 +2,16 @@ import type { Recipe } from '../../../core/models/recipe.model';
 
 export type VisibilityAction = 'publish' | 'reserve' | 'copy';
 
-// Une copie naît non masquée : copier une recette masquée effacerait la modération.
+// Le droit de copier est décidé par le serveur (auteur ou démonstration, recette non masquée).
 export function visibilityActions(
-  recipe: Pick<Recipe, 'canEdit' | 'visibility' | 'hiddenAt'>,
+  recipe: Pick<Recipe, 'canEdit' | 'canCopy' | 'visibility'>,
 ): readonly VisibilityAction[] {
-  if (!recipe.canEdit) return [];
   switch (recipe.visibility.kind) {
     case 'private':
-      return ['publish', 'reserve'];
+      return recipe.canEdit ? ['publish', 'reserve'] : [];
     case 'group':
-      return ['publish'];
+      return recipe.canEdit ? ['publish'] : [];
     case 'public':
-      return recipe.hiddenAt === null ? ['copy'] : [];
+      return recipe.canCopy ? ['copy'] : [];
   }
 }

@@ -10,6 +10,7 @@ import { openAccountApp } from '../../account/testing/account-app.harness';
 import type { Reply } from '../../auth/testing/auth-page.harness';
 import { ADMIN, deferBlocksOfFiche } from '../../moderation/testing/moderated-fiche';
 import {
+  COPYABLE,
   FAMILLE_MARTIN,
   aGroupRecipe,
   aPrivateRecipe,
@@ -19,6 +20,7 @@ import { WRITE_FAILURES } from '../../recipes/testing/write-failures';
 import {
   ANA,
   COPY,
+  COPYABLE_DEMO,
   PANEL,
   PUBLISH,
   RESERVE,
@@ -46,7 +48,7 @@ const GALETTE = aGroupRecipe(FAMILLE_MARTIN, {
   title: 'Galette des rois',
   canEdit: true,
 });
-const TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: true });
+const TARTE = aRecipe({ id: 'r-1', title: 'Tarte publique', canEdit: true, ...COPYABLE });
 const HIDDEN_TARTE = aRecipe({
   id: 'r-1',
   title: 'Tarte publique',
@@ -120,6 +122,27 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
     expect(await fiche.actions()).toEqual([COPY]);
   });
 
+  it.each([
+    { reader: 'une personne connectée', session: ANA },
+    { reader: 'l’admin', session: ADMIN },
+  ])(
+    'propose à $reader de copier une recette de démonstration, visible de tous',
+    async ({ session }) => {
+      const fiche = await openVisibilityFiche(COPYABLE_DEMO, { session });
+
+      expect(await fiche.actions()).toEqual([COPY]);
+      expect(await fiche.statement()).toBe(PUBLIC_STATEMENT);
+    },
+  );
+
+  it('décrit « Copier dans un groupe » par le titre de la recette de démonstration', async () => {
+    const fiche = await openVisibilityFiche(COPYABLE_DEMO);
+
+    const buttons = within(await fiche.panel()).getAllByRole('button');
+
+    expect(buttons.map(fiche.describedTexts)).toEqual([['Pizza de démonstration']]);
+  });
+
   it('décrit chaque action par le titre de la fiche', async () => {
     const fiche = await openVisibilityFiche(CARNET);
 
@@ -191,6 +214,18 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
     },
     { reader: 'un visiteur', session: null, recipe: DEMO, blocks: 1 },
     {
+      reader: 'une personne connectée sur une démonstration',
+      session: ANA,
+      recipe: COPYABLE_DEMO,
+      blocks: 2,
+    },
+    {
+      reader: 'l’admin sur une démonstration',
+      session: ADMIN,
+      recipe: COPYABLE_DEMO,
+      blocks: 3,
+    },
+    {
       reader: 'l’admin non autrice d’une recette privée',
       session: ADMIN,
       recipe: OTHERS_CARNET,
@@ -208,6 +243,7 @@ describe('RecipeVisibilityPanel — actions proposées', () => {
     { state: 'privée', recipe: CARNET, offered: [PUBLISH, RESERVE] },
     { state: 'de groupe', recipe: GALETTE, offered: [PUBLISH] },
     { state: 'publique', recipe: TARTE, offered: [COPY] },
+    { state: 'de démonstration', recipe: COPYABLE_DEMO, offered: [COPY] },
   ])(
     'affiche le panneau d’une recette $state sans lire les groupes de l’autrice',
     async ({ recipe, offered }) => {
@@ -450,6 +486,11 @@ const A11Y_STATES: readonly {
   { state: 'panneau d’une recette privée', recipe: CARNET, reach: (fiche) => fiche.actions() },
   { state: 'panneau d’une recette de groupe', recipe: GALETTE, reach: (fiche) => fiche.actions() },
   { state: 'panneau d’une recette publique', recipe: TARTE, reach: (fiche) => fiche.actions() },
+  {
+    state: 'panneau d’une recette de démonstration',
+    recipe: COPYABLE_DEMO,
+    reach: (fiche) => fiche.actions(),
+  },
   {
     state: 'confirmation de publication ouverte',
     recipe: CARNET,

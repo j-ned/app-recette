@@ -14,7 +14,12 @@ import {
   isGroupsRead,
 } from '../../groups/testing/groups-http';
 import { openModeratedFiche } from '../../moderation/testing/moderated-fiche';
-import { FAMILLE_MARTIN, aGroupRecipe, aRecipe } from '../../recipes/testing/recipe.builder';
+import {
+  COPYABLE,
+  FAMILLE_MARTIN,
+  aGroupRecipe,
+  aRecipe,
+} from '../../recipes/testing/recipe.builder';
 import { LIST } from '../../recipes/testing/write-failures';
 import {
   isAnyCopyRequest,
@@ -25,6 +30,14 @@ import {
 
 export const ANA = aSessionBody();
 export const SOUPE = aRecipe({ id: 'r-2', title: 'Soupe au pistou', canEdit: false });
+
+/** Démonstration sans auteur telle que servie à une personne connectée. */
+export const COPYABLE_DEMO = aRecipe({
+  id: 'r-1',
+  title: 'Pizza de démonstration',
+  canEdit: false,
+  ...COPYABLE,
+});
 
 export const FAMILLE_GROUP = aGroupSummary({ id: FAMILLE_MARTIN.id, name: FAMILLE_MARTIN.name });
 export const COUSINS_GROUP = aGroupSummary({
@@ -46,12 +59,12 @@ const NBSP = '\u00a0';
 export const quoted = (text: string): string => `«${NBSP}${text}${NBSP}»`;
 
 export const publishedFrom = (recipe: Recipe): Recipe =>
-  aRecipe({ ...recipe, visibility: { kind: 'public' } });
+  aRecipe({ ...recipe, ...COPYABLE, visibility: { kind: 'public' } });
 
 export const reservedFrom = (recipe: Recipe): Recipe => aGroupRecipe(FAMILLE_MARTIN, recipe);
 
 export const copiedFrom = (recipe: Recipe, id: string): Recipe =>
-  aGroupRecipe(FAMILLE_MARTIN, { ...recipe, id, hiddenAt: null });
+  aGroupRecipe(FAMILLE_MARTIN, { ...recipe, id, canEdit: true, hiddenAt: null });
 
 export const groupsServed =
   (groups: readonly GroupSummaryBody[]): Reply =>

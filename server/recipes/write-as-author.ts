@@ -5,6 +5,12 @@ import { problem } from '../problem.js';
 import type { RecipeStore, StoredRecipe } from '../store.js';
 import { decideWrite } from './authorization.js';
 
+export const recipeNotFound = (c: Context) =>
+  problem(c, { title: 'Ressource introuvable', status: 404 });
+
+export const authorOnly = (c: Context) =>
+  problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
+
 /** L'existence passe avant le droit : 404 pour un id inconnu ou masqué au lecteur, 403 ensuite. */
 export async function writeAsAuthor(
   c: Context,
@@ -15,9 +21,9 @@ export async function writeAsAuthor(
   const decision = decideWrite(await store.getById(id, readScopeOf(viewer)), viewer);
   switch (decision.kind) {
     case 'not-found':
-      return problem(c, { title: 'Ressource introuvable', status: 404 });
+      return recipeNotFound(c);
     case 'forbidden':
-      return problem(c, { title: 'Action réservée à l’auteur de la recette', status: 403 });
+      return authorOnly(c);
     case 'allowed':
       return write(decision.recipe);
   }

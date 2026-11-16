@@ -29,6 +29,7 @@ import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
 import { listScopeOf, readScopeOf } from './moderation/read-scope.js';
 import { groupUnavailable } from './recipes/group-unavailable.js';
+import { recipeCopyRoutes } from './recipes/recipe-copy-routes.js';
 import { removeRecipe } from './recipes/recipe-removal.js';
 import { toRecipeView } from './recipes/recipe-view.js';
 import { visibilityRoutes } from './recipes/visibility-routes.js';
@@ -304,13 +305,10 @@ export function createApp(deps: AppDeps) {
     },
   );
 
-  app.route(
-    '/api',
-    visibilityRoutes({
-      ...deps,
-      visibilityLimit: limit('recipe-visibility', VISIBILITY_CHANGES_PER_MINUTE),
-    }),
-  );
+  // Un seul seau : les deux routes sondent un identifiant de groupe, deux seaux doubleraient le débit.
+  const visibilityLimit = limit('recipe-visibility', VISIBILITY_CHANGES_PER_MINUTE);
+  app.route('/api', visibilityRoutes({ ...deps, visibilityLimit }));
+  app.route('/api', recipeCopyRoutes({ ...deps, visibilityLimit }));
 
   app.route(
     '/api/uploads',

@@ -1795,6 +1795,103 @@ harnais. Tests existants : tous verts (2593 passés = 2586 de la tranche 9 − 3
 change + 10 cas verts dès le RED) ; format, lint, typecheck verts ; aucun scaffold dû au GREEN ;
 serveur non touché, `pnpm test:server` 2688 / 2688.
 
+### Tranche 10 — copier une recette publique dans un groupe (serveur)
+
+Contrat fixé ici (le plan laisse ces points ouverts) : la ligne d'inventaire de la photo dupliquée
+porte le `byteSize` de la source et `attachedAt` = horloge injectée ; `duplicate` lit l'objet
+source (`head`) puis le copie (`copy`), sans aucune suppression sur le chemin nominal ;
+`PHOTO_UNAVAILABLE` est journalisé par `console.error(<message>, { key: <clé source> })`, seul
+appel, sans email ni identifiant ; sur la sonde de balayage, l'autrice reçoit 409
+`RECIPE_NOT_PUBLIC` (recette de groupe ou privée), sans titre ni nom de groupe dans le corps.
+
+**Partagé** — `src/app/core/models/recipe-visibility.model.spec.ts` (+6) :
+`RecipeCopyRequestSchema` accepte `{ groupId }` ; refuse corps vide, UUID mal formé, `null`, cible
+de visibilité sans identifiant ; écarte titre, auteur et audience envoyés avec le groupe.
+
+**Pur** — `server/recipes/recipe-copy.spec.ts` (+6, carve-out) : `copyDecision` — publique non
+masquée → `{ copyable, content }` **strictement égal** à `aCreateRecipeInput` du même contenu
+(`bannerUrl`, `caloriesPerServing`, `matchPercentage: 87`, `tags` gardés ; ni `id`, `createdAt`,
+`ownerId`, `hiddenAt`, `audience`) ; photo hébergée reprise telle quelle ; `not-public` × 4 (groupe,
+privée, groupe masquée, privée masquée : `not-public` passe avant `hidden`) ; publique masquée →
+`hidden`.
+
+**Photo** — `server/images/photo-duplicate.spec.ts` (+13, stockage en mémoire, journal
+d'opérations) : `kept` sans aucune opération de stockage pour une adresse externe, une adresse
+hébergée hors clé, la photo inventoriée de Bob (gardée), une clé définitive sans ligne, l'avatar
+d'Ana présenté comme photo de recette ; inventoriée → `attached`, nouvel UUID ≠ source, clé
+`recipes/<id>.webp`, adresse publique, octets et type identiques, source intacte, nouvelle ligne
+`attached` d'Ana ; opérations exactes `[head(source), copy(source)]` ; deux copies → deux clés ;
+`unavailable` (objet absent au `head`, `source-missing`, `source-changed`) sans objet ni ligne
+laissés ; panne de `copy` relancée telle quelle, ligne retirée ; panne de `copy` puis de la
+libération → `AggregateError([copie, suppression])`. Doublure : sous-classe locale
+`FailingCopyStorage` (mode dégradé à un seul fichier).
+
+**Routes** — `server/recipes/recipe-copy-routes.spec.ts` (+30, `groupRecipesScene` PGlite,
+photos sur doublures, horloge à `:30`) :
+
+- 201 `application/json`, corps **égal** à la fiche relue par Ana (`canEdit`, `hiddenAt: null`,
+  `visibility` de groupe, titre identique, id nouveau) ; contenu égal à l'originale hors identité,
+  photo et audience ; photo hébergée propre (adresse ≠, servie 200, mêmes octets, deux lignes
+  `attached` d'Ana) ; photo externe reprise sans opération de stockage ; copie sur la page du
+  groupe pour Cléo, 404 visiteur et Bob, présente dans « Mes recettes » ; originale inchangée
+  (fiche égale avant / après, publique, commentaire, `{ up: 1, down: 0, mine: 1 }`, favori de
+  Cléo) et copie sans commentaire ni vote ni favori ; deux copies vers le même groupe ; CA7 :
+  départ de l'autrice → copie `private`, 404 à Cléo, originale publique ; sans R2 : adresse reprise.
+- 401 ; 403 Cléo et admin non autrice (corps égal au 403 de `PUT /api/recipes/:id`), 403
+  démonstration ; 404 Bob × 2 (texte égal au 404 d'une recette inconnue, sans « Martin » ni
+  « Carnet »), 404 Cléo sur publique masquée ; 409 `RECIPE_NOT_PUBLIC` × 4 (groupe, privée, groupe
+  masquée, groupe + groupe inconnu : refus avant le groupe) ; 409 `RECIPE_HIDDEN` ; 422
+  `GROUP_UNAVAILABLE` **identiques** (corps complets) pour groupe inconnu, d'un autre, supprimé,
+  quitté, photo dupliquée libérée ; 422 `PHOTO_UNAVAILABLE` ; 400 × 4. Chaque refus vérifie
+  l'empreinte inchangée (« Mes recettes », page du groupe, objets, lignes d'Ana).
+- Débit commun : 10 `PUT …/visibility` puis copie → 429 (`RateLimit-Limit: 10`,
+  `Retry-After: 30`), autre IP 201 ; 10 copies puis `PUT …/visibility` → 429, `PUT
+/api/recipes/:id` 200.
+
+**Cycle de vie** — `server/images/recipe-photo-lifecycle.spec.ts` (+8, mémoire + Postgres) :
+supprimer l'originale ou la copie efface sa photo (404, objet et ligne) et laisse l'autre servie
+à l'identique ; remplacer la photo de l'une laisse l'autre servie. Effacement :
+`server/account/account-deletion.spec.ts` (+2, utilisateur, mémoire + Postgres) et
+`server/admin/admin-account-delete.spec.ts` (+1, admin, Postgres) — après une copie (deux objets),
+aucun objet ni ligne restants. Écart au plan justifié : ces trois cas vivent dans les fichiers qui
+câblent déjà `eraseAccountData` avec un `PhotoLibrary`.
+
+**Balayage et garde** — `server/recipes/group-recipe-reads.spec.ts` : `POST
+/api/recipes/:id/copies` déclarée balayée (ligne 3) ; sonde `{ groupId }` × 7 lecteurs × 2
+recettes (401 visiteur, 409 Ana, 403 lecteurs non auteurs, 404 sinon, aucun secret dans un corps
+exclu). Aucune table `it.each` ne lit une variable remplie en `beforeEach` / `beforeAll` (corps
+et identifiants passés par des fonctions).
+
+Verts dès le RED (route absente → 404 du `notFound`), gardés pour l'absence de fuite : 3 cas de
+route (Bob × 2, Cléo sur masquée) et 5 sondes 404 du balayage.
+
+Sweeps : aucun contrat existant ne change de valeur ; seule suite existante touchée, la garde
+d'inventaire (route nouvelle, rouge voulue). `grep` `PhotoLibrary` (une implémentation, aucune
+doublure du port à étendre), `recipe-visibility` (aucune suite n'énumère les budgets),
+`app.routes` (seule la garde), `discard` / `eraseAllOf` (comportements inchangés). Aucun état
+seedé ne change de sens ; aucune adaptation mécanique.
+
+Scaffold dû au GREEN : `tsconfig.server.json` 13 erreurs (`TS2339` `duplicate` absent de
+`PhotoLibrary` × 12, `TS2307` `./recipe-copy.js`) ; `tsconfig.spec.json` 1 (`TS2305`
+`RecipeCopyRequestSchema`) ; `tsconfig.app.json` et format verts ; lint : 53 `no-unsafe-*` en
+cascade, dans les trois seuls fichiers qui référencent ces symboles. À faire au GREEN :
+`RecipeCopyRequestSchema`, `server/recipes/recipe-copy.ts` (`copyDecision`),
+`PhotoLibrary.duplicate`, `server/recipes/recipe-copy-routes.ts`, montage dans `server/app.ts`
+avec un seul `visibilityLimit` partagé.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm format:check`, `pnpm
+typecheck` (scaffold seul), `pnpm lint` (cascade seule), `pnpm run test:server` et `pnpm run test`
+le 2026-11-16 16:22–16:29, après `pnpm ng cache clean` : serveur 60 failed / 2755 total ; front :
+`pnpm run test` complet en échec de construction attendu, `No matching export … for import
+"RecipeCopyRequestSchema"`, et `pnpm run test --exclude
+src/app/core/models/recipe-visibility.model.spec.ts` 2587 / 2587 verts). Nature : `AssertionError`
+(`expected 404 to be 201` / `401` / `403` / `400` / `409` / `422`, `{ status: 404 } to deeply equal
+{ status: 409 }`, dix 404 au lieu de dix 201, `copie refusée (404)` dans les `beforeEach` du cycle
+de vie, inventaire `[…29]` au lieu de `[…30]`) ; `TypeError: photos.photos.duplicate is not a
+function` (13 cas) ; import attendu en échec de `server/recipes/recipe-copy.spec.ts`
+(`./recipe-copy.js`, 6 cas non joués). Aucune erreur de harnais. Tests existants : tous verts hors
+la garde d'inventaire (2695 passés = 2688 de la tranche 9 bis − la garde + 8 cas verts dès le RED).
+
 ## Journal des tranches
 
 - **Tranche 1 — créer une recette de groupe et ne la montrer qu'à ses lecteurs (serveur)** : GREEN 2526 passed / 2526 total (serveur, PGlite compris ; front 2401 / 2401) · refactor : `compose.ts` déstructure directement la paire de stores ; exports sans consommateur retirés (`RecipeVisibility`, `NewRecipeRequest`).
@@ -1807,6 +1904,7 @@ serveur non touché, `pnpm test:server` 2688 / 2688.
 - **Tranche 8 — rendre publique et réserver depuis la fiche (front)** : GREEN partiel 2571 passed / 2572 total (front ; serveur complet, PGlite compris : 2688 / 2688) — reste rouge `montre la recette réservée avec le nom de son groupe dans la liste` (`recipe-visibility-panel.spec.ts`, bloc « Mes recettes ») sur `getByRole('option', { name: 'Famille Martin' })` : après `flush` de `GET /api/groups`, le test cherche l'option sans attendre ; `rxResource` (prescrit pour `MyGroupOptions`) ne publie sa première valeur qu'après une promesse (microtâche), le seul `TestBed.tick()` synchrone du `vi.waitFor` qui retrouve le dialogue passe avant. Prouvé : une source synchrone (`toSignal`) fait passer les 8 fichiers de la feature et la fenêtre d'ajout, essai retiré (contrat de test à reprendre par qa : attendre l'option, ou `app.settle()` après la lecture des groupes ; ou arbitrage du plan sur `rxResource`) · refactor : aide du choix de groupe (`hint`) remontée dans `MyGroupOptions`, consommée par `VisibleToField` et `ReserveDialog` (deux sites), `status` rendu privé. Bundle initial 601,73 → 602,05 kB (+0,32 kB : bloc `@defer` et garde d'Échap de la fiche ; panneau et dialogue en chunk paresseux `recipe-visibility-panel` de 8,55 kB). **Vert ensuite** : `app.settle()` ajouté par qa après la lecture des groupes, aucune valeur attendue modifiée, front 2572 / 2572.
 - **Tranche 9 — ajouter une recette depuis la page du groupe (front)** : GREEN 2586 passed / 2586 total (front ; serveur complet, PGlite compris : 2688 / 2688) · refactor : groupe de l'adresse validé par `z.uuid().safeParse(…).data ?? null` au lieu de `.nullable().catch(null).parse(…)` (même résultat, une chaîne de schéma de moins) ; `ActivatedRoute` lu une fois (`query`) pour `import` et `groupe`. Bundle initial 602,05 → 602,17 kB (+0,12 kB : liaison `[queryParams]` du lien de la section, mesurée en retirant le seul changement de `GroupRecipes` → 602,05 kB ; fenêtre d'ajout toujours en chunk paresseux, 24,33 kB). Choix laissés au specialist : présélection portée par `VisibleToField` (entrée `proposedGroupId`, effet nommé détruit à la première liste d'options non vide), lien placé sous le contenu de la section (après la liste ou le message d'état vide).
 - **Tranche 9 bis — retour sur la page du groupe (front)** : GREEN 2606 passed / 2606 total (front ; serveur `test:server:quick` 2124 passed / 492 skipped, serveur non touché, `test:server` complet non relancé) · refactor : aucun (diff de 6 lignes : `exitCommands` calculé une fois depuis `proposedGroupId` déjà validé par `z.uuid()` et `depuis === 'groupe'`, sortie par `router.navigate(['/groupes', id])` ; lien de la section avec `depuis: 'groupe'`). Bundle initial 602,17 kB, inchangé.
+- **Tranche 10 — copier une recette publique dans un groupe (serveur)** : GREEN 2762 passed / 2762 total (serveur complet, PGlite compris ; front 2612 / 2612) · refactor : test de possession d'une photo définitive (`ownedUpload`) partagé par `discard` et `duplicate`, `release` sorti en fonction locale réutilisée par `duplicate` ; un seul `visibilityLimit` construit dans `app.ts` et passé aux deux routes. Bundle initial 602,17 → 602,23 kB (+0,06 kB : `RecipeCopyRequestSchema`, seul fichier front touché).
 
 ## Verify
 
@@ -2065,6 +2163,28 @@ server/index.ts` (store mémoire, aucune base Neon) ; `ng serve --port 4201` ave
   les sept adresses piégées → `http://localhost:4201/`, fenêtre absente, aucune sortie du site.
 - Console : navigateur sans erreur (`read_console_messages`, erreurs : aucune) ; API : 0 ligne
   `error`/`exception`.
+- Verdict : **PASS**.
+
+Tranche 10 (serveur seul, aucune surface UI). Surface déjà atteignable restructurée : `PUT
+/api/recipes/:id/visibility` (limiteur `recipe-visibility` désormais construit une fois et partagé) ;
+surface nouvelle : `POST /api/recipes/:id/copies`.
+
+- Étapes : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201 setsid pnpm exec tsx
+server/index.ts` (store mémoire, aucune base Neon, aucun R2 : photos non configurées, adresse
+  reprise) ; compte de test local (inscription, lien de vérification du journal de dev,
+  connexion) ; groupe « Famille verif » ; recette publique « Tarte verif T10 » (photo externe) ;
+  copie vers le groupe ; page du groupe ; originale sans session ; copie d'une recette de groupe ;
+  groupe inconnu ; recette de démonstration ; sans session ; corps invalide ; copie lue sans
+  session ; `PUT …/visibility` sur la copie ; arrêt du groupe de processus, `ss -ltnp` sans
+  écouteur sur 3000/3001/4200/4201.
+- Capture (sortie) : copie `201`, id nouveau, titre identique, `{'kind': 'group', …, 'groupName':
+'Famille verif'}`, `canEdit` vrai, `hiddenAt` nul, photo externe reprise ; page du groupe
+  `[('Tarte verif T10', 'group')]` ; originale sans session `200` `{'kind': 'public'}` ; recette de
+  groupe `409 RECIPE_NOT_PUBLIC` ; groupe inconnu `422 GROUP_UNAVAILABLE` ; démonstration `403` ;
+  sans session `401` ; `groupId` invalide `400` ; copie sans session `404` ; `PUT …/visibility`
+  `200` `{'kind': 'public'}`.
+- Console : `Store : mémoire`, requêtes `200` / `201` / `400` / `401` / `403` / `404` / `409` /
+  `422` attendues ; 0 ligne `error`/`exception`.
 - Verdict : **PASS**.
 
 ## Review code

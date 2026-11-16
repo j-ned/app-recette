@@ -893,6 +893,24 @@ describe.each(Object.entries(photoHarnesses))(
       expect(await catalogueIds(harness)).toEqual(sorted(demoIds));
     });
 
+    it('efface avec le compte la photo d’une recette et celle de sa copie dans un groupe', async () => {
+      const session = await openSession(harness, ana);
+      const family = await createGroup(session, aCreateGroupInput({ name: 'Famille Martin' }));
+      const { recipeId } = await publishWithPhoto(session, 'Tarte aux pommes');
+      const copied = await session.request(
+        `/api/recipes/${recipeId}/copies`,
+        json({ groupId: family }),
+      );
+      assert(copied.status === 201, `copie refusée (${String(copied.status)})`);
+      expect(harness.storage.keys).toHaveLength(2);
+
+      const res = await deleteAccount(session, { password: ana.password });
+
+      expect(res.status).toBe(200);
+      expect(harness.storage.keys).toEqual([]);
+      expect(await ticketsOf(session)).toEqual([]);
+    });
+
     it('supprime les photos du compte dix à la fois au plus', async () => {
       const session = await openSession(harness, ana);
       for (const title of ['Tarte aux pommes', 'Soupe au pistou', 'Gratin dauphinois']) {

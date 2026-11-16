@@ -9,6 +9,8 @@ import type { ImageStorage } from './image-storage.js';
 import { createPhotoLibrary } from './photo-library.js';
 import { createR2ImageStorage } from './r2-image-storage.js';
 import { createInMemoryUploadStore, type UploadStore } from './upload-store.js';
+import { aCreateGroupInput } from '../testing/group-builder.js';
+import { createGroup, groupRecipesScene } from '../testing/groups.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { publicScope, unrestrictedScope } from '../testing/read-scopes.js';
@@ -666,3 +668,113 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
     });
   });
 });
+
+interface CopyScene extends TestApp {
+  readonly dispose: () => Promise<void>;
+}
+
+const copyScenes: Record<string, (photos: ReturnType<typeof withPhotos>) => Promise<CopyScene>> = {
+  mémoire: (photos) =>
+    Promise.resolve({
+      ...buildTestApp({ clock: { now: () => T0 }, photos: photos.photos }),
+      dispose: () => Promise.resolve(),
+    }),
+  'Postgres (Drizzle + migrations)': (photos) =>
+    groupRecipesScene({ now: () => T0 }, { photos: photos.photos }),
+};
+
+describe.each(Object.entries(copyScenes))(
+  'Photos d’une recette et de sa copie dans un groupe — %s',
+  (_name, makeScene) => {
+    let photos: ReturnType<typeof withPhotos>;
+    let scene: CopyScene;
+    let ana: TestSession;
+    let original: { readonly id: string; readonly imageUrl: string };
+    let duplicate: { readonly id: string; readonly imageUrl: string };
+
+    const PhotoOfSchema = RecipeSchema.pick({ id: true, imageUrl: true });
+
+    const served = async (imageUrl: string) => {
+      const res = await scene.app.request(new URL(imageUrl).pathname);
+      return { status: res.status, bytes: new Uint8Array(await res.arrayBuffer()) };
+    };
+
+    const uploadIdOf = (imageUrl: string) =>
+      imageUrl.slice(`${TEST_PHOTOS_BASE_URL}/recipes/`.length, -'.webp'.length);
+
+    const ticketsOf = async () =>
+      (await photos.uploads.listOwnedBy(UserIdSchema.parse(ana.userId)))
+        .map(({ id, status }) => `${id}:${status}`)
+        .sort();
+
+    const keyOf = (imageUrl: string) => `recipes/${uploadIdOf(imageUrl)}.webp`;
+
+    beforeEach(async () => {
+      photos = withPhotos({ clock: { now: () => T0 } });
+      scene = await makeScene(photos);
+      ana = await openSession(scene);
+      const martin = await createGroup(ana, aCreateGroupInput({ name: 'Famille Martin' }));
+      const bytes = photoBytes('webp');
+      const ticketRes = await ana.request(
+        '/api/uploads',
+        jsonRequest('POST', aCreateUploadInput({ size: bytes.byteLength })),
+      );
+      const ticket = UploadTicketSchema.parse(await ticketRes.json());
+      expect(photos.storage.receiveBrowserPut(ticket, bytes)).toBe('stored');
+      const published = await ana.request(
+        RECIPES,
+        jsonRequest('POST', aCreateRecipeInput({ imageUrl: ticket.publicUrl })),
+      );
+      expect(published.status).toBe(201);
+      original = PhotoOfSchema.parse(await published.json());
+      const copied = await ana.request(
+        `${RECIPES}/${original.id}/copies`,
+        jsonRequest('POST', { groupId: martin }),
+      );
+      expect(copied.status).toBe(201);
+      duplicate = PhotoOfSchema.parse(await copied.json());
+    });
+
+    afterEach(async () => {
+      await scene.dispose();
+    });
+
+    it.each([
+      { supprimee: 'l’originale', gardee: 'la copie', pick: () => [original, duplicate] as const },
+      { supprimee: 'la copie', gardee: 'l’originale', pick: () => [duplicate, original] as const },
+    ])(
+      'supprimer $supprimee efface sa photo et laisse celle de $gardee servie',
+      async ({ pick }) => {
+        const [removed, kept] = pick();
+        const before = await served(kept.imageUrl);
+
+        const res = await ana.request(`${RECIPES}/${removed.id}`, { method: 'DELETE' });
+
+        expect(res.status).toBe(200);
+        expect(await served(kept.imageUrl)).toEqual(before);
+        expect(before.status).toBe(200);
+        expect((await served(removed.imageUrl)).status).toBe(404);
+        expect(photos.storage.keys).toEqual([keyOf(kept.imageUrl)]);
+        expect(await ticketsOf()).toEqual([`${uploadIdOf(kept.imageUrl)}:attached`]);
+      },
+    );
+
+    it.each([
+      { remplacee: 'l’originale', gardee: 'la copie', pick: () => [original, duplicate] as const },
+      { remplacee: 'la copie', gardee: 'l’originale', pick: () => [duplicate, original] as const },
+    ])('remplacer la photo de $remplacee laisse celle de $gardee servie', async ({ pick }) => {
+      const [replaced, kept] = pick();
+
+      const res = await ana.request(
+        `${RECIPES}/${replaced.id}`,
+        jsonRequest('PUT', { imageUrl: UNSPLASH }),
+      );
+
+      expect(res.status).toBe(200);
+      expect((await served(kept.imageUrl)).status).toBe(200);
+      expect((await served(replaced.imageUrl)).status).toBe(404);
+      expect(photos.storage.keys).toEqual([keyOf(kept.imageUrl)]);
+      expect(await ticketsOf()).toEqual([`${uploadIdOf(kept.imageUrl)}:attached`]);
+    });
+  },
+);

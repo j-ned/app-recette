@@ -1,9 +1,11 @@
 import { Component, type ElementRef, input, output, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import type { MemberRow } from '../domain/group-view';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-group-members',
+  imports: [RouterLink],
   host: { class: 'block space-y-3' },
   template: `
     <h2
@@ -32,16 +34,27 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
               <span>{{ row.joinedLabel }}</span>
             </p>
           </div>
-          @if (row.removable) {
-            <button
-              type="button"
-              [attr.aria-describedby]="'group-member-' + row.id"
-              (click)="removeRequested.emit(row)"
-              [class]="removeClass"
-            >
-              Retirer
-            </button>
-          }
+          <div class="flex flex-wrap gap-2">
+            @if (row.canWrite) {
+              <a
+                [routerLink]="['/messages/ecrire', row.id]"
+                [class]="removeClass"
+                class="inline-block"
+              >
+                Écrire <span class="sr-only">à {{ row.name }}</span>
+              </a>
+            }
+            @if (row.removable) {
+              <button
+                type="button"
+                [attr.aria-describedby]="'group-member-' + row.id"
+                (click)="removeRequested.emit(row)"
+                [class]="removeClass"
+              >
+                Retirer
+              </button>
+            }
+          </div>
         </li>
       }
     </ul>

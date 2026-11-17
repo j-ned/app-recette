@@ -1432,6 +1432,153 @@ temporaire du store (`PendingTasks.add()` autour de la lecture) : `expected [ 1,
 le 2026-11-17 17:16 (après `pnpm ng cache clean`) : 2817 / 2817 verts, 124 fichiers, aucune erreur non
 gérée ; `tsconfig.spec.json` vert, lint et format verts sur les fichiers touchés.
 
+### Tranche 7 — ouvrir, lire et écrire une conversation (front)
+
+Contrat fixé ici (le plan laisse ouverts ces détails) :
+
+- `MessagesGateway` gagne `open(recipientId) → Observable<{ id }>` (`POST /api/conversations`, corps
+  `{ recipientId }`), `thread(id, cursor: string | null) → Observable<ThreadPage>` (`GET
+/api/conversations/:id/messages?limit=30[&cursor=…]`, id par `encodeURIComponent`), `send(id,
+SendMessageInput) → Observable<SentMessage>` (corps `{ body, recipeId }`), `markRead(id, through:
+string) → Observable<UnreadCount>` (`PUT …/read`, corps `{ through }`) ; Zod sur chaque réponse.
+- `domain/message-thread.ts` : `threadOf(page)`, `withOlderPage(state, page)`, `withSent(state,
+message)`, `chronological(state) → readonly Message[]` ; seul `state.nextCursor` est lu hors de ces
+  fonctions (forme interne libre). Fil = ordre servi inversé, sans retri ; page plus ancienne placée
+  avant, doublon écarté, curseur adopté ; message envoyé à la fin, curseur inchangé ; jamais de
+  mutation. `toMessageRow(message, correspondentName, nowMs)` → `{ id, author ('Vous' | nom), body,
+fromViewer, sentAt, sentAgo, sentAtExact }` (`toEqual` : la tranche 8 recalibre en y ajoutant la
+  citation).
+- `/messages/:id` : `<section>` nommée par son `h1` « Conversation avec {nom} » (focalisé à
+  l'arrivée) ; statut « Chargement de la conversation… » ; `<ol aria-label="Messages">` du plus
+  ancien au plus récent, une `<li>` par message dont les seuls nœuds texte hors `<time>` et boutons
+  sont l'auteur (« Vous » / nom) et le corps (nœud texte direct, interpolé) ; `<time datetime
+title>` au texte relatif ; vide : « Aucun message pour l’instant. » sans liste ; « Afficher les
+  messages précédents » (curseur, exclusif, focus dans la première `<li>` ajoutée, échec → toast
+  `failureNotice`, fil gardé) ; 404 : région réduite à `h1` « Conversation introuvable » focalisé +
+  lien « Mes messages » → `/messages`, sans toast ; échec : `role="alert"` « Cette conversation n’a
+  pas pu être chargée. » + « Réessayer », sans toast ni champ ; lecture seule : « Vous ne partagez
+  plus de groupe avec {nom} : vous pouvez relire cette conversation, mais plus y écrire. » à la place
+  du champ et du bouton.
+- Marquage lu : à la première page reçue contenant un message du correspondant, **un** `PUT …/read`
+  avec `through` = `sentAt` du plus récent message **reçu** ; réponse → `UnreadMessagesStore.accept`
+  (pastille du menu à jour) ; en échec, pastille gardée, aucune notification ; aucun marquage pour
+  un fil sans message reçu, une 404, une page précédente, un envoi.
+- Composeur : `textarea` « Votre message », `aria-describedby` = compteur `n/1000` (unités UTF-16)
+  - erreur ; bouton `submit` « Envoyer » (`aria-busy="true"` en vol) ; erreurs « Écrivez votre
+    message. » (vide, espaces) et « Le message ne doit pas dépasser 1 000 caractères. » (1 001,
+    501 émojis), `aria-invalid`, focus sur le champ, rien d'envoyé ; corps `{ body, recipeId: null }` ;
+    succès → message à la fin du fil, champ vidé, compteur `0/1000`, focus sur le champ, région
+    `role="status"` présente **dès l'arrivée** (vide) puis « Message envoyé. », aucun toast ; 409 →
+    toast « Avertissement : Vous ne partagez plus de groupe avec cette personne : la conversation est
+    en lecture seule. » + bascule en lecture seule ; 400 → « Erreur : La demande a été refusée par le
+    serveur. » ; 429 → « Avertissement : Trop de requêtes. Réessayez dans 30 secondes. » / « … dans
+    quelques instants. » ; 500 / réseau → `failureNotice` ; saisie et fil gardés, statut vide ; 404 →
+    état « Conversation introuvable ».
+- `/messages/ecrire/:memberId` : `h1` « Écrire un message » ; statut « Ouverture de la
+  conversation… » ; **un** `POST` `{ recipientId }` → navigation `/messages/:id` en `replaceUrl`
+  (prouvé par les entrées de `PlatformNavigation` : groupe puis conversation, sans étape
+  d'écriture) ; 422 : région exacte « Écrire un
+  message · Vous ne pouvez pas écrire à cette personne : vous ne partagez aucun groupe avec elle. ·
+  Mes groupes » (lien `/groupes`), URL gardée, aucun toast, aucune lecture ; échec : `role="alert"`
+  « La conversation n’a pas pu être ouverte. » + « Réessayer ».
+- Groupe : `MemberRow.canWrite` (`!isViewer`) ; lien « Écrire » par membre autre que soi, nom
+  accessible **et** texte exacts « Écrire à {nom} » (« à {nom} » peut être `sr-only`, sans
+  `aria-label`), `href` `/messages/ecrire/:memberId`, placé avant « Retirer ».
+
+**Pur** (carve-out) — `features/messages/domain/message-thread.spec.ts` (+12) : premier fil
+chronologique et curseur, ordre servi sans retri, fil vide ; page précédente avant, fin sans curseur,
+doublon écarté, original intact ; envoi à la fin, envoi puis page précédente, original intact ; bulle
+reçue exacte (« il y a 5 minutes », « 17 novembre 2026 à 09:55 »), « Vous » et « hier ».
+
+**Gateway** — `infra/http-messages.gateway.spec.ts` (+10) : ouverture (corps, `{ id }`, rejet Zod
+d'un id non UUID) ; fil (première page `{ id, cursor: null, limit: '30' }`, page au curseur, id
+encodé `a%2Fb%3Fc`, rejet Zod) ; envoi (corps, réponse 201, rejet Zod) ; marquage (corps
+`{ through }`, compte rendu, rejet Zod de 100).
+
+**Page** — `ui/conversation-page.spec.ts` (+35, shell complet, `Clock` figée à 09:00:30, pastille
+servie en arrivée) : visiteur → `/connexion?returnUrl=%2Fmessages%2F<id>` ; `h1` unique, région,
+focus ; landmarks du shell seuls ; première page `limit=30` ; chargement ; ordre chronologique ;
+auteur, corps, `<time>` × 2 ; HTML non interprété ; vide ; précédents × 6 (absent sur une page, trois
+pages `[30, 30, 2]` puis bouton retiré, curseur et `limit`, focus, double clic, échec puis reprise) ;
+introuvable × 3 (contenu exact sans marquage ni toast, aboutissement vers `/messages`, axe) ; échec
+× 4 (500, réseau, « Réessayer », axe) ; lecture seule × 2 ; marquage × 7 (`through` exact et
+pastille 3 → 1, pastille retirée, rien sans message reçu × 2, échec sans notification, rien sur page
+précédente, rien sur 404) ; changement de conversation (relecture au nouvel id) ; axe sur
+chargement, fil, vide.
+
+**Composeur** — `ui/message-composer.spec.ts` (+25, par la page) : champ, compteur × 3 (dont
+émojis) ; validation × 6 (`it.each` vide / espaces / 1 001 / 501 émojis, 1 000 accepté, axe) ;
+envoi × 8 (corps exact, ajout en fin + champ vidé + focus + statut sans toast, région de statut
+préexistante, premier message d'un fil vide, aucun marquage, `aria-busy`, double clic, axe) ; refus
+× 8 (409 lecture seule, `it.each` 400 / 429 × 2 / 500 / réseau avec saisie gardée, renvoi du
+brouillon, 404 introuvable).
+
+**Écrire** — `ui/new-conversation-page.spec.ts` (+12) : visiteur ramené ; un seul `POST` au bon
+destinataire ; arrivée dans la conversation ; depuis le groupe, entrées de navigation `[groupe,
+conversation]` ; statut
+d'ouverture ; 422 × 3 (région exacte sans fuite ni lecture, aboutissement `/groupes`, axe) ; échec
+× 4 (500, réseau, « Réessayer » puis conversation, axe).
+
+**Groupe** — `groups/ui/group-page.spec.ts` (+2) : liens « Écrire à » nommés, `href`, aucun sur
+sa propre ligne ; clic → `/messages/ecrire/user-bob` et `POST { recipientId: 'user-bob' }`.
+`groups/domain/group-view.spec.ts` (+3) : `canWrite` (autre membre, propriétaire, soi-même).
+**Frontière** — `scripts/feature-boundaries.spec.ts` (+2, `test:server`, vert par construction,
+piège à régression) : aucun import relatif de `features/groups/**` (hors specs) vers
+`features/messages/**` ; contrôle du motif d'extraction sur un échantillon (import, ré-export,
+`import()` dynamique, import nu).
+
+**Changement de contrat (lien « Écrire » des membres)** — sweep `rowTexts` / `toMemberRow` /
+`getAllByRole('link')` sur `src/**` : `group-page.spec.ts`, 4 tests recalibrés (textes de ligne
+gagnant « Écrire à {nom} » sur chaque ligne autre que la sienne, avant « Retirer ») ;
+`group-view.spec.ts`, 1 test recalibré (ligne exacte gagnant `canWrite: false`). Aucune autre
+suite ne compte les liens ou boutons de la liste des membres (« seulement Quitter le groupe » compte
+des **boutons** : intact ; `group-recipes.spec.ts` compte les liens de sa seule région : intact).
+
+Harnais (qa) : `testing/messages-http.ts` — `isConversationOpen`, `threadReadOf`, `isThreadRead`,
+`isMessageSend`, `isMarkRead`, `aMessage`, `aThreadPage`, `aSentMessage`, `threadPage`,
+`conversationOpened`, `messageSent`, `threadArrival`, `markReadArrival` ;
+`testing/conversation-app.harness.ts` (neuf) — `openConversation(At)`, `startConversation`,
+`numbered` / `newestFirst` / `bodiesFrom`, `bodyOf`, `describedTexts`, `axeViolations`, région,
+fil, champ, envoi, précédents, toasts, `messagesLink(nom)`.
+
+Sweeps : contrat changé — ligne de membre (ci-dessus). État seedé dont le sens change : aucun (les
+suites qui seedent un groupe ne servent aucune requête de messagerie ; le lien est un `href`).
+Aucune constante recalibrée. Tranches 8 et 9 non écrites (citation, suppression).
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 11 erreurs, toutes dans 2 specs de modules absents —
+`TS2307` `./message-thread`, `TS2339` × 10 (`open`, `thread`, `send`, `markRead` absents de
+`HttpMessagesGateway`) ; `tsconfig.app.json` et `tsconfig.server.json` verts ; lint : 81
+`no-unsafe-*` en cascade dans ces 2 specs seules ; format vert. Ces 2 specs (22 tests neufs + les 3
+de la liste des conversations, qui ne tournent donc pas au RED) sont exclues du run jusqu'au GREEN.
+À faire au GREEN : `message-thread.ts`, méthodes du port et de `HttpMessagesGateway`,
+`ConversationFacade`, `NewConversationFacade`, `ConversationPage`, `MessageThread`, `MessageItem`,
+`MessageComposer`, `ReadOnlyNotice`, `NewConversationPage`, routes `'ecrire/:memberId'` et `':id'`,
+`messageFailureNotice` (409 au moins), `MemberRow.canWrite`, lien « Écrire » de `GroupMembers`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude` des
+2 specs ci-dessus le 2026-11-17 17:40, après `pnpm ng cache clean`, 82 failed / 2891 total ; 5
+fichiers en échec, 121 réussis). Nature : 69 × `Expected one matching request for criteria "Match by
+function: " | "isConversationOpen", found none` (assertion de `HttpTestingController` : ni lecture
+du fil ni ouverture, routes absentes) ; 2 × `expected '/' to be '/connexion?returnUrl=…'` (route
+absente, repli `**`) ; 3 × `TestingLibraryElementError` lien « Écrire à … » introuvable ; 4 ×
+`AssertionError` sur les textes de ligne recalibrés ; 4 × `AssertionError` sur `canWrite` absent de
+`MemberRow`. Aucune erreur de harnais, aucune erreur non gérée. Tests existants : tous verts (2809
+passés = 2817 de la tranche 6 − 3 exclus − 5 recalibrés). Serveur : `pnpm run test:server` le 2026-11-17 17:43 : 3114 / 3114
+verts, 95 fichiers (= 3112 de la tranche 6 + 2 de `feature-boundaries.spec.ts`, verts par
+construction). `pnpm run test --include` des 2 specs exclues : échec de construction attendu
+(`Could not resolve "./message-thread"`, `TS2339` sur `HttpMessagesGateway`).
+
+Correction (au GREEN) : oracle de `new-conversation-page.spec.ts` « remplace l’étape d’écriture dans
+l’historique » — il lisait `window.history.length`, que le routeur n'écrit jamais sous TestBed
+(`FakeNavigationPlatformLocation`) : `expected +0 to be 1` quel que soit le code. Il lit désormais
+les entrées de `PlatformNavigation` depuis la page du groupe : `[groupe, conversation]` exactement ;
+aucune autre assertion touchée. Discriminance prouvée par mutation temporaire de
+`new-conversation.facade.ts` (`replaceUrl: true` retiré) : `expected [ …(3) ] to deeply equal
+[ …(2) ]`, entrée `/messages/ecrire/user-cleo` en trop ; fichier restauré à l'identique (SHA-256
+`1a0565ec…69dd8617` vérifié). Aucun autre oracle de T6 / T7 ne lit `window.history` ni
+`window.location` (grep sur `features/messages` et `features/groups`). `pnpm run test` complet le
+2026-11-17 18:12 (après `pnpm ng cache clean`) : 2916 / 2916 verts, 128 fichiers.
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1481,8 +1628,57 @@ gérée ; `tsconfig.spec.json` vert, lint et format verts sur les fichiers touch
   `conversations-page.ts` (la messagerie n’importe rien de `features/groups/ui`) ; pastille placée
   à droite du libellé (pas en exposant sur l’icône : positionnement absolu = utilitaires CSS
   nouveaux, hors tolérance).
+- **Tranche 7 — ouvrir, lire et écrire une conversation (front)** : **vert ensuite** — oracle d’historique porté sur `PlatformNavigation` par qa, front 2916 / 2916, serveur 3114 / 3114 ; au premier passage : GREEN non atteint, 2915 passed / 2916 total (front) · refactor : `SECONDARY_BUTTON_CLASS` de la messagerie sorti dans `ui/secondary-button.ts` (quatre consommateurs : `ConversationsPage`, `ConversationPage`, `MessageThread`, `NewConversationPage`) ; utilitaires Tailwind ramenés à ceux déjà générés (`max-w-md`, `outline-offset-2`, `items-center gap-2`, coins de bulle uniformes).
+  Le seul rouge ne vient pas du code : « remplace l’étape d’écriture dans l’historique »
+  (`new-conversation-page.spec.ts`) compare `history.length` de jsdom, or TestBed fournit
+  `FakeNavigationPlatformLocation` : le routeur n’écrit jamais dans `window.history`, la différence
+  vaut 0 quel que soit le code (mesuré par une spec jetable supprimée ensuite : `history.length` 1 et
+  `location.pathname` `/` avant, pendant et après la navigation, alors que `router.url` change).
+  Le comportement est prouvé au navigateur (`## Verify`, `history.length` + 1 du groupe à la
+  conversation). Renvoyé à qa (oracle à porter sur l’historique du `PlatformLocation` de test).
+  Aucun test ni harnais modifié (empreintes SHA-256 identiques). Bundle initial 605,32 kB (HEAD
+  605,53 kB) ; chunk `messages-routes` 22,16 kB, lazy. Écarts : `scrollIntoView` du dernier message
+  à l’ouverture (§ 6) non implémenté — aucun test ne le couvre et jsdom ne l’implémente pas ; lien
+  « Écrire » sans `aria-describedby` (le nom « Écrire à {nom} » porte déjà le nom, contrat qa) ;
+  après la bascule en lecture seule (409), le champ disparu, le focus revient au document ;
+  identifiant de conversation lu par `ActivatedRoute` (précédent `GroupFacade`) plutôt que par
+  `withComponentInputBinding`.
 
 ## Verify
+
+### Tranche 7 — conversation, envoi, lecture seule (2026-11-17)
+
+**Verdict : PASS** (rendu et console) — la gate de tests garde un rouge d’oracle, cf. journal.
+Surfaces déjà atteignables restructurées : page d’un groupe (lien « Écrire à {nom} ») et pastille
+du menu ; surfaces nouvelles : `/messages/ecrire/:memberId`, `/messages/:id`.
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; front `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier temporaire
+hors dépôt) ; peuplement par l’API : Ana et Cléo inscrites et vérifiées, Ana crée « Famille Martin »,
+Cléo y adhère, ouvre la conversation et envoie deux messages (pastille d’Ana : 2). Navigateur
+intégré, Ana connectée, parcours au clavier (Tab / Entrée).
+
+| #   | Action                                             | Attendu                                          | Observé                                                                                                 |
+| --- | -------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| 1   | `/groupes/:id` (1280 px), Tab                      | lien nommé « Écrire à Cléo Durand », pas sur soi | focus sur « Écrire à Cléo Durand » (`href` `/messages/ecrire/…`, sans `aria-label`), aucun lien sur Ana |
+| 2   | Entrée                                             | conversation, URL remplacée                      | `/messages/:id`, `history.length` + 1 depuis le groupe, `h1` « Conversation avec Cléo Durand » focalisé |
+| 3   | Lecture                                            | fil chronologique, pastille à jour               | 2 messages dans l’ordre ; `PUT …/read` 200 ; lien du menu « Messages » sans pastille (2 → 0)            |
+| 4   | Tab, saisie, Tab, Entrée                           | message en fin de fil, champ vidé, statut        | 3ᵉ message « Vous · à l’instant », champ vide et focalisé, `0/1000`, statut « Message envoyé. »         |
+| 5   | Cléo quitte le groupe (API), Ana envoie au clavier | 409 → lecture seule + toast                      | explication « Vous ne partagez plus de groupe avec Cléo Durand… », champ retiré, toast d’avertissement  |
+| 6   | Même page à 375 px                                 | sans débordement                                 | `scrollWidth` 375, aucun élément de `main` hors écran                                                   |
+| 7   | `/messages/<uuid inconnu>` (navigation interne)    | introuvable                                      | région « Conversation introuvable Mes messages », `h1` focalisé                                         |
+| 8   | `/messages/ecrire/compte-inconnu`                  | 422 sans fuite                                   | « Écrire un message · Vous ne pouvez pas écrire à cette personne… · Mes groupes », URL gardée           |
+
+Captures : conversation à 1280 px (deux messages reçus, champ et compteur), après envoi (bulle
+« Vous » à droite, champ focalisé), lecture seule à 1280 px, lecture seule et toast à 375 px, refus
+d’écrire à 375 px.
+
+Console : navigateur, 0 erreur JavaScript ; seules entrées d’erreur, les trois réponses provoquées
+exprès (409, 404, 422) journalisées par le navigateur. API : 0 ligne `error` / `exception` ; requêtes
+de messagerie servies : `POST /api/conversations` 200 × 2 et 422 × 1, `GET …/messages?limit=30` 200
+et 404, `POST …/messages` 201 × 3 et 409 × 1, `PUT …/read` 200, `GET /api/messages/unread` 200 × 4.
+Arrêt : groupes de processus tués, `ss -ltnp` sans écouteur sur 3000 / 3001 / 4200 / 4201.
 
 ### Tranche 6 — « Messages », pastille et rubrique du compte (2026-11-17)
 

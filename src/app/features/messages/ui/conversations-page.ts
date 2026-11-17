@@ -3,9 +3,7 @@ import { RouterLink } from '@angular/router';
 import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import { ConversationsFacade } from '../conversations.facade';
 import { ConversationList } from './conversation-list';
-
-const SECONDARY_BUTTON_CLASS =
-  'cursor-pointer rounded-md bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
+import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-conversations-page',

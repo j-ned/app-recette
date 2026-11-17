@@ -14,12 +14,13 @@ import type { KnownProfile } from '../../core/models/profile.model';
 import { SessionStore } from '../../features/auth/session.store';
 import { isCatalogueUrl } from '../../features/recipes/domain/catalog-query';
 import { CatalogFilters } from '../../features/recipes/ui/catalog-filters';
+import { MessagesLink } from '../../features/messages/ui/messages-link';
 import { Avatar } from '../../shared/ui/avatar';
 import { Icon } from '../../shared/ui/icon/icon';
 
 @Component({
   selector: 'app-navbar',
-  imports: [RouterLink, Icon, Avatar, CatalogFilters],
+  imports: [RouterLink, Icon, Avatar, CatalogFilters, MessagesLink],
   template: `
     <header
       class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
@@ -124,6 +125,7 @@ import { Icon } from '../../shared/ui/icon/icon';
         </a>
 
         @if (session.user(); as user) {
+          <app-messages-link />
           <a
             routerLink="/compte"
             class="flex items-center gap-2 p-1 text-sm text-zinc-200 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"

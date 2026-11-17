@@ -29,6 +29,8 @@ import { VotesGateway } from './features/recipe-feedback/domain/votes.gateway';
 import { HttpVotesGateway } from './features/recipe-feedback/infra/http-votes.gateway';
 import { CommentsGateway } from './features/recipe-feedback/domain/comments.gateway';
 import { HttpCommentsGateway } from './features/recipe-feedback/infra/http-comments.gateway';
+import { UnreadMessagesGateway } from './features/messages/domain/unread-messages.gateway';
+import { HttpUnreadMessagesGateway } from './features/messages/infra/http-unread-messages.gateway';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -46,6 +48,7 @@ export const appConfig: ApplicationConfig = {
     { provide: ImageEncoder, useClass: CanvasImageEncoder },
     { provide: VotesGateway, useClass: HttpVotesGateway },
     { provide: CommentsGateway, useClass: HttpCommentsGateway },
+    { provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway },
     provideAppInitializer(() => {
       inject(SignInWelcome).start();
     }),

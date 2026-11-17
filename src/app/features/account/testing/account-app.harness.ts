@@ -14,6 +14,7 @@ import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
 import { aGroupRecipePage, isAnyGroupRecipesRead } from '../../groups/testing/groups-http';
 import { aHiddenContentPage, isHiddenContentRead } from '../../moderation/testing/moderation-http';
 import { AVAILABILITY } from '../../uploads/testing/upload-http';
+import { anUnreadCount, isUnreadMessagesRead } from '../../messages/testing/messages-http';
 import {
   aCommentPage,
   aTally,
@@ -75,6 +76,8 @@ export async function startAccountApp(
     for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
     for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
     for (const req of httpMock.match(isHiddenContentRead)) req.flush(aHiddenContentPage([]));
+    // Le menu d'une session connectée lit les messages non lus : sans réponse du test, aucun.
+    for (const req of httpMock.match(isUnreadMessagesRead)) req.flush(anUnreadCount());
     await answerAccountFavorites(httpMock);
   };
   // Un bloc différé émet ses lectures une fois chargé : on continue d'y répondre jusqu'à la stabilité.

@@ -133,6 +133,7 @@ describe('Icônes de l’application — la variante pleine marque l’état act
       ['book-open'],
       ['heart'],
       ['users-three'],
+      ['chat-circle'],
     ]);
   });
 
@@ -149,6 +150,7 @@ describe('Icônes de l’application — la variante pleine marque l’état act
       ['book-open'],
       ['heart-fill'],
       ['users-three'],
+      ['chat-circle'],
     ]);
   });
 

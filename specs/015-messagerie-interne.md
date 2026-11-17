@@ -1301,6 +1301,137 @@ module sous test absent : `retention.spec.ts` (`./retention.js`), 2 tests hors d
 de harnais. Tests existants : 3047 / 3047 verts = référence T4 (3052 passés = 3047 + 5 verts par
 construction).
 
+### Tranche 6 — « Messages » et la pastille (front)
+
+Contrat fixé ici (le plan laisse ouverts ces détails) :
+
+- `unreadBadge(count: UnreadCount | null)` → `{ text, label } | null` : `null` pour `null` et 0 ;
+  `{ '1', ', 1 message non lu' }`, `{ '3', ', 3 messages non lus' }`, `{ '99', ', 99 messages non
+lus' }`, `more` → `{ '99+', ', plus de 99 messages non lus' }`.
+- `toConversationRow(summary, nowMs)` → `{ id, correspondentName, excerpt, sentAt, sentAgo,
+sentAtExact, unreadLabel }` : `excerpt` préfixé « Vous : » si `fromViewer` ; `sentAgo` =
+  `relativeTime`, `sentAtExact` = `exactDateTime` ; `unreadLabel` = « Non lu » si et seulement si
+  `unread` (indépendant de `fromViewer`), sinon `null`. `mergeConversationPages(shown, page)` :
+  page ajoutée à la suite, une conversation déjà affichée garde sa place et sa version.
+- `UnreadMessagesGateway.count()` → `GET /api/messages/unread` (Zod) ; `MessagesGateway.list(cursor:
+string | null)` → `GET /api/conversations?limit=20[&cursor=…]` (Zod).
+- `UnreadMessagesStore` (`features/messages/unread-messages.store.ts`) : `count: Signal<UnreadCount
+| null>`, `badge: Signal<… | null>`, `refresh(): Promise<void>` (exclusif), `accept(count)`.
+  « Retour sur l'onglet » = événement `visibilitychange` avec `document.visibilityState ===
+'visible'`, relu si la dernière **tentative** date d'au moins 60 000 ms (horloge `Date.now`, donc
+  `Clock` par défaut ; les faux timers la pilotent).
+- Menu : lien `/messages` du bloc connecté, avant « Mon compte », icône `chat-circle` décorative ;
+  pastille `aria-hidden` ; nom accessible exact « Messages » + texte lu (« Messages, 3 messages non
+  lus ») ; aucun `aria-live` ni `role="status"` dans ou autour du lien.
+- Page `/messages` : `<section>` nommée par son `h1` « Messages » (région) ; statut « Chargement des
+  conversations… » ; une `<li>` par conversation, un seul lien `/messages/:id` par ligne, nom du
+  correspondant, extrait et « Non lu » chacun en nœud texte direct d'un élément, `<time datetime
+title>` au texte relatif ; vide : « Vous n’avez encore aucune conversation. Écrivez à un membre
+  depuis la page d’un de vos groupes. » (un seul élément) + lien « Mes groupes » → `/groupes` ;
+  échec : `role="alert"` « Vos conversations n’ont pas pu être chargées. » + « Réessayer », sans
+  toast ; « Afficher plus de conversations » (curseur, exclusif, focus sur le premier lien ajouté,
+  échec → toast `failureNotice`, liste gardée). Rubrique du compte « Messages » → `/messages`, icône
+  `chat-circle`, après « Mes groupes ».
+
+**Pur** (carve-out) — `features/messages/domain/unread-badge.spec.ts` (+6) : bornes `null`, 0, 1,
+3, 99, `more`. `domain/conversation-row.spec.ts` (+6) : ligne exacte d'un reçu non lu (« il y a 5
+minutes », « 17 novembre 2026 à 09:55 ») ; « Vous : » et lu (« hier ») ; « Non lu » gardé quand le
+dernier message est le sien ; fusion à la suite, doublon écarté (version affichée gardée), première
+page.
+
+**Gateways** — `infra/http-unread-messages.gateway.spec.ts` (+3) : adresse exacte, `{ 99, more }`
+rendu ; rejet Zod × 2 (100, `more` absent). `infra/http-messages.gateway.spec.ts` (+3) : première
+page `{ cursor: null, limit: '20' }`, page suivante au curseur, rejet Zod.
+
+**Store** — `features/messages/unread-messages.store.spec.ts` (+17, `vi.useFakeTimers` posé avant
+toute création, `document.visibilityState` piloté, `HttpTestingController`) : lecture unique au
+démarrage connecté (compte et pastille), rien avant la réponse ; aucune lecture anonyme (échéance,
+retour d'onglet) ; lecture à la connexion suivante ; échéance 10 min (599 999 ms : rien, 600 000 :
+une, puis la suivante), rien onglet caché ; retour d'onglet borné (59 999 ms : rien, 60 000 : une ;
+deux retours rapprochés : une ; passage en arrière-plan : rien) ; déconnexion (`null`, plus aucune
+lecture) ; échec × 2 (500, réseau) : compte et pastille gardés, aucune notification ; rattrapage à
+l'échéance suivante (`99+`) ; exclusivité (une seule requête en vol malgré `refresh()` + échéance) ;
+`refresh()` après réponse ; `accept` sans relecture ; aucune `PendingTasks` propre (`add` appelé une
+seule fois = la tâche de `HttpClient`, `run` jamais).
+
+**Menu** — `ui/messages-link.spec.ts` (+11, shell complet par `openAccountApp`) : pastille × 4
+(`it.each` 1, 3, 99, 99 + `more`, nom accessible exact) ; 0 → aucune pastille, nom « Messages » ;
+`href`, icône, ordre avant « Mon compte » ; aucune région live ; clic → `/messages` et son `h1` ;
+visiteur : ni lien ni lecture (journal `HttpBackend`) ; déconnexion → lien retiré ; axe.
+
+**Page** — `ui/conversations-page.spec.ts` (+27, shell complet, `Clock` figée à 09:00:30) : visiteur
+→ `/connexion?returnUrl=%2Fmessages`, puis ramené ; `h1` unique dans sa région ; landmarks du
+shell seuls ; première page `limit=20` sans curseur ; chargement (statut, sans liste) ; ordre servi
+; un lien par ligne vers `/messages/:id` ; ligne reçue non lue (nom, extrait, « Non lu »,
+`datetime`, `title`, « il y a 5 minutes ») ; « Vous : » + lue (« hier ») ; « Non lu » des seules
+non lues ; clic → navigation vers `/messages/:id` (`navigateByUrl` espionné : la page de
+conversation n'existe qu'en tranche 7) ; vide (texte, lien « Mes groupes » et son aboutissement) ;
+échec × 2 (alerte, sans toast) puis « Réessayer » ; « Afficher plus » (deux pages puis fin, curseur
+et `limit`, doublon écarté, focus, double clic, échec puis reprise) ; axe sur chargement, liste,
+vide, échec.
+
+**Routes** — `app.routes.spec.ts` (+2) : `messages` en `loadChildren`, `canActivate:
+[requireSession]`, avant `**`.
+
+**Changement de contrat (rubrique « Messages » du compte)** — sweep `Rubriques du compte` / `'Mes
+groupes'` / `users-three` sur `src/**` : `account-page.spec.ts` (2 recalibrés : liste admin + 6
+liens, `href`, icônes ; +1 aboutissement vers `/messages`) et `app-icons.spec.ts` (2 recalibrés :
+`['chat-circle']` en sixième rubrique). Les autres suites ne lisent que la rubrique active
+(`aria-current`) : intactes.
+
+**Adaptation mécanique (servir `GET /api/messages/unread`)** : `account/testing/account-app.harness.ts`
+(`answerBackground` : `{ count: 0, more: false }` par défaut ; un test qui veut un autre compte le
+sert en arrivée), `app.spec.ts` (3 sites : `startAppAt`, connexion depuis la fenêtre d'ajout,
+`startLoading`), `components/navbar/navbar.spec.ts` (`answerCatalogue`) — 5 sites, aucune valeur
+attendue modifiée, aucune assertion ajoutée ni retirée. **Due au GREEN** (import de modules absents) :
+`{ provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway }` dans les fournisseurs de
+`navbar.spec.ts` (`renderNavbar`) et `app.spec.ts` (`describe('App')` et `bootAppAt`), qui rendent
+le menu hors `appConfig` ; le déplacement `git mv` de `relative-time.ts` **et** de son spec vers
+`core/time/` (aucun test de T6 ne l'importe).
+
+Sweeps : contrat changé — rubriques du compte (ci-dessus). État seedé dont le sens change : toute
+session connectée seedée dans une suite qui rend le shell ou la navbar émet désormais une lecture
+des non-lus — couvert par l'adaptation des trois harnais (toutes les suites `openAccountApp`,
+`startAppAt`, `renderNavbar`) ; `auth-page.harness.ts` (`RouterTestingHarness`, sans shell) et les
+journaux `recordRequests` (filtrés par prédicat) non concernés. Aucune constante recalibrée.
+
+Vert au RED, par construction (1) : visiteur sans lien ni lecture (piège à régression).
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 28 erreurs, toutes dans les 5 specs neuves de modules
+absents — `TS2307` × 7 (`./unread-badge`, `./conversation-row`, `./http-messages.gateway`,
+`./http-unread-messages.gateway` × 2, `./domain/unread-messages.gateway`, `./unread-messages.store`),
+`TS18046` × 21 en cascade ; `tsconfig.app.json` vert ; lint : 53 `no-unsafe-*` en cascade dans ces
+5 specs seules ; format vert. Ces 5 specs (35 tests) sont exclues du run jusqu'au GREEN (le
+constructeur Angular type-checke les specs). À faire au GREEN : les modules ci-dessus,
+`messages.routes.ts` (`''` au moins, fournisseur `MessagesGateway`), `ConversationsFacade`,
+`ConversationsPage`, `ConversationList`, `MessagesLink` dans la navbar, rubrique du compte,
+fournisseur racine dans `app.config.ts`, icônes `chat-circle` / `chat-circle-fill` (`pnpm
+icons:build`), route `messages` ; bundle initial mesuré.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude` des
+5 specs ci-dessus le 2026-11-17 16:44, après `pnpm ng cache clean` : front 44 failed / 2782 total ;
+5 fichiers en échec, 114 réussis). Nature : 35 × `Expected one matching request for criteria
+"Match by function: isUnreadMessagesRead" | "Match by function: ", found none` (assertion de
+`HttpTestingController` : ni lecture des non-lus, ni lecture des conversations) ; 1 ×
+`expected '/' to be '/connexion?returnUrl=%2Fmessages'` et 1 × titre « Connexion » introuvable
+(route absente, repli `**`) ; 2 × `AssertionError` sur la route `messages` absente ; rubriques
+recalibrées × 4 — liste admin (5 liens au lieu de 6), lien « Messages » introuvable, icônes de
+rubriques × 2 (5 au lieu de 6) ; 1 × lien « Messages » introuvable (aboutissement). Aucune erreur de harnais.
+Tests existants : tous verts (2738 passés = 2741 de la tranche 5 − 4 recalibrés + 1 vert par
+construction). Serveur : `pnpm run test:server` le 2026-11-17 16:45 : 3112 / 3112 verts, 94 fichiers (= référence T5) ; `tsconfig.server.json` vert.
+
+Correction / adaptation (au GREEN) : adaptation mécanique due — `{ provide: UnreadMessagesGateway,
+useClass: HttpUnreadMessagesGateway }` ajouté à `renderNavbar` (`navbar.spec.ts`), à `describe('App')`
+et à `bootAppAt` (`app.spec.ts`), 3 sites, aucune valeur attendue modifiée (8 NG0201 et 48 erreurs non
+gérées levés). Correction d'oracle dans `unread-messages.store.spec.ts` (« n’ouvre aucune tâche en
+attente pour la relecture de fond ») : `[add, run]` attendu `[0, 0]` au lieu de `[1, 0]` —
+`provideHttpClientTesting()` fournit `REQUESTS_CONTRIBUTE_TO_STABILITY: false`, `HttpClient` n'ouvre donc
+aucune tâche en test ; toute tâche observée viendrait du store. Discriminance prouvée par mutation
+temporaire du store (`PendingTasks.add()` autour de la lecture) : `expected [ 1, +0 ] to deeply equal
+[ +0, +0 ]`, store restauré à l'identique (SHA-256 `5cf94686…7f06cc` vérifié). `pnpm run test` complet
+le 2026-11-17 17:16 (après `pnpm ng cache clean`) : 2817 / 2817 verts, 124 fichiers, aucune erreur non
+gérée ; `tsconfig.spec.json` vert, lint et format verts sur les fichiers touchés.
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1337,8 +1468,56 @@ construction).
   `src/**`) ; `redacted` recopié de `groups-transactions-smoke.mts` (deux sites, non mutualisé
   pour ne pas toucher au script de répétition) ; ADR-0020 inchangé (décisions 6 et 7 conformes).
   Script et workflow non exécutés (premier passage manuel après fusion, § 8).
+- **Tranche 6 — « Messages » et la pastille (front)** : GREEN non atteint, 2808 passed / 2817 total (front ; serveur 3112 / 3112) · refactor : écouteur `visibilitychange` porté par l'effet de session (posé à la connexion, retiré au nettoyage, plus de `DestroyRef`) ; pastille alignée sur le badge du bouton « Filtres » (aucun utilitaire Tailwind nouveau).
+  Les 9 rouges ne viennent pas du code : 8 dans `navbar.spec.ts` (`renderNavbar` sans fournisseur
+  `UnreadMessagesGateway`, NG0201) et 48 erreurs non gérées NG0201 de `navbar.spec.ts` (19) et
+  `app.spec.ts` (29) — fournisseur dû par qa, prévu au plan de test ; 1 oracle intenable dans
+  `unread-messages.store.spec.ts` (« n’ouvre aucune tâche en attente en plus de la requête
+  elle-même » attend `PendingTasks.add` × 1, or `provideHttpClientTesting()` fournit
+  `REQUESTS_CONTRIBUTE_TO_STABILITY: false` : `HttpClient` n’ouvre aucune tâche en test, l’oracle
+  juste est `[0, 0]`, observé). Aucun test ni harnais modifié (empreintes SHA-256 identiques, spec de
+  `relative-time` déplacé par `git mv` sans changement). Bundle initial 605,53 kB (HEAD 602,55 :
+  +2,98 kB) ; chunk `messages-routes` 8,03 kB, lazy. Écarts : `SECONDARY_BUTTON_CLASS` recopié dans
+  `conversations-page.ts` (la messagerie n’importe rien de `features/groups/ui`) ; pastille placée
+  à droite du libellé (pas en exposant sur l’icône : positionnement absolu = utilitaires CSS
+  nouveaux, hors tolérance).
 
 ## Verify
+
+### Tranche 6 — « Messages », pastille et rubrique du compte (2026-11-17)
+
+**Verdict : PASS** (rendu et console) — la gate de tests reste rouge pour les raisons du journal,
+hors code applicatif. Surfaces déjà atteignables restructurées : menu connecté (lien inséré avant
+« Mon compte ») et `/compte/*` (sixième rubrique) ; surface nouvelle : `/messages`.
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; front `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier
+temporaire hors dépôt) ; peuplement par l’API (une adresse locale par compte pour le débit) : Ana,
+21 co-membres de « Famille Martin », chacun lui écrit, Ana répond à Bob ; Sam, sans groupe.
+
+| #   | Action                                                    | Attendu                                        | Observé                                                                                    |
+| --- | --------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 1   | Visiteur ouvre `/messages`                                | connexion avec retour                          | `/connexion?returnUrl=%2Fmessages`                                                         |
+| 2   | Ana se connecte                                           | ramenée sur Messages                           | `/messages`, `h1` « Messages », 20 lignes, la plus récente en tête                         |
+| 3   | Pastille du menu (1280 px)                                | « 21 », nom lu complet                         | pastille « 21 », texte du lien « Messages21, 21 messages non lus » (« 21 » `aria-hidden`)  |
+| 4   | Ligne de Bob                                              | « Vous : », « Non lu »                         | « Vous : Merci pour la recette du gratin ! » + « Non lu » ; `<time datetime title>`        |
+| 5   | « Afficher plus de conversations »                        | 21ᵉ ajoutée, bouton retiré, focus              | 21 lignes, bouton absent, focus sur le lien de la 21ᵉ                                      |
+| 6   | `/compte/informations` → rubrique « Messages »            | 6ᵉ rubrique, icône `chat-circle`, `/messages`  | rubriques […, « Mes groupes », « Messages »], icône `chat-circle`, `/messages` et son `h1` |
+| 7   | `/messages` à 375 px                                      | sans débordement                               | `scrollWidth` 375, aucune ligne hors écran, lien du menu 201–263 px, extraits tronqués     |
+| 8   | Se déconnecter                                            | lien Messages retiré                           | lien absent du menu                                                                        |
+| 9   | Sam se connecte depuis `/connexion?returnUrl=%2Fmessages` | état vide, lien « Mes groupes », sans pastille | texte de l’état vide, lien `/groupes`, nom du lien « Messages » seul, `scrollWidth` 375    |
+
+Captures : liste à 1280 px (pastille « 21 », lignes « Non lu »), fin de liste après « Afficher plus »
+(21ᵉ ligne focalisée), espace compte avec la rubrique « Messages », liste à 375 px (icône + « 21 »
+dans le menu), état vide de Sam à 375 px. Constat hors tranche : à 1280 px, la rangée d’onglets
+du menu (défilante) ne montre plus qu’« Accueil » et « Tendances » sans défilement.
+
+Console : navigateur, 0 erreur (`read_console_messages`, erreurs seules : aucune) ; API, 0 ligne
+`error` / `exception` ; lectures servies : `GET /api/messages/unread` × 5 et
+`GET /api/conversations?limit=20` × 5 (+ 1 au curseur), toutes 200. Arrêt : groupes de processus
+tués, `ss -ltnp` sans écouteur sur 3000 / 3001 / 4200 / 4201, aucun process `tsx` / `ng serve`
+restant.
 
 ### Tranche 5 — API serveur et conservation (2026-11-17)
 

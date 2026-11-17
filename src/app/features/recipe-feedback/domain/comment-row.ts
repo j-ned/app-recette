@@ -1,5 +1,5 @@
 import type { CommentKind, RecipeComment } from '../../../core/models/recipe-comment.model';
-import { exactDateTime, relativeTime } from './relative-time';
+import { exactDateTime, relativeTime } from '../../../core/time/relative-time';
 
 export type CommentRow = Readonly<{
   id: string;

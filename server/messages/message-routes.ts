@@ -9,12 +9,15 @@ import {
   ThreadQuerySchema,
 } from '../../src/app/core/models/message.model.js';
 import { UnreadCountSchema } from '../../src/app/core/models/unread-messages.model.js';
-import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
+import { type AuthService, UserIdSchema, type Viewer } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
+import { listScopeOf } from '../moderation/read-scope.js';
 import { invalidCursor } from '../pagination/invalid-cursor.js';
 import { decodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
+import { toRecipeView } from '../recipes/recipe-view.js';
+import type { RecipeStore } from '../store.js';
 import { validate } from '../validate.js';
 import { clampReadMark } from './message-rules.js';
 import { ConversationIdSchema, type MessageStore } from './message-store.js';
@@ -23,6 +26,7 @@ import { toConversationListPageView, toMessageView, toThreadPageView } from './m
 interface MessageRoutesDeps {
   readonly auth: AuthService;
   readonly messages: MessageStore;
+  readonly store: RecipeStore;
   readonly clock: Clock;
   /** Partagé par l'ouverture et l'envoi : deux seaux doubleraient le sondage d'identifiants. */
   readonly messageLimit: MiddlewareHandler;
@@ -40,6 +44,10 @@ const recipientUnavailable = (c: Context) =>
     code: 'RECIPIENT_UNAVAILABLE',
   });
 
+/** Inconnue ou illisible par l'expéditeur, quelle qu'en soit la raison : même réponse, rien de la recette. */
+const recipeUnavailable = (c: Context) =>
+  problem(c, { title: 'Recette indisponible', status: 422, code: 'RECIPE_UNAVAILABLE' });
+
 const readOnly = (c: Context) =>
   problem(c, {
     title: 'Conversation en lecture seule',
@@ -50,12 +58,18 @@ const readOnly = (c: Context) =>
 export function messageRoutes({
   auth,
   messages,
+  store,
   clock,
   messageLimit,
   writeLimit,
 }: MessageRoutesDeps) {
   const signedIn = requireUser(auth);
   const now = () => new Date(clock.now());
+  // Même portée que le catalogue du lecteur : l'administration n'y gagne aucun accès.
+  const readableRecipes = async (ids: readonly string[], viewer: Viewer) =>
+    (await store.listVisibleAmong(ids, listScopeOf(viewer))).map((recipe) =>
+      toRecipeView(recipe, viewer),
+    );
 
   return new Hono()
     .post(
@@ -84,12 +98,14 @@ export function messageRoutes({
         const { cursor, limit } = c.req.valid('query');
         const after = cursor === undefined ? null : decodeCursor(cursor);
         if (cursor !== undefined && after === null) return invalidCursor(c);
-        const viewer = c.var.viewer.id;
-        const header = await messages.header(id.data, viewer);
+        const { viewer } = c.var;
+        const header = await messages.header(id.data, viewer.id);
         if (!header) return notFound(c);
-        const page = await messages.page(id.data, viewer, { after, limit });
+        const page = await messages.page(id.data, viewer.id, { after, limit });
+        const cited = page.items.flatMap(({ recipeId }) => (recipeId === null ? [] : [recipeId]));
+        const readable = await readableRecipes(cited, viewer);
         c.header('cache-control', 'no-store');
-        return c.json(toThreadPageView(header, page, viewer));
+        return c.json(toThreadPageView(header, page, viewer.id, readable));
       },
     )
     .get('/conversations', signedIn, validate('query', ConversationListQuerySchema), async (c) => {
@@ -128,14 +144,23 @@ export function messageRoutes({
       async (c) => {
         const id = ConversationIdSchema.safeParse(c.req.param('id'));
         if (!id.success) return notFound(c);
-        const sender = c.var.viewer.id;
-        const header = await messages.header(id.data, sender);
+        const sender = c.var.viewer;
+        const header = await messages.header(id.data, sender.id);
         if (!header) return notFound(c);
         if (!header.canWrite) return readOnly(c);
+        const input = c.req.valid('json');
+        const cited = await readableRecipes(
+          input.recipeId === null ? [] : [input.recipeId],
+          sender,
+        );
+        if (input.recipeId !== null && cited.length === 0) return recipeUnavailable(c);
         // Le dernier groupe commun peut disparaître entre la lecture et l'envoi : l'insertion tranche.
-        const sent = await messages.send(id.data, sender, c.req.valid('json'), now());
+        const sent = await messages.send(id.data, sender.id, input, now());
         if (!sent) return readOnly(c);
-        return c.json(SentMessageSchema.parse({ item: toMessageView(sent, sender) }), 201);
+        return c.json(
+          SentMessageSchema.parse({ item: toMessageView(sent, sender.id, cited), recipes: cited }),
+          201,
+        );
       },
     );
 }

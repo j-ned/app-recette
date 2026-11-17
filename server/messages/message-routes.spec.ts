@@ -175,6 +175,7 @@ describe('Messagerie — écrire et relire une conversation', () => {
       expect(await res.json()).toEqual({
         conversation: { id, correspondentName: 'Cléo', canWrite: true },
         items: [],
+        recipes: [],
         nextCursor: null,
       });
     });
@@ -187,12 +188,25 @@ describe('Messagerie — écrire et relire une conversation', () => {
       const forCleo = await cleo.request(conversationMessagesPath(id));
 
       const sorted = [
-        { id: fromAna, body: 'Tu viens dimanche ?', sentAt: SENT_AT, fromViewer: false },
-        { id: fromCleo, body: 'Oui, j’apporte le dessert.', sentAt: SENT_AT, fromViewer: true },
+        {
+          id: fromAna,
+          body: 'Tu viens dimanche ?',
+          sentAt: SENT_AT,
+          fromViewer: false,
+          citation: null,
+        },
+        {
+          id: fromCleo,
+          body: 'Oui, j’apporte le dessert.',
+          sentAt: SENT_AT,
+          fromViewer: true,
+          citation: null,
+        },
       ].sort((a, b) => (a.id < b.id ? 1 : -1));
       expect(await forCleo.json()).toEqual({
         conversation: { id, correspondentName: 'Ana', canWrite: true },
         items: sorted,
+        recipes: [],
         nextCursor: null,
       });
     });
@@ -215,7 +229,11 @@ describe('Messagerie — écrire et relire une conversation', () => {
 
       expect([first.items.length, rest.items.length, rest.nextCursor]).toEqual([30, 2, null]);
       expect([...first.items, ...rest.items]).toEqual(
-        seeded.map((message, index) => ({ ...message, fromViewer: (32 - index) % 2 === 1 })),
+        seeded.map((message, index) => ({
+          ...message,
+          fromViewer: (32 - index) % 2 === 1,
+          citation: null,
+        })),
       );
     });
 
@@ -269,7 +287,10 @@ describe('Messagerie — écrire et relire une conversation', () => {
 
       expect(await res.json()).toEqual({
         conversation: { id, correspondentName: 'Ana', canWrite: false },
-        items: [{ id: message, body: 'À bientôt', sentAt: SENT_AT, fromViewer: false }],
+        items: [
+          { id: message, body: 'À bientôt', sentAt: SENT_AT, fromViewer: false, citation: null },
+        ],
+        recipes: [],
         nextCursor: null,
       });
     });
@@ -311,7 +332,9 @@ describe('Messagerie — écrire et relire une conversation', () => {
           body: 'Ligne 1\nLigne 2',
           sentAt: SENT_AT,
           fromViewer: true,
+          citation: null,
         },
+        recipes: [],
       });
       expect(await forCleo.json()).toMatchObject({
         items: [{ body: 'Ligne 1\nLigne 2', fromViewer: false }],

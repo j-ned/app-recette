@@ -1,12 +1,17 @@
+import { aRecipe } from '../../features/recipes/testing/recipe.builder';
 import {
+  CitationSchema,
   ConversationListPageSchema,
   ConversationListQuerySchema,
   ConversationRefSchema,
   ConversationSummarySchema,
   MarkReadSchema,
   MessageBodySchema,
+  MessageSchema,
   OpenConversationSchema,
   SendMessageSchema,
+  SentMessageSchema,
+  ThreadPageSchema,
   ThreadQuerySchema,
 } from './message.model';
 
@@ -171,5 +176,97 @@ describe('MarkReadSchema (marque de lecture)', () => {
     ['sans heure', { through: '2026-11-16' }],
   ])('refuse une marque %s', (_case, body) => {
     expect(MarkReadSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('CitationSchema (recette citée)', () => {
+  it('accepte une recette lisible avec son identifiant', () => {
+    expect(CitationSchema.parse({ kind: 'recipe', recipeId: 'r-1' })).toEqual({
+      kind: 'recipe',
+      recipeId: 'r-1',
+    });
+  });
+
+  it('ne garde ni identifiant, ni titre, ni photo d’une recette indisponible', () => {
+    expect(
+      CitationSchema.parse({
+        kind: 'unavailable',
+        recipeId: 'r-1',
+        title: 'Gratin secret',
+        imageUrl: 'https://images.example/gratin.jpg',
+      }),
+    ).toEqual({ kind: 'unavailable' });
+  });
+
+  it('accepte l’absence de citation', () => {
+    expect(CitationSchema.parse(null)).toBeNull();
+  });
+
+  it.each([
+    ['une recette lisible sans identifiant', { kind: 'recipe' }],
+    ['un genre inconnu', { kind: 'photo', recipeId: 'r-1' }],
+  ])('refuse %s', (_case, citation) => {
+    expect(CitationSchema.safeParse(citation).success).toBe(false);
+  });
+});
+
+describe('MessageSchema (bulle)', () => {
+  const message = {
+    id: '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d',
+    body: 'Regarde celle-ci',
+    sentAt: '2026-11-17T09:00:30.000Z',
+    fromViewer: true,
+  };
+
+  it('porte la citation du message', () => {
+    const cited = { ...message, citation: { kind: 'recipe', recipeId: 'r-1' } };
+
+    expect(MessageSchema.parse(cited)).toEqual(cited);
+  });
+
+  it('refuse un message sans champ de citation', () => {
+    expect(MessageSchema.safeParse(message).success).toBe(false);
+  });
+});
+
+describe('ThreadPageSchema et SentMessageSchema (recettes jointes)', () => {
+  const item = {
+    id: '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d',
+    body: 'Regarde celle-ci',
+    sentAt: '2026-11-17T09:00:30.000Z',
+    fromViewer: true,
+    citation: { kind: 'recipe', recipeId: 'r-1' },
+  };
+  const conversation = {
+    id: '0b6d7e8f-1a2b-4c3d-9e4f-5a6b7c8d9e0f',
+    correspondentName: 'Cléo',
+    canWrite: true,
+  };
+
+  it('joint au fil les recettes citées lisibles', () => {
+    const page = {
+      conversation,
+      items: [item],
+      recipes: [aRecipe({ id: 'r-1' })],
+      nextCursor: null,
+    };
+
+    expect(ThreadPageSchema.parse(page)).toEqual(page);
+  });
+
+  it('refuse un fil sans recettes jointes', () => {
+    expect(
+      ThreadPageSchema.safeParse({ conversation, items: [item], nextCursor: null }).success,
+    ).toBe(false);
+  });
+
+  it('joint au message envoyé au plus une recette', () => {
+    const sent = (count: number) => ({
+      item,
+      recipes: Array.from({ length: count }, (_, index) => aRecipe({ id: `r-${String(index)}` })),
+    });
+
+    expect(SentMessageSchema.safeParse(sent(1)).success).toBe(true);
+    expect(SentMessageSchema.safeParse(sent(2)).success).toBe(false);
   });
 });

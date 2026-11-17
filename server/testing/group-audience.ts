@@ -64,11 +64,22 @@ function memoryHarness(): Promise<AudienceHarness> {
 
 export interface PgliteAudienceHarness extends AudienceHarness {
   readonly db: AppDatabase;
+  /** Instructions SQL émises depuis la dernière remise à zéro (`statements.length = 0`). */
+  readonly statements: string[];
 }
 
 export async function pgliteAudienceHarness(): Promise<PgliteAudienceHarness> {
   const client = await migratedPglite();
-  const db = drizzle({ client, schema });
+  const statements: string[] = [];
+  const db = drizzle({
+    client,
+    schema,
+    logger: {
+      logQuery: (query) => {
+        statements.push(query);
+      },
+    },
+  });
   await seedRecipes(db, INITIAL_RECIPES);
   await db
     .insert(schema.users)
@@ -76,6 +87,7 @@ export async function pgliteAudienceHarness(): Promise<PgliteAudienceHarness> {
   const transact: Transact = (work) => db.transaction(work);
   return {
     db,
+    statements,
     recipes: createDrizzleStore(db, transact),
     groups: createDrizzleGroupStore(db, transact),
     comments: createDrizzleCommentStore(db),

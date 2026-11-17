@@ -12,9 +12,12 @@ import {
   audienceHarnesses,
   bob,
   cleo,
+  createdInGroup,
   eve,
   GROUP_NAME,
   type GroupAudience,
+  type PgliteAudienceHarness,
+  pgliteAudienceHarness,
   seedGroupAudience,
 } from './testing/group-audience.js';
 import { aCommentInput } from './testing/comment-builder.js';
@@ -317,6 +320,100 @@ describe.each(Object.entries(audienceHarnesses))(
       });
     });
 
+    describe('RecipeStore — recettes citées', () => {
+      const SEEDED: readonly Seeded[] = [
+        'publicVisible',
+        'publicHidden',
+        'groupVisible',
+        'groupHidden',
+      ];
+
+      it.each(LIST_READERS)(
+        'rend à %s exactement les recettes demandées qu’il peut lister',
+        async (_reader, scope, expected) => {
+          const found = await harness.recipes.listVisibleAmong(idsOf(SEEDED), scope);
+
+          expect(found.map((recipe) => recipe.id)).toEqual(idsOf(expected));
+        },
+      );
+
+      it('suit l’ordre de la demande, rend chaque recette une seule fois et ignore les identifiants inconnus', async () => {
+        const found = await harness.recipes.listVisibleAmong(
+          [
+            seeded.groupVisible,
+            'recette-inconnue',
+            seeded.publicVisible,
+            seeded.groupVisible,
+            seeded.publicVisible,
+          ],
+          memberScope(cleo.id),
+        );
+
+        expect(found.map((recipe) => recipe.id)).toEqual([
+          seeded.groupVisible,
+          seeded.publicVisible,
+        ]);
+      });
+
+      it('rend chaque recette comme la lecture par identifiant, avec le nom courant du groupe', async () => {
+        const renamed = await harness.groups.update(seeded.group, ana.id, {
+          name: 'Famille Martin-Durand',
+        });
+        expect(renamed.kind).toBe('done');
+        const scope = memberScope(cleo.id);
+
+        const found = await harness.recipes.listVisibleAmong(
+          [seeded.groupVisible, seeded.publicVisible],
+          scope,
+        );
+
+        expect(found).toEqual([
+          await harness.recipes.getById(seeded.groupVisible, scope),
+          await harness.recipes.getById(seeded.publicVisible, scope),
+        ]);
+        expect(found[0]?.audience).toEqual({
+          kind: 'group',
+          groupId: seeded.group,
+          groupName: 'Famille Martin-Durand',
+        });
+      });
+
+      it('rend une liste vide quand aucune recette n’est demandée', async () => {
+        expect(await harness.recipes.listVisibleAmong([], memberScope(ana.id))).toEqual([]);
+      });
+
+      it('ne rend une recette devenue privée qu’à son autrice, ni au groupe ni à l’administration', async () => {
+        const carnet = await createdInGroup(harness.recipes, 'Carnet de Cléo', seeded.group, cleo);
+        const left = await harness.groups.leave(seeded.group, cleo.id);
+        expect(left.kind).toBe('left');
+
+        const seen = await Promise.all(
+          [memberScope(cleo.id), memberScope(ana.id), moderatorScope(adminMartin.id)].map(
+            async (scope) =>
+              (await harness.recipes.listVisibleAmong([carnet], scope)).map((recipe) => recipe.id),
+          ),
+        );
+
+        expect(seen).toEqual([[carnet], [], []]);
+      });
+
+      it('ne rend la recette d’un autre groupe qu’à ses membres', async () => {
+        const quiche = await createdInGroup(
+          harness.recipes,
+          'Quiche du jeudi',
+          seeded.otherGroup,
+          bob,
+        );
+        const asked = [quiche, seeded.publicVisible];
+
+        const forCleo = await harness.recipes.listVisibleAmong(asked, memberScope(cleo.id));
+        const forBob = await harness.recipes.listVisibleAmong(asked, memberScope(bob.id));
+
+        expect(forCleo.map((recipe) => recipe.id)).toEqual([seeded.publicVisible]);
+        expect(forBob.map((recipe) => recipe.id)).toEqual(asked);
+      });
+    });
+
     describe('CommentStore', () => {
       const commentOnGroupRecipe = async (recipeId: string) => {
         const created = await harness.comments.create(
@@ -508,3 +605,35 @@ describe.each(Object.entries(audienceHarnesses))(
     });
   },
 );
+
+describe('RecipeStore.listVisibleAmong — Postgres', () => {
+  let harness: PgliteAudienceHarness;
+  let seeded: GroupAudience;
+
+  beforeEach(async () => {
+    harness = await pgliteAudienceHarness();
+    seeded = await seedGroupAudience(harness);
+  });
+
+  afterEach(async () => {
+    await harness.dispose();
+  });
+
+  it('lit toutes les recettes demandées en une seule instruction', async () => {
+    harness.statements.length = 0;
+
+    const found = await harness.recipes.listVisibleAmong(
+      [
+        seeded.publicVisible,
+        seeded.publicHidden,
+        seeded.groupVisible,
+        seeded.groupHidden,
+        'recette-inconnue',
+      ],
+      memberScope(ana.id),
+    );
+
+    expect(harness.statements).toHaveLength(1);
+    expect(found).toHaveLength(4);
+  });
+});

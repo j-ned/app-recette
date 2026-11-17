@@ -48,6 +48,8 @@ export interface RecipeStore {
     request: KeysetPageRequest,
     scope: ListScope,
   ): Promise<KeysetPage<StoredRecipe>>;
+  /** Recettes de `ids` lisibles dans `scope`, en une lecture : ordre de première apparition, sans doublon, inconnues ignorées. */
+  listVisibleAmong(ids: readonly string[], scope: ListScope): Promise<StoredRecipe[]>;
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null>;
   /** Toutes les recettes masquées, de tous les auteurs, du plus récent au plus ancien masquage. */
   listHidden(limit: number): Promise<StoredRecipe[]>;
@@ -68,6 +70,15 @@ export interface RecipeStore {
   update(id: string, data: UpdateRecipeInput): Promise<StoredRecipe | null>;
   delete(id: string): Promise<boolean>;
   deleteAllOwnedBy(ownerId: UserId): Promise<void>;
+}
+
+/** Ordre de première apparition dans `ids`, chaque recette une fois ; un identifiant absent de `found` est ignoré. */
+export function inRequestOrder(
+  ids: readonly string[],
+  found: readonly StoredRecipe[],
+): StoredRecipe[] {
+  const byId = new Map(found.map((recipe) => [recipe.id, recipe]));
+  return [...new Set(ids)].flatMap((id) => byId.get(id) ?? []);
 }
 
 /** Applique un patch validé ; le résultat est revalidé pour garantir une recette complète. */
@@ -108,6 +119,11 @@ class InMemoryStore implements RecipeStore {
       .slice(0, limit + 1)
       .map((r) => this.withGroupName(r));
     return Promise.resolve(toKeysetPage(rows, limit));
+  }
+
+  listVisibleAmong(ids: readonly string[], scope: ListScope): Promise<StoredRecipe[]> {
+    const readable = this.recipes.filter((r) => ids.includes(r.id) && this.canRead(scope, r));
+    return Promise.resolve(inRequestOrder(ids, readable).map((r) => this.withGroupName(r)));
   }
 
   setHidden(id: string, hidden: Hiding): Promise<StoredRecipe | null> {

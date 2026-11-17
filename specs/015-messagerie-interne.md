@@ -1088,25 +1088,169 @@ lecture des harnais T2 / T3 n'extraient que `id` ou un compte, sans perte pour u
 `pnpm run test:server` le 2026-11-17 14:37 (après `pnpm ng cache clean`) : 3000 / 3000 verts,
 90 fichiers.
 
+### Tranche 4 — citer une recette (serveur)
+
+Contrat fixé (types attendus du GREEN) : `RecipeStore.listVisibleAmong(ids: readonly string[],
+scope: ListScope)` → `StoredRecipe[]`, **une** instruction SQL quel que soit le nombre d'ids, recettes
+lisibles dans `scope` (prédicat unique `canReadRecipe` / `recipeVisibleTo`), **dans l'ordre de
+première apparition dans `ids`**, chacune une fois, ids inconnus ignorés, chaque recette identique à
+`getById(id, scope)` (nom courant du groupe compris). Admin lu par `listScopeOf` → `moderator` :
+comme un membre pour l'audience (ni privée d'autrui, ni groupe dont il n'est pas membre), masquage
+ignoré comme dans son propre catalogue (prédicat appliqué tel quel, ADR-0020 décision 5 ; aucune
+lecture `unrestricted`). Vues : `CitationSchema = { kind: 'recipe', recipeId } | { kind:
+'unavailable' } | null` (variante `unavailable` sans aucun autre champ en sortie) ; `MessageSchema`
+gagne `citation` (requis, `null` sans citation) ; `ThreadPage` gagne `recipes` (recettes citées
+lisibles par le **lecteur**, distinctes, chacune = son entrée de `GET /api/recipes` pour ce lecteur)
+; `SentMessage = { item, recipes }` (`recipes.max(1)`). Envoi : `404 → 409 → 422
+RECIPE_UNAVAILABLE` (corps identique pour inconnue, privée d'autrui, groupe non partagé, masquée
+d'autrui, groupe quitté), rien d'écrit.
+
+**Changement de contrat de T2 (annoncé au plan, recalibration des attendus)** —
+`server/messages/message-routes.spec.ts`, 5 tests : chaque `items[]` attendu gagne `citation: null`,
+chaque fil attendu gagne `recipes: []`, la réponse d'envoi attendue gagne `citation: null` et
+`recipes: []`. Aucune autre valeur modifiée, aucune assertion ajoutée ni retirée ; ce n'est pas une
+adaptation mécanique : ces 5 tests rougissent pour la bonne raison (vue T2 sans `citation` /
+`recipes`).
+
+**Contrat** — `server/group-audience.spec.ts` (+12 × mémoire / Postgres, +1 Postgres seul) :
+matrice des 7 lecteurs × 4 recettes (publique, publique masquée, de groupe, de groupe masquée) en
+ordre exact ; ordre de la demande, doublons et id inconnu ; égalité avec `getById` après renommage du
+groupe ; liste vide ; recette devenue privée au départ de son autrice (rendue à Cléo seule, ni à Ana
+ni à Admin Martin en `moderator`) ; recette d'un autre groupe (Bob oui, Cléo non). Postgres seul :
+5 ids → **une** instruction (journal Drizzle). **Type** — `server/moderation/read-scope.spec.ts`
+(+1) : `listVisibleAmong` épinglé sur `ListScope` (`UNRESTRICTED_SCOPE` déjà exclu de `ListScope`).
+
+**Citations** — `server/messages/message-citations.spec.ts` (+22, `citationScene` : PGlite,
+auth + groupes + messagerie + recettes Drizzle sur la même base, horloge 09:00:30). Ana (Famille
+Martin avec Cléo et Admin Martin, administrateur ; Voisins avec Bob), Bob (Amis du jeudi) ;
+conversations Ana–Cléo, Ana–Bob, Ana–Admin Martin.
+
+- Lecture du fil (17, `it.each`) : publique × 3 conversations ; publique masquée × 3 (Admin Martin
+  la voit, Cléo et Bob non) ; de « Famille Martin » × 3 (Bob non) ; privée de l'expéditrice × 2 ;
+  privée de Cléo citée par Cléo ; supprimée après l'envoi ; de groupe devenue privée ; groupe quitté
+  par Cléo ; masquée après l'envoi × 2. Pour **chaque** participant : `items` exact (`citation`
+  `{ kind: 'recipe', recipeId }` ou `{ kind: 'unavailable' }`), `recipes` = `[entrée du catalogue
+du lecteur]` ou `[]` ; si illisible, le texte de la réponse ne contient ni l'id, ni le titre, ni
+  l'URL de photo.
+- Pas de N+1 : 5 messages (tarte, gratin, tarte, privée d'Ana, sans citation) → lecture du fil par
+  Cléo : **une** instruction `from "recipes"` (journal Drizzle), `recipes` = {tarte, gratin} sans
+  doublon, citations attendues.
+- Envoi : 201 exact (`citation` + recette jointe = entrée du catalogue d'Ana) ; 422
+  `RECIPE_UNAVAILABLE` aux corps identiques pour inconnue / privée de Cléo / du groupe de Bob /
+  publique masquée de Cléo, sans titre ni photo, 0 message en base ; Admin Martin citant une recette
+  privée d'Ana → 422, 0 message ; recette d'un groupe quitté (Admin Martin, conversation avec Bob) →
+  422, 0 message.
+
+**Garde d'inventaire** — `server/recipes/group-recipe-reads.spec.ts` : `READS_RECIPES` couvre
+`/api/conversations/:id/messages` (ancré, la future route de suppression d'un message n'y entre pas)
+; `GET` et `POST` déclarés ligne 14, `swept: false`, balayage renvoyé à `message-citations.spec.ts`.
+Test vert au RED comme après (les deux routes existent depuis T2) : c'est un piège à routes futures,
+pas un comportement de T4.
+
+**Partagé** (`ng test`) — `src/app/core/models/message.model.spec.ts` (+10) : `CitationSchema`
+(lisible, indisponible dépouillée de `recipeId` / `title` / `imageUrl`, `null`, refus sans
+identifiant et genre inconnu), `MessageSchema` (citation portée, champ requis),
+`ThreadPageSchema` (`recipes` joint, requis), `SentMessageSchema` (1 recette acceptée, 2 refusées).
+
+Harnais (qa) : `server/testing/messages.ts` — `citationScene` (journal `statements`),
+`sendMessage(session, id, body, recipeId = null)` ; `server/testing/group-audience.ts` —
+`statements` sur `pgliteAudienceHarness`.
+
+Sweeps : contrat changé (`MessageSchema`, `ThreadPageSchema`, `SentMessageSchema`) cherché dans
+`server/**` et `src/**` (`MessageSchema|ThreadPage|SentMessage|fromViewer|CitationSchema`) :
+`message-routes.spec.ts` recalibré ci-dessus ; `inbox-routes.spec.ts` (résumés de liste,
+`fromViewer` de `lastMessage`, non concernés) et `message-store.spec.ts` (`StoredMessage.recipeId`
+inchangé) intacts ; aucun consommateur front encore. État seedé dont le sens change :
+`messages.recipe_id` stocké sans contrôle en T2 — seules les suites qui l'écrivent non nul
+(`message-store.spec.ts`, « `recipeId` gardé tel quel ») portent sur le store, dont le contrat ne
+change pas. Aucune constante recalibrée.
+
+À faire au GREEN : `listVisibleAmong` (port, mémoire, Drizzle) ; `CitationSchema`, `citation`,
+`recipes` dans `message.model.ts` ; `toMessageView` / `toThreadPageView` avec citations ; contrôle à
+l'envoi et réponse `{ item, recipes }` dans `message-routes.ts` (`listScopeOf` du `Viewer`). Scaffold
+attendu au typecheck : `tsconfig.server.json` 14 erreurs (`TS2339` `listVisibleAmong` × 9, `TS7006`
+× 5 en cascade) ; `tsconfig.spec.json` : `TS2305` `CitationSchema` ; `tsconfig.app.json` vert. Lint
+: `no-unsafe-*` en cascade dans `group-audience.spec.ts`, `read-scope.spec.ts`,
+`message.model.spec.ts` ; fichiers neufs et harnais sans erreur ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-17 15:06, après `pnpm ng cache clean`, 52 failed / 3047 total ; 3 fichiers en échec, 88
+réussis). Nature : `TypeError: harness.recipes.listVisibleAmong is not a function` (25,
+`group-audience.spec.ts`) ; `AssertionError` (27) — fils sans `citation` / `recipes` (17 + 5
+recalibrés), réponse d'envoi sans `citation` / `recipes` (1), 201 reçu au lieu de 422 (3), aucune
+lecture `from "recipes"` au lieu d'une (1). Aucune
+erreur de harnais. Tests existants : 2995 / 2995 verts = référence T3 (3000) moins les 5 recalibrés.
+`ng test --include src/app/core/models/message.model.spec.ts` : échec de construction attendu
+(`TS2305` `CitationSchema`).
+
+Adaptation (au GREEN) : `server/images/recipe-photo-lifecycle.spec.ts` (`storeWithFailingWrite`) et
+`server/images/uploads.spec.ts` (`storeFailingOnCreate`) — 2 doublures de `RecipeStore` complétées
+par `listVisibleAmong: (ids, scope) => healthy.listVisibleAmong(ids, scope)` (délégation au store
+sain, `TS2741` levé), aucune valeur attendue modifiée ; aucune autre doublure du port (recherche
+`implements` / `: RecipeStore = {` / `satisfies` / `Pick` / `Partial` sur `server/` et `scripts/`).
+`pnpm typecheck` vert ; `pnpm run test:server` le 2026-11-17 15:22 (après `pnpm ng cache clean`) :
+3047 / 3047 verts, 91 fichiers.
+
 ## Journal des tranches
 
-- **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed /
-  2913 total (serveur, PGlite compris ; front 2711 / 2711) après deux corrections d'oracle par qa
+- **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
+  Serveur, PGlite compris ; front 2711 / 2711, après deux corrections d'oracle par qa
   (`messages_thread_idx` sans `NULLS FIRST` relu par Postgres, `CHECK` comparés en égalité exacte)
-  et l'adaptation mécanique des harnais à `AppDeps.messages` · refactor : aucun. Écarts : corps
-  borné à 1 000 unités UTF-16 par une règle dédiée (le `max` de Zod compte en points de code) ;
-  `recipeId` stocké sans contrôle de lecture, contrôle dû en tranche 4 avant toute exposition.
-- **Tranche 3 — mes conversations et les non-lus (serveur)** : **vert ensuite** — après correction par qa du schéma de lecture `ListSchema` (`z.looseObject`), serveur 3000 / 3000 et front 2731 / 2731. Au premier passage : GREEN non atteint, 2998 passed /
-  3000 total (serveur, PGlite compris) ; les 2 rouges (`inbox-routes.spec.ts` : « 20 conversations
-  par défaut… », « marque lus les messages reçus… ») viennent du harnais du test, pas du code : leur
+  et l'adaptation mécanique des harnais à `AppDeps.messages`. Écarts : corps borné à 1 000 unités
+  UTF-16 par une règle dédiée (le `max` de Zod compte en points de code) ; `recipeId` stocké sans
+  contrôle de lecture, contrôle dû en tranche 4 avant toute exposition.
+- **Tranche 3 — mes conversations et les non-lus (serveur)** : GREEN 3000 passed / 3000 total (vert ensuite) · refactor : `advancedMark` prend les colonnes (`SQLWrapper`) au lieu de les envelopper dans `sql` ; position de liste (`positionOf`) partagée par le curseur et le tri mémoire.
+  Vert après correction par qa du schéma de lecture `ListSchema` (`z.looseObject`) : serveur
+  3000 / 3000 et front 2731 / 2731. Au premier passage : GREEN non atteint, 2998 passed / 3000
+  total (serveur, PGlite compris) ; les 2 rouges (`inbox-routes.spec.ts` : « 20 conversations par
+  défaut… », « marque lus les messages reçus… ») viennent du harnais du test, pas du code : leur
   `ListSchema` (`z.object`) retire tout champ autre que `id` des items, puis l'assertion exige
   `correspondentName` / `lastMessage` / `unread` — inatteignable quelle que soit la réponse ; ordre
-  des identifiants conforme dans les deux cas. Renvoyé à qa · refactor : `advancedMark` prend les
-  colonnes (`SQLWrapper`) au lieu de les envelopper dans `sql` ; position de liste (`positionOf`)
-  partagée par le curseur et le tri mémoire. Écarts : aucun sur le contrat ; `toSummaryPage` et
-  `toUnreadCount` exportés de `message-store.ts` pour les deux adapters (mémoire, Drizzle).
+  des identifiants conforme dans les deux cas. Renvoyé à qa. Écarts : aucun sur le contrat ;
+  `toSummaryPage` et `toUnreadCount` exportés de `message-store.ts` pour les deux adapters
+  (mémoire, Drizzle).
+- **Tranche 4 — citer une recette (serveur)** : GREEN 3047 passed / 3047 total · refactor : `citedRecipeIds` inliné dans la route ; court-circuit en double retiré.
+  Serveur, PGlite compris ; `message.model.spec.ts` 42 / 42 côté front, après l'adaptation
+  mécanique par qa des doublures `RecipeStore` de `uploads.spec.ts` et
+  `recipe-photo-lifecycle.spec.ts` (méthode `listVisibleAmong` ajoutée au port). La liste vide est
+  traitée par le store Drizzle seul, sans requête. Écarts : aucun sur le contrat ; `inRequestOrder`
+  exporté de `store.ts` pour les deux adapters (mémoire, Drizzle) ; recettes jointes rendues par
+  `toRecipeView` avec la portée `listScopeOf(lecteur)`, donc identiques à `GET /api/recipes`.
 
 ## Verify
+
+### Tranche 4 — API serveur (2026-11-17)
+
+**Verdict : PASS.** Surface : API seule (aucune UI en tranche 4), store mémoire. Le chemin déjà
+atteignable restructuré (`GET` / `POST /api/conversations/:id/messages`, vues `citation` /
+`recipes`) est exercé.
+
+Steps reproductibles : serveur lancé comme en tranche 2 (`DATABASE_URL= PORT=3001
+ALLOWED_ORIGINS=http://localhost:4201 BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= pnpm
+exec tsx server/index.ts`, journal « Store : mémoire (aucune DATABASE_URL) ») ; Ana et Cléo
+inscrites et vérifiées par le lien du journal ; Ana crée « Famille Martin », Cléo y adhère ; Cléo
+crée « Carnet de Cléo » (elle seule) ; Ana ouvre la conversation ; Cléo publie « Gratin de Cléo »
+dans « Famille Martin » et « Secret de Cléo » dans « Carnet de Cléo » ; puis, avec `Origin:
+http://localhost:4201` :
+
+| #   | Requête                                                   | Attendu                                                                         | Observé                                                                                                 |
+| --- | --------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1   | Cléo `POST …/:id/messages` citant le gratin (lisible)     | 201, `citation: { kind: 'recipe' }`, recette jointe                             | 201, `citation` `{"kind":"recipe","recipeId":"cf4c…"}`, `recipes` = [gratin, groupe « Famille Martin »] |
+| 2   | Ana cite « Secret de Cléo » ; puis `recette-inconnue`     | 422 `RECIPE_UNAVAILABLE`, corps identiques, sans titre                          | 2 × 422, corps identiques (`true`), « Secret » absent (`true`)                                          |
+| 3   | Ana relit le fil                                          | 200 `no-store`, carte + gratin dans `recipes`, 1 seul message (422 sans écrire) | 200, `cache-control: no-store`, citation `recipe`, `recipes` = [gratin], 1 message                      |
+| 4   | Cléo quitte « Famille Martin » (son gratin devient privé) | 200                                                                             | 200 `{"outcome":"left"}`                                                                                |
+| 5   | Ana relit le fil                                          | `citation: { kind: 'unavailable' }`, `recipes: []`, ni id, ni titre, ni photo   | conforme (capture) ; id, « Gratin », `images.example` absents (`true` × 3)                              |
+| 6   | Cléo (autrice) relit le fil                               | carte gardée, recette jointe désormais privée                                   | citation `recipe`, `recipes` = [gratin, `visibility: {"kind":"private"}`]                               |
+
+Capture (sortie de 5, telle que reçue) :
+
+```
+200 {"conversation":{"id":"718a03f6-4a82-4699-aabb-1243d966754c","correspondentName":"Cléo","canWrite":false},"items":[{"id":"46f3aa57-6360-4f5d-b116-a0ac4a0d7dcc","body":"Regarde celle-ci","sentAt":"2026-11-17T14:30:01.645Z","fromViewer":false,"citation":{"kind":"unavailable"}}],"recipes":[],"nextCursor":null}
+```
+
+Console serveur propre : 0 ligne `error` / `exception` / « Erreur non gérée » dans le journal du
+processus. Serveur arrêté ensuite (SIGTERM, processus `tsx` enfants compris), ports 3000 / 3001 /
+4200 / 4201 libres et aucun processus `tsx server/index` restant (`ss -ltnp`, `pgrep`).
 
 ### Tranche 3 — API serveur (2026-11-17)
 

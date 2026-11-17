@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
-import type { AppDatabase } from '../db/drizzle-store.js';
+import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import * as schema from '../db/schema.js';
 import type { Transact } from '../db/transactions.js';
 import type { GroupId, GroupMemberIdentity, GroupStore } from '../groups/group-store.js';
@@ -13,6 +13,7 @@ import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-
 import { pairOf } from '../messages/message-rules.js';
 import { createInMemoryMessageStore, type MessageStore } from '../messages/message-store.js';
 import type { Clock } from '../rate-limit.js';
+import type { RecipeStore } from '../store.js';
 import { pgliteHarness } from './auth-spec-harness.js';
 import { ana, bob, cleo, createdGroup, eve } from './group-audience.js';
 import { jsonRequest } from './groups.js';
@@ -147,6 +148,44 @@ export async function messagesScene(clock: Clock): Promise<MessagesScene> {
   return { ...testApp, db, groups, messages, dispose: harness.dispose };
 }
 
+export interface CitationScene extends MessagesScene {
+  readonly recipes: RecipeStore;
+  /** Instructions SQL émises depuis la dernière remise à zéro (`statements.length = 0`). */
+  readonly statements: string[];
+}
+
+/** Messagerie, groupes, recettes et authentification sur la même base, instructions journalisées. */
+export async function citationScene(clock: Clock): Promise<CitationScene> {
+  const client = await migratedPglite();
+  const statements: string[] = [];
+  const db = drizzle({
+    client,
+    schema,
+    logger: {
+      logQuery: (query) => {
+        statements.push(query);
+      },
+    },
+  });
+  const transact: Transact = (work) => db.transaction(work);
+  const groups = createDrizzleGroupStore(db, transact);
+  const messages = createDrizzleMessageStore(db);
+  const recipes = createDrizzleStore(db, transact);
+  const testApp = buildTestApp(
+    { clock, groups, messages, store: recipes },
+    { database: { kind: 'drizzle', db } },
+  );
+  return {
+    ...testApp,
+    db,
+    groups,
+    messages,
+    recipes,
+    statements,
+    dispose: () => client.close(),
+  };
+}
+
 export const conversationsPath = '/api/conversations';
 
 export const conversationMessagesPath = (id: string, query = '') =>
@@ -218,8 +257,16 @@ export async function openConversation(session: TestSession, recipientId: string
 
 const SentSchema = z.object({ item: z.object({ id: z.string() }) });
 
-export async function sendMessage(session: TestSession, id: string, body: string): Promise<string> {
-  const res = await session.request(conversationMessagesPath(id), jsonRequest('POST', { body }));
+export async function sendMessage(
+  session: TestSession,
+  id: string,
+  body: string,
+  recipeId: string | null = null,
+): Promise<string> {
+  const res = await session.request(
+    conversationMessagesPath(id),
+    jsonRequest('POST', { body, recipeId }),
+  );
   assert(res.status === 201, `envoi refusé (${String(res.status)})`);
   return SentSchema.parse(await res.json()).item.id;
 }

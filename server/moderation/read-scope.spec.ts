@@ -90,6 +90,7 @@ describe('isVisibleTo', () => {
 
 expectTypeOf<RecipeStore['getAll']>().parameter(0).toEqualTypeOf<ListScope>();
 expectTypeOf<RecipeStore['pageInGroup']>().parameter(2).toEqualTypeOf<ListScope>();
+expectTypeOf<RecipeStore['listVisibleAmong']>().parameter(1).toEqualTypeOf<ListScope>();
 expectTypeOf<RecipeStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();
 expectTypeOf<CommentStore['page']>().parameter(2).toEqualTypeOf<ReadScope>();
 expectTypeOf<CommentStore['getById']>().parameter(1).toEqualTypeOf<ReadScope>();

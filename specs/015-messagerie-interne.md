@@ -860,3 +860,173 @@ cohérence du § 8 casse si le code change sans la politique). Aucun HTTP, aucun
   messages) ; opposition / limitation / portabilité : par le contact fourni (aucun export
   automatique, § 10) ; réclamation auprès de l'autorité de contrôle (§ 10).
 - **Liens** : depuis le pied de page (toutes les pages) ; la page n'exige pas de session.
+
+## Plan de test
+
+Conventions : noms de tests en français, comportement observable. Contrat `MessageStore` sur
+`mémoire` (`createInMemoryRecipesAndGroups()` + `createInMemoryMessageStore(groups)`) et `Postgres
+(Drizzle + migrations)` (PGlite migré, comptes en base). Routes par `app.request()` sur
+`messagesScene` (PGlite : authentification, groupes et messagerie Drizzle sur la même base,
+sessions réelles, horloge figée à 09:00:30). Personnes : Ana (propriétaire de « Famille Martin »),
+Cléo (membre), Ève (partie), Bob (propriétaire d'« Amis du jeudi », sans Ana).
+
+### Tranche 2 — écrire à un co-membre et relire la conversation (serveur)
+
+Contrat fixé (types attendus du GREEN) : `open(viewer, recipient, at)` → `{ kind: 'opened', id }`
+| `{ kind: 'unavailable' }` ; `header(id, viewer)` → `{ id, correspondent: { id, name }, canWrite }`
+| `null` ; `send(id, sender, { body, recipeId }, at)` → `StoredMessage` (`createdAt` ISO à la
+milliseconde de `at`) | `null` ; `page(id, viewer, { after, limit })` → `{ items, next }` (forme
+`KeysetPage`, `next` = position du dernier rendu). Vues T2 sans citation : `MessageSchema = { id,
+body, sentAt, fromViewer }`, `ThreadPage = { conversation: { id, correspondentName, canWrite },
+items, nextCursor }`, `SentMessage = { item }` — `citation` et `recipes` s'ajoutent en tranche 4
+(recalibration de ces attendus à sa charge). `POST /api/conversations` → 200 `{ id }`.
+
+**Pur** — `server/messages/message-rules.spec.ts` (+5) : `pairOf` rangé, inversé, préfixe, ordre
+de code (`'user-B' < 'user-a'`, ce que `localeCompare` inverserait) ; `null` pour soi-même.
+
+**Contrat** — `server/message-store.spec.ts` (+26 × mémoire / Postgres) : ouverture (crée avec un
+co-membre, même id dans les deux sens, deux ouvertures simultanées convergent, refus `unavailable`
+pour soi-même / compte inconnu / sans groupe commun / ancienne co-membre, ouverture permise dès
+qu'un groupe est partagé, conversation existante rendue sans plus de groupe commun) ; en-tête
+(correspondant et nom de chaque côté, `canWrite` vrai tant qu'un autre groupe est partagé, faux
+pour les deux au départ du dernier, vrai de nouveau à la réadhésion, `null` pour un
+non-participant et une conversation inconnue) ; envoi (message stocké exact, `recipeId` gardé tel
+quel, `null` sans écriture pour un non-participant, une conversation inconnue, la lecture seule
+des deux côtés) ; page (plus récent d'abord, ex æquo par id décroissant, curseur 7 / 3 →
+`[3, 3, 1]` sans doublon ni trou et curseurs exacts, aucune autre conversation mêlée, page vide
+pour un non-participant et une conversation inconnue alors qu'un message existe).
+
+**Routes** — `server/messages/message-routes.spec.ts` (+40) :
+
+- `POST /api/conversations` : 200 `{ id }` UUID ; même id à la réouverture et dans l'autre sens,
+  une seule ligne ; 422 `RECIPIENT_UNAVAILABLE` aux **corps identiques** (texte comparé) pour
+  inconnu, soi-même, non co-membre, aucune ligne créée, aucun nom ; ancienne co-membre idem ;
+  400 × 4 (absent, vide, 129 caractères, non textuel).
+- `GET /api/conversations/:id/messages` : 200 `application/json`, `no-store`, corps exact (en-tête,
+  `canWrite`, `items`, `nextCursor`) ; `fromViewer` et `correspondentName` selon le lecteur ;
+  30 par défaut (32 → 30 + 2, curseur nul à la fin, concaténation exacte) ; `limit=3` sur 7 →
+  `[3, 3, 1]` ; 400 × 10 (limites 0, 51, -1, 2.5, « dix » ; curseurs hors base64url, pas du
+  JSON, sans date, vide, 201 caractères) ; lecture seule lisible avec `canWrite: false` ; 404
+  **identiques** (inconnue, d'autrui, id non UUID), sans texte ni nom.
+- `POST /api/conversations/:id/messages` : 201 `{ item }` exact (texte rogné, retours à la ligne
+  gardés, `senderId` du corps ignoré), relu `fromViewer: false` par le correspondant ; 1 000
+  caractères acceptés ; 400 × 6 sans écriture (vide, espaces seuls, 1 001 caractères, 501 émojis =
+  1 002 unités UTF-16, NUL, absent) ; 409 `CONVERSATION_READ_ONLY` sans écriture ; 201 après
+  réadhésion ; 404 identiques (inconnue, d'autrui, non UUID) sans écriture.
+- 401 sur les trois routes (`it.each`) ; débit `message` : 30 ouvertures puis un envoi → 429
+  (`RateLimit-Limit: 30`, `Retry-After: 30`), autre IP 201, lecture du fil 200 (non limitée) ;
+  30 envois puis une ouverture → 429.
+
+**Migrations** — `server/db/migrations.spec.ts` (+11) : colonnes, clés primaires, trois clés
+étrangères `CASCADE`, précision 3, cinq index (définitions exactes, dont `messages_thread_idx`
+`DESC NULLS FIRST`), deux `CHECK` (définition avec `COLLATE "C"`, bornes 1..1000) ; SQL de
+`0012_*` : `CREATE TABLE` des deux seules tables, `ALTER TABLE` limités à elles, aucun `DROP` ;
+paire `('user-B', 'user-a')` acceptée, inversée / ordre de code inversé / égale refusées, paire en
+double refusée, corps vide et 1 001 caractères refusés, 1 et 1 000 acceptés ; cascade compte →
+conversations des deux côtés → messages, conversation → messages ; `0000 → 0011` puis `0012` :
+données intactes, tables vides.
+
+**Partagé** — `src/app/core/models/message.model.spec.ts` (+19, `ng test`) : `MessageBodySchema`
+(rognage, retours à la ligne, 1 000 acceptés, messages d'erreur exacts pour vide / espaces /
+1 001 / 501 émojis, NUL refusé) ; `SendMessageSchema` (`recipeId` nul par défaut, expéditeur du
+corps écarté) ; `OpenConversationSchema` (1..128) ; `ConversationRefSchema` (UUID) ;
+`ThreadQuerySchema` (défaut 30, 50 accepté, 0 / 51 / curseur vide / 201 refusés).
+
+Harnais (qa) : `server/testing/messages.ts` — `messageHarnesses` (mémoire / Postgres),
+`seedMessaging`, `joinGroup` (lien neuf par adhésion), `leaveGroup`, `aSendMessageInput`,
+`messagesScene`, `conversationsPath`, `conversationMessagesPath`, `openConversation`,
+`sendMessage`.
+
+Garde d'inventaire (`group-recipe-reads.spec.ts`) : **inchangée** en tranche 2 — son motif
+`READS_RECIPES` ne couvre pas `/api/conversations` et aucune route de T2 ne lit de recette ; les
+deux routes du fil y entrent en tranche 4 (citations).
+
+Sweeps : aucun contrat existant ne change de valeur ; aucun état seedé ne change de sens ; les
+assertions `publicTables` existantes sont en `arrayContaining` (deux tables de plus sans effet).
+
+Adaptation mécanique **due au GREEN** (qa, non faite au RED : importer des modules absents
+empêcherait de charger les suites existantes) : `AppDeps.messages` rendu obligatoire →
+`server/testing/test-app.ts` (défaut `createInMemoryMessageStore(memory.groups)`),
+`server/testing/auth-spec-harness.ts` et `server/account/account-deletion.spec.ts` (appels
+directs de `createApp`) — aucune valeur attendue modifiée.
+
+À faire au GREEN : `server/messages/message-rules.ts` (`pairOf`), `message-store.ts`
+(`ConversationIdSchema`, `MessageIdSchema`, port, `CoMembership`, `createInMemoryMessageStore`),
+`message-view.ts`, `message-routes.ts`, `server/db/drizzle-message-store.ts`, `schema.ts` +
+`0012` par `pnpm db:generate`, `CoMembership` du store mémoire des groupes, `message.model.ts`,
+montage et budget `message` (30/min) dans `app.ts`, `compose.ts`. Scaffold attendu au typecheck
+(`tsconfig.server.json`, 8 erreurs, aucune autre) : `TS2307` × 5 (`message-store.js` × 3,
+`message-rules.js`, `drizzle-message-store.js`), `TS2353` `messages` absent d'`AppDeps`, `TS7022` /
+`TS7006` en cascade ; `tsconfig.spec.json` : `TS2307` `./message.model` ; `tsconfig.app.json`
+vert. Lint : 207 `no-unsafe-*` + 1 `no-generated-empty-object-type` en cascade des types absents,
+dans les seuls fichiers neufs ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-17 13:00, après `pnpm ng cache clean`, 11 failed / 2816 total ; fichiers en échec de
+chargement : 3). Nature : `AssertionError` / `relation "conversations" does not exist` sur les 11
+tests de migration (`expected [] to deeply equal […]`, `expected [Function] to throw …
+conversations_pair_order_check but got 'relation "conversations" does not exist'`, journal sans
+`0012_`) ; échec de chargement attendu, module sous test absent, de `message-rules.spec.ts`
+(`./message-rules.js`), `message-store.spec.ts` (`./messages/message-store.js`) et
+`message-routes.spec.ts` (`../db/drizzle-message-store.js`, par le harnais) : 5 + 52 + 40 tests
+hors décompte jusqu'au GREEN. `ng test --include src/app/core/models/message.model.spec.ts` :
+échec de construction attendu, `Could not resolve "./message.model"`. Aucune erreur de harnais.
+Tests existants : 2805 / 2805 verts, identique à la référence prise avant RED (2805 passés, 86
+fichiers).
+
+Correction / adaptation (au GREEN) : deux oracles de `migrations.spec.ts` corrigés sur la forme que
+Postgres rend réellement, sans relâcher le contrat — `messages_thread_idx` accepte `DESC` avec ou
+sans ` NULLS FIRST` (`pg_get_indexdef` omet le défaut, comme pour `recipes_group_page_idx`), colonnes
+et ordre `DESC` toujours exigés ; les deux `CHECK` sont désormais comparés à leur définition
+**exacte** (`CHECK (((user_low COLLATE "C") < (user_high COLLATE "C")))`, `CHECK
+(((char_length(body) >= 1) AND (char_length(body) <= 1000)))`), plus strict que la regex initiale
+qui supposait un transtypage `::text` absent. Adaptation mécanique : `server/testing/test-app.ts`,
+`server/testing/auth-spec-harness.ts`, `server/account/account-deletion.spec.ts` — 8 sites
+repointés (store de messages mémoire, ou Drizzle dans les harnais Postgres de la suppression de
+compte), aucune valeur attendue modifiée. Après coup : `pnpm typecheck` vert ; `pnpm run
+test:server` le 2026-11-17 13:30 (après `pnpm ng cache clean`) : 2913 / 2913 verts, 89 fichiers.
+
+## Journal des tranches
+
+- **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed /
+  2913 total (serveur, PGlite compris ; front 2711 / 2711) après deux corrections d'oracle par qa
+  (`messages_thread_idx` sans `NULLS FIRST` relu par Postgres, `CHECK` comparés en égalité exacte)
+  et l'adaptation mécanique des harnais à `AppDeps.messages` · refactor : aucun. Écarts : corps
+  borné à 1 000 unités UTF-16 par une règle dédiée (le `max` de Zod compte en points de code) ;
+  `recipeId` stocké sans contrôle de lecture, contrôle dû en tranche 4 avant toute exposition.
+
+## Verify
+
+### Tranche 2 — API serveur (2026-11-17)
+
+**Verdict : PASS.** Surface : API seule (aucune UI en tranche 2), store mémoire.
+
+Steps reproductibles : `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= pnpm exec tsx server/index.ts` (journal :
+« Store : mémoire (aucune DATABASE_URL) ») ; trois comptes (Ana, Cléo, Bob) inscrits et vérifiés par
+le lien du journal de développement ; Ana crée « Famille Martin », Cléo y adhère, Bob n'y est pas ;
+puis, avec `Origin: http://localhost:4201` :
+
+| #   | Requête                                                                   | Attendu                                                                           | Observé                                                                                |
+| --- | ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1   | Ana `POST /api/conversations` `{ recipientId: Cléo }`                     | 200 `{ id }`                                                                      | 200 `{"id":"5b59471f-…"}`                                                              |
+| 2   | Cléo `POST /api/conversations` `{ recipientId: Ana }`                     | même id                                                                           | 200, même id                                                                           |
+| 3   | Ana `POST …/:id/messages` `"  Tu viens dimanche ?\nJe fais un gratin.  "` | 201, texte rogné, `fromViewer: true`                                              | 201 `{"item":{…,"body":"Tu viens dimanche ?\nJe fais un gratin.","fromViewer":true}}`  |
+| 4   | Cléo `GET …/:id/messages`                                                 | 200 `no-store`, `correspondentName: "Ana"`, `canWrite: true`, `fromViewer: false` | 200, `cache-control: no-store`, `application/json`, corps conforme, `nextCursor: null` |
+| 5   | Ana ouvre vers Bob / elle-même / `user-inconnu`                           | 422 `RECIPIENT_UNAVAILABLE`, corps identiques                                     | 3 × 422, corps octet pour octet identiques                                             |
+| 6   | Bob lit la conversation ; Ana lit `pas-un-uuid`                           | 404 identiques                                                                    | 2 × 404 `{"type":"about:blank","title":"Ressource introuvable","status":404}`          |
+| 7   | Ana envoie `"   "` ; 1 001 caractères                                     | 400                                                                               | 400 « Écrivez votre message. » ; 400                                                   |
+| 8   | Cléo quitte le groupe, Ana envoie puis relit                              | 409 `CONVERSATION_READ_ONLY` ; fil lisible, `canWrite: false`                     | 409 ; 200 `canWrite: false`, message conservé                                          |
+| 9   | `POST /api/conversations` sans session                                    | 401                                                                               | 401 « Authentification requise »                                                       |
+
+Capture (sortie de 4, telle que reçue) :
+
+```
+HTTP/1.1 200 OK
+cache-control: no-store
+content-type: application/json
+{"conversation":{"id":"5b59471f-1050-4efa-a465-10b2bb256ac0","correspondentName":"Ana","canWrite":true},"items":[{"id":"a2ccb03d-011f-43a7-bfa4-1dc6730a71eb","body":"Tu viens dimanche ?\nJe fais un gratin.","sentAt":"2026-11-17T12:21:35.932Z","fromViewer":false}],"nextCursor":null}
+```
+
+Console serveur propre : 0 ligne `error` / `exception` / « Erreur non gérée » dans le journal du
+processus. Serveur arrêté ensuite, ports 3000 / 3001 / 4200 / 4201 libres (`ss -ltnp`).

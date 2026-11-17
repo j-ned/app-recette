@@ -343,3 +343,55 @@ export const groupInvitations = pgTable(
     check('group_invitations_token_hash_check', sql`char_length(${t.tokenHash}) = 43`),
   ],
 );
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: text('id').primaryKey(),
+    userLow: text('user_low')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    userHigh: text('user_high')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    lowReadAt: timestamp('low_read_at', { withTimezone: true, precision: 3 }),
+    highReadAt: timestamp('high_read_at', { withTimezone: true, precision: 3 }),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    uniqueIndex('conversations_pair_idx').on(t.userLow, t.userHigh),
+    index('conversations_user_high_idx').on(t.userHigh),
+    // Ordre octet, indépendant de la collation de la base : identique au `<` des chaînes en TypeScript.
+    check(
+      'conversations_pair_order_check',
+      sql`${t.userLow} COLLATE "C" < ${t.userHigh} COLLATE "C"`,
+    ),
+  ],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: text('id').primaryKey(),
+    conversationId: text('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    senderId: text('sender_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    // Sans clé étrangère : une recette supprimée laisse une citation « indisponible » au lieu de l'effacer.
+    recipeId: text('recipe_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull(),
+  },
+  (t) => [
+    index('messages_thread_idx').on(
+      t.conversationId,
+      t.createdAt.desc().nullsFirst(),
+      t.id.desc().nullsFirst(),
+    ),
+    index('messages_sender_id_idx').on(t.senderId),
+    index('messages_created_at_idx').on(t.createdAt),
+    check('messages_body_check', sql`char_length(${t.body}) BETWEEN 1 AND 1000`),
+  ],
+);

@@ -13,6 +13,7 @@ import { createAuth } from '../auth/auth.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
@@ -26,6 +27,7 @@ import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
+import { createInMemoryMessageStore, type MessageStore } from '../messages/message-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
@@ -102,7 +104,10 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   const feedback = drizzleFeedback(db);
   const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
   return {
-    ...assemble({ kind: 'drizzle', db }, { recipes, favorites, groups, ...feedback }),
+    ...assemble(
+      { kind: 'drizzle', db },
+      { recipes, favorites, groups, messages: createDrizzleMessageStore(db), ...feedback },
+    ),
     db,
     dispose: () => client.close(),
   };
@@ -112,7 +117,16 @@ function memoryHarness(): Promise<DeletionHarness> {
   const { store: recipes, groups } = createInMemoryRecipesAndGroups();
   const favorites = createInMemoryFavoriteStore(recipes);
   return Promise.resolve({
-    ...assemble({ kind: 'memory' }, { recipes, favorites, groups, ...memoryFeedback(recipes) }),
+    ...assemble(
+      { kind: 'memory' },
+      {
+        recipes,
+        favorites,
+        groups,
+        messages: createInMemoryMessageStore(groups),
+        ...memoryFeedback(recipes),
+      },
+    ),
     db: null,
     dispose: () => Promise.resolve(),
   });
@@ -124,6 +138,7 @@ interface AccountData {
   readonly comments: CommentStore;
   readonly votes: VoteStore;
   readonly groups: GroupStore;
+  readonly messages: MessageStore;
   readonly photos?: PhotoLibrary;
 }
 
@@ -161,6 +176,7 @@ function assemble(
     votes: ports.votes,
     comments: ports.comments,
     groups: ports.groups,
+    messages: ports.messages,
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,
@@ -758,6 +774,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
           recipes,
           favorites,
           groups,
+          messages: createInMemoryMessageStore(groups),
           ...memoryFeedback(recipes),
         },
         createInMemoryUploadStore(),
@@ -777,6 +794,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
           recipes: createDrizzleStore(db, (work) => db.transaction(work)),
           favorites: createDrizzleFavoriteStore(db),
           groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
+          messages: createDrizzleMessageStore(db),
           ...drizzleFeedback(db),
         },
         createDrizzleUploadStore(db),

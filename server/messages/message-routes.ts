@@ -1,0 +1,102 @@
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import {
+  ConversationRefSchema,
+  OpenConversationSchema,
+  SendMessageSchema,
+  SentMessageSchema,
+  ThreadQuerySchema,
+} from '../../src/app/core/models/message.model.js';
+import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
+import { requireUser } from '../auth/session.js';
+import { invalidCursor } from '../pagination/invalid-cursor.js';
+import { decodeCursor } from '../pagination/keyset-cursor.js';
+import { problem } from '../problem.js';
+import type { Clock } from '../rate-limit.js';
+import { validate } from '../validate.js';
+import { ConversationIdSchema, type MessageStore } from './message-store.js';
+import { toMessageView, toThreadPageView } from './message-view.js';
+
+interface MessageRoutesDeps {
+  readonly auth: AuthService;
+  readonly messages: MessageStore;
+  readonly clock: Clock;
+  /** Partagé par l'ouverture et l'envoi : deux seaux doubleraient le sondage d'identifiants. */
+  readonly messageLimit: MiddlewareHandler;
+}
+
+/** Même réponse pour une conversation inconnue, d'autrui ou un identifiant mal formé : rien ne fuit. */
+const notFound = (c: Context) => problem(c, { title: 'Ressource introuvable', status: 404 });
+
+/** Inconnu, soi-même ou sans groupe commun : même réponse, sans rien du compte visé. */
+const recipientUnavailable = (c: Context) =>
+  problem(c, {
+    title: 'Destinataire indisponible',
+    status: 422,
+    code: 'RECIPIENT_UNAVAILABLE',
+  });
+
+const readOnly = (c: Context) =>
+  problem(c, {
+    title: 'Conversation en lecture seule',
+    status: 409,
+    code: 'CONVERSATION_READ_ONLY',
+  });
+
+export function messageRoutes({ auth, messages, clock, messageLimit }: MessageRoutesDeps) {
+  const signedIn = requireUser(auth);
+  const now = () => new Date(clock.now());
+
+  return new Hono()
+    .post(
+      '/conversations',
+      messageLimit,
+      signedIn,
+      validate('json', OpenConversationSchema),
+      async (c) => {
+        const recipient = UserIdSchema.parse(c.req.valid('json').recipientId);
+        const outcome = await messages.open(c.var.viewer.id, recipient, now());
+        switch (outcome.kind) {
+          case 'opened':
+            return c.json(ConversationRefSchema.parse({ id: outcome.id }));
+          case 'unavailable':
+            return recipientUnavailable(c);
+        }
+      },
+    )
+    .get(
+      '/conversations/:id/messages',
+      signedIn,
+      validate('query', ThreadQuerySchema),
+      async (c) => {
+        const id = ConversationIdSchema.safeParse(c.req.param('id'));
+        if (!id.success) return notFound(c);
+        const { cursor, limit } = c.req.valid('query');
+        const after = cursor === undefined ? null : decodeCursor(cursor);
+        if (cursor !== undefined && after === null) return invalidCursor(c);
+        const viewer = c.var.viewer.id;
+        const header = await messages.header(id.data, viewer);
+        if (!header) return notFound(c);
+        const page = await messages.page(id.data, viewer, { after, limit });
+        c.header('cache-control', 'no-store');
+        return c.json(toThreadPageView(header, page, viewer));
+      },
+    )
+    .post(
+      '/conversations/:id/messages',
+      messageLimit,
+      signedIn,
+      validate('json', SendMessageSchema),
+      async (c) => {
+        const id = ConversationIdSchema.safeParse(c.req.param('id'));
+        if (!id.success) return notFound(c);
+        const sender = c.var.viewer.id;
+        const header = await messages.header(id.data, sender);
+        if (!header) return notFound(c);
+        if (!header.canWrite) return readOnly(c);
+        // Le dernier groupe commun peut disparaître entre la lecture et l'envoi : l'insertion tranche.
+        const sent = await messages.send(id.data, sender, c.req.valid('json'), now());
+        if (!sent) return readOnly(c);
+        return c.json(SentMessageSchema.parse({ item: toMessageView(sent, sender) }), 201);
+      },
+    );
+}

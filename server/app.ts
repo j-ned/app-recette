@@ -24,6 +24,8 @@ import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import { groupRoutes } from './groups/group-routes.js';
+import { messageRoutes } from './messages/message-routes.js';
+import type { MessageStore } from './messages/message-store.js';
 import { GroupIdSchema, type GroupStore } from './groups/group-store.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
@@ -56,6 +58,7 @@ export interface AppDeps {
   readonly votes: VoteStore;
   readonly comments: CommentStore;
   readonly groups: GroupStore;
+  readonly messages: MessageStore;
   readonly securityLog: SecurityLog;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;
@@ -76,6 +79,8 @@ const GROUP_CREATIONS_PER_MINUTE = 5;
 const GROUP_INVITES_PER_MINUTE = 10;
 /** Partagé par l'aperçu et l'adhésion : borne l'essai de jetons depuis une IP. */
 const GROUP_JOINS_PER_MINUTE = 10;
+/** Partagé par l'ouverture d'une conversation et l'envoi : borne aussi le sondage d'identifiants. */
+const MESSAGES_PER_MINUTE = 30;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -381,6 +386,11 @@ export function createApp(deps: AppDeps) {
       groupJoinLimit: limit('group-join', GROUP_JOINS_PER_MINUTE),
       writeLimit,
     }),
+  );
+
+  app.route(
+    '/api',
+    messageRoutes({ ...deps, messageLimit: limit('message', MESSAGES_PER_MINUTE) }),
   );
 
   const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);

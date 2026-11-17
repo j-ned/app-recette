@@ -8,6 +8,7 @@ import { createDatabase } from './db/client.js';
 import { createDrizzleCommentStore } from './db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from './db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from './db/drizzle-message-store.js';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
 import { createDrizzleStore } from './db/drizzle-store.js';
 import { createDrizzleUploadStore } from './db/drizzle-upload-store.js';
@@ -22,8 +23,14 @@ import { createPhotoLibrary } from './images/photo-library.js';
 import { createR2ImageStorage } from './images/r2-image-storage.js';
 import { createInMemoryUploadStore } from './images/upload-store.js';
 import { importRecipeFromUrl } from './importer.js';
+import { createInMemoryMessageStore } from './messages/message-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
 import { consoleSecurityLog } from './security-log.js';
+
+function inMemoryPersistence() {
+  const { store, groups } = createInMemoryRecipesAndGroups();
+  return { store, groups, messages: createInMemoryMessageStore(groups) };
+}
 
 export interface ComposeOptions {
   readonly env: ServerEnv;
@@ -37,10 +44,14 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
   const transact = env.databaseUrl ? neonTransactions(env.databaseUrl) : undefined;
-  const { store, groups } =
+  const { store, groups, messages } =
     db && transact
-      ? { store: createDrizzleStore(db, transact), groups: createDrizzleGroupStore(db, transact) }
-      : createInMemoryRecipesAndGroups();
+      ? {
+          store: createDrizzleStore(db, transact),
+          groups: createDrizzleGroupStore(db, transact),
+          messages: createDrizzleMessageStore(db),
+        }
+      : inMemoryPersistence();
   const favorites = db ? createDrizzleFavoriteStore(db) : createInMemoryFavoriteStore(store);
   const votes = db ? createDrizzleVoteStore(db) : createInMemoryVoteStore(store);
   const comments = db ? createDrizzleCommentStore(db) : createInMemoryCommentStore(store);
@@ -85,6 +96,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     votes,
     comments,
     groups,
+    messages,
     rateLimiter,
     importRecipe: (url) => importRecipeFromUrl(url),
     allowedOrigins: env.allowedOrigins,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as z from 'zod';
 import type { SendMessageInput } from '../../src/app/core/models/message.model.js';
+import { UNREAD_CAP, type UnreadCount } from '../../src/app/core/models/unread-messages.model.js';
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 import {
   isPast,
@@ -40,6 +41,43 @@ export const StoredConversationHeaderSchema = z
 
 export type StoredConversationHeader = z.infer<typeof StoredConversationHeaderSchema>;
 
+export const MESSAGE_EXCERPT_LENGTH = 120;
+
+export const StoredConversationSummarySchema = z
+  .object({
+    id: ConversationIdSchema,
+    correspondent: z.object({ id: UserIdSchema, name: z.string() }).readonly(),
+    lastMessage: z
+      .object({ excerpt: z.string(), sentAt: z.iso.datetime(), senderId: UserIdSchema })
+      .readonly(),
+    unread: z.boolean(),
+  })
+  .readonly();
+
+export type StoredConversationSummary = z.infer<typeof StoredConversationSummarySchema>;
+
+/** Le curseur de la liste est l'instant du dernier message et l'identifiant de la conversation. */
+const positionOf = (summary: StoredConversationSummary) => ({
+  id: summary.id,
+  createdAt: summary.lastMessage.sentAt,
+});
+
+export function toSummaryPage(
+  rows: readonly StoredConversationSummary[],
+  limit: number,
+): KeysetPage<StoredConversationSummary> {
+  const page = toKeysetPage(
+    rows.map((summary) => ({ ...positionOf(summary), summary })),
+    limit,
+  );
+  return { items: page.items.map(({ summary }) => summary), next: page.next };
+}
+
+/** `unread` peut avoir été compté jusqu'à `UNREAD_CAP + 1` seulement : au-delà, rien ne change. */
+export function toUnreadCount(unread: number): UnreadCount {
+  return { count: Math.min(unread, UNREAD_CAP), more: unread > UNREAD_CAP };
+}
+
 export type OpenOutcome =
   Readonly<{ kind: 'opened'; id: ConversationId }> | Readonly<{ kind: 'unavailable' }>;
 
@@ -61,6 +99,11 @@ export interface MessageStore {
     input: SendMessageInput,
     at: Date,
   ): Promise<StoredMessage | null>;
+  /** Par dernier message décroissant puis id décroissant ; une conversation sans message n'apparaît pas. */
+  list(viewer: UserId, request: KeysetPageRequest): Promise<KeysetPage<StoredConversationSummary>>;
+  /** Avance seulement (jamais en arrière) ; `false` pour un non-participant. */
+  markRead(id: ConversationId, viewer: UserId, through: Date): Promise<boolean>;
+  unreadCount(viewer: UserId): Promise<UnreadCount>;
 }
 
 /** Adhésions et noms vus par le store mémoire des groupes ; Postgres les lit dans l'instruction. */
@@ -69,7 +112,13 @@ export interface CoMembership {
   knownName(id: UserId): string | null;
 }
 
-type ConversationRecord = Readonly<{ id: ConversationId; low: UserId; high: UserId }>;
+type ConversationRecord = Readonly<{
+  id: ConversationId;
+  low: UserId;
+  high: UserId;
+  lowReadAt: string | null;
+  highReadAt: string | null;
+}>;
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
 export function createInMemoryMessageStore(co: CoMembership): MessageStore {
@@ -89,6 +138,39 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
     return conversation && correspondent ? { conversation, correspondent } : null;
   };
 
+  const readMarkOf = (conversation: ConversationRecord, viewer: UserId) =>
+    conversation.low === viewer ? conversation.lowReadAt : conversation.highReadAt;
+
+  const isUnreadBy = (conversation: ConversationRecord, viewer: UserId) => {
+    const mark = readMarkOf(conversation, viewer);
+    return (message: StoredMessage) =>
+      message.conversationId === conversation.id &&
+      message.senderId !== viewer &&
+      (mark === null || message.createdAt > mark);
+  };
+
+  const summaryOf = (
+    conversation: ConversationRecord,
+    viewer: UserId,
+  ): StoredConversationSummary | null => {
+    const correspondent = correspondentOf(conversation, viewer);
+    const name = correspondent ? co.knownName(correspondent) : null;
+    const [last] = messages
+      .filter((message) => message.conversationId === conversation.id)
+      .sort(newestFirst);
+    if (!correspondent || name === null || !last) return null;
+    return {
+      id: conversation.id,
+      correspondent: { id: correspondent, name },
+      lastMessage: {
+        excerpt: Array.from(last.body).slice(0, MESSAGE_EXCERPT_LENGTH).join(''),
+        sentAt: last.createdAt,
+        senderId: last.senderId,
+      },
+      unread: messages.some(isUnreadBy(conversation, viewer)),
+    };
+  };
+
   // Aucun `await` entre lecture et écriture : chaque opération est atomique dans la boucle d'événements.
   return {
     open(viewer, recipient) {
@@ -97,7 +179,12 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
       const existing = conversations.find((c) => c.low === pair.low && c.high === pair.high);
       if (existing) return Promise.resolve({ kind: 'opened', id: existing.id });
       if (!co.shareGroup(viewer, recipient)) return Promise.resolve({ kind: 'unavailable' });
-      const created: ConversationRecord = { id: ConversationIdSchema.parse(randomUUID()), ...pair };
+      const created: ConversationRecord = {
+        id: ConversationIdSchema.parse(randomUUID()),
+        ...pair,
+        lowReadAt: null,
+        highReadAt: null,
+      };
       conversations = [...conversations, created];
       return Promise.resolve({ kind: 'opened', id: created.id });
     },
@@ -136,6 +223,40 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
       });
       messages = [...messages, message];
       return Promise.resolve(message);
+    },
+
+    list(viewer, { after, limit }) {
+      const rows = conversations
+        .map((conversation) => summaryOf(conversation, viewer))
+        .filter((summary) => summary !== null)
+        .filter((summary) => after === null || isPast(positionOf(summary), after))
+        .sort((a, b) => newestFirst(positionOf(a), positionOf(b)))
+        .slice(0, limit + 1);
+      return Promise.resolve(toSummaryPage(rows, limit));
+    },
+
+    markRead(id, viewer, through) {
+      if (!joined(id, viewer)) return Promise.resolve(false);
+      const mark = through.toISOString();
+      const advanced = (current: string | null) =>
+        current !== null && current > mark ? current : mark;
+      conversations = conversations.map((conversation) => {
+        if (conversation.id !== id) return conversation;
+        return conversation.low === viewer
+          ? { ...conversation, lowReadAt: advanced(conversation.lowReadAt) }
+          : { ...conversation, highReadAt: advanced(conversation.highReadAt) };
+      });
+      return Promise.resolve(true);
+    },
+
+    unreadCount(viewer) {
+      const unread = conversations
+        .filter((conversation) => correspondentOf(conversation, viewer) !== null)
+        .reduce(
+          (total, conversation) => total + messages.filter(isUnreadBy(conversation, viewer)).length,
+          0,
+        );
+      return Promise.resolve(toUnreadCount(unread));
     },
   };
 }

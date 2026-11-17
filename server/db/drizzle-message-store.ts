@@ -1,13 +1,18 @@
-import { and, desc, eq, exists, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, exists, ne, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
 import type { UserId } from '../auth/auth-service.js';
 import { pairOf } from '../messages/message-rules.js';
+import { UNREAD_CAP } from '../../src/app/core/models/unread-messages.model.js';
 import {
   ConversationIdSchema,
+  MESSAGE_EXCERPT_LENGTH,
   type MessageStore,
   StoredConversationHeaderSchema,
+  StoredConversationSummarySchema,
   StoredMessageSchema,
+  toSummaryPage,
+  toUnreadCount,
 } from '../messages/message-store.js';
 import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { AppDatabase } from './drizzle-store.js';
@@ -21,6 +26,21 @@ const isParticipant = (userId: UserId) =>
 
 const correspondentOf = (viewer: UserId) =>
   sql`CASE WHEN ${conversations.userLow} = ${viewer} THEN ${conversations.userHigh} ELSE ${conversations.userLow} END`;
+
+const readMarkOf = (viewer: UserId) =>
+  sql`CASE WHEN ${conversations.userLow} = ${viewer} THEN ${conversations.lowReadAt} ELSE ${conversations.highReadAt} END`;
+
+/** Message de la conversation courante reçu par `viewer` après sa marque de lecture (`NULL` : jamais lu). */
+const unreadBy = (viewer: UserId) =>
+  and(
+    eq(messages.conversationId, conversations.id),
+    ne(messages.senderId, viewer),
+    sql`(${readMarkOf(viewer)} IS NULL OR ${messages.createdAt} > ${readMarkOf(viewer)})`,
+  );
+
+/** La marque n'avance que pour le côté du lecteur, et jamais en arrière (`GREATEST` ignore `NULL`). */
+const advancedMark = (side: SQLWrapper, mark: SQLWrapper, viewer: UserId, through: Date) =>
+  sql`CASE WHEN ${side} = ${viewer} THEN GREATEST(${mark}, ${through.toISOString()}::timestamptz) ELSE ${mark} END`;
 
 const messageColumns = {
   id: messages.id,
@@ -146,6 +166,89 @@ export function createDrizzleMessageStore(db: AppDatabase): MessageStore {
         )
         .returning(messageColumns);
       return row ? toStoredMessage(row) : null;
+    },
+
+    // Une instruction par page : dernier message par `LATERAL … LIMIT 1` et non-lu par `EXISTS`, sans N+1.
+    async list(viewer, { after, limit }) {
+      const last = db
+        .select({
+          excerpt: sql<string>`left(${messages.body}, ${MESSAGE_EXCERPT_LENGTH})`.as('excerpt'),
+          senderId: messages.senderId,
+          createdAt: messages.createdAt,
+        })
+        .from(messages)
+        .where(eq(messages.conversationId, conversations.id))
+        .orderBy(desc(messages.createdAt), desc(messages.id))
+        .limit(1)
+        .as('last');
+      const rows = await db
+        .select({
+          id: conversations.id,
+          correspondentId: users.id,
+          correspondentName: users.name,
+          excerpt: last.excerpt,
+          senderId: last.senderId,
+          sentAt: last.createdAt,
+          unread: exists(db.select({ id: messages.id }).from(messages).where(unreadBy(viewer))),
+        })
+        .from(conversations)
+        .innerJoinLateral(last, sql`true`)
+        .innerJoin(users, eq(users.id, correspondentOf(viewer)))
+        .where(
+          and(
+            isParticipant(viewer),
+            after === null
+              ? undefined
+              : sql`(${last.createdAt}, ${conversations.id}) < (${after.createdAt}::timestamptz, ${after.id})`,
+          ),
+        )
+        .orderBy(desc(last.createdAt), desc(conversations.id))
+        .limit(limit + 1);
+      return toSummaryPage(
+        rows.map((row) =>
+          StoredConversationSummarySchema.parse({
+            id: row.id,
+            correspondent: { id: row.correspondentId, name: row.correspondentName },
+            lastMessage: {
+              excerpt: row.excerpt,
+              sentAt: row.sentAt.toISOString(),
+              senderId: row.senderId,
+            },
+            unread: row.unread,
+          }),
+        ),
+        limit,
+      );
+    },
+
+    async markRead(id, viewer, through) {
+      const marked = await db
+        .update(conversations)
+        .set({
+          lowReadAt: advancedMark(conversations.userLow, conversations.lowReadAt, viewer, through),
+          highReadAt: advancedMark(
+            conversations.userHigh,
+            conversations.highReadAt,
+            viewer,
+            through,
+          ),
+        })
+        .where(and(eq(conversations.id, id), isParticipant(viewer)))
+        .returning({ id: conversations.id });
+      return marked.length > 0;
+    },
+
+    // Compter au-delà de `UNREAD_CAP + 1` ne changerait rien à l'affichage : la sous-requête s'arrête là.
+    async unreadCount(viewer) {
+      const capped = db
+        .select({ id: messages.id })
+        .from(messages)
+        .innerJoin(conversations, unreadBy(viewer))
+        .where(isParticipant(viewer))
+        .limit(UNREAD_CAP + 1)
+        .as('capped');
+      const [row] = await db.select({ unread: count() }).from(capped);
+      return toUnreadCount(row?.unread ?? 0);
     },
   };
 }

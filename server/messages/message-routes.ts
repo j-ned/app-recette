@@ -1,11 +1,14 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import {
+  ConversationListQuerySchema,
   ConversationRefSchema,
+  MarkReadSchema,
   OpenConversationSchema,
   SendMessageSchema,
   SentMessageSchema,
   ThreadQuerySchema,
 } from '../../src/app/core/models/message.model.js';
+import { UnreadCountSchema } from '../../src/app/core/models/unread-messages.model.js';
 import { type AuthService, UserIdSchema } from '../auth/auth-service.js';
 import { requireUser } from '../auth/session.js';
 import { invalidCursor } from '../pagination/invalid-cursor.js';
@@ -13,8 +16,9 @@ import { decodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
 import { validate } from '../validate.js';
+import { clampReadMark } from './message-rules.js';
 import { ConversationIdSchema, type MessageStore } from './message-store.js';
-import { toMessageView, toThreadPageView } from './message-view.js';
+import { toConversationListPageView, toMessageView, toThreadPageView } from './message-view.js';
 
 interface MessageRoutesDeps {
   readonly auth: AuthService;
@@ -22,6 +26,7 @@ interface MessageRoutesDeps {
   readonly clock: Clock;
   /** Partagé par l'ouverture et l'envoi : deux seaux doubleraient le sondage d'identifiants. */
   readonly messageLimit: MiddlewareHandler;
+  readonly writeLimit: MiddlewareHandler;
 }
 
 /** Même réponse pour une conversation inconnue, d'autrui ou un identifiant mal formé : rien ne fuit. */
@@ -42,7 +47,13 @@ const readOnly = (c: Context) =>
     code: 'CONVERSATION_READ_ONLY',
   });
 
-export function messageRoutes({ auth, messages, clock, messageLimit }: MessageRoutesDeps) {
+export function messageRoutes({
+  auth,
+  messages,
+  clock,
+  messageLimit,
+  writeLimit,
+}: MessageRoutesDeps) {
   const signedIn = requireUser(auth);
   const now = () => new Date(clock.now());
 
@@ -81,6 +92,34 @@ export function messageRoutes({ auth, messages, clock, messageLimit }: MessageRo
         return c.json(toThreadPageView(header, page, viewer));
       },
     )
+    .get('/conversations', signedIn, validate('query', ConversationListQuerySchema), async (c) => {
+      const { cursor, limit } = c.req.valid('query');
+      const after = cursor === undefined ? null : decodeCursor(cursor);
+      if (cursor !== undefined && after === null) return invalidCursor(c);
+      const viewer = c.var.viewer.id;
+      const page = await messages.list(viewer, { after, limit });
+      c.header('cache-control', 'no-store');
+      return c.json(toConversationListPageView(page, viewer));
+    })
+    .put(
+      '/conversations/:id/read',
+      writeLimit,
+      signedIn,
+      validate('json', MarkReadSchema),
+      async (c) => {
+        const id = ConversationIdSchema.safeParse(c.req.param('id'));
+        if (!id.success) return notFound(c);
+        const viewer = c.var.viewer.id;
+        const through = clampReadMark(new Date(c.req.valid('json').through), now());
+        if (!(await messages.markRead(id.data, viewer, through))) return notFound(c);
+        return c.json(UnreadCountSchema.parse(await messages.unreadCount(viewer)));
+      },
+    )
+    .get('/messages/unread', signedIn, async (c) => {
+      const unread = await messages.unreadCount(c.var.viewer.id);
+      c.header('cache-control', 'no-store');
+      return c.json(UnreadCountSchema.parse(unread));
+    })
     .post(
       '/conversations/:id/messages',
       messageLimit,

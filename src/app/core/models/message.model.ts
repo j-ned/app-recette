@@ -1,6 +1,8 @@
 import * as z from 'zod';
 
 const MESSAGE_BODY_MAX = 1000;
+const MESSAGE_EXCERPT_MAX = 120;
+const CONVERSATION_PAGE_DEFAULT = 20;
 const THREAD_PAGE_DEFAULT = 30;
 const PAGE_MAX = 50;
 
@@ -57,7 +59,41 @@ export type ThreadPage = z.infer<typeof ThreadPageSchema>;
 
 export const SentMessageSchema = z.object({ item: MessageSchema }).readonly();
 
-export const ThreadQuerySchema = z.object({
-  cursor: z.string().min(1).max(200).optional(),
-  limit: z.coerce.number().int().min(1).max(PAGE_MAX).default(THREAD_PAGE_DEFAULT),
-});
+const pageQuery = (defaultLimit: number) =>
+  z.object({
+    cursor: z.string().min(1).max(200).optional(),
+    limit: z.coerce.number().int().min(1).max(PAGE_MAX).default(defaultLimit),
+  });
+
+export const ThreadQuerySchema = pageQuery(THREAD_PAGE_DEFAULT);
+
+export const ConversationListQuerySchema = pageQuery(CONVERSATION_PAGE_DEFAULT);
+
+export const ConversationSummarySchema = z
+  .object({
+    id: z.uuid(),
+    correspondentName: z.string(),
+    lastMessage: z
+      .object({
+        excerpt: z.string().max(MESSAGE_EXCERPT_MAX),
+        sentAt: z.iso.datetime(),
+        fromViewer: z.boolean(),
+      })
+      .readonly(),
+    unread: z.boolean(),
+  })
+  .readonly();
+
+export type ConversationSummary = z.infer<typeof ConversationSummarySchema>;
+
+/** Conversations par dernier message, la plus récente en tête. */
+export const ConversationListPageSchema = z
+  .object({
+    items: z.array(ConversationSummarySchema).max(PAGE_MAX).readonly(),
+    nextCursor: z.string().nullable(),
+  })
+  .readonly();
+
+export type ConversationListPage = z.infer<typeof ConversationListPageSchema>;
+
+export const MarkReadSchema = z.object({ through: z.iso.datetime() });

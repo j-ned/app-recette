@@ -986,6 +986,108 @@ repointés (store de messages mémoire, ou Drizzle dans les harnais Postgres de 
 compte), aucune valeur attendue modifiée. Après coup : `pnpm typecheck` vert ; `pnpm run
 test:server` le 2026-11-17 13:30 (après `pnpm ng cache clean`) : 2913 / 2913 verts, 89 fichiers.
 
+### Tranche 3 — mes conversations et les non-lus (serveur)
+
+Contrat fixé (types attendus du GREEN) : `list(viewer, { after, limit })` →
+`KeysetPage<StoredConversationSummary>`, item `{ id, correspondent: { id, name }, lastMessage: {
+excerpt, sentAt, senderId }, unread }` (sans `canWrite` : le plan ne l'expose pas dans la liste),
+`next` = `{ createdAt: lastMessage.sentAt, id: <id de la conversation> }` du dernier item rendu ;
+`markRead(id, viewer, through: Date)` → `boolean` ; `unreadCount(viewer)` → `{ count, more }` ;
+`clampReadMark(through: Date, now: Date)` → `Date`. Extrait du store = 120 **points de code**
+(`left(body, 120)` ; `'😀'.repeat(130)` → 120 émojis, pas 60) ; espaces repliés par la vue
+(`'Ligne 1\n\n   Ligne 2'` → `'Ligne 1 Ligne 2'`). Non-lu = message du correspondant postérieur
+strictement à la marque du lecteur (message à l'instant de la marque = lu). Vues :
+`ConversationListPage = { items: [{ id, correspondentName, lastMessage: { excerpt, sentAt,
+fromViewer }, unread }], nextCursor }` ; `PUT …/read` et `GET /api/messages/unread` → 200
+`{ count, more }` (compte **global** du lecteur, toutes conversations).
+
+**Pur** — `server/messages/message-rules.spec.ts` (+4) : `clampReadMark` passée, à l'instant
+même, future d'une milliseconde et lointaine ramenées à maintenant.
+
+**Contrat** — `server/message-store.spec.ts` (+21 × mémoire / Postgres, +4 Postgres seul) :
+liste (vide sans conversation ; conversation sans message absente pour les deux ; item exact de
+chaque côté, `unread` faux pour l'expéditeur, vrai pour le destinataire ; tri par dernier message,
+une relance remonte en tête ; ex æquo par id de conversation décroissant ; curseur `limit=2` sur 3
+→ `[2, 1]`, `next` exact, item final exact ; conversations d'autrui absentes ; extrait × 3 : 120
+entier, 121 coupé, émojis en points de code ; lecture seule gardée avec son non-lu) ; marquer lu
+(borne inclusive : 1 ms avant → 2, à l'instant → 1, au dernier → 0 et `unread` faux ; jamais en
+arrière, nouveau message après la marque compté ; pour le seul lecteur, côté `low` puis côté
+`high` ; `false` sans effet pour non-participant et conversation inconnue ; permis en lecture
+seule) ; compte (0 ; ses propres messages jamais ; somme de toutes les conversations, lecteur
+`high` dans l'une et `low` dans l'autre ; lecture seule comptée ; plafond 99 / `more` aux bornes
+99, 100, 101). Postgres seul (journal des requêtes Drizzle) : **une** instruction pour une page de
+liste (3 conversations, 6 messages : pas de N+1), une pour le compte, une pour le marquage ;
+renommage du correspondant reflété dans la liste.
+
+**Routes** — `server/messages/inbox-routes.spec.ts` (+37, `messagesScene`, horloge 09:00:30) :
+
+- `GET /api/conversations` : 200 `application/json` `no-store`, liste vide pour Bob alors qu'une
+  conversation Ana–Cléo existe ; conversation sans message absente ; corps exact pour Ana
+  (`fromViewer: true`, `unread: false`) et Cléo (`fromViewer: false`, `unread: true`) ; extrait
+  × 2 (130 → 120, espaces repliés) ; tri par dernier message ; 20 par défaut (22 conversations
+  posées en base → 20 + 2, curseur nul à la fin, concaténation exacte) ; `limit=3` sur 7 →
+  `[3, 3, 1]` sans doublon ni trou ; 400 × 10 (limites 0, 51, -1, 2.5, « dix » ; curseurs hors
+  base64url, pas du JSON, sans date, vide, 201 caractères) ; lecture seule gardée, non-lu compris.
+- `PUT /api/conversations/:id/read` : marque partielle → 200 `{ count: 2 }` (une autre
+  conversation non lue comprise), complète → `{ count: 1 }`, la liste passe `unread: false` pour
+  cette seule conversation ; marque future ramenée à l'horloge serveur (message à +5 s resté non
+  lu) ; le compte de l'autre participant inchangé ; marque répétée puis plus ancienne → trois fois
+  200 `{ count: 0 }` ; lecture seule → 200 ; 404 **identiques** (inconnue, d'autrui, non UUID),
+  sans texte ni nom, compte de Cléo inchangé ; 400 × 4 (sans instant, « hier », date sans heure,
+  nombre) ; budget `write` : une écriture `DELETE /api/me/favorites/:id` puis 59 marquages
+  → 200, le suivant 429 (`RateLimit-Limit: 60`), autre IP 200.
+- `GET /api/messages/unread` : 200 `application/json` `no-store` `{ count: 0, more: false }` ;
+  reçus comptés, siens jamais (Ana 1, Cléo 2) ; lecture seule comptée ; 100 non lus →
+  `{ count: 99, more: true }`.
+- 401 sur les trois routes (`it.each`).
+
+**Partagé** (`ng test`) — `src/app/core/models/message.model.spec.ts` (+13) :
+`ConversationListQuerySchema` (défaut 20, 50 accepté, 0 / 51 / curseur vide / 201 refusés),
+`ConversationSummarySchema` (ligne exacte, extrait 120 accepté / 121 refusé),
+`ConversationListPageSchema`, `MarkReadSchema` (ISO à la milliseconde ; absent, « hier », date sans
+heure refusés). `src/app/core/models/unread-messages.model.spec.ts` (+7, neuf) : `UNREAD_CAP = 99`,
+`UnreadCountSchema` (0 / 99 + `more` acceptés ; 100, -1, 2.5, `more` absent refusés).
+
+Harnais (qa) : `server/testing/messages.ts` — `pgliteMessageHarness` exporté, avec `db` et
+`statements` (journal Drizzle des instructions) ; `conversationListPath`, `conversationReadPath`,
+`unreadMessagesPath` ; `seedCorrespondences(db, viewerId, count, newestAt)` (comptes,
+conversations et un message du correspondant posés en base, du plus récent au plus ancien).
+
+Sweeps : aucun contrat existant ne change de valeur ; aucun état seedé ne change de sens
+(`low_read_at` / `high_read_at` existent depuis `0012`, jamais lus jusqu'ici) ; garde d'inventaire
+`group-recipe-reads.spec.ts` inchangée (aucune route de T3 ne lit de recette, motif
+`READS_RECIPES` sans `/api/conversations` ni `/api/messages`) ; aucune doublure de `MessageStore`
+écrite à la main dans les suites (mémoire et Drizzle seulement) ; aucune migration (index de `0012`
+suffisants), donc aucun oracle `pg_get_indexdef` / `pg_get_constraintdef` neuf.
+
+À faire au GREEN : `clampReadMark` ; `list`, `markRead`, `unreadCount` du port, mémoire (extrait
+en points de code) et Drizzle (`LATERAL … LIMIT 1`, compte `LIMIT 100`) ; `toConversationSummaryView`
+(espaces repliés) ; `ConversationSummarySchema`, `ConversationListPageSchema`,
+`ConversationListQuerySchema`, `MarkReadSchema` dans `message.model.ts` ;
+`src/app/core/models/unread-messages.model.ts` ; les trois routes, `writeLimit` passé à
+`messageRoutes`. Scaffold attendu au typecheck : `tsconfig.server.json` 52 erreurs, toutes
+`TS2339` `list` / `markRead` / `unreadCount` absents de `MessageStore`, `TS7006` en cascade et
+`TS2305` `clampReadMark` ; `tsconfig.spec.json` : `TS2724` / `TS2305` × 4 (`message.model`),
+`TS2307` `./unread-messages.model` ; `tsconfig.app.json` vert. Lint : 125 `no-unsafe-*` en cascade
+des types absents, dans les seules suites touchées ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-17 14:13, après `pnpm ng cache clean`, 87 failed / 3000 total ; 3 fichiers en échec, 87
+réussis). Nature : routes absentes → `AssertionError` (404 reçu au lieu de 200 / 400 / 401, corps
+problème au lieu de `{ count, more }` ou de la liste) ou `ZodError` du harnais en lisant une liste
+dans un corps 404 (37) ; méthodes du port absentes → `TypeError: messages.list | markRead |
+unreadCount is not a function` (46) ; `TypeError: clampReadMark is not a function` (4). Aucune
+erreur de harnais. Tests existants : 2913 / 2913 verts, identique à la référence de la tranche 2.
+`ng test --include` des deux specs partagées : échec de construction attendu (`TS2724` / `TS2305`
+sur `message.model`, `TS2307` `./unread-messages.model`).
+
+Correction (au GREEN) : schéma de lecture `ListSchema` de `inbox-routes.spec.ts` passé de
+`z.object` à `z.looseObject` pour ses items (`z.object` retirait `correspondentName`, `lastMessage`
+et `unread`, que deux tests comparent) ; aucune valeur attendue modifiée. Les autres schémas de
+lecture des harnais T2 / T3 n'extraient que `id` ou un compte, sans perte pour une assertion.
+`pnpm run test:server` le 2026-11-17 14:37 (après `pnpm ng cache clean`) : 3000 / 3000 verts,
+90 fichiers.
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed /
@@ -994,8 +1096,52 @@ test:server` le 2026-11-17 13:30 (après `pnpm ng cache clean`) : 2913 / 2913 ve
   et l'adaptation mécanique des harnais à `AppDeps.messages` · refactor : aucun. Écarts : corps
   borné à 1 000 unités UTF-16 par une règle dédiée (le `max` de Zod compte en points de code) ;
   `recipeId` stocké sans contrôle de lecture, contrôle dû en tranche 4 avant toute exposition.
+- **Tranche 3 — mes conversations et les non-lus (serveur)** : **vert ensuite** — après correction par qa du schéma de lecture `ListSchema` (`z.looseObject`), serveur 3000 / 3000 et front 2731 / 2731. Au premier passage : GREEN non atteint, 2998 passed /
+  3000 total (serveur, PGlite compris) ; les 2 rouges (`inbox-routes.spec.ts` : « 20 conversations
+  par défaut… », « marque lus les messages reçus… ») viennent du harnais du test, pas du code : leur
+  `ListSchema` (`z.object`) retire tout champ autre que `id` des items, puis l'assertion exige
+  `correspondentName` / `lastMessage` / `unread` — inatteignable quelle que soit la réponse ; ordre
+  des identifiants conforme dans les deux cas. Renvoyé à qa · refactor : `advancedMark` prend les
+  colonnes (`SQLWrapper`) au lieu de les envelopper dans `sql` ; position de liste (`positionOf`)
+  partagée par le curseur et le tri mémoire. Écarts : aucun sur le contrat ; `toSummaryPage` et
+  `toUnreadCount` exportés de `message-store.ts` pour les deux adapters (mémoire, Drizzle).
 
 ## Verify
+
+### Tranche 3 — API serveur (2026-11-17)
+
+**Verdict : PASS** (surface runtime ; la suite garde 2 rouges de harnais, cf. journal). Surface : API
+seule, store mémoire.
+
+Steps reproductibles : serveur lancé comme en tranche 2 (`DATABASE_URL= PORT=3001 … pnpm exec tsx
+server/index.ts`, journal « Store : mémoire (aucune DATABASE_URL) ») ; Ana, Cléo, Bob inscrits et
+vérifiés par le lien du journal ; Ana crée « Famille Martin », Cléo y adhère ; Ana ouvre la
+conversation et envoie deux messages ; puis, avec `Origin: http://localhost:4201` :
+
+| #   | Requête                                                     | Attendu                                              | Observé                                                                   |
+| --- | ----------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------- |
+| 1   | Cléo `GET /api/messages/unread`                             | 200 `no-store` `{ count: 2, more: false }`           | 200, `cache-control: no-store`, `{"count":2,"more":false}`                |
+| 2   | Cléo `GET /api/conversations`                               | 200 `no-store`, Ana, dernier message, `unread: true` | conforme (capture)                                                        |
+| 3   | Ana `GET /api/conversations`                                | `fromViewer: true`, `unread: false`                  | conforme                                                                  |
+| 4   | Bob `GET /api/conversations`                                | liste vide                                           | `{"items":[],"nextCursor":null}`                                          |
+| 5   | Cléo `PUT …/:id/read` `through` = dernier message           | 200 `{ count: 0, more: false }`                      | 200 `{"count":0,"more":false}`                                            |
+| 6   | Cléo relit la liste                                         | `unread: false`                                      | `unread: false`                                                           |
+| 7   | Bob `PUT …/:id/read` ; Cléo `PUT …/pas-un-uuid/read`        | 404 identiques                                       | 2 × `{"type":"about:blank","title":"Ressource introuvable","status":404}` |
+| 8   | `PUT …/read` `{ through: "hier" }` ; curseur hors base64url | 400                                                  | 400 ; 400                                                                 |
+| 9   | les trois routes sans session                               | 401                                                  | 401 × 3                                                                   |
+
+Capture (sortie de 2, telle que reçue) :
+
+```
+HTTP/1.1 200 OK
+cache-control: no-store
+content-type: application/json
+{"items":[{"id":"35e65ee5-83bb-455b-abef-7420e8818da3","correspondentName":"Ana","lastMessage":{"excerpt":"Réponds-moi vite","sentAt":"2026-11-17T13:30:05.497Z","fromViewer":false},"unread":true}],"nextCursor":null}
+```
+
+Console serveur propre : 0 ligne `error` / `exception` / « Erreur non gérée » dans le journal du
+processus. Serveur arrêté ensuite, ports 3000 / 3001 / 4200 / 4201 libres et aucun processus
+`tsx server/index` restant (`ss -ltnp`, `pgrep`).
 
 ### Tranche 2 — API serveur (2026-11-17)
 

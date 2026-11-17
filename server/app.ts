@@ -390,7 +390,7 @@ export function createApp(deps: AppDeps) {
 
   app.route(
     '/api',
-    messageRoutes({ ...deps, messageLimit: limit('message', MESSAGES_PER_MINUTE) }),
+    messageRoutes({ ...deps, messageLimit: limit('message', MESSAGES_PER_MINUTE), writeLimit }),
   );
 
   const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);

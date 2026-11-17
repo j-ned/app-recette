@@ -1,5 +1,9 @@
 import {
+  ConversationListPageSchema,
+  ConversationListQuerySchema,
   ConversationRefSchema,
+  ConversationSummarySchema,
+  MarkReadSchema,
   MessageBodySchema,
   OpenConversationSchema,
   SendMessageSchema,
@@ -95,5 +99,77 @@ describe('ThreadQuerySchema (page du fil)', () => {
     ['un curseur de 201 caractères', { cursor: 'a'.repeat(201) }],
   ])('refuse %s', (_case, query) => {
     expect(ThreadQuerySchema.safeParse(query).success).toBe(false);
+  });
+});
+
+describe('ConversationListQuerySchema (page de la liste)', () => {
+  it('rend 20 conversations par défaut', () => {
+    expect(ConversationListQuerySchema.parse({})).toEqual({ limit: 20 });
+  });
+
+  it('lit la limite et le curseur de la requête', () => {
+    expect(ConversationListQuerySchema.parse({ limit: '50', cursor: 'abc' })).toEqual({
+      limit: 50,
+      cursor: 'abc',
+    });
+  });
+
+  it.each([
+    ['une limite nulle', { limit: '0' }],
+    ['une limite de 51', { limit: '51' }],
+    ['un curseur vide', { cursor: '' }],
+    ['un curseur de 201 caractères', { cursor: 'a'.repeat(201) }],
+  ])('refuse %s', (_case, query) => {
+    expect(ConversationListQuerySchema.safeParse(query).success).toBe(false);
+  });
+});
+
+describe('ConversationSummarySchema (ligne de la liste)', () => {
+  const summary = {
+    id: '6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d',
+    correspondentName: 'Cléo',
+    lastMessage: {
+      excerpt: 'Tu viens dimanche ?',
+      sentAt: '2026-11-16T09:00:30.000Z',
+      fromViewer: false,
+    },
+    unread: true,
+  };
+
+  it('accepte une conversation, son dernier message et son état de lecture', () => {
+    expect(ConversationSummarySchema.parse(summary)).toEqual(summary);
+  });
+
+  it('accepte un extrait de 120 caractères et refuse 121', () => {
+    const withExcerpt = (excerpt: string) => ({
+      ...summary,
+      lastMessage: { ...summary.lastMessage, excerpt },
+    });
+
+    expect(ConversationSummarySchema.safeParse(withExcerpt('é'.repeat(120))).success).toBe(true);
+    expect(ConversationSummarySchema.safeParse(withExcerpt('é'.repeat(121))).success).toBe(false);
+  });
+
+  it('rend une page de lignes et son curseur', () => {
+    expect(ConversationListPageSchema.parse({ items: [summary], nextCursor: null })).toEqual({
+      items: [summary],
+      nextCursor: null,
+    });
+  });
+});
+
+describe('MarkReadSchema (marque de lecture)', () => {
+  it('accepte un instant ISO à la milliseconde', () => {
+    expect(MarkReadSchema.parse({ through: '2026-11-16T09:00:30.000Z' })).toEqual({
+      through: '2026-11-16T09:00:30.000Z',
+    });
+  });
+
+  it.each([
+    ['sans instant', {}],
+    ['qui n’est pas une date', { through: 'hier' }],
+    ['sans heure', { through: '2026-11-16' }],
+  ])('refuse une marque %s', (_case, body) => {
+    expect(MarkReadSchema.safeParse(body).success).toBe(false);
   });
 });

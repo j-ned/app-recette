@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/pglite';
 import { assert } from 'vitest';
 import { z } from 'zod';
+import { UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
 import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
@@ -8,6 +10,7 @@ import * as schema from '../db/schema.js';
 import type { Transact } from '../db/transactions.js';
 import type { GroupId, GroupMemberIdentity, GroupStore } from '../groups/group-store.js';
 import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
+import { pairOf } from '../messages/message-rules.js';
 import { createInMemoryMessageStore, type MessageStore } from '../messages/message-store.js';
 import type { Clock } from '../rate-limit.js';
 import { pgliteHarness } from './auth-spec-harness.js';
@@ -40,9 +43,24 @@ function memoryHarness(): Promise<MessageHarness> {
   });
 }
 
-async function pgliteMessageHarness(): Promise<MessageHarness> {
+export interface PostgresMessageHarness extends MessageHarness {
+  readonly db: AppDatabase;
+  /** Instructions SQL émises depuis la dernière remise à zéro (`statements.length = 0`). */
+  readonly statements: string[];
+}
+
+export async function pgliteMessageHarness(): Promise<PostgresMessageHarness> {
   const client = await migratedPglite();
-  const db = drizzle({ client, schema });
+  const statements: string[] = [];
+  const db = drizzle({
+    client,
+    schema,
+    logger: {
+      logQuery: (query) => {
+        statements.push(query);
+      },
+    },
+  });
   await db
     .insert(schema.users)
     .values(
@@ -50,6 +68,8 @@ async function pgliteMessageHarness(): Promise<MessageHarness> {
     );
   const transact: Transact = (work) => db.transaction(work);
   return {
+    db,
+    statements,
     messages: createDrizzleMessageStore(db),
     groups: createDrizzleGroupStore(db, transact),
     dispose: () => client.close(),
@@ -131,6 +151,64 @@ export const conversationsPath = '/api/conversations';
 
 export const conversationMessagesPath = (id: string, query = '') =>
   `${conversationsPath}/${encodeURIComponent(id)}/messages${query === '' ? '' : `?${query}`}`;
+
+export const conversationListPath = (query = '') =>
+  `${conversationsPath}${query === '' ? '' : `?${query}`}`;
+
+export const conversationReadPath = (id: string) =>
+  `${conversationsPath}/${encodeURIComponent(id)}/read`;
+
+export const unreadMessagesPath = '/api/messages/unread';
+
+export interface SeededCorrespondence {
+  readonly conversationId: string;
+  readonly correspondentName: string;
+  readonly body: string;
+  readonly sentAt: string;
+}
+
+/**
+ * Conversations posées en base, une par correspondant, chacune avec un message du correspondant,
+ * de la plus récente à la plus ancienne : la liste se lit sans groupe commun ni débit.
+ */
+export async function seedCorrespondences(
+  db: AppDatabase,
+  viewerId: string,
+  count: number,
+  newestAt: Date,
+): Promise<readonly SeededCorrespondence[]> {
+  const viewer = UserIdSchema.parse(viewerId);
+  const seeded: SeededCorrespondence[] = [];
+  for (let index = 1; index <= count; index++) {
+    const correspondent = UserIdSchema.parse(`user-corr-${String(index).padStart(2, '0')}`);
+    const pair = pairOf(viewer, correspondent);
+    assert(pair, 'paire attendue');
+    const conversationId = randomUUID();
+    const sentAt = new Date(newestAt.getTime() - (index - 1) * 1000);
+    const correspondentName = `Correspondant ${String(index)}`;
+    const body = `Message du correspondant ${String(index)}`;
+    await db.insert(schema.users).values({
+      id: correspondent,
+      name: correspondentName,
+      email: `${correspondent}@famille.example`,
+    });
+    await db.insert(schema.conversations).values({
+      id: conversationId,
+      userLow: pair.low,
+      userHigh: pair.high,
+      createdAt: sentAt,
+    });
+    await db.insert(schema.messages).values({
+      id: randomUUID(),
+      conversationId,
+      senderId: correspondent,
+      body,
+      createdAt: sentAt,
+    });
+    seeded.push({ conversationId, correspondentName, body, sentAt: sentAt.toISOString() });
+  }
+  return seeded;
+}
 
 export async function openConversation(session: TestSession, recipientId: string): Promise<string> {
   const res = await session.request(conversationsPath, jsonRequest('POST', { recipientId }));

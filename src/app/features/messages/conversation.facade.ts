@@ -2,6 +2,7 @@ import { Injectable, PendingTasks, computed, inject, linkedSignal, signal } from
 import { rxResource, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { firstValueFrom, map, tap } from 'rxjs';
+import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { failureNotice } from '../../core/http/failure-message';
 import { toAppError } from '../../core/http/http-problem';
 import type { SendMessageInput, ThreadPage } from '../../core/models/message.model';
@@ -15,10 +16,17 @@ import {
   toMessageRow,
   withOlderPage,
   withSent,
+  withoutMessage,
 } from './domain/message-thread';
+import { messageDeletionRequest } from './domain/message-confirmations';
 import { MessagesGateway } from './domain/messages.gateway';
 import type { SendOutcome } from './domain/send-outcome';
-import { isReadOnlyRefusal, isRecipeRefusal, messageFailureNotice } from './messages-notices';
+import {
+  MESSAGE_NOTICES,
+  isReadOnlyRefusal,
+  isRecipeRefusal,
+  messageFailureNotice,
+} from './messages-notices';
 import { UnreadMessagesStore } from './unread-messages.store';
 
 const isNotFound = (cause: unknown): boolean => toAppError(cause).kind === 'not-found';
@@ -27,6 +35,7 @@ const isNotFound = (cause: unknown): boolean => toAppError(cause).kind === 'not-
 export class ConversationFacade {
   private readonly gateway = inject(MessagesGateway);
   private readonly notifications = inject(NotificationStore);
+  private readonly confirmations = inject(ConfirmationFacade);
   private readonly unread = inject(UnreadMessagesStore);
   private readonly clock = inject(Clock);
   private readonly pendingTasks = inject(PendingTasks);
@@ -50,6 +59,7 @@ export class ConversationFacade {
   private readonly vanished = linkedSignal({ source: this.id, computation: () => false });
   private readonly loadingOlder = signal(false);
   private readonly sending = signal(false);
+  private readonly removing = signal(false);
 
   readonly header = this.conversation.asReadonly();
   readonly rows = computed(() => {
@@ -112,26 +122,67 @@ export class ConversationFacade {
       this.thread.update((thread) => (thread === null ? null : withSent(thread, sent)));
       return 'sent';
     } catch (cause) {
-      if (isRecipeRefusal(cause)) return 'recipe-unavailable';
-      this.refuse(cause);
-      return 'failed';
+      return this.refuse(cause);
     } finally {
       release();
       this.sending.set(false);
     }
   }
 
-  private refuse(cause: unknown): void {
+  /**
+   * `true` quand le message a été retiré du fil. Confirmation comprise, une suppression en cours
+   * ignore les suivantes.
+   */
+  async remove(messageId: string): Promise<boolean> {
+    if (this.removing()) return false;
+    this.removing.set(true);
+    try {
+      const confirmed = await this.confirmations.ask(messageDeletionRequest());
+      return confirmed && (await this.deleteMessage(this.id(), messageId));
+    } finally {
+      this.removing.set(false);
+    }
+  }
+
+  // Ouverte après la confirmation : l'attente d'une réponse humaine ne rend pas l'application instable.
+  private async deleteMessage(id: string, messageId: string): Promise<boolean> {
+    const release = this.pendingTasks.add();
+    try {
+      await firstValueFrom(this.gateway.remove(id, messageId), { defaultValue: undefined });
+      this.thread.update((thread) => (thread === null ? null : withoutMessage(thread, messageId)));
+      this.notifications.notify(MESSAGE_NOTICES.removed);
+      return true;
+    } catch (cause) {
+      this.refuseRemoval(cause);
+      return false;
+    } finally {
+      release();
+    }
+  }
+
+  private refuse(cause: unknown): SendOutcome {
+    if (isRecipeRefusal(cause)) return 'recipe-unavailable';
     if (isNotFound(cause)) {
       this.vanished.set(true);
-      return;
+      return 'failed';
     }
-    if (isReadOnlyRefusal(cause)) {
+    const readOnly = isReadOnlyRefusal(cause);
+    if (readOnly) {
       this.conversation.update((header) =>
         header === null ? null : { ...header, canWrite: false },
       );
     }
     this.notifications.notify(messageFailureNotice(cause));
+    return readOnly ? 'read-only' : 'failed';
+  }
+
+  private refuseRemoval(cause: unknown): void {
+    if (!isNotFound(cause)) {
+      this.notifications.notify(messageFailureNotice(cause));
+      return;
+    }
+    this.notifications.notify(MESSAGE_NOTICES.messageGone);
+    this.firstPage.reload();
   }
 
   private async markRead(id: string, page: ThreadPage): Promise<void> {

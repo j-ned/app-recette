@@ -2,6 +2,7 @@ import { Component, Injector, afterNextRender, inject, viewChild } from '@angula
 import { RouterLink } from '@angular/router';
 import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import { ConversationsFacade } from '../conversations.facade';
+import { leaveMessagesWhenSignedOut } from '../leave-when-signed-out';
 import { ConversationList } from './conversation-list';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
@@ -56,6 +57,7 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
   `,
 })
 export default class ConversationsPage {
+  private readonly leaveWhenSignedOut = leaveMessagesWhenSignedOut();
   protected readonly conversations = inject(ConversationsFacade);
   protected readonly secondaryClass = SECONDARY_BUTTON_CLASS;
 

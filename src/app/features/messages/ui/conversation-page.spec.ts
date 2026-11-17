@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { openAccountApp } from '../../account/testing/account-app.harness';
-import { networkFailure } from '../../auth/testing/auth-page.harness';
+import { type Reply, networkFailure } from '../../auth/testing/auth-page.harness';
 import { normalized } from '../../groups/testing/group-page.harness';
 import {
   CONVERSATION_ID,
@@ -50,6 +50,11 @@ const MINE = aMessage({
   fromViewer: true,
 });
 
+const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
+const signedOut: Reply = (req) => {
+  req.flush({ success: true });
+};
+
 const conversation = (items = [RECEIVED, MINE], nextCursor: string | null = null) =>
   threadArrival(CONVERSATION_ID, { items, nextCursor });
 
@@ -65,6 +70,18 @@ describe('ConversationPage — /messages/:id', () => {
       const { router } = await openAccountApp(CONVERSATION_URL, null);
 
       expect(router.url).toBe(`/connexion?returnUrl=%2Fmessages%2F${CONVERSATION_ID}`);
+    });
+
+    it('renvoie à la connexion avec Messages en retour quand on se déconnecte, sans laisser le fil à l’écran', async () => {
+      const app = await openConversation([conversation(), markReadArrival(CONVERSATION_ID, 0)]);
+
+      await userEvent.click(app.view.getByRole('button', { name: 'Se déconnecter' }));
+      await app.respond({ request: SIGN_OUT, reply: signedOut });
+
+      expect(app.router.url).toBe('/connexion?returnUrl=%2Fmessages');
+      expect(app.main().getByRole('heading', { level: 1, name: 'Connexion' })).toBeTruthy();
+      expect(app.main().queryByRole('list', { name: 'Messages' })).toBeNull();
+      expect(app.main().queryByText('À demain pour la tarte !')).toBeNull();
     });
 
     it('a pour seul titre de niveau 1 le nom du correspondant, focalisé, dans une section nommée par lui', async () => {
@@ -506,6 +523,51 @@ describe('ConversationPage — /messages/:id', () => {
 
       expect(app.httpMock.match(isMarkRead(CONVERSATION_ID))).toEqual([]);
       expect(app.messagesLink('Messages, 2 messages non lus')).not.toBeNull();
+    });
+  });
+
+  describe('arrivée en bas du fil', () => {
+    type Scroll = Readonly<{ target: Element; behavior: string | undefined }>;
+
+    const spyScrolls = () => {
+      const spy = vi.spyOn(Element.prototype, 'scrollIntoView');
+      return (app: { thread: () => HTMLElement | null }): Scroll[] =>
+        spy.mock.calls.flatMap(([options], i) => {
+          const target = spy.mock.contexts[i];
+          const list = app.thread();
+          if (!(target instanceof Element) || !list?.contains(target)) return [];
+          return [{ target, behavior: typeof options === 'object' ? options.behavior : undefined }];
+        });
+    };
+
+    it('amène le dernier message à l’écran à l’ouverture, sans animation', async () => {
+      const scrolls = spyScrolls();
+
+      const app = await openConversation([
+        threadArrival(CONVERSATION_ID, { items: newestFirst(1, 3) }),
+        markReadArrival(CONVERSATION_ID, 0),
+      ]);
+
+      const last = app.items().at(-1);
+      const [only, ...others] = scrolls(app);
+      expect(others).toEqual([]);
+      expect(last?.contains(only?.target ?? null)).toBe(true);
+      expect(only?.behavior ?? 'auto').not.toBe('smooth');
+    });
+
+    it('ne ramène pas en bas en chargeant les messages précédents', async () => {
+      const scrolls = spyScrolls();
+      const app = await openConversation([
+        threadArrival(CONVERSATION_ID, { items: newestFirst(11, 2), nextCursor: 'suite-1' }),
+        markReadArrival(CONVERSATION_ID, 0),
+      ]);
+      const atOpening = scrolls(app).length;
+
+      (await app.loadOlder('suite-1')).flush(aThreadPage({ items: newestFirst(8, 3) }));
+      await app.shown(5);
+      await app.settle();
+
+      expect([atOpening, scrolls(app).length]).toEqual([1, 1]);
     });
   });
 

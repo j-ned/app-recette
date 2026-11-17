@@ -75,7 +75,7 @@
         "test": {
           "builder": "@angular/build:unit-test",
           "options": {
-            "setupFiles": ["src/testing/dialog-polyfill.ts"]
+            "setupFiles": ["src/testing/dialog-polyfill.ts", "src/testing/scroll-into-view-stub.ts"]
           }
         }
       }

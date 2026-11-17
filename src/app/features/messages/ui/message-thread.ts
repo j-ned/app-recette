@@ -1,4 +1,11 @@
-import { Component, type ElementRef, input, output, viewChildren } from '@angular/core';
+import {
+  Component,
+  type ElementRef,
+  afterNextRender,
+  input,
+  output,
+  viewChildren,
+} from '@angular/core';
 import type { MessageRow } from '../domain/message-thread';
 import { MessageItem } from './message-item';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
@@ -21,7 +28,11 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
           class="flex rounded-lg focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           [class.justify-end]="row.fromViewer"
         >
-          <app-message-item [row]="row" (recipeOpened)="recipeOpened.emit($event)" />
+          <app-message-item
+            [row]="row"
+            (recipeOpened)="recipeOpened.emit($event)"
+            (removeRequested)="removeRequested.emit(row.id)"
+          />
         </li>
       }
     </ol>
@@ -32,10 +43,17 @@ export class MessageThread {
   readonly hasOlder = input.required<boolean>();
   readonly olderRequested = output();
   readonly recipeOpened = output<string>();
+  /** Identifiant du message dont la suppression est demandée. */
+  readonly removeRequested = output<string>();
 
   protected readonly buttonClass = SECONDARY_BUTTON_CLASS;
 
   private readonly items = viewChildren<ElementRef<HTMLLIElement>>('item');
+
+  // Saut immédiat, sans animation : respecte d'office prefers-reduced-motion.
+  private readonly revealLatest = afterNextRender(() => {
+    this.items().at(-1)?.nativeElement.scrollIntoView({ block: 'end' });
+  });
 
   focusItem(index: number): void {
     this.items()[index]?.nativeElement.focus();

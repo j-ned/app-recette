@@ -4,6 +4,7 @@ import type { SendMessageInput } from '../../../core/models/message.model';
 import type { SendOutcome } from '../domain/send-outcome';
 import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import { ConversationFacade } from '../conversation.facade';
+import { leaveMessagesWhenSignedOut } from '../leave-when-signed-out';
 import { MessageComposer } from './message-composer';
 import { MessageThread } from './message-thread';
 import { ReadOnlyNotice } from './read-only-notice';
@@ -53,6 +54,7 @@ const TITLE_CLASS =
               [hasOlder]="conversation.hasOlder()"
               (olderRequested)="older()"
               (recipeOpened)="conversation.openCitedRecipe($event)"
+              (removeRequested)="remove($event)"
             />
           }
           @if (header.canWrite) {
@@ -68,18 +70,38 @@ const TITLE_CLASS =
   `,
 })
 export default class ConversationPage {
+  private readonly leaveWhenSignedOut = leaveMessagesWhenSignedOut();
   protected readonly conversation = inject(ConversationFacade);
   protected readonly titleClass = TITLE_CLASS;
   protected readonly secondaryClass = SECONDARY_BUTTON_CLASS;
 
   private readonly thread = viewChild(MessageThread);
+  private readonly composer = viewChild(MessageComposer);
+  private readonly readOnlyNotice = viewChild(ReadOnlyNotice);
   private readonly injector = inject(Injector);
 
-  protected readonly send = (input: SendMessageInput): Promise<SendOutcome> =>
-    this.conversation.send(input);
+  protected readonly send = async (input: SendMessageInput): Promise<SendOutcome> => {
+    const outcome = await this.conversation.send(input);
+    if (outcome === 'read-only') this.afterRender(() => this.readOnlyNotice()?.focus());
+    return outcome;
+  };
 
   protected async older(): Promise<void> {
     if (!(await this.conversation.loadOlder())) return;
-    afterNextRender(() => this.thread()?.focusItem(0), { injector: this.injector });
+    this.afterRender(() => this.thread()?.focusItem(0));
+  }
+
+  protected async remove(messageId: string): Promise<void> {
+    const index = this.conversation.rows().findIndex(({ id }) => id === messageId);
+    if (!(await this.conversation.remove(messageId))) return;
+    this.afterRender(() => {
+      const remaining = this.conversation.rows().length;
+      if (remaining > 0) this.thread()?.focusItem(Math.min(index, remaining - 1));
+      else (this.composer() ?? this.readOnlyNotice())?.focus();
+    });
+  }
+
+  private afterRender(focus: () => void): void {
+    afterNextRender(focus, { injector: this.injector });
   }
 }

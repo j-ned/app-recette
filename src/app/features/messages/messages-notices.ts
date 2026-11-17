@@ -5,6 +5,11 @@ import type { NoticeMessage } from '../../core/notifications/notice';
 const READ_ONLY_CODE = 'CONVERSATION_READ_ONLY';
 const RECIPE_UNAVAILABLE_CODE = 'RECIPE_UNAVAILABLE';
 
+export const MESSAGE_NOTICES = {
+  removed: { kind: 'success', text: 'Message supprimé.' },
+  messageGone: { kind: 'warning', text: 'Ce message n’existe plus.' },
+} as const satisfies Record<string, NoticeMessage>;
+
 export const isReadOnlyRefusal = (cause: unknown): boolean => {
   const error = toAppError(cause);
   return error.kind === 'conflict' && error.code === READ_ONLY_CODE;

@@ -14,6 +14,7 @@ import {
   isConversationOpen,
   isConversationsRead,
   isMarkRead,
+  isMessageRemoval,
   isMessageSend,
   isThreadRead,
   threadReadOf,
@@ -199,5 +200,25 @@ describe('HttpMessagesGateway — une conversation', () => {
     httpMock.expectOne(isMarkRead(CONVERSATION_ID)).flush({ count: 100, more: true });
 
     await expect(result).rejects.toBeInstanceOf(ZodError);
+  });
+
+  it('supprime le message de cette conversation et se termine sans valeur', async () => {
+    const messageId = '8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e';
+    const result = firstValueFrom(gateway.remove(CONVERSATION_ID, messageId));
+
+    const req = httpMock.expectOne(isMessageRemoval(CONVERSATION_ID, messageId));
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.url).toBe(`/api/conversations/${CONVERSATION_ID}/messages/${messageId}`);
+    await expect(result).resolves.toBeUndefined();
+  });
+
+  it('encode les deux identifiants dans l’adresse de suppression', () => {
+    void firstValueFrom(gateway.remove('a/b?c', 'd e/f'));
+
+    const req = httpMock.expectOne((candidate) => candidate.method === 'DELETE');
+    req.flush(null, { status: 204, statusText: 'No Content' });
+
+    expect(req.request.url).toBe('/api/conversations/a%2Fb%3Fc/messages/d%20e%2Ff');
   });
 });

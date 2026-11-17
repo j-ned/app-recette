@@ -55,6 +55,12 @@ export class HttpMessagesGateway implements MessagesGateway {
       .pipe(map((body) => SentMessageSchema.parse(body)));
   }
 
+  remove(id: string, messageId: string): Observable<void> {
+    return this.http
+      .delete(`${conversationPath(id)}/messages/${encodeURIComponent(messageId)}`)
+      .pipe(map(() => undefined));
+  }
+
   markRead(id: string, through: string): Observable<UnreadCount> {
     return this.http
       .put<unknown>(`${conversationPath(id)}/read`, { through })

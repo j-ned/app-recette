@@ -134,13 +134,17 @@ export class MessageComposer {
     this.picking.set(false);
     this.draft.update((draft) => ({ ...draft, recipe }));
     this.afterRender(() => {
-      this.messageForm.body().focusBoundControl();
+      this.focus();
     });
   }
 
   protected removeCitation(): void {
     this.draft.update((draft) => ({ ...draft, recipe: null }));
     this.afterRender(() => this.citeButton()?.nativeElement.focus());
+  }
+
+  focus(): void {
+    this.messageForm.body().focusBoundControl();
   }
 
   private afterRender(focus: () => void): void {
@@ -162,6 +166,7 @@ export class MessageComposer {
       case 'recipe-unavailable':
         this.removeCitationButton()?.nativeElement.focus();
         return { kind: 'recipe-unavailable', message: RECIPE_GONE, fieldTree: draft.recipe };
+      case 'read-only':
       case 'failed':
         return undefined;
     }

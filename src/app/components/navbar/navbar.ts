@@ -31,7 +31,7 @@ import { Icon } from '../../shared/ui/icon/icon';
       "
     >
       <!-- Logo et Liens -->
-      <div class="flex min-w-0 items-center gap-6 lg:gap-10">
+      <div class="flex min-w-0 items-center gap-6">
         <!-- Logo Netflix-style RecetteFlix -->
         <button
           type="button"
@@ -52,7 +52,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 
         <!-- Navigation Menu -->
         <nav
-          class="hidden md:flex min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-5 text-sm font-medium"
+          class="hidden md:flex min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-4 text-sm font-medium"
         >
           @for (tab of navTabs; track tab.name) {
             <button
@@ -72,7 +72,7 @@ import { Icon } from '../../shared/ui/icon/icon';
       </div>
 
       <!-- Actions Droite : Recherche, Bouton Ajouter, Profil -->
-      <div class="flex items-center gap-1 sm:gap-3 md:gap-5">
+      <div class="flex items-center gap-1 sm:gap-3">
         <!-- Barre de recherche dépliable -->
         <div class="relative flex items-center">
           <div
@@ -121,7 +121,9 @@ import { Icon } from '../../shared/ui/icon/icon';
           class="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-md shadow-md shadow-red-600/30 transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           <app-icon name="plus" class="w-4 h-4" />
-          <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Créer Recette</span>
+          <span class="sr-only sm:not-sr-only sm:whitespace-nowrap md:sr-only 2xl:not-sr-only"
+            >Créer Recette</span
+          >
         </a>
 
         @if (session.user(); as user) {
@@ -133,10 +135,10 @@ import { Icon } from '../../shared/ui/icon/icon';
             @if (user.image !== null) {
               <app-avatar [image]="user.image" [name]="user.name" alt="" class="size-7 text-xs" />
             } @else {
-              <app-icon name="user" class="w-5 h-5 xl:hidden" />
+              <app-icon name="user" class="w-5 h-5 2xl:hidden" />
             }
             <span class="sr-only">Mon compte, {{ user.name }}</span>
-            <span aria-hidden="true" class="hidden xl:inline max-w-32 truncate">{{
+            <span aria-hidden="true" class="hidden 2xl:inline max-w-32 truncate">{{
               user.name
             }}</span>
           </a>
@@ -145,8 +147,10 @@ import { Icon } from '../../shared/ui/icon/icon';
             (click)="signOut()"
             class="flex items-center whitespace-nowrap p-1 text-sm font-medium text-zinc-300 hover:text-white cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
-            <app-icon name="sign-out" class="w-5 h-5 sm:hidden" />
-            <span class="sr-only sm:not-sr-only sm:whitespace-nowrap">Se déconnecter</span>
+            <app-icon name="sign-out" class="w-5 h-5 sm:hidden md:block 2xl:hidden" />
+            <span class="sr-only sm:not-sr-only sm:whitespace-nowrap md:sr-only 2xl:not-sr-only"
+              >Se déconnecter</span
+            >
           </button>
         } @else if (session.state().status === 'anonymous') {
           <a

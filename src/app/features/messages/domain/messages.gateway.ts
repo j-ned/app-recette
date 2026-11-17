@@ -18,6 +18,8 @@ export abstract class MessagesGateway {
 
   abstract send(id: string, input: SendMessageInput): Observable<SentMessage>;
 
+  abstract remove(id: string, messageId: string): Observable<void>;
+
   /** `through` : instant ISO du plus récent message lu ; rend le nouveau compte des non-lus. */
   abstract markRead(id: string, through: string): Observable<UnreadCount>;
 }

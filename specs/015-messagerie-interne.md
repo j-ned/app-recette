@@ -1687,6 +1687,123 @@ construction). `pnpm run test --include` des 2 specs exclues : échec de constru
 not resolve "./recipe-picker"`, `TS2305` / `TS2345` / `TS2554`). Serveur non touché
 (`tsconfig.server.json` vert).
 
+### Tranche 9 — supprimer un message et finitions (front)
+
+**Périmètre** (décision de la session principale) : la section « Messagerie interne » de la politique
+de confidentialité (et la ligne « Messagerie » des tableaux du § 11) est **reportée avec la tranche
+1**, bloquée en attente des valeurs de l'utilisateur (§ 10) ; aucun test de `privacy-policy.ts` ni de
+`PrivacyPage` ici. CA8 (texte) et CA11 restent ouverts.
+
+Contrat fixé ici (le plan laisse ouverts ces détails) :
+
+- `MessagesGateway.remove(id, messageId) → Observable<void>` : `DELETE
+/api/conversations/:id/messages/:messageId`, deux identifiants par `encodeURIComponent`, émet
+  `undefined` sur 204.
+- `domain/message-thread.ts` : `withoutMessage(state, messageId)` — message retiré, ordre, curseur
+  et recettes connues gardés ; identifiant absent → même contenu ; jamais de mutation.
+- `domain/message-confirmations.ts` : `messageDeletionRequest()` **sans argument** (le texte ne
+  dépend d'aucun message, précédent `linkReplacementRequest()` ; un paramètre inutilisé serait
+  refusé par le lint) → `{ title: 'Supprimer ce message ?', message: 'Il disparaîtra pour vous deux.
+Cette action est définitive.', confirmLabel: 'Supprimer' }`.
+- Fil : bouton « Supprimer » (nom exact) dans la `<li>` de **chacun de ses messages**, jamais sur ceux
+  du correspondant, description accessible = texte du message ; présent aussi en lecture seule.
+  Clic → `alertdialog` modal de `ConfirmDialog` ; aucune requête avant confirmation ; « Annuler » /
+  Échap → rien, focus rendu au bouton. Confirmé → **un** `DELETE` (re-clic pendant la requête : ni
+  nouvelle confirmation ni seconde requête) ; 204 → message retiré, toast « Succès : Message
+  supprimé. », aucune relecture du fil ni marquage lu ; focus sur la `<li>` du message qui suivait,
+  sinon celle du précédent, sinon (fil vidé) « Aucun message pour l’instant. » et focus sur « Votre
+  message ».
+- Échecs : 403 `MESSAGE_AUTHOR_ONLY` « Erreur : Cette action ne vous est pas autorisée. », 429
+  « Avertissement : Trop de requêtes. Réessayez dans quelques instants. », 500 `failureNotice`,
+  réseau « Erreur : Connexion au serveur impossible. Vérifiez votre réseau. » — message gardé, focus
+  sur le bouton, fil non relu, suppression redemandable. 404 → toast « Avertissement : Ce message
+  n’existe plus. » (le § 6 « Cette conversation n’existe plus. » serait faux quand seul le message a
+  disparu) puis relecture de la première page (§ 4) ; conversation disparue → relecture 404 → état
+  « Conversation introuvable ».
+- Liste des conversations / pastille : le plan ne prévoit aucune mise à jour (la liste est relue à
+  chaque arrivée sur `/messages`, T6 ; un message de soi n'est jamais un non-lu du lecteur) : rien
+  de neuf à tester.
+- Déconnexion sur `/messages` ou `/messages/:id` → `/connexion?returnUrl=%2Fmessages`, page
+  « Connexion », ni liste ni fil. Alignement : `/groupes` **ne fait rien** à la déconnexion (aucun
+  effet de session dans `features/groups`, même trou, hors périmètre — à signaler) ; le précédent
+  suivi est l'espace compte (`account-page.ts`, `/connexion?returnUrl=%2Fcompte`, racine de
+  l'espace et non la sous-page : un autre compte qui se reconnecte n'est pas renvoyé vers la
+  conversation d'autrui).
+- Ouverture d'une conversation : **un** `scrollIntoView` sur la dernière `<li>` du fil (ou un de ses
+  descendants), **sans** `behavior: 'smooth'` (saut immédiat, qui respecte par construction
+  `prefers-reduced-motion` sans `matchMedia`, absent de jsdom) ; aucun nouveau défilement en
+  chargeant les messages précédents.
+- Bascule en lecture seule (409 à l'envoi) : focus sur l'élément qui porte l'explication (rendu
+  focalisable, `tabindex="-1"`).
+- Rangée d'onglets du menu à 1280 px (constat T6) : **non testée sous jsdom** (aucune mise en page :
+  `scrollWidth` / `clientWidth` valent 0) — un test serait vert ou rouge sans rapport avec le rendu.
+  Vérification au navigateur au `## Verify` : à 1280 px, connecté, chaque onglet du menu est visible
+  ou atteignable (défilement de la rangée au clavier et au pointeur), le lien « Messages » et sa
+  pastille compris, `scrollWidth` de la page = 1280.
+
+**Pur** (carve-out) — `domain/message-thread.spec.ts` (+3) : retrait (ordre, curseur, recettes),
+message absent, fil d'origine intact. `domain/message-confirmations.spec.ts` (+1, neuf) : texte
+exact.
+
+**Gateway** — `infra/http-messages.gateway.spec.ts` (+2) : `DELETE` à l'adresse exacte, résolu
+`undefined` sur 204 ; deux identifiants encodés (`a%2Fb%3Fc`, `d%20e%2Ff`).
+
+**Suppression** — `ui/message-removal.spec.ts` (+20, neuf, par la page) : bouton × 2 (sur ses seuls
+messages, décrit par leur texte ; en lecture seule) ; confirmation × 4 (modale nommée et décrite,
+boutons « Annuler » / « Supprimer », aucune requête ; annulation `it.each` Annuler / Échap ; axe) ;
+suppression × 7 (requête au bon message, retiré du fil, toast, sans relecture ni marquage ; focus
+suivant ; focus précédent ; fil vidé + focus sur le champ ; en lecture seule ; re-clic pendant la
+requête ; axe) ; échecs × 7 (`it.each` 403 / 429 / 500 / réseau ; nouvelle tentative ; 404 relu ;
+404 + conversation disparue).
+
+**Finitions** — `ui/conversations-page.spec.ts` (+1) et `ui/conversation-page.spec.ts` (+1) :
+déconnexion ; `ui/conversation-page.spec.ts` (+2) : dernier message amené à l'écran sans animation,
+rien de plus au chargement des précédents ; `ui/message-composer.spec.ts` (1 recalibré) : le test
+409 exige désormais le focus sur l'explication (`getByText(READ_ONLY)` passe de la présence seule à
+l'égalité avec `document.activeElement` ; titre complété) — changement de contrat annoncé, rouge pour
+la bonne raison.
+
+Harnais (qa) : `testing/messages-http.ts` — `isMessageRemoval`, `isAnyMessageRemoval`,
+`messageRemoved` ; `testing/conversation-app.harness.ts` — `REMOVE`, `removeButton`,
+`removeButtonsPerItem`, `confirmations`, `askToRemove`, `removals`. Configuration de test :
+`src/testing/scroll-into-view-stub.ts` (neuf, ajouté aux `setupFiles` de `angular.json`) —
+`Element.prototype.scrollIntoView` sans effet quand jsdom ne le fournit pas, pour que le GREEN
+n'ait aucune garde de plateforme dans le code ni de plantage dans les suites existantes qui ouvrent
+une conversation ; les tests l'espionnent par `vi.spyOn`.
+
+Sweeps : contrat changé — message de soi désormais porteur d'un bouton : `AllByRole('button'` /
+`textContent` / `bodyOf` cherchés sur `features/messages/**` : `bodyOf` exclut déjà les boutons ;
+le seul comptage de boutons dans une `<li>` (`conversation-citations.spec.ts`, « Recette
+indisponible ») porte sur un message **reçu** : intact ; `recipe-picker-dialog.spec.ts` compte les
+boutons du dialogue : intact. Lecture seule — le seul test de bascule 409 est recalibré (ci-dessus) ;
+l'arrivée sur une conversation déjà en lecture seule garde le focus sur le `h1` (test T7 intact).
+`scrollIntoView` : aucune suite existante ne l'espionne ni ne le définit. Déconnexion : aucune
+suite de messagerie ne se déconnecte hors `messages-link.spec.ts` (depuis `/`, intact). État seedé
+dont le sens change : aucun (`aMessage` / `numbered` gardent leur sens ; un message `fromViewer`
+gagne un bouton, couvert par le sweep). Aucune constante recalibrée.
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 4 erreurs, toutes dans 3 specs pures / gateway —
+`TS2307` `./message-confirmations`, `TS2305` `withoutMessage`, `TS2339` `remove` × 2 ;
+`tsconfig.app.json` et `tsconfig.server.json` verts ; lint : 15 `no-unsafe-*` en cascade dans ces 3
+specs seules, harnais et specs UI sans erreur ; format vert ; grep d'archéologie vide. Ces 3 specs (6
+tests neufs + 32 existants : 19 de `message-thread.spec.ts`, 13 de `http-messages.gateway.spec.ts`)
+sont exclues du run jusqu'au GREEN. À faire au GREEN : `withoutMessage`, `message-confirmations.ts`,
+`remove` (port + HTTP), `ConversationFacade.remove` (confirmation, `PendingTasks` après
+confirmation, 404 relu), bouton dans `MessageItem` (`aria-describedby` vers le corps), focus après
+suppression, `scrollIntoView` à l'ouverture, `ReadOnlyNotice` focalisable et focalisé après le 409,
+départ vers la connexion à la déconnexion depuis `/messages/**`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude` des
+3 specs ci-dessus le 2026-11-17 19:18, après `pnpm ng cache clean`, 25 failed / 2962 total ; 4
+fichiers en échec, 126 réussis). Nature : 25 × `AssertionError` — « bouton « Supprimer » attendu
+pour « Message n°… » » (assertion du harnais, bouton absent) et `[0, 0, 0]` au lieu de `[1, 0, 1]`
+boutons par message ; `expected '/messages' | '/messages/<id>' to be
+'/connexion?returnUrl=%2Fmessages'` × 2 ; `[0, 0]` au lieu de `[1, 1]` et `expected false to be
+true` (aucun défilement du fil) ; focus sur `<body>` au lieu de l'explication de lecture seule. Aucune
+erreur de harnais, aucune erreur non gérée. Tests existants : tous verts (2937 passés = 2970 de la
+tranche 8 − 32 exclus − 1 recalibré). `pnpm run test --include` d'une spec exclue : échec de
+construction attendu (`Could not resolve "./message-confirmations"`). Serveur non touché.
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1766,7 +1883,64 @@ not resolve "./recipe-picker"`, `TS2305` / `TS2345` / `TS2554`). Serveur non tou
   (« Aucune recette ne correspond… », aucun test ne le couvre) ; la fiche du shell ouverte depuis
   une carte ne s'est pas fermée sur Échap au navigateur (comportement de la fiche, hors T8).
 
+- **Tranche 9 — supprimer un message et finitions (front)** : GREEN 3000 passed / 3000 total (front ; serveur 3114 / 3114) · refactor : `ConversationFacade.remove` scindé (exclusivité et confirmation / requête sous `PendingTasks` dans `deleteMessage`) ; issue de refus d'envoi calculée une fois (`readOnly`) ; `MessageComposer.cite` réutilise `focus()`.
+  Vert au premier passage, aucun test, harnais ni configuration de test modifié (empreintes SHA-256
+  des 12 fichiers de qa identiques avant les gates). `pnpm run check:quick` vert ; bundle initial
+  605,82 kB (HEAD 605,45 kB : + 0,37 kB, utilitaires Tailwind du menu compact) ; chunk
+  `messages-routes` 35,44 kB, lazy. Décisions : `SendOutcome` gagne `read-only` (la page porte le
+  focus sur l'explication, rendue focalisable par `tabindex="-1"` sur l'hôte de `ReadOnlyNotice`) ;
+  `ConversationFacade.remove(messageId)` rend `true` quand le message est retiré, la page calcule le
+  focus (suivant, précédent, sinon champ ou explication de lecture seule) ; 404 → toast
+  `MESSAGE_NOTICES.messageGone` puis `firstPage.reload()` (une conversation disparue retombe dans
+  l'état introuvable) ; défilement par `afterNextRender` à la création de `MessageThread`
+  (`scrollIntoView({ block: 'end' })`, sans `behavior`) ; départ à la déconnexion factorisé dans
+  `leave-when-signed-out.ts` (deux pages). Menu (constat T6, sans test) : de `md` à `2xl` exclu, la
+  barre d'actions passe en icônes (« Créer Recette », « Messages », « Se déconnecter », nom du
+  compte : texte en `sr-only`, nom accessible inchangé), écarts resserrés (`gap-6` / `gap-4` /
+  `sm:gap-3`) ; à 1280 px les 7 onglets sont visibles. Écarts : à 1536 px (libellés rendus), 6
+  onglets visibles, « Ma Liste » atteignable par défilement de la rangée ; de 768 à 1023 px la rangée
+  reste défilante (état antérieur, non aggravé) ; section « Messagerie interne » de la politique non
+  écrite (reportée avec la tranche 1) ; `/groupes` ne réagit toujours pas à la déconnexion (hors
+  périmètre, signalé par qa).
+
 ## Verify
+
+### Tranche 9 — supprimer un message et finitions (2026-11-17)
+
+**Verdict : PASS** (rendu, clavier et console). Surfaces déjà atteignables restructurées : menu
+connecté (barre d'actions compacte de `md` à `2xl`), fil de `/messages/:id` (bouton « Supprimer »,
+défilement à l'ouverture), bascule en lecture seule, `/messages` et `/messages/:id` à la
+déconnexion.
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; front `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier
+temporaire hors dépôt) ; peuplement par l'API : Ana, Cléo, Bob vérifiés ; « Famille Martin » (Ana,
+Cléo), « Voisins » (Ana, Bob) ; 12 messages alternés Cléo / Ana, 2 messages Bob / Ana. Navigateur
+intégré, Ana connectée, parcours au clavier.
+
+| #   | Action                                                  | Attendu                                      | Observé                                                                                                                                                                           |
+| --- | ------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Accueil connecté, 1280 px                               | chaque onglet visible ou atteignable         | 7 / 7 onglets entièrement visibles (rangée 518 px, `scrollWidth` = `clientWidth`) ; « Messages » + pastille, compte, déconnexion en icônes ; aucun débordement de la page         |
+| 2   | Même page à 375, 768, 1024, 1536 px                     | aucune régression                            | 375 : actions 12–363 px, `scrollWidth` 375 ; 768 et 1024 : rangée défilante (0 et 3 onglets visibles), page sans débordement ; 1536 : 6 onglets, « Ma Liste » par défilement      |
+| 3   | `/messages`, ouverture de la conversation avec Cléo     | un saut au dernier message, sans animation   | un seul `scrollIntoView` du code sur la dernière `<li>` (`{ block: 'end' }`), dernier message en bas du viewport ; focus sur le `h1`                                              |
+| 4   | Boutons du fil                                          | sur ses seuls messages, décrits par le texte | `010101010101` boutons par message ; description = texte du message                                                                                                               |
+| 5   | Entrée sur « Supprimer » du dernier message, puis Échap | modale, rien supprimé, focus rendu           | `alertdialog` modal « Supprimer ce message ? », focus sur « Annuler » ; Échap → fermé, 12 messages, focus sur le bouton                                                           |
+| 6   | Entrée, Tab, Entrée                                     | une requête, retrait, toast, focus           | un `DELETE …/messages/:id` 204, aucune relecture ni `PUT …/read` ; 11 messages ; toast « Succès : Message supprimé. » ; focus sur la `<li>` précédente ; aucun défilement de plus |
+| 7   | Message reçu                                            | 403 impossible depuis l'UI                   | aucun bouton sur les messages de Cléo ; par l'API, `DELETE` du message de Cléo par Ana → 403 `MESSAGE_AUTHOR_ONLY`                                                                |
+| 8   | Bob quitte « Voisins », Ana envoie au clavier           | lecture seule, focus sur l'explication       | toast d'avertissement 409, champ retiré, focus sur `app-read-only-notice` (`tabindex="-1"`) ; « Supprimer » toujours proposé                                                      |
+| 9   | Supprimer son message en lecture seule                  | retrait, explication gardée                  | 1 message restant, explication affichée, focus sur la `<li>` précédente ; à 375 px `scrollWidth` 375, aucun élément de `main` hors écran                                          |
+| 10  | « Se déconnecter » (Entrée) sur la conversation         | connexion, retour `/messages`, fil retiré    | `/connexion?returnUrl=%2Fmessages`, `h1` « Connexion », ni fil ni nom du correspondant                                                                                            |
+
+Captures : menu à 1280 px (7 onglets), menu à 375 px, fil à 1280 px arrivé en bas, confirmation
+modale, toast après suppression, lecture seule focalisée à 1280 px, lecture seule après suppression
+à 375 px.
+
+Console : navigateur, 0 erreur JavaScript ; entrées d'erreur réseau : la réponse 409 provoquée
+exprès, plus une 422 et un `ERR_CONNECTION_REFUSED` restés dans le tampon de l'onglet depuis le
+parcours T8 (aucune 422 ni API arrêtée dans ce parcours). API : 0 ligne `error` / `exception`.
+Arrêt : groupes de processus tués, `ss -ltnp` sans écouteur sur 3000 / 3001 / 4200 / 4201, aucun
+processus `ng serve` / `tsx` du dépôt restant.
 
 ### Tranche 8 — citer une recette (2026-11-17)
 

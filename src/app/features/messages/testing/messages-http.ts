@@ -145,6 +145,19 @@ export const isMarkRead =
   (req: HttpRequest<unknown>): boolean =>
     req.method === 'PUT' && urlOf(req).pathname === `${conversationPath(id)}/read`;
 
+export const isMessageRemoval =
+  (id: string, messageId: string) =>
+  (req: HttpRequest<unknown>): boolean =>
+    req.method === 'DELETE' &&
+    urlOf(req).pathname === `${conversationPath(id)}/messages/${encodeURIComponent(messageId)}`;
+
+export const isAnyMessageRemoval = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'DELETE' && urlOf(req).pathname.startsWith(`${CONVERSATIONS_PATH}/`);
+
+export const messageRemoved: Reply = (req) => {
+  req.flush(null, { status: 204, statusText: 'No Content' });
+};
+
 /** Par défaut, message reçu de Cléo, sans recette citée. */
 export const aMessage = (overrides: Partial<Message> = {}): Message =>
   MessageSchema.parse({

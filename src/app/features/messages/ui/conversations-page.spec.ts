@@ -29,6 +29,11 @@ const EMPTY =
 const MORE = 'Afficher plus de conversations';
 const SERVICE_DOWN = 'Erreur : Le service est indisponible. Réessayez plus tard.';
 
+const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
+const signedOut: Reply = (req) => {
+  req.flush({ success: true });
+};
+
 const serverDown = refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 });
 
 const CLEO = aConversationSummary({
@@ -154,6 +159,18 @@ describe('ConversationsPage — /messages', () => {
 
       expect(router.url).toBe('/messages');
       expect(main().getByRole('heading', { level: 1, name: 'Messages' })).toBeTruthy();
+    });
+
+    it('renvoie à la connexion avec Messages en retour quand on se déconnecte, sans laisser la liste à l’écran', async () => {
+      const app = await openConversations(serving([CLEO]));
+
+      await userEvent.click(app.view.getByRole('button', { name: 'Se déconnecter' }));
+      await app.respond({ request: SIGN_OUT, reply: signedOut });
+
+      expect(app.router.url).toBe('/connexion?returnUrl=%2Fmessages');
+      expect(app.main().getByRole('heading', { level: 1, name: 'Connexion' })).toBeTruthy();
+      expect(app.main().queryByRole('region', { name: 'Messages' })).toBeNull();
+      expect(app.main().queryByText('Cléo Durand')).toBeNull();
     });
 
     it('a pour seul titre de niveau 1 Messages, dans une section nommée par lui', async () => {

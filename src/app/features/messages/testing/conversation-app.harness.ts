@@ -15,7 +15,13 @@ import {
 import { refuse } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
 import { AXE_OPTIONS, normalized } from '../../groups/testing/group-page.harness';
-import { aMessage, isMessageSend, isThreadRead, unreadArrival } from './messages-http';
+import {
+  aMessage,
+  isAnyMessageRemoval,
+  isMessageSend,
+  isThreadRead,
+  unreadArrival,
+} from './messages-http';
 
 export const NOW = Date.parse('2026-11-17T09:00:30.000Z');
 export const CLOCK = { provide: Clock, useValue: { now: () => NOW } };
@@ -73,6 +79,7 @@ export const describedTexts = (element: HTMLElement): string[] =>
 const MESSAGE_FIELD = 'Votre message';
 export const CITE = 'Citer une recette';
 export const REMOVE_CITATION = 'Retirer la recette';
+export const REMOVE = 'Supprimer';
 const CITED = /^Recette citée : /;
 const AUTHORS = new Set(['Vous', 'Cléo Durand', 'Bob Martin']);
 
@@ -191,6 +198,24 @@ const withConversation = <T extends Awaited<ReturnType<typeof startAccountApp>>>
     await userEvent.click(within(picker()).getByRole('radio', { name: title }));
     await confirmCitation();
   };
+  // Bouton « Supprimer » du message dont le texte le décrit, `null` s'il n'y en a pas.
+  const removeButton = (body: string) =>
+    section().queryByRole('button', { name: REMOVE, description: body });
+  const removeButtonsPerItem = () =>
+    items().map((item) => within(item).queryAllByRole('button', { name: REMOVE }).length);
+  const confirmations = () => app.view.queryAllByRole('alertdialog');
+  const askToRemove = async (body: string) => {
+    const opener = removeButton(body);
+    assert(opener !== null, `bouton « ${REMOVE} » attendu pour « ${body} »`);
+    await userEvent.click(opener);
+    await app.settle();
+    const dialog = asDialog(app.view.getByRole('alertdialog'));
+    return { opener, dialog, inside: within(dialog) };
+  };
+  const removals = () => {
+    TestBed.tick();
+    return app.httpMock.match(isAnyMessageRemoval);
+  };
   // Lien du menu portant exactement ce nom accessible (pastille comprise), `null` sinon.
   const messagesLink = (name: string) =>
     within(app.view.getByRole('banner')).queryByRole('link', { name });
@@ -225,6 +250,11 @@ const withConversation = <T extends Awaited<ReturnType<typeof startAccountApp>>>
     search,
     confirmCitation,
     cite,
+    removeButton,
+    removeButtonsPerItem,
+    confirmations,
+    askToRemove,
+    removals,
   };
 };
 

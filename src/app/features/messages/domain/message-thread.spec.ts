@@ -9,6 +9,7 @@ import {
   toMessageRow,
   withOlderPage,
   withSent,
+  withoutMessage,
 } from './message-thread';
 
 const NOW = Date.parse('2026-11-17T09:00:30.000Z');
@@ -254,5 +255,36 @@ describe('citedRecipes (recettes citées connues du fil)', () => {
     withSent(first, aSentMessage(citing(9, 'soupe'), [SOUPE]));
 
     expect(idsOf(citedRecipes(first))).toEqual(['tarte']);
+  });
+});
+
+describe('withoutMessage (message supprimé)', () => {
+  it('retire le message du fil en gardant l’ordre, le curseur et les recettes connues', () => {
+    const first = threadOf(
+      aThreadPage({ items: newestFirst(3, 2, 1), recipes: [TARTE], nextCursor: 'suite-1' }),
+    );
+
+    const state = withoutMessage(first, numbered(2).id);
+
+    expect(bodiesOf(chronological(state))).toEqual(['Message n°1', 'Message n°3']);
+    expect(state.nextCursor).toBe('suite-1');
+    expect(citedRecipes(state)).toEqual([TARTE]);
+  });
+
+  it('laisse le fil tel quel pour un message absent', () => {
+    const first = threadOf(aThreadPage({ items: newestFirst(2, 1), nextCursor: 'suite-1' }));
+
+    const state = withoutMessage(first, numbered(9).id);
+
+    expect(bodiesOf(chronological(state))).toEqual(['Message n°1', 'Message n°2']);
+    expect(state.nextCursor).toBe('suite-1');
+  });
+
+  it('laisse intact le fil d’origine', () => {
+    const first = threadOf(aThreadPage({ items: newestFirst(2, 1) }));
+
+    withoutMessage(first, numbered(1).id);
+
+    expect(bodiesOf(chronological(first))).toEqual(['Message n°1', 'Message n°2']);
   });
 });

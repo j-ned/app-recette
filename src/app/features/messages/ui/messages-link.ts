@@ -12,7 +12,7 @@ import { UnreadMessagesStore } from '../unread-messages.store';
       class="flex items-center gap-2 p-1 text-sm font-medium text-zinc-300 hover:text-white rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
     >
       <app-icon name="chat-circle" class="size-5" />
-      <span class="sr-only sm:not-sr-only">Messages</span>
+      <span class="sr-only sm:not-sr-only md:sr-only 2xl:not-sr-only">Messages</span>
       @if (unread.badge(); as badge) {
         <span
           aria-hidden="true"

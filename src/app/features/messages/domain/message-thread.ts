@@ -63,6 +63,10 @@ export function withSent(state: ThreadState, sent: SentMessage): ThreadState {
   };
 }
 
+export function withoutMessage(state: ThreadState, messageId: string): ThreadState {
+  return { ...state, messages: state.messages.filter(({ id }) => id !== messageId) };
+}
+
 export function chronological(state: ThreadState): readonly Message[] {
   return state.messages;
 }

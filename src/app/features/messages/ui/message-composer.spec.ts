@@ -246,7 +246,7 @@ describe('MessageComposer — écrire dans une conversation', () => {
   });
 
   describe('refus et échecs', () => {
-    it('passe en lecture seule et prévient quand plus aucun groupe n’est partagé (409)', async () => {
+    it('passe en lecture seule, prévient et porte le focus sur l’explication quand plus aucun groupe n’est partagé (409)', async () => {
       const app = await openWriting();
       await app.draft('Tu es toujours là ?');
 
@@ -264,7 +264,7 @@ describe('MessageComposer — écrire dans une conversation', () => {
       await app.settle();
 
       expect(app.queryField()).toBeNull();
-      expect(app.section().getByText(READ_ONLY)).toBeTruthy();
+      expect(document.activeElement).toBe(app.section().getByText(READ_ONLY));
       expect(app.bodies()).toEqual(['Message n°1', 'Message n°2']);
     });
 

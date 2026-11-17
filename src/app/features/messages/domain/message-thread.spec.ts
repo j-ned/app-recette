@@ -1,6 +1,15 @@
 import type { Message } from '../../../core/models/message.model';
-import { aMessage, aThreadPage } from '../testing/messages-http';
-import { chronological, threadOf, toMessageRow, withOlderPage, withSent } from './message-thread';
+import type { Recipe } from '../../../core/models/recipe.model';
+import { aRecipe } from '../../recipes/testing/recipe.builder';
+import { aMessage, aSentMessage, aThreadPage } from '../testing/messages-http';
+import {
+  chronological,
+  citedRecipes,
+  threadOf,
+  toMessageRow,
+  withOlderPage,
+  withSent,
+} from './message-thread';
 
 const NOW = Date.parse('2026-11-17T09:00:30.000Z');
 
@@ -89,7 +98,7 @@ describe('withSent (message envoyé)', () => {
   it('ajoute le message envoyé à la fin du fil, sans toucher au curseur', () => {
     const first = threadOf(aThreadPage({ items: newestFirst(2, 1), nextCursor: 'suite-1' }));
 
-    const state = withSent(first, numbered(9, { fromViewer: true }));
+    const state = withSent(first, aSentMessage(numbered(9, { fromViewer: true })));
 
     expect(bodiesOf(chronological(state))).toEqual(['Message n°1', 'Message n°2', 'Message n°9']);
     expect(state.nextCursor).toBe('suite-1');
@@ -99,7 +108,7 @@ describe('withSent (message envoyé)', () => {
     const first = threadOf(aThreadPage({ items: newestFirst(3), nextCursor: 'suite-1' }));
 
     const state = withOlderPage(
-      withSent(first, numbered(9, { fromViewer: true })),
+      withSent(first, aSentMessage(numbered(9, { fromViewer: true }))),
       aThreadPage({ items: newestFirst(2, 1) }),
     );
 
@@ -114,7 +123,7 @@ describe('withSent (message envoyé)', () => {
   it('laisse intact le fil d’origine', () => {
     const first = threadOf(aThreadPage({ items: newestFirst(1) }));
 
-    withSent(first, numbered(9, { fromViewer: true }));
+    withSent(first, aSentMessage(numbered(9, { fromViewer: true })));
 
     expect(bodiesOf(chronological(first))).toEqual(['Message n°1']);
   });
@@ -132,6 +141,7 @@ describe('toMessageRow (bulle d’un message)', () => {
         }),
         'Cléo Durand',
         NOW,
+        [],
       ),
     ).toEqual({
       id: '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
@@ -141,6 +151,7 @@ describe('toMessageRow (bulle d’un message)', () => {
       sentAt: '2026-11-17T08:55:30.000Z',
       sentAgo: 'il y a 5 minutes',
       sentAtExact: '17 novembre 2026 à 09:55',
+      citation: null,
     });
   });
 
@@ -149,8 +160,99 @@ describe('toMessageRow (bulle d’un message)', () => {
       aMessage({ fromViewer: true, sentAt: '2026-11-16T09:00:30.000Z' }),
       'Cléo Durand',
       NOW,
+      [],
     );
 
     expect([row.author, row.fromViewer, row.sentAgo]).toEqual(['Vous', true, 'hier']);
+  });
+});
+
+const TARTE = aRecipe({
+  id: 'tarte',
+  title: 'Tarte aux poireaux',
+  category: 'Classiques & Terroir',
+  imageUrl: 'https://images.example.com/tarte.jpg',
+  prepTimeMinutes: 30,
+  cookTimeMinutes: 45,
+});
+const GRATIN = aRecipe({ id: 'gratin', title: 'Gratin dauphinois' });
+const SOUPE = aRecipe({ id: 'soupe', title: 'Soupe au pistou' });
+
+const citing = (n: number, recipeId: string): Message =>
+  numbered(n, { citation: { kind: 'recipe', recipeId } });
+
+const idsOf = (recipes: readonly Recipe[]): string[] => recipes.map(({ id }) => id);
+
+describe('toMessageRow (recette citée)', () => {
+  it('résout une citation lisible en carte : titre, photo, catégorie et durée totale', () => {
+    const row = toMessageRow(citing(1, 'tarte'), 'Cléo Durand', NOW, [GRATIN, TARTE]);
+
+    expect(row.citation).toEqual({
+      kind: 'recipe',
+      recipeId: 'tarte',
+      title: 'Tarte aux poireaux',
+      imageUrl: 'https://images.example.com/tarte.jpg',
+      category: 'Classiques & Terroir',
+      minutesLabel: '75 min',
+    });
+  });
+
+  it('rend la mention indisponible pour une citation que le lecteur ne peut pas lire', () => {
+    const row = toMessageRow(
+      numbered(1, { citation: { kind: 'unavailable' } }),
+      'Cléo Durand',
+      NOW,
+      [TARTE],
+    );
+
+    expect(row.citation).toEqual({ kind: 'unavailable' });
+  });
+
+  it('rend la mention indisponible quand la recette citée n’a pas été jointe', () => {
+    const row = toMessageRow(citing(1, 'tarte'), 'Cléo Durand', NOW, [GRATIN]);
+
+    expect(row.citation).toEqual({ kind: 'unavailable' });
+  });
+});
+
+describe('citedRecipes (recettes citées connues du fil)', () => {
+  it('reprend les recettes jointes à la première page', () => {
+    const state = threadOf(aThreadPage({ items: [citing(1, 'tarte')], recipes: [TARTE] }));
+
+    expect(citedRecipes(state)).toEqual([TARTE]);
+  });
+
+  it('ajoute celles d’une page précédente sans répéter une recette déjà connue, dont la version affichée est gardée', () => {
+    const first = threadOf(
+      aThreadPage({ items: [citing(3, 'tarte')], recipes: [TARTE], nextCursor: 'suite-1' }),
+    );
+    const renamed = aRecipe({ id: 'tarte', title: 'Tarte aux poireaux revisitée' });
+
+    const state = withOlderPage(
+      first,
+      aThreadPage({ items: [citing(2, 'gratin'), citing(1, 'tarte')], recipes: [GRATIN, renamed] }),
+    );
+
+    expect(citedRecipes(state)).toEqual([TARTE, GRATIN]);
+  });
+
+  it('ajoute la recette jointe à un message envoyé, une seule fois', () => {
+    const first = threadOf(aThreadPage({ items: [citing(1, 'tarte')], recipes: [TARTE] }));
+
+    const once = withSent(first, aSentMessage(citing(8, 'soupe'), [SOUPE]));
+    const twice = withSent(once, aSentMessage(citing(9, 'tarte'), [TARTE]));
+
+    expect(idsOf(citedRecipes(twice))).toEqual(['tarte', 'soupe']);
+  });
+
+  it('laisse intactes les recettes du fil d’origine', () => {
+    const first = threadOf(
+      aThreadPage({ items: [citing(2, 'tarte')], recipes: [TARTE], nextCursor: 'suite-1' }),
+    );
+
+    withOlderPage(first, aThreadPage({ items: [citing(1, 'gratin')], recipes: [GRATIN] }));
+    withSent(first, aSentMessage(citing(9, 'soupe'), [SOUPE]));
+
+    expect(idsOf(citedRecipes(first))).toEqual(['tarte']);
   });
 });

@@ -1,6 +1,7 @@
 import { Component, Injector, afterNextRender, inject, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { SendMessageInput } from '../../../core/models/message.model';
+import type { SendOutcome } from '../domain/send-outcome';
 import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import { ConversationFacade } from '../conversation.facade';
 import { MessageComposer } from './message-composer';
@@ -51,6 +52,7 @@ const TITLE_CLASS =
               [rows]="conversation.rows()"
               [hasOlder]="conversation.hasOlder()"
               (olderRequested)="older()"
+              (recipeOpened)="conversation.openCitedRecipe($event)"
             />
           }
           @if (header.canWrite) {
@@ -73,7 +75,7 @@ export default class ConversationPage {
   private readonly thread = viewChild(MessageThread);
   private readonly injector = inject(Injector);
 
-  protected readonly send = (input: SendMessageInput): Promise<boolean> =>
+  protected readonly send = (input: SendMessageInput): Promise<SendOutcome> =>
     this.conversation.send(input);
 
   protected async older(): Promise<void> {

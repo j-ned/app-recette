@@ -74,6 +74,8 @@ export const SentMessageSchema = z
   .object({ item: MessageSchema, recipes: z.array(RecipeSchema).max(1).readonly() })
   .readonly();
 
+export type SentMessage = z.infer<typeof SentMessageSchema>;
+
 const pageQuery = (defaultLimit: number) =>
   z.object({
     cursor: z.string().min(1).max(200).optional(),

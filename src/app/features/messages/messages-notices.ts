@@ -3,10 +3,16 @@ import { toAppError } from '../../core/http/http-problem';
 import type { NoticeMessage } from '../../core/notifications/notice';
 
 const READ_ONLY_CODE = 'CONVERSATION_READ_ONLY';
+const RECIPE_UNAVAILABLE_CODE = 'RECIPE_UNAVAILABLE';
 
 export const isReadOnlyRefusal = (cause: unknown): boolean => {
   const error = toAppError(cause);
   return error.kind === 'conflict' && error.code === READ_ONLY_CODE;
+};
+
+export const isRecipeRefusal = (cause: unknown): boolean => {
+  const error = toAppError(cause);
+  return error.kind === 'invalid' && error.code === RECIPE_UNAVAILABLE_CODE;
 };
 
 export function messageFailureNotice(cause: unknown): NoticeMessage {

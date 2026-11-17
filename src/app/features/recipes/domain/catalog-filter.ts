@@ -39,7 +39,8 @@ const keepAll = (): boolean => true;
 
 const VEGETARIAN_TAGS: ReadonlySet<string> = new Set(['vegetarien', 'vegan', 'vegetalien']);
 
-const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export const fold = (text: string): string =>
+  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export const isVegetarian = ({ category, tags }: Pick<Recipe, 'category' | 'tags'>): boolean =>
   category === 'Végétarien' || tags.some((tag) => VEGETARIAN_TAGS.has(fold(tag)));

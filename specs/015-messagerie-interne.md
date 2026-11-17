@@ -1579,6 +1579,114 @@ aucune autre assertion touchée. Discriminance prouvée par mutation temporaire 
 `window.location` (grep sur `features/messages` et `features/groups`). `pnpm run test` complet le
 2026-11-17 18:12 (après `pnpm ng cache clean`) : 2916 / 2916 verts, 128 fichiers.
 
+### Tranche 8 — citer une recette (front)
+
+Contrat fixé ici (le plan laisse ouverts ces détails) :
+
+- `domain/recipe-picker.ts` : `pickableRecipes(recipes, query, limit = 20)` →
+  `readonly { id, title }[]` ; recherche dans le titre, requête rognée, insensible à la casse et aux
+  accents (dans les deux sens), tri `localeCompare(…, 'fr')` **puis** borne ; entrée intacte.
+- `domain/message-thread.ts` : l'état du fil garde les recettes jointes. `citedRecipes(state) →
+readonly Recipe[]` (première page, puis nouvelles d'une page précédente, puis celles d'un envoi ;
+  un id déjà connu garde sa version affichée, jamais répété) ; `withSent(state, sent)` prend
+  désormais la réponse d'envoi `{ item, recipes }` (`SentMessage`) ; `toMessageRow(message,
+correspondentName, nowMs, recipes)` gagne `citation` : `null` sans citation ; `{ kind: 'recipe',
+recipeId, title, imageUrl, category, minutesLabel }` (`totalMinutes` + « min ») si la recette est
+  jointe ; `{ kind: 'unavailable' }` pour une citation indisponible **ou** une recette non jointe.
+- Composeur : bouton `type="button"` « Citer une recette » ; une fois cité, il laisse place à la
+  puce « Recette citée : {titre} » (nœuds texte directs d'un seul élément) et au bouton « Retirer la
+  recette » ; focus sur « Votre message » après la citation, sur « Citer une recette » après le
+  retrait ; corps `{ body, recipeId }` (`null` sans citation) ; succès → citation vidée avec le
+  brouillon. Absent en lecture seule.
+- `RecipePickerDialog` : `dialog[appModalDialog]` nommé « Citer une recette », ouvert en modale
+  (clic ou clavier), focus initial sur le `searchbox` « Rechercher une recette » ; recettes =
+  `RecipeService.recipes()` passées par `pickableRecipes` ; radios dans un groupe (`fieldset`)
+  nommé « Recette à citer », nom = titre (label), aucune cochée ; aucune correspondance → « Aucune
+  recette ne correspond à votre recherche. » sans radio ; « Citer » sans choix → « Choisissez une
+  recette. » référencé par `aria-describedby` du groupe, focus dans le groupe, dialogue ouvert ;
+  « Annuler », Échap, clic sur le fond → rien de cité, focus rendu à l'ouvreur ; « Citer » n'envoie
+  aucune requête. Catalogue en échec → « Les recettes n’ont pas pu être chargées. », seule action
+  « Fermer » (focalisée), ni recherche ni radio.
+- 422 `RECIPE_UNAVAILABLE` : **erreur rattachée à la citation, pas de toast** (le § 4 tranche ; le
+  libellé du § 6 est repris) — « Cette recette n’est plus disponible. » référencé par
+  `aria-describedby` de « Retirer la recette », focalisé ; puce, texte et fil gardés, statut vide ;
+  le retrait efface l'erreur, l'envoi suivant part avec `recipeId: null`. Autre échec (500) : toast
+  `failureNotice`, citation gardée et renvoyée.
+- Fil : citation lisible → bouton de nom accessible exact « Voir la recette {titre} » dans la `<li>`
+  du message (reçu ou envoyé), catégorie et « {n} min » en texte, une seule `<img>` (`src` de la
+  recette, `alt=""`) ; clic → `RecipeService.openRecipeDetail(recette jointe complète)`, fiche du
+  shell (titre `h2`, synopsis, « Fermer »), URL inchangée. Indisponible (ou non jointe) → texte
+  « Recette indisponible », aucun bouton, aucune image, aucun titre. Page précédente : ses recettes
+  jointes résolvent ses citations et ouvrent leur fiche.
+
+**Pur** (carve-out) — `domain/recipe-picker.spec.ts` (+10) : catalogue entier trié (accents, casse) ;
+`it.each` × 5 (casse, accent dans la requête, accent dans le titre, partie du titre, espaces) ; aucun
+résultat ; 20 par défaut sur 25 ; borne explicite après tri ; entrée intacte.
+`domain/message-thread.spec.ts` (+7) : carte résolue exacte (« 75 min ») ; indisponible ; recette non
+jointe → indisponible ; `citedRecipes` première page, page précédente sans doublon (version affichée
+gardée), envoi sans doublon, fil d'origine intact.
+
+**Composeur et dialogue** — `ui/recipe-picker-dialog.spec.ts` (+27, par la page, catalogue servi en
+arrivée) : ouverture × 8 (bouton, modale + focus + aucun envoi, clavier, groupe et ordre, 20 au plus,
+filtre, aucune correspondance, axe) ; choix × 6 (choix exigé, citation exacte, citation après
+recherche, fermeture `it.each` × 3) ; retrait × 2 (focus, envoi `recipeId: null`) ; catalogue
+indisponible × 3 (contenu et focus, « Fermer », axe) ; envoi × 7 (corps avec `recipeId`, carte
+ajoutée + brouillon et citation vidés + statut sans toast, texte vide refusé citation gardée, 422
+rattaché, retrait puis renvoi, 500 citation gardée et renvoyée, axe) ; lecture seule × 1.
+
+**Fil** — `ui/conversation-citations.spec.ts` (+10) : carte (bouton, catégorie, durée, corps
+inchangé) ; photo décorative ; carte sous son propre message ; fiche ouverte sans navigation ;
+indisponible ; recette non jointe ; carte sous le seul message qui cite ; page précédente × 2
+(cartes résolues par ses recettes, fiche ouverte) ; axe (carte + mention).
+
+**Changement de contrat (`toMessageRow`, annoncé en tranche 7)** — `domain/message-thread.spec.ts`,
+1 test recalibré : la bulle reçue exacte gagne `citation: null` (et l'argument `[]`) ; elle rougit pour
+la bonne raison (ligne sans `citation`). Aucune autre valeur attendue modifiée.
+
+Adaptation mécanique : `domain/message-thread.spec.ts` — 4 sites repointés (`withSent(first,
+aSentMessage(…))` × 3, `toMessageRow(…, [])` du test « Vous »), aucune valeur attendue modifiée.
+Harnais (qa) : `testing/messages-http.ts` — `aSentMessage(item, recipes = [])`, `messageSent(item,
+recipes = [])` (paramètre ajouté par défaut, appelants existants inchangés), `isCatalogueRead`,
+`catalogueArrival` ; `testing/conversation-app.harness.ts` — `recipeUnavailable`, `CITE`,
+`REMOVE_CITATION`, `citeButton`, `removeCitationButton`, `citedChip`, `pickers` / `picker`,
+`openPicker`, `searchField`, `choices` / `choiceNames`, `search`, `confirmCitation`, `cite`.
+
+Sweeps : contrat changé — `toMessageRow` / `MessageRow` / `withSent` / `aSentMessage` /
+`messageSent` / `citation` cherchés sur `src/**` : seul `message-thread.spec.ts` appelle
+`toMessageRow` et `withSent` (traité ci-dessus) ; `message-composer.spec.ts` et
+`conversation-page.spec.ts` n'appellent `messageSent` / `aSentMessage` qu'avec un message (défaut
+`[]`, intacts) ; aucune suite UI ne compte les boutons ou le texte complet de la région de
+conversation (le bouton « Citer une recette » n'y change rien) ; `citation` n'apparaît hors T8 que
+dans `message.model.spec.ts` (schéma, intact). État seedé dont le sens change : aucun (`aMessage`
+seede `citation: null`, `aThreadPage` `recipes: []` : sans citation avant comme après ; le catalogue
+servi `[]` par `answerBackground` ne sert qu'au dialogue, absent des suites existantes). Aucune
+constante recalibrée. Tranche 9 non écrite.
+
+Vert au RED, par construction (1) : lecture seule sans « Citer une recette » (piège à régression).
+
+Scaffold dû au GREEN : `tsconfig.spec.json` 16 erreurs, toutes dans les 2 specs pures — `TS2307`
+`./recipe-picker`, `TS2305` `citedRecipes`, `TS2345` × 6 (`withSent` reçoit `SentMessage`), `TS2554`
+× 5 (`toMessageRow` à 4 arguments), `TS2339` × 3 (`citation` absent de `MessageRow`) ;
+`tsconfig.app.json` et `tsconfig.server.json` verts ; lint : 15 `no-unsafe-*` en cascade dans ces 2
+specs seules, harnais et specs UI sans erreur ; format vert. Ces 2 specs (17 tests neufs + les 12 du
+fil de T7, qui ne tournent donc pas au RED) sont exclues du run jusqu'au GREEN. À faire au GREEN :
+`recipe-picker.ts`, recettes dans l'état du fil (`citedRecipes`, `withSent(state, sent)`,
+`toMessageRow` à 4 arguments), port `MessagesGateway.send` typé `SentMessage`, `ConversationFacade`
+(lignes avec citation, ouverture de fiche, 422 rattaché), `MessageComposer` (puce, retrait, erreur de
+citation, `recipeId`), `RecipePickerDialog`, `CitedRecipe` dans `MessageItem`.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test --exclude` des
+2 specs ci-dessus le 2026-11-17 18:35, après `pnpm ng cache clean`, 36 failed / 2941 total ; 2
+fichiers en échec, 127 réussis). Nature : `AssertionError` « bouton « Citer une recette » attendu »
+(assertion du harnais, bouton absent) pour les tests du dialogue et du composeur ; `expected undefined
+to be 'button'` ; `TestingLibraryElementError` bouton « Voir la recette … » introuvable × 3 et texte
+« Recette indisponible » introuvable × 2 ; `AssertionError` sur les cartes du fil (`[null, …]`), la
+photo (`[]`) et l'ouverture au clavier (aucun dialogue). Aucune erreur de harnais, aucune erreur non
+gérée. Tests existants : tous verts (2905 passés = 2916 de la tranche 7 − 12 exclus + 1 vert par
+construction). `pnpm run test --include` des 2 specs exclues : échec de construction attendu (`Could
+not resolve "./recipe-picker"`, `TS2305` / `TS2345` / `TS2554`). Serveur non touché
+(`tsconfig.server.json` vert).
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1643,8 +1751,54 @@ aucune autre assertion touchée. Discriminance prouvée par mutation temporaire 
   après la bascule en lecture seule (409), le champ disparu, le focus revient au document ;
   identifiant de conversation lu par `ActivatedRoute` (précédent `GroupFacade`) plutôt que par
   `withComponentInputBinding`.
+- **Tranche 8 — citer une recette (front)** : GREEN 2970 passed / 2970 total (front ; serveur 3114 / 3114) · refactor : aucun (passe manuelle sur le diff : noms, wrappers, dérivation déjà dans `domain/`, rien à reprendre).
+  Vert au premier passage, aucun test ni harnais modifié (empreintes SHA-256 des 27 fichiers
+  identiques). `pnpm run check:quick` vert ; bundle initial 605,45 kB (HEAD 605,36 kB : + 0,09 kB,
+  utilitaires Tailwind de la carte) ; chunk `messages-routes` 32,48 kB, lazy. Décisions : la facade
+  rend une issue d'envoi `SendOutcome` (`sent` | `recipe-unavailable` | `failed`), le 422 devient
+  une erreur de soumission Signal Forms rattachée au champ `recipe` du brouillon (effacée par le
+  retrait, sans toast) ; nom de la carte « Voir la recette {titre} » par `aria-labelledby`
+  (préfixe `sr-only` + titre), catégorie et durée par `aria-describedby`, tout dans le bouton ;
+  dialogue rendu hors du `<form>` du composeur, deux `<dialog>` (catalogue en échec / recherche)
+  pour que chacun porte sa cible de focus initial. Écarts : `fold` exporté de
+  `recipes/domain/catalog-filter.ts` (second consommateur : `pickableRecipes`) ; type `SentMessage`
+  ajouté à `message.model.ts` ; catalogue encore en chargement non distingué dans le dialogue
+  (« Aucune recette ne correspond… », aucun test ne le couvre) ; la fiche du shell ouverte depuis
+  une carte ne s'est pas fermée sur Échap au navigateur (comportement de la fiche, hors T8).
 
 ## Verify
+
+### Tranche 8 — citer une recette (2026-11-17)
+
+**Verdict : PASS** (rendu, clavier et console). Surfaces déjà atteignables restructurées : fil et
+composeur de `/messages/:id` (bulle étendue, envoi typé `SentMessage`, issue d'envoi) ; surfaces
+nouvelles : bouton « Citer une recette », dialogue, puce, carte citée.
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; front `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier
+temporaire hors dépôt) ; peuplement par l'API : Ana et Cléo vérifiées, groupe commun ; Cléo crée
+« Tarte aux poireaux » et « Gratin éphémère », envoie deux messages citant chacune, puis supprime le
+gratin ; Ana crée « Clafoutis aux cerises ». Navigateur intégré, Ana connectée.
+
+| #   | Action                                              | Attendu                                | Observé                                                                                                                                             |
+| --- | --------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `/messages/:id` (1280 px)                           | carte et mention                       | carte « Tarte aux poireaux · Classiques & Terroir · 75 min » avec photo ; sous le 2ᵉ message, « Recette indisponible » sans bouton, photo ni titre  |
+| 2   | Focus sur la carte, Entrée                          | fiche du shell, URL inchangée          | nom calculé « Voir la recette Tarte aux poireaux », description « Classiques & Terroir · 75 min » ; fiche ouverte (`h2`), URL `/messages/:id`       |
+| 3   | « Citer une recette » au clavier (Entrée)           | dialogue modal, focus sur la recherche | `dialog:modal` nommé « Citer une recette », focus sur `recipe-picker-search`, radios triées                                                         |
+| 4   | Saisie « POÎRE », Tab, Espace, Tab, Entrée          | filtre, choix, citation                | 2 choix (« Tarte aux poireaux », « … et aux lardons ») ; dialogue fermé ; puce « Recette citée : Tarte aux poireaux » ; focus sur « Votre message » |
+| 5   | Saisie, Tab × 2, Entrée                             | envoi avec carte                       | 3ᵉ message « Vous » avec sa carte ; champ vidé et focalisé ; « Citer une recette » rendu ; statut « Message envoyé. »                               |
+| 6   | Citer le clafoutis, le supprimer par l'API, envoyer | 422 rattaché, sans toast               | focus sur « Retirer la recette », `aria-describedby` → « Cette recette n’est plus disponible. » ; puce et texte gardés ; statut vide ; 0 toast      |
+| 7   | Entrée sur « Retirer la recette », puis « Envoyer » | erreur effacée, envoi sans citation    | erreur retirée, focus sur « Citer une recette » ; 4ᵉ message sans carte, statut « Message envoyé. »                                                 |
+| 8   | Même page à 375 px, dialogue ouvert puis Échap      | sans débordement, focus rendu          | `scrollWidth` 375, aucun élément de `main` hors écran ; dialogue 19–356 px ; Échap → dialogue fermé, focus sur « Citer une recette »                |
+
+Captures : fil à 1280 px (carte et mention), fiche ouverte depuis la carte, dialogue filtré, puce
+citée, message envoyé avec carte, refus 422 rattaché, fil et dialogue à 375 px.
+
+Console : navigateur, 0 erreur JavaScript ; seule entrée d'erreur liée au parcours : la réponse 422
+provoquée exprès (une entrée `ERR_CONNECTION_REFUSED` plus ancienne date du redémarrage de l'API
+avant le peuplement). API : 0 ligne `error` / `exception`. Arrêt : groupes de processus tués,
+`ss -ltnp` sans écouteur sur 3000 / 3001 / 4200 / 4201, aucun processus `ng serve` / `tsx` restant.
 
 ### Tranche 7 — conversation, envoi, lecture seule (2026-11-17)
 

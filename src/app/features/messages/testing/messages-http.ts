@@ -12,6 +12,7 @@ import {
   type ThreadPage,
   ThreadPageSchema,
 } from '../../../core/models/message.model';
+import type { Recipe } from '../../../core/models/recipe.model';
 import { type UnreadCount, UnreadCountSchema } from '../../../core/models/unread-messages.model';
 import type { ExpectedRequest } from '../../account/testing/account-app.harness';
 import type { Reply } from '../../auth/testing/auth-page.harness';
@@ -178,17 +179,17 @@ export const aThreadPage = ({
 
 export type SentMessage = z.infer<typeof SentMessageSchema>;
 
-export const aSentMessage = (item: Message): SentMessage =>
-  SentMessageSchema.parse({ item, recipes: [] });
+export const aSentMessage = (item: Message, recipes: readonly Recipe[] = []): SentMessage =>
+  SentMessageSchema.parse({ item, recipes });
 
 export const threadPage = (overrides: ThreadOverrides = {}): Reply => serve(aThreadPage(overrides));
 
 export const conversationOpened = (id: string): Reply => serve(ConversationRefSchema.parse({ id }));
 
 export const messageSent =
-  (item: Message): Reply =>
+  (item: Message, recipes: readonly Recipe[] = []): Reply =>
   (req) => {
-    req.flush(aSentMessage(item), { status: 201, statusText: 'Created' });
+    req.flush(aSentMessage(item, recipes), { status: 201, statusText: 'Created' });
   };
 
 export const threadArrival = (id: string, overrides: ThreadOverrides = {}): ExpectedRequest => ({
@@ -199,4 +200,13 @@ export const threadArrival = (id: string, overrides: ThreadOverrides = {}): Expe
 export const markReadArrival = (id: string, count: number, more = false): ExpectedRequest => ({
   request: isMarkRead(id),
   reply: unreadCount(count, more),
+});
+
+export const isCatalogueRead = (req: HttpRequest<unknown>): boolean =>
+  req.method === 'GET' && urlOf(req).pathname === '/api/recipes';
+
+/** Catalogue du lecteur : les recettes qu'il peut lire, donc celles qu'il peut citer. */
+export const catalogueArrival = (recipes: readonly Recipe[]): ExpectedRequest => ({
+  request: isCatalogueRead,
+  reply: serve(recipes),
 });

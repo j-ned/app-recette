@@ -5,8 +5,8 @@ import {
   type ConversationListPage,
   ConversationListPageSchema,
   ConversationRefSchema,
-  type Message,
   type SendMessageInput,
+  type SentMessage,
   SentMessageSchema,
   type ThreadPage,
   ThreadPageSchema,
@@ -49,7 +49,7 @@ export class HttpMessagesGateway implements MessagesGateway {
       .pipe(map((body) => ThreadPageSchema.parse(body)));
   }
 
-  send(id: string, input: SendMessageInput): Observable<Readonly<{ item: Message }>> {
+  send(id: string, input: SendMessageInput): Observable<SentMessage> {
     return this.http
       .post<unknown>(`${conversationPath(id)}/messages`, input)
       .pipe(map((body) => SentMessageSchema.parse(body)));

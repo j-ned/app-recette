@@ -6,16 +6,19 @@ import { failureNotice } from '../../core/http/failure-message';
 import { toAppError } from '../../core/http/http-problem';
 import type { SendMessageInput, ThreadPage } from '../../core/models/message.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { RecipeService } from '../../core/services/recipe.service';
 import { Clock } from '../../core/time/clock';
 import {
   chronological,
+  citedRecipes,
   threadOf,
   toMessageRow,
   withOlderPage,
   withSent,
 } from './domain/message-thread';
 import { MessagesGateway } from './domain/messages.gateway';
-import { isReadOnlyRefusal, messageFailureNotice } from './messages-notices';
+import type { SendOutcome } from './domain/send-outcome';
+import { isReadOnlyRefusal, isRecipeRefusal, messageFailureNotice } from './messages-notices';
 import { UnreadMessagesStore } from './unread-messages.store';
 
 const isNotFound = (cause: unknown): boolean => toAppError(cause).kind === 'not-found';
@@ -27,6 +30,7 @@ export class ConversationFacade {
   private readonly unread = inject(UnreadMessagesStore);
   private readonly clock = inject(Clock);
   private readonly pendingTasks = inject(PendingTasks);
+  private readonly recipes = inject(RecipeService);
 
   private readonly id = toSignal(
     inject(ActivatedRoute).paramMap.pipe(map((params) => params.get('id') ?? '')),
@@ -53,8 +57,9 @@ export class ConversationFacade {
     const conversation = this.conversation();
     if (thread === null || conversation === null) return [];
     const nowMs = this.clock.now();
+    const recipes = citedRecipes(thread);
     return chronological(thread).map((message) =>
-      toMessageRow(message, conversation.correspondentName, nowMs),
+      toMessageRow(message, conversation.correspondentName, nowMs, recipes),
     );
   });
   readonly hasOlder = computed(() => (this.thread()?.nextCursor ?? null) !== null);
@@ -90,19 +95,26 @@ export class ConversationFacade {
     }
   }
 
-  /** `true` quand le message est enregistré ; le brouillon est à garder sinon. */
-  async send(input: SendMessageInput): Promise<boolean> {
+  openCitedRecipe(recipeId: string): void {
+    const thread = this.thread();
+    const recipe =
+      thread === null ? undefined : citedRecipes(thread).find(({ id }) => id === recipeId);
+    if (recipe !== undefined) this.recipes.openRecipeDetail(recipe);
+  }
+
+  async send(input: SendMessageInput): Promise<SendOutcome> {
     const id = this.id();
-    if (this.sending()) return false;
+    if (this.sending()) return 'failed';
     this.sending.set(true);
     const release = this.pendingTasks.add();
     try {
-      const { item } = await firstValueFrom(this.gateway.send(id, input));
-      this.thread.update((thread) => (thread === null ? null : withSent(thread, item)));
-      return true;
+      const sent = await firstValueFrom(this.gateway.send(id, input));
+      this.thread.update((thread) => (thread === null ? null : withSent(thread, sent)));
+      return 'sent';
     } catch (cause) {
+      if (isRecipeRefusal(cause)) return 'recipe-unavailable';
       this.refuse(cause);
-      return false;
+      return 'failed';
     } finally {
       release();
       this.sending.set(false);

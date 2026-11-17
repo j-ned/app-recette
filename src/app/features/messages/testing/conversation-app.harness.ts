@@ -3,6 +3,7 @@ import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { assert, vi } from 'vitest';
+import { asDialog } from '../../../../testing/dialog-polyfill';
 import type { Message } from '../../../core/models/message.model';
 import { toastStackOf } from '../../../core/notifications/testing/toast-stack';
 import { Clock } from '../../../core/time/clock';
@@ -34,6 +35,12 @@ export const notFound = refuse(404, {
   title: 'Ressource introuvable',
   status: 404,
 });
+export const recipeUnavailable = refuse(422, {
+  type: 'about:blank',
+  title: 'Recette indisponible',
+  status: 422,
+  code: 'RECIPE_UNAVAILABLE',
+});
 
 /** Messages numérotés : `n` sert d'identifiant, de texte et d'ordre d'envoi (minutes avant 09:00). */
 export const numbered = (n: number, overrides: Partial<Message> = {}): Message =>
@@ -64,6 +71,9 @@ export const describedTexts = (element: HTMLElement): string[] =>
     .sort();
 
 const MESSAGE_FIELD = 'Votre message';
+export const CITE = 'Citer une recette';
+export const REMOVE_CITATION = 'Retirer la recette';
+const CITED = /^Recette citée : /;
 const AUTHORS = new Set(['Vous', 'Cléo Durand', 'Bob Martin']);
 
 const ownText = (element: Element): string =>
@@ -79,6 +89,13 @@ export const bodyOf = (item: HTMLElement): string =>
     .map(ownText)
     .filter((text) => text !== '' && !AUTHORS.has(text))
     .join(' ');
+
+const labelOf = (control: HTMLElement): string => {
+  const label =
+    control.closest('label') ??
+    (control.id === '' ? null : document.querySelector(`label[for="${control.id}"]`));
+  return label === null ? '' : label.textContent.replace(/\s+/g, ' ').trim();
+};
 
 const withConversation = <T extends Awaited<ReturnType<typeof startAccountApp>>>(app: T) => {
   const regions = () => app.main().queryAllByRole('region');
@@ -128,6 +145,52 @@ const withConversation = <T extends Awaited<ReturnType<typeof startAccountApp>>>
     const list = toastStackOf(app.root).queryByRole('list', { name: 'Notifications' });
     return list === null ? [] : within(list).getAllByRole('listitem').map(normalized);
   };
+  const citeButton = () => section().queryByRole('button', { name: CITE });
+  const removeCitationButton = () => section().queryByRole('button', { name: REMOVE_CITATION });
+  // Puce du brouillon : un seul élément porte « Recette citée : {titre} » en nœuds texte directs.
+  const citedChip = (): string | null => {
+    const [only, ...others] = section().queryAllByText(CITED);
+    assert(others.length === 0, 'une seule puce de citation attendue');
+    return only === undefined ? null : ownText(only).replace(/\s+/g, ' ');
+  };
+  const pickers = () => app.view.queryAllByRole('dialog', { name: CITE });
+  const picker = () => {
+    const [only, ...others] = pickers();
+    assert(
+      only !== undefined && others.length === 0,
+      'un seul dialogue « Citer une recette » attendu',
+    );
+    return asDialog(only);
+  };
+  const openPicker = async () => {
+    const button = citeButton();
+    assert(button !== null, `bouton « ${CITE} » attendu`);
+    await userEvent.click(button);
+    await vi.waitFor(() => {
+      TestBed.tick();
+      if (pickers().length !== 1) throw new Error('dialogue « Citer une recette » attendu');
+    });
+    await app.settle();
+    return { opener: button, dialog: picker() };
+  };
+  const searchField = () =>
+    within(picker()).getByRole('searchbox', { name: 'Rechercher une recette' });
+  const choices = () => within(picker()).queryAllByRole('radio');
+  const choiceNames = () => choices().map(labelOf);
+  const search = async (text: string) => {
+    await userEvent.clear(searchField());
+    if (text !== '') await userEvent.type(searchField(), text);
+    TestBed.tick();
+  };
+  const confirmCitation = async () => {
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Citer' }));
+    await app.settle();
+  };
+  const cite = async (title: string) => {
+    await openPicker();
+    await userEvent.click(within(picker()).getByRole('radio', { name: title }));
+    await confirmCitation();
+  };
   // Lien du menu portant exactement ce nom accessible (pastille comprise), `null` sinon.
   const messagesLink = (name: string) =>
     within(app.view.getByRole('banner')).queryByRole('link', { name });
@@ -150,6 +213,18 @@ const withConversation = <T extends Awaited<ReturnType<typeof startAccountApp>>>
     shown,
     toasts,
     messagesLink,
+    citeButton,
+    removeCitationButton,
+    citedChip,
+    pickers,
+    picker,
+    openPicker,
+    searchField,
+    choices,
+    choiceNames,
+    search,
+    confirmCitation,
+    cite,
   };
 };
 

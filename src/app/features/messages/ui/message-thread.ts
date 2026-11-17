@@ -21,7 +21,7 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
           class="flex rounded-lg focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           [class.justify-end]="row.fromViewer"
         >
-          <app-message-item [row]="row" />
+          <app-message-item [row]="row" (recipeOpened)="recipeOpened.emit($event)" />
         </li>
       }
     </ol>
@@ -31,6 +31,7 @@ export class MessageThread {
   readonly rows = input.required<readonly MessageRow[]>();
   readonly hasOlder = input.required<boolean>();
   readonly olderRequested = output();
+  readonly recipeOpened = output<string>();
 
   protected readonly buttonClass = SECONDARY_BUTTON_CLASS;
 

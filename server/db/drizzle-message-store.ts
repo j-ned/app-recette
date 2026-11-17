@@ -1,4 +1,18 @@
-import { and, count, desc, eq, exists, ne, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  exists,
+  inArray,
+  lt,
+  ne,
+  not,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
 import type { UserId } from '../auth/auth-service.js';
@@ -249,6 +263,77 @@ export function createDrizzleMessageStore(db: AppDatabase): MessageStore {
         .as('capped');
       const [row] = await db.select({ unread: count() }).from(capped);
       return toUnreadCount(row?.unread ?? 0);
+    },
+
+    // Une instruction : la cible est lue dans le même instantané que la suppression, qui seule fait foi.
+    async remove(id, messageId, actor) {
+      const target = db.$with('target').as(
+        db
+          .select({ id: messages.id, senderId: messages.senderId })
+          .from(messages)
+          .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+          .where(
+            and(eq(messages.id, messageId), eq(messages.conversationId, id), isParticipant(actor)),
+          ),
+      );
+      const removed = db.$with('removed').as(
+        db
+          .delete(messages)
+          .where(
+            and(
+              inArray(messages.id, db.select({ id: target.id }).from(target)),
+              eq(messages.senderId, actor),
+            ),
+          )
+          .returning({ id: messages.id }),
+      );
+      const [row] = await db
+        .with(target, removed)
+        .select({ senderId: target.senderId, removedId: removed.id })
+        .from(target)
+        .leftJoin(removed, eq(removed.id, target.id));
+      if (!row) return { kind: 'not-found' };
+      if (row.removedId !== null) return { kind: 'removed' };
+      // Son propre message introuvable à la suppression : une demande concurrente l'a déjà retiré.
+      return { kind: row.senderId === actor ? 'not-found' : 'not-author' };
+    },
+
+    // Les messages suivent par la cascade de `conversation_id`.
+    async eraseParticipant(userId) {
+      await db.delete(conversations).where(isParticipant(userId));
+    },
+
+    // Deux instructions idempotentes : une panne entre elles est rattrapée au passage suivant.
+    async purge({ messagesBefore, emptyConversationsBefore }) {
+      const expired = db
+        .$with('expired')
+        .as(
+          db
+            .delete(messages)
+            .where(lt(messages.createdAt, messagesBefore))
+            .returning({ id: messages.id }),
+        );
+      const [purgedMessages] = await db.with(expired).select({ n: count() }).from(expired);
+      const emptied = db.$with('emptied').as(
+        db
+          .delete(conversations)
+          .where(
+            and(
+              lt(conversations.createdAt, emptyConversationsBefore),
+              not(
+                exists(
+                  db
+                    .select({ id: messages.id })
+                    .from(messages)
+                    .where(eq(messages.conversationId, conversations.id)),
+                ),
+              ),
+            ),
+          )
+          .returning({ id: conversations.id }),
+      );
+      const [purgedConversations] = await db.with(emptied).select({ n: count() }).from(emptied);
+      return { messages: purgedMessages?.n ?? 0, conversations: purgedConversations?.n ?? 0 };
     },
   };
 }

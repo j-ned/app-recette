@@ -1,11 +1,13 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { UserIdSchema, type UserId } from './auth/auth-service.js';
-import { users } from './db/schema.js';
+import { conversations, messages as messageRows, users } from './db/schema.js';
 import {
   type ConversationId,
   ConversationIdSchema,
+  MessageIdSchema,
   type MessageStore,
+  type StoredMessage,
 } from './messages/message-store.js';
 import { ana, bob, cleo, eve } from './testing/group-audience.js';
 import {
@@ -24,6 +26,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const at = (seconds: number) => new Date(T0 + seconds * 1000);
 const UNKNOWN_CONVERSATION = ConversationIdSchema.parse('6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d');
+const unknownMessage = () => MessageIdSchema.parse('0b6f7c1d-2e3a-4b5c-9d8e-7f6a5b4c3d2e');
+const atMs = (ms: number) => new Date(T0 + ms);
+const DAY_MS = 86_400_000;
+const CUTOFFS = { messagesBefore: atMs(0), emptyConversationsBefore: atMs(3_600_000) } as const;
+const EMPTY_PAGE = { items: [], next: null } as const;
 const FIRST_PAGE = { after: null, limit: 30 } as const;
 const LIST = { after: null, limit: 20 } as const;
 const NONE_UNREAD = { count: 0, more: false } as const;
@@ -579,6 +586,250 @@ describe.each(Object.entries(messageHarnesses))('MessageStore — %s', (_name, m
       expect([at99, at100, at101]).toEqual([unread(99), unread(99, true), unread(99, true)]);
     });
   });
+
+  describe('supprimer un message', () => {
+    it('retire le message de son auteur, pour les deux participants', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const kept = await sent(id, cleo.id, 'Coucou', at(1));
+      const removed = await sent(id, ana.id, 'Oups', at(2));
+
+      expect(await messages.remove(id, removed.id, ana.id)).toEqual({ kind: 'removed' });
+      expect(await messages.page(id, ana.id, FIRST_PAGE)).toEqual({ items: [kept], next: null });
+      expect(await messages.page(id, cleo.id, FIRST_PAGE)).toEqual({ items: [kept], next: null });
+    });
+
+    it('refuse au correspondant de retirer un message qu’il n’a pas écrit, sans rien retirer', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const fromAna = await sent(id, ana.id, 'De la part d’Ana', at(1));
+
+      expect(await messages.remove(id, fromAna.id, cleo.id)).toEqual({ kind: 'not-author' });
+      expect(await messages.page(id, cleo.id, FIRST_PAGE)).toEqual({
+        items: [fromAna],
+        next: null,
+      });
+    });
+
+    it('laisse l’auteur retirer son message d’une conversation en lecture seule', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const fromCleo = await sent(id, cleo.id, 'Je pars du groupe', at(1));
+      await leaveGroup(harness.groups, world.martin, cleo);
+
+      expect(await messages.remove(id, fromCleo.id, cleo.id)).toEqual({ kind: 'removed' });
+      expect(await messages.page(id, ana.id, FIRST_PAGE)).toEqual(EMPTY_PAGE);
+    });
+
+    interface RemovalWorld {
+      readonly withCleo: ConversationId;
+      readonly withBob: ConversationId;
+      readonly toCleo: StoredMessage;
+      readonly toBob: StoredMessage;
+    }
+
+    it.each([
+      [
+        'à un non-participant',
+        (w: RemovalWorld) => messages.remove(w.withCleo, w.toCleo.id, bob.id),
+      ],
+      [
+        'pour un message inconnu',
+        (w: RemovalWorld) => messages.remove(w.withCleo, unknownMessage(), ana.id),
+      ],
+      [
+        'pour le message d’une autre conversation',
+        (w: RemovalWorld) => messages.remove(w.withCleo, w.toBob.id, ana.id),
+      ],
+      [
+        'pour une conversation inconnue',
+        (w: RemovalWorld) => messages.remove(UNKNOWN_CONVERSATION, w.toCleo.id, ana.id),
+      ],
+    ])('ne trouve aucun message %s, sans rien retirer', async (_case, remove) => {
+      await joinGroup(harness.groups, world.martin, ana, bob);
+      const withCleo = await opened(ana.id, cleo.id);
+      const withBob = await opened(ana.id, bob.id);
+      const toCleo = await sent(withCleo, ana.id, 'Secret de famille', at(1));
+      const toBob = await sent(withBob, ana.id, 'Pour Bob', at(2));
+
+      expect(await remove({ withCleo, withBob, toCleo, toBob })).toEqual({ kind: 'not-found' });
+      expect(await messages.page(withCleo, ana.id, FIRST_PAGE)).toEqual({
+        items: [toCleo],
+        next: null,
+      });
+      expect(await messages.page(withBob, ana.id, FIRST_PAGE)).toEqual({
+        items: [toBob],
+        next: null,
+      });
+    });
+
+    it('ne retrouve plus un message déjà retiré', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const message = await sent(id, ana.id, 'Oups', at(1));
+      await messages.remove(id, message.id, ana.id);
+
+      expect(await messages.remove(id, message.id, ana.id)).toEqual({ kind: 'not-found' });
+    });
+
+    it('rend à la liste le message précédent et retire des non-lus le message retiré', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const first = await sent(id, ana.id, 'Un', at(1));
+      const second = await sent(id, ana.id, 'Deux', at(2));
+
+      await messages.remove(id, second.id, ana.id);
+
+      expect(await messages.list(cleo.id, LIST)).toEqual({
+        items: [
+          {
+            id,
+            correspondent: { id: ana.id, name: 'Ana' },
+            lastMessage: { excerpt: 'Un', sentAt: first.createdAt, senderId: ana.id },
+            unread: true,
+          },
+        ],
+        next: null,
+      });
+      expect(await messages.unreadCount(cleo.id)).toEqual(unread(1));
+    });
+
+    it('retire de la liste des deux participants la conversation dont le dernier message est retiré', async () => {
+      const id = await opened(ana.id, cleo.id);
+      const only = await sent(id, ana.id, 'Seul message', at(1));
+
+      await messages.remove(id, only.id, ana.id);
+
+      expect([await messages.list(ana.id, LIST), await messages.list(cleo.id, LIST)]).toEqual([
+        EMPTY_PAGE,
+        EMPTY_PAGE,
+      ]);
+      expect(await messages.unreadCount(cleo.id)).toEqual(NONE_UNREAD);
+    });
+  });
+
+  describe('effacer un participant', () => {
+    /** Ana écrit à Cléo et à Bob ; Bob écrit à Cléo, sans Ana. */
+    const threeConversations = async () => {
+      await joinGroup(harness.groups, world.martin, ana, bob);
+      const withCleo = await opened(ana.id, cleo.id);
+      const withBob = await opened(bob.id, ana.id);
+      const between = await opened(cleo.id, bob.id);
+      await sent(withCleo, ana.id, 'Ana à Cléo', at(1));
+      await sent(withCleo, cleo.id, 'Cléo à Ana', at(2));
+      await sent(withBob, ana.id, 'Ana à Bob', at(3));
+      const kept = await sent(between, bob.id, 'Bob à Cléo', at(4));
+      return { withCleo, withBob, between, kept };
+    };
+
+    it('efface pour les deux participants les conversations du compte, messages de l’autre compris', async () => {
+      const { withCleo, withBob } = await threeConversations();
+
+      await messages.eraseParticipant(ana.id);
+
+      expect(await messages.list(ana.id, LIST)).toEqual(EMPTY_PAGE);
+      expect([
+        await messages.header(withCleo, cleo.id),
+        await messages.header(withBob, bob.id),
+      ]).toEqual([null, null]);
+      expect([
+        await messages.page(withCleo, cleo.id, FIRST_PAGE),
+        await messages.page(withBob, bob.id, FIRST_PAGE),
+      ]).toEqual([EMPTY_PAGE, EMPTY_PAGE]);
+    });
+
+    it('ne touche ni aux conversations entre les autres comptes ni à ce qui leur reste à lire', async () => {
+      const { between, kept } = await threeConversations();
+
+      await messages.eraseParticipant(ana.id);
+
+      expect((await messages.list(cleo.id, LIST)).items.map((item) => item.id)).toEqual([between]);
+      expect(await messages.page(between, cleo.id, FIRST_PAGE)).toEqual({
+        items: [kept],
+        next: null,
+      });
+      expect([await messages.unreadCount(cleo.id), await messages.unreadCount(bob.id)]).toEqual([
+        unread(1),
+        NONE_UNREAD,
+      ]);
+    });
+
+    it('se relance sans erreur sur un compte déjà effacé ou sans conversation', async () => {
+      const { between, kept } = await threeConversations();
+      await messages.eraseParticipant(ana.id);
+
+      await messages.eraseParticipant(ana.id);
+      await messages.eraseParticipant(eve.id);
+
+      expect(await messages.list(ana.id, LIST)).toEqual(EMPTY_PAGE);
+      expect(await messages.page(between, bob.id, FIRST_PAGE)).toEqual({
+        items: [kept],
+        next: null,
+      });
+    });
+  });
+
+  describe('purger', () => {
+    const openedAt = async (viewer: UserId, recipient: UserId, when: Date) => {
+      const outcome = await messages.open(viewer, recipient, when);
+      assert(outcome.kind === 'opened', 'conversation attendue');
+      return outcome.id;
+    };
+
+    it('efface les messages antérieurs au seuil et garde celui posé au seuil même', async () => {
+      const id = await openedAt(ana.id, cleo.id, atMs(-30 * DAY_MS));
+      await sent(id, ana.id, 'Expiré', atMs(-1));
+      const atCutoff = await sent(id, cleo.id, 'Au seuil', atMs(0));
+      const recent = await sent(id, ana.id, 'Récent', atMs(5_000));
+
+      expect(await messages.purge(CUTOFFS)).toEqual({ messages: 1, conversations: 0 });
+      expect(await messages.page(id, ana.id, FIRST_PAGE)).toEqual({
+        items: [recent, atCutoff],
+        next: null,
+      });
+    });
+
+    it('efface la conversation restée vide au-delà du seuil, garde la plus récente et celles qui ont des messages', async () => {
+      await joinGroup(harness.groups, world.martin, ana, bob);
+      const emptyOld = await openedAt(ana.id, cleo.id, atMs(3_600_000 - 1));
+      const emptyAtCutoff = await openedAt(ana.id, bob.id, atMs(3_600_000));
+      const active = await openedAt(cleo.id, bob.id, atMs(-30 * DAY_MS));
+      const message = await sent(active, bob.id, 'Toujours là', atMs(5_000));
+
+      expect(await messages.purge(CUTOFFS)).toEqual({ messages: 0, conversations: 1 });
+      expect(await messages.header(emptyOld, ana.id)).toBeNull();
+      expect(await messages.header(emptyAtCutoff, ana.id)).toEqual({
+        id: emptyAtCutoff,
+        correspondent: { id: bob.id, name: 'Bob' },
+        canWrite: true,
+      });
+      expect(await messages.page(active, cleo.id, FIRST_PAGE)).toEqual({
+        items: [message],
+        next: null,
+      });
+    });
+
+    it('efface en un seul passage une conversation ancienne dont tous les messages ont expiré', async () => {
+      const id = await openedAt(ana.id, cleo.id, atMs(-400 * DAY_MS));
+      await sent(id, ana.id, 'Il y a longtemps', atMs(-2));
+      await sent(id, cleo.id, 'Très longtemps', atMs(-1));
+
+      expect(await messages.purge(CUTOFFS)).toEqual({ messages: 2, conversations: 1 });
+      expect(await messages.header(id, ana.id)).toBeNull();
+      expect([await messages.list(cleo.id, LIST), await messages.unreadCount(cleo.id)]).toEqual([
+        EMPTY_PAGE,
+        NONE_UNREAD,
+      ]);
+    });
+
+    it('ne trouve plus rien à purger au passage suivant et laisse le reste intact', async () => {
+      const id = await openedAt(ana.id, cleo.id, atMs(-30 * DAY_MS));
+      await sent(id, ana.id, 'Expiré', atMs(-1));
+      const recent = await sent(id, ana.id, 'Récent', atMs(5_000));
+      await messages.purge(CUTOFFS);
+
+      expect(await messages.purge(CUTOFFS)).toEqual({ messages: 0, conversations: 0 });
+      expect(await messages.page(id, cleo.id, FIRST_PAGE)).toEqual({
+        items: [recent],
+        next: null,
+      });
+    });
+  });
 });
 
 describe('MessageStore — Postgres seul', () => {
@@ -649,6 +900,48 @@ describe('MessageStore — Postgres seul', () => {
 
     expect(await harness.messages.markRead(withCleo, ana.id, at(9))).toBe(true);
     expect(harness.statements).toHaveLength(1);
+  });
+
+  it('supprime un message en une seule instruction', async () => {
+    const id = await opened(ana.id, cleo.id);
+    const message = await harness.messages.send(id, ana.id, aSendMessageInput(), at(1));
+    assert(message, 'message refusé');
+    harness.statements.length = 0;
+
+    expect(await harness.messages.remove(id, message.id, ana.id)).toEqual({ kind: 'removed' });
+    expect(harness.statements).toHaveLength(1);
+  });
+
+  it('efface en base les conversations du compte et tous leurs messages, et rien d’autre', async () => {
+    const [withCleo, withBob, withEve] = await seedThreeConversations();
+    assert(withCleo && withBob && withEve, 'conversations attendues');
+    const between = await opened(cleo.id, bob.id);
+    await sent(between, bob.id, 'Bob à Cléo', at(10));
+
+    await harness.messages.eraseParticipant(ana.id);
+
+    expect(await harness.db.select({ id: conversations.id }).from(conversations)).toEqual([
+      { id: between },
+    ]);
+    expect(
+      await harness.db
+        .select({ conversationId: messageRows.conversationId, body: messageRows.body })
+        .from(messageRows),
+    ).toEqual([{ conversationId: between, body: 'Bob à Cléo' }]);
+  });
+
+  it('purge en deux instructions au plus, quel que soit le volume', async () => {
+    const [withCleo] = await seedThreeConversations();
+    assert(withCleo, 'conversation attendue');
+    harness.statements.length = 0;
+
+    expect(
+      await harness.messages.purge({
+        messagesBefore: at(4),
+        emptyConversationsBefore: at(3_600),
+      }),
+    ).toEqual({ messages: 3, conversations: 1 });
+    expect(harness.statements).toHaveLength(2);
   });
 
   it('reflète dans la liste le renommage du correspondant', async () => {

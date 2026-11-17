@@ -20,7 +20,7 @@ import { toRecipeView } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
 import { validate } from '../validate.js';
 import { clampReadMark } from './message-rules.js';
-import { ConversationIdSchema, type MessageStore } from './message-store.js';
+import { ConversationIdSchema, MessageIdSchema, type MessageStore } from './message-store.js';
 import { toConversationListPageView, toMessageView, toThreadPageView } from './message-view.js';
 
 interface MessageRoutesDeps {
@@ -47,6 +47,13 @@ const recipientUnavailable = (c: Context) =>
 /** Inconnue ou illisible par l'expéditeur, quelle qu'en soit la raison : même réponse, rien de la recette. */
 const recipeUnavailable = (c: Context) =>
   problem(c, { title: 'Recette indisponible', status: 422, code: 'RECIPE_UNAVAILABLE' });
+
+const authorOnly = (c: Context) =>
+  problem(c, {
+    title: 'Action réservée à l’auteur du message',
+    status: 403,
+    code: 'MESSAGE_AUTHOR_ONLY',
+  });
 
 const readOnly = (c: Context) =>
   problem(c, {
@@ -131,6 +138,20 @@ export function messageRoutes({
         return c.json(UnreadCountSchema.parse(await messages.unreadCount(viewer)));
       },
     )
+    .delete('/conversations/:id/messages/:messageId', writeLimit, signedIn, async (c) => {
+      const id = ConversationIdSchema.safeParse(c.req.param('id'));
+      const messageId = MessageIdSchema.safeParse(c.req.param('messageId'));
+      if (!id.success || !messageId.success) return notFound(c);
+      const outcome = await messages.remove(id.data, messageId.data, c.var.viewer.id);
+      switch (outcome.kind) {
+        case 'removed':
+          return c.body(null, 204);
+        case 'not-author':
+          return authorOnly(c);
+        case 'not-found':
+          return notFound(c);
+      }
+    })
     .get('/messages/unread', signedIn, async (c) => {
       const unread = await messages.unreadCount(c.var.viewer.id);
       c.header('cache-control', 'no-store');

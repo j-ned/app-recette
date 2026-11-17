@@ -87,6 +87,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
       votes,
       photos,
       groups,
+      messages,
     }),
   });
 

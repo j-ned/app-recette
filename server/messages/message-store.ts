@@ -10,13 +10,15 @@ import {
   newestFirst,
   toKeysetPage,
 } from '../pagination/keyset-cursor.js';
-import { pairOf } from './message-rules.js';
+import { pairOf, type RetentionCutoffs } from './message-rules.js';
 
 export const ConversationIdSchema = z.uuid().brand<'ConversationId'>();
 
 export type ConversationId = z.infer<typeof ConversationIdSchema>;
 
-const MessageIdSchema = z.uuid().brand<'MessageId'>();
+export const MessageIdSchema = z.uuid().brand<'MessageId'>();
+
+type MessageId = z.infer<typeof MessageIdSchema>;
 
 export const StoredMessageSchema = z
   .object({
@@ -81,6 +83,10 @@ export function toUnreadCount(unread: number): UnreadCount {
 export type OpenOutcome =
   Readonly<{ kind: 'opened'; id: ConversationId }> | Readonly<{ kind: 'unavailable' }>;
 
+type MessageRemovalOutcome = Readonly<{ kind: 'removed' | 'not-found' | 'not-author' }>;
+
+export type PurgeReport = Readonly<{ messages: number; conversations: number }>;
+
 export interface MessageStore {
   /** Retrouve ou crée la conversation de la paire ; créer exige un groupe commun. */
   open(viewer: UserId, recipient: UserId, at: Date): Promise<OpenOutcome>;
@@ -104,6 +110,12 @@ export interface MessageStore {
   /** Avance seulement (jamais en arrière) ; `false` pour un non-participant. */
   markRead(id: ConversationId, viewer: UserId, through: Date): Promise<boolean>;
   unreadCount(viewer: UserId): Promise<UnreadCount>;
+  /** `not-found` pour un non-participant ou un message hors de cette conversation ; permis en lecture seule. */
+  remove(id: ConversationId, messageId: MessageId, actor: UserId): Promise<MessageRemovalOutcome>;
+  /** Idempotent : conversations du compte et tous leurs messages, pour les deux participants. */
+  eraseParticipant(userId: UserId): Promise<void>;
+  /** Seuils stricts ; les messages d'abord, pour qu'une conversation vidée parte au même passage. */
+  purge(cutoffs: RetentionCutoffs): Promise<PurgeReport>;
 }
 
 /** Adhésions et noms vus par le store mémoire des groupes ; Postgres les lit dans l'instruction. */
@@ -118,6 +130,7 @@ type ConversationRecord = Readonly<{
   high: UserId;
   lowReadAt: string | null;
   highReadAt: string | null;
+  createdAt: string;
 }>;
 
 /** Store de développement et de test ; la prod utilise le store Drizzle. */
@@ -173,7 +186,7 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
 
   // Aucun `await` entre lecture et écriture : chaque opération est atomique dans la boucle d'événements.
   return {
-    open(viewer, recipient) {
+    open(viewer, recipient, at) {
       const pair = pairOf(viewer, recipient);
       if (!pair) return Promise.resolve({ kind: 'unavailable' });
       const existing = conversations.find((c) => c.low === pair.low && c.high === pair.high);
@@ -184,6 +197,7 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
         ...pair,
         lowReadAt: null,
         highReadAt: null,
+        createdAt: at.toISOString(),
       };
       conversations = [...conversations, created];
       return Promise.resolve({ kind: 'opened', id: created.id });
@@ -257,6 +271,45 @@ export function createInMemoryMessageStore(co: CoMembership): MessageStore {
           0,
         );
       return Promise.resolve(toUnreadCount(unread));
+    },
+
+    remove(id, messageId, actor) {
+      const target = joined(id, actor)
+        ? messages.find((message) => message.id === messageId && message.conversationId === id)
+        : undefined;
+      if (!target) return Promise.resolve({ kind: 'not-found' });
+      if (target.senderId !== actor) return Promise.resolve({ kind: 'not-author' });
+      messages = messages.filter((message) => message.id !== messageId);
+      return Promise.resolve({ kind: 'removed' });
+    },
+
+    eraseParticipant(userId) {
+      const erased = new Set(
+        conversations
+          .filter((conversation) => correspondentOf(conversation, userId) !== null)
+          .map((conversation) => conversation.id),
+      );
+      conversations = conversations.filter((conversation) => !erased.has(conversation.id));
+      messages = messages.filter((message) => !erased.has(message.conversationId));
+      return Promise.resolve();
+    },
+
+    purge({ messagesBefore, emptyConversationsBefore }) {
+      const messageCutoff = messagesBefore.toISOString();
+      const conversationCutoff = emptyConversationsBefore.toISOString();
+      const keptMessages = messages.filter((message) => message.createdAt >= messageCutoff);
+      const keptConversations = conversations.filter(
+        (conversation) =>
+          conversation.createdAt >= conversationCutoff ||
+          keptMessages.some((message) => message.conversationId === conversation.id),
+      );
+      const report = {
+        messages: messages.length - keptMessages.length,
+        conversations: conversations.length - keptConversations.length,
+      };
+      messages = keptMessages;
+      conversations = keptConversations;
+      return Promise.resolve(report);
     },
   };
 }

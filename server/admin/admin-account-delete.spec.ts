@@ -11,6 +11,7 @@ import { eraseAccountData } from '../account/account-erasure.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
@@ -35,6 +36,12 @@ import {
 } from '../testing/groups.js';
 import { InMemoryImageStorage } from '../testing/in-memory-image-storage.js';
 import { migratedPglite } from '../testing/pglite.js';
+import {
+  conversationListPath,
+  conversationMessagesPath,
+  openConversation,
+  sendMessage,
+} from '../testing/messages.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import {
   aTestUser,
@@ -75,6 +82,7 @@ const RecipeIdsSchema = z.array(z.object({ id: z.string() }));
 const GroupPageIdsSchema = z.object({ items: RecipeIdsSchema });
 const FavoritesBodySchema = z.object({ recipeIds: z.array(z.string()) });
 const TotpUriSchema = z.object({ totpURI: z.string().startsWith('otpauth://totp/') });
+const ConversationIdsSchema = z.object({ items: z.array(z.looseObject({ id: z.string() })) });
 
 class OutageImageStorage extends InMemoryImageStorage {
   failing = false;
@@ -99,6 +107,7 @@ async function erasureScene(): Promise<ErasureScene> {
   const comments = createDrizzleCommentStore(db);
   const votes = createDrizzleVoteStore(db);
   const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
+  const messages = createDrizzleMessageStore(db);
   const storage = new OutageImageStorage();
   const photos = createPhotoLibrary({
     storage,
@@ -107,10 +116,18 @@ async function erasureScene(): Promise<ErasureScene> {
     publicBaseUrl: TEST_PHOTOS_BASE_URL,
   });
   const testApp = buildTestApp(
-    { store: recipes, favorites, comments, votes, photos, groups, clock: frozenClock },
+    { store: recipes, favorites, comments, votes, photos, groups, messages, clock: frozenClock },
     {
       database: { kind: 'drizzle', db },
-      eraseAccountData: eraseAccountData({ recipes, favorites, comments, votes, photos, groups }),
+      eraseAccountData: eraseAccountData({
+        recipes,
+        favorites,
+        comments,
+        votes,
+        photos,
+        groups,
+        messages,
+      }),
     },
   );
   return { ...testApp, db, storage, dispose: () => client.close() };
@@ -487,6 +504,38 @@ describe('DELETE /api/admin/accounts/:id — supprimer un compte', () => {
     expect(GroupPageIdsSchema.parse(await page.json()).items.map(({ id }) => id)).toEqual([
       carlRecipe,
     ]);
+  });
+
+  it('efface les conversations du compte supprimé pour les deux participants, sans toucher à celles des autres', async () => {
+    const bob = await openSession(scene, BOB);
+    const carl = await openSession(scene, CARL);
+    const dora = await openSession(scene, DORA);
+    const family = await createGroup(bob, aCreateGroupInput({ name: 'Famille Martin' }));
+    const familyLink = await issueLink(bob, family);
+    await joinWith(carl, familyLink);
+    await joinWith(dora, familyLink);
+    const withCarl = await openConversation(bob, carl.userId);
+    await sendMessage(bob, withCarl, 'Bob à Carl');
+    await sendMessage(carl, withCarl, 'Carl à Bob');
+    const between = await openConversation(carl, dora.userId);
+    await sendMessage(dora, between, 'Dora à Carl');
+
+    const res = await deleteAccount(admin, bob.userId);
+
+    expect(res.status).toBe(204);
+    const listed = ConversationIdsSchema.parse(
+      await (await carl.request(conversationListPath())).json(),
+    );
+    expect(listed.items.map(({ id }) => id)).toEqual([between]);
+    expect((await carl.request(conversationMessagesPath(withCarl))).status).toBe(404);
+    expect(
+      await scene.db.select({ id: schema.conversations.id }).from(schema.conversations),
+    ).toEqual([{ id: between }]);
+    expect(
+      await scene.db
+        .select({ conversationId: schema.messages.conversationId, body: schema.messages.body })
+        .from(schema.messages),
+    ).toEqual([{ conversationId: between, body: 'Dora à Carl' }]);
   });
 
   it('déconnecte le compte supprimé, qui ne peut plus se connecter', async () => {

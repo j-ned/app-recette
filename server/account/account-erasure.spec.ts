@@ -5,6 +5,7 @@ import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import { createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
@@ -14,9 +15,15 @@ import { type CommentStore, createInMemoryCommentStore } from '../feedback/comme
 import { createInMemoryVoteStore, type VoteStore } from '../feedback/vote-store.js';
 import { type GroupMemberIdentity, type GroupStore } from '../groups/group-store.js';
 import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
+import {
+  type ConversationId,
+  createInMemoryMessageStore,
+  type MessageStore,
+} from '../messages/message-store.js';
 import type { RecipeStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateGroupInput } from '../testing/group-builder.js';
+import { aSendMessageInput, joinGroup } from '../testing/messages.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { eraseAccountData } from './account-erasure.js';
 import { migratedPglite } from '../testing/pglite.js';
@@ -40,6 +47,7 @@ interface ErasureHarness {
   readonly comments: CommentStore;
   readonly votes: VoteStore;
   readonly groups: GroupStore;
+  readonly messages: MessageStore;
   readonly dispose: () => Promise<void>;
 }
 
@@ -58,6 +66,7 @@ async function pgliteHarness(): Promise<ErasureHarness> {
     comments: createDrizzleCommentStore(db),
     votes: createDrizzleVoteStore(db),
     groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
+    messages: createDrizzleMessageStore(db),
     dispose: () => client.close(),
   };
 }
@@ -70,6 +79,7 @@ function memoryHarness(): Promise<ErasureHarness> {
     comments: createInMemoryCommentStore(recipes),
     votes: createInMemoryVoteStore(recipes),
     groups,
+    messages: createInMemoryMessageStore(groups),
     dispose: () => Promise.resolve(),
   });
 }
@@ -264,5 +274,110 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
     expect((await groups.getForMember(family, cleo))?.members).toMatchObject([
       { id: cleo, role: 'owner' },
     ]);
+  });
+  describe('messagerie', () => {
+    const at = (second: number) => new Date(Date.UTC(2026, 10, 16, 9, 0, second));
+    const EMPTY = { items: [], next: null };
+    const LIST = { after: null, limit: 20 };
+
+    const opened = async (viewer: UserId, recipient: UserId): Promise<ConversationId> => {
+      const outcome = await harness.messages.open(viewer, recipient, at(0));
+      assert(outcome.kind === 'opened', 'conversation attendue');
+      return outcome.id;
+    };
+
+    const sent = async (id: ConversationId, sender: UserId, body: string, second: number) => {
+      const message = await harness.messages.send(
+        id,
+        sender,
+        aSendMessageInput({ body }),
+        at(second),
+      );
+      assert(message, `message « ${body} » refusé`);
+      return message;
+    };
+
+    /** Famille Martin réunit Ana, Bob et Cléo ; Ana écrit à Cléo et à Bob, Bob écrit à Cléo. */
+    const threeConversations = async () => {
+      const ownerAna = { id: ana, name: 'Ana' };
+      const created = await harness.groups.create(
+        ownerAna,
+        aCreateGroupInput({ name: 'Famille Martin' }),
+        at(0),
+      );
+      assert(created.kind === 'created', `création refusée (${created.kind})`);
+      await joinGroup(harness.groups, created.group.id, ownerAna, { id: bob, name: 'Bob' });
+      await joinGroup(harness.groups, created.group.id, ownerAna, { id: cleo, name: 'Cléo' });
+      const withCleo = await opened(ana, cleo);
+      const withBob = await opened(bob, ana);
+      const between = await opened(cleo, bob);
+      await sent(withCleo, ana, 'Ana à Cléo', 1);
+      await sent(withCleo, cleo, 'Cléo à Ana', 2);
+      await sent(withBob, ana, 'Ana à Bob', 3);
+      const kept = await sent(between, bob, 'Bob à Cléo', 4);
+      return { withCleo, withBob, between, kept };
+    };
+
+    it('efface les conversations du compte pour les deux participants, messages de l’autre compris', async () => {
+      const { withCleo, withBob } = await threeConversations();
+
+      await eraseAccountData(harness)(ana);
+
+      expect([
+        await harness.messages.header(withCleo, cleo),
+        await harness.messages.header(withBob, bob),
+      ]).toEqual([null, null]);
+      expect([
+        await harness.messages.page(withCleo, cleo, LIST),
+        await harness.messages.page(withBob, bob, LIST),
+      ]).toEqual([EMPTY, EMPTY]);
+      expect(await harness.messages.list(ana, LIST)).toEqual(EMPTY);
+    });
+
+    it('laisse intactes les conversations entre les autres comptes et ce qui leur reste à lire', async () => {
+      const { between, kept } = await threeConversations();
+
+      await eraseAccountData(harness)(ana);
+
+      expect((await harness.messages.list(cleo, LIST)).items.map((item) => item.id)).toEqual([
+        between,
+      ]);
+      expect(await harness.messages.page(between, cleo, LIST)).toEqual({
+        items: [kept],
+        next: null,
+      });
+      expect([
+        await harness.messages.unreadCount(cleo),
+        await harness.messages.unreadCount(bob),
+      ]).toEqual([
+        { count: 1, more: false },
+        { count: 0, more: false },
+      ]);
+    });
+
+    it('se relance sans erreur après un effacement complet de la messagerie', async () => {
+      const { withCleo, between, kept } = await threeConversations();
+      const erase = eraseAccountData(harness);
+      await erase(ana);
+
+      await erase(ana);
+
+      expect(await harness.messages.header(withCleo, cleo)).toBeNull();
+      expect(await harness.messages.page(between, bob, LIST)).toEqual({
+        items: [kept],
+        next: null,
+      });
+    });
+
+    it('termine un effacement interrompu après l’étape de la messagerie', async () => {
+      const { withCleo } = await threeConversations();
+      await harness.favorites.add(ana, demo, unrestrictedScope);
+      await harness.messages.eraseParticipant(ana);
+
+      await eraseAccountData(harness)(ana);
+
+      expect(await harness.messages.header(withCleo, cleo)).toBeNull();
+      expect(await harness.favorites.list(ana, memberScope(ana))).toEqual([]);
+    });
   });
 });

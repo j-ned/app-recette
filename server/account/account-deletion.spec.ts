@@ -44,6 +44,13 @@ import {
   joinWith,
   jsonRequest,
 } from '../testing/groups.js';
+import {
+  conversationListPath,
+  conversationMessagesPath,
+  openConversation,
+  sendMessage,
+  unreadMessagesPath,
+} from '../testing/messages.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -89,6 +96,7 @@ const CreatedRecipeSchema = z.object({ id: z.string() });
 const GroupPageIdsSchema = z.object({ items: RecipeIdsSchema });
 const FavoritesBodySchema = z.object({ recipeIds: z.array(z.string()) });
 const TotpUriSchema = z.object({ totpURI: z.string().startsWith('otpauth://totp/') });
+const ConversationIdsSchema = z.object({ items: z.array(z.looseObject({ id: z.string() })) });
 
 interface DeletionHarness extends TestApp {
   readonly db: AppDatabase | null;
@@ -457,6 +465,34 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
       (await third.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink })))
         .status,
     ).toBe(404);
+  });
+
+  it('supprimer son compte efface ses conversations pour les deux participants, sans toucher à celles des autres', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const third = await openSession(harness, cleo);
+    const family = await createGroup(session, aCreateGroupInput({ name: 'Famille Martin' }));
+    const familyLink = await issueLink(session, family);
+    await joinWith(other, familyLink);
+    await joinWith(third, familyLink);
+    const withCleo = await openConversation(session, third.userId);
+    await sendMessage(session, withCleo, 'Ana à Cléo');
+    await sendMessage(third, withCleo, 'Cléo à Ana');
+    const between = await openConversation(other, third.userId);
+    await sendMessage(other, between, 'Bob à Cléo');
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    const listed = ConversationIdsSchema.parse(
+      await (await third.request(conversationListPath())).json(),
+    );
+    expect(listed.items.map(({ id }) => id)).toEqual([between]);
+    expect((await third.request(conversationMessagesPath(withCleo))).status).toBe(404);
+    expect(await (await third.request(unreadMessagesPath)).json()).toEqual({
+      count: 1,
+      more: false,
+    });
   });
 
   it('supprimer son compte d’autrice de recettes de groupe efface ses recettes et laisse au groupe transmis celle d’un autre membre', async () => {

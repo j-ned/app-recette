@@ -1191,6 +1191,116 @@ sain, `TS2741` levé), aucune valeur attendue modifiée ; aucune autre doublure 
 `pnpm typecheck` vert ; `pnpm run test:server` le 2026-11-17 15:22 (après `pnpm ng cache clean`) :
 3047 / 3047 verts, 91 fichiers.
 
+### Tranche 5 — supprimer, effacement du compte, conservation (serveur + exploitation)
+
+Contrat fixé (types attendus du GREEN) : `MessageIdSchema` **exporté** de `message-store.ts` ;
+`remove(id, messageId, actor)` → `{ kind: 'removed' | 'not-found' | 'not-author' }` (`not-found` pour
+non-participant, message inconnu, message d'une **autre** conversation, conversation inconnue, message
+déjà retiré ; permis en lecture seule) ; `eraseParticipant(userId)` → `void`, idempotent, conversations
+du compte et tous leurs messages, des deux côtés ; `retentionCutoffs(nowMs: number)` →
+`{ messagesBefore: Date, emptyConversationsBefore: Date }` (année civile UTC par `setUTCFullYear`,
+milliseconde gardée ; `nowMs − 86 400 000`) ; `purge(cutoffs)` → `{ messages, conversations }`, seuils
+**stricts** (`created_at < seuil` : un message ou une conversation vide posés au seuil même restent),
+messages d'abord puis conversations vides (une conversation ancienne dont tous les messages expirent
+part au même passage) ; la conversation mémoire garde l'instant `at` de son ouverture ;
+`runRetention({ store: Pick<MessageStore, 'purge'>, clock: Clock })` (`server/messages/retention.ts`)
+→ le rapport, exactement deux comptes ; `ErasurePorts.messages: Pick<MessageStore, 'eraseParticipant'>`.
+Route `DELETE /api/conversations/:id/messages/:messageId` (budget `write`) : 204 corps vide ; 403
+`problemResponse(403, 'MESSAGE_AUTHOR_ONLY')` sans le texte ; 404 **identiques** (corps comparés) ; 401.
+
+**Pur** — `server/messages/message-rules.spec.ts` (+4, `it.each`) : `retentionCutoffs` à la
+milliseconde ; 2028-03-01 → 2027-03-01 (année civile, 365 jours donneraient le 2) ; 29 février →
+1ᵉʳ mars de l'année précédente ; passage d'année.
+
+**Contrat** — `server/message-store.spec.ts` (+17 × mémoire / Postgres, +3 Postgres seul) :
+supprimer (auteur → retiré des deux fils ; correspondant → `not-author`, rien retiré ; auteur en lecture
+seule ; `not-found` × 4 en `it.each` — non-participant, message inconnu, message d'une autre
+conversation, conversation inconnue — les deux fils intacts ; déjà retiré ; liste revenue au message
+précédent, non-lu décompté ; seul message retiré → conversation absente des deux listes, 0 non-lu) ;
+effacer un participant (conversations du compte effacées pour les deux, en-tête `null`, pages vides ;
+conversation Cléo–Bob et non-lus des autres intacts — Cléo 2 → 1, Bob 1 → 0 ; relance et compte sans
+conversation sans erreur) ; purger (message à `messagesBefore − 1 ms` parti, au seuil gardé ;
+conversation vide ouverte 1 ms avant `emptyConversationsBefore` partie, au seuil gardée, ancienne active
+intacte ; conversation ancienne aux messages tous expirés partie au même passage `{ 2, 1 }` ; second
+passage `{ 0, 0 }`). Postgres seul : suppression en **une** instruction ; `eraseParticipant` relu en
+base (`conversations` = [Cléo–Bob], `messages` = [« Bob à Cléo »]) ; purge en **deux** instructions
+(`{ messages: 3, conversations: 1 }`).
+
+**Conservation** — `server/messages/retention.spec.ts` (+2, neuf) : horloge figée en 2031 (une purge
+lisant l'horloge système ne trouverait rien) ; store mémoire ; rapport exact `{ messages: 1,
+conversations: 1 }`, message anniversaire gardé, conversation vide de 24 h pile gardée ; rien d'expiré
+→ `{ 0, 0 }`.
+
+**Routes** — `server/messages/message-removal-routes.spec.ts` (+9, neuf, `messagesScene`, horloge
+09:00:30) : 204 vide, disparu des deux fils ; auteur en lecture seule 204 ; 403 `MESSAGE_AUTHOR_ONLY`
+sans texte, rien retiré ; 404 identiques × 6 (message inconnu, d'une autre conversation, conversation
+inconnue, d'autrui, conversation non UUID, message non UUID), sans texte ni nom, trois fils intacts ;
+404 au second `DELETE` ; liste du correspondant revenue à « Un », non-lus 1 ; seul message → listes
+vides, non-lus 0 ; 401 sans rien retirer ; budget `write` : une écriture favoris + un 204 + 58 × 404,
+puis 429 (`RateLimit-Limit: 60`), autre IP 404.
+
+**Administration (CA9)** — `server/messages/admin-message-access.spec.ts` (+2, neuf) : énumère
+`app.routes` sous `/api/admin/` : aucune ne porte sur conversations / messages ; chaque `GET`
+appelée par un admin **participant** d'une conversation (deux secrets échangés) ne rend aucun des deux
+textes.
+
+**Effacement du compte** — `server/account/account-erasure.spec.ts` (+4 × mémoire / Postgres,
+appel direct sans suppression du compte, donc sans cascade) : conversations d'Ana effacées pour Cléo et
+Bob ; Cléo–Bob et non-lus intacts ; relance ; reprise après `eraseParticipant` seul (favoris effacés
+ensuite). `server/account/account-deletion.spec.ts` (+1 × mémoire / Postgres, `DELETE /api/auth/delete-user`) :
+liste de Cléo = [Cléo–Bob], fil Ana–Cléo 404, non-lus 1. `server/admin/admin-account-delete.spec.ts`
+(+1, `DELETE /api/admin/accounts/:id`) : liste de Carl = [Carl–Dora], fil 404, lignes relues en base.
+
+Harnais (qa) : `server/testing/messages.ts` — `conversationMessagePath(id, messageId)`.
+
+Garde d'inventaire `group-recipe-reads.spec.ts` : **inchangée** — `READS_RECIPES` est ancré
+(`conversations\/:id\/messages$`), la route de suppression n'y entre pas et ne lit aucune recette.
+
+Garde statique du workflow : **non écrite** — le plan (§ 2, § 8, § 9) ne la prévoit pas ; script et
+workflow restent hors suite (premier passage manuel après fusion, § 8 « Hors suite »).
+
+Verts au RED, par construction (5) : les 404 identiques de la suppression (aucune route : 404
+générique — piège à route future qui fuirait) ; les deux tests CA9 (piège à route d'administration
+future) ; suppression de compte Postgres par l'utilisateur et par l'admin (la cascade de `0012` efface
+déjà ; le comportement est porté par les variantes mémoire et l'appel direct d'`eraseAccountData`, qui
+échouent).
+
+Sweeps : contrat changé (`MessageStore` + 3 méthodes, `ErasurePorts.messages`) cherché sur `server/`
+et `scripts/` (`implements | : MessageStore = { | satisfies | Pick<MessageStore | Partial<MessageStore |
+eraseAccountData(`) : aucune doublure du port ; appels d'`eraseAccountData` — `account-erasure.spec.ts`
+(harnais adapté), `account-deletion.spec.ts` (`AccountData.messages` déjà passé), `admin-account-delete.spec.ts`
+(adapté), `compose.ts` (GREEN). État seedé dont le sens change : `conversations.created_at` et
+`messages.created_at` deviennent des seuils de purge, mais seule une purge explicite les lit : aucune
+suite existante ne l'appelle. Aucune constante recalibrée.
+
+Adaptation mécanique : `server/account/account-erasure.spec.ts` (`ErasureHarness.messages`, mémoire et
+Drizzle), `server/admin/admin-account-delete.spec.ts` (`erasureScene` : `createDrizzleMessageStore(db)`
+passé à `buildTestApp` et à `eraseAccountData`, au lieu du store mémoire par défaut que nul test n'y
+lisait) — 4 sites repointés, aucune valeur attendue modifiée.
+
+À faire au GREEN : `retentionCutoffs` ; `remove`, `eraseParticipant`, `purge` (port, mémoire avec
+`createdAt` de conversation, Drizzle) ; `MessageIdSchema` exporté ; `server/messages/retention.ts`
+(`runRetention`) ; route `DELETE` (`writeLimit`, 204 / 403 / 404) ; étape `messages.eraseParticipant`
+dans `eraseAccountData` + `compose.ts` ; `scripts/purge-expired-messages.mts`,
+`.github/workflows/messages-retention.yml` (hors suite). Scaffold attendu au typecheck :
+`tsconfig.server.json` 29 erreurs, aucune autre — `TS2339` `remove` × 12 / `eraseParticipant` × 7 /
+`purge` × 6, `TS2459` `MessageIdSchema` non exporté, `TS2353` `messages` absent d'`ErasurePorts`,
+`TS2307` `./retention.js`, `TS2305` `retentionCutoffs` ; `tsconfig.spec.json` et `tsconfig.app.json`
+verts. Lint : 37 `no-unsafe-*` en cascade des types absents, dans les seules suites touchées ; format
+vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-17 15:59, après `pnpm ng cache clean`, 58 failed / 3110 total ; 6 fichiers en échec, 88
+réussis). Nature : méthodes du port absentes → `TypeError: messages.remove | purge | eraseParticipant
+is not a function` (37, `message-store.spec.ts` et 2 reprises d'`account-erasure.spec.ts`) dont 2
+`Cannot read properties of undefined (reading 'parse')` (`MessageIdSchema` non exporté, lu dans le
+test, pas au chargement) ; `TypeError: retentionCutoffs is not a function` (4) ; `AssertionError` (15)
+— route absente, 404 reçu au lieu de 204 / 403 / 401 / 429 (8), conversations d'Ana encore présentes
+après `eraseAccountData` (6) et après suppression de compte en mémoire (1). Échec de chargement attendu,
+module sous test absent : `retention.spec.ts` (`./retention.js`), 2 tests hors décompte. Aucune erreur
+de harnais. Tests existants : 3047 / 3047 verts = référence T4 (3052 passés = 3047 + 5 verts par
+construction).
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1216,8 +1326,55 @@ sain, `TS2741` levé), aucune valeur attendue modifiée ; aucune autre doublure 
   traitée par le store Drizzle seul, sans requête. Écarts : aucun sur le contrat ; `inRequestOrder`
   exporté de `store.ts` pour les deux adapters (mémoire, Drizzle) ; recettes jointes rendues par
   `toRecipeView` avec la portée `listScopeOf(lecteur)`, donc identiques à `GET /api/recipes`.
+- **Tranche 5 — supprimer, effacement du compte, conservation (serveur + exploitation)** : GREEN 3112 passed / 3112 total · refactor : `MessageId` et `MessageRemovalOutcome` gardés privés à `message-store.ts` (aucun consommateur hors du fichier).
+  Serveur, PGlite compris ; `pnpm check:quick` vert (front 2741 / 2741, build, bundle initial
+  602,55 kB). Aucun test ni harnais modifié (empreintes SHA-256 vérifiées). Drizzle : `remove` en
+  une instruction (CTE `target` + `DELETE … RETURNING` lus dans le même instantané : `not-author`
+  sans écrire, `not-found` sans révéler) ; `eraseParticipant` = un `DELETE` de conversations,
+  messages par cascade ; `purge` = deux instructions comptées côté base (`count()` sur le
+  `DELETE … RETURNING`, aucun identifiant rapatrié). Écarts : script en `import { z } from 'zod'`
+  (style de `scripts/` et `server/db/*`, la règle locale `zod-namespace-import` ne vise que
+  `src/**`) ; `redacted` recopié de `groups-transactions-smoke.mts` (deux sites, non mutualisé
+  pour ne pas toucher au script de répétition) ; ADR-0020 inchangé (décisions 6 et 7 conformes).
+  Script et workflow non exécutés (premier passage manuel après fusion, § 8).
 
 ## Verify
+
+### Tranche 5 — API serveur et conservation (2026-11-17)
+
+**Verdict : PASS.** Surface : API seule, store mémoire ; le chemin déjà atteignable restructuré
+(fil, liste, non-lus après suppression) est exercé. Aucune base Neon ni Postgres réel : `runRetention`
+exercé contre le store mémoire seulement ; script et workflow non lancés.
+
+Steps reproductibles : serveur lancé comme en tranche 2 (`DATABASE_URL= PORT=3001
+ALLOWED_ORIGINS=http://localhost:4201 BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= pnpm
+exec tsx server/index.ts`, journal « Store : mémoire (aucune DATABASE_URL) ») ; Ana et Cléo
+inscrites et vérifiées par le lien du journal ; Ana crée « Famille Martin », Cléo y adhère ; Ana
+ouvre la conversation, envoie « Un » puis « Deux », Cléo répond ; puis, avec `Origin:
+http://localhost:4201` :
+
+| #   | Requête                                                                                                                                                       | Attendu                                  | Observé                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1   | Cléo `GET /api/messages/unread`                                                                                                                               | `{ count: 2 }`                           | 200 `{"count":2,"more":false}`                                                         |
+| 2   | Cléo `DELETE …/messages/:deux` (message d'Ana)                                                                                                                | 403 `MESSAGE_AUTHOR_ONLY`, sans le texte | 403 `{"…","code":"MESSAGE_AUTHOR_ONLY"}`, « Deux » absent                              |
+| 3   | Ana `DELETE …/messages/:deux`                                                                                                                                 | 204 sans corps                           | 204, corps vide                                                                        |
+| 4   | Ana rejoue la suppression ; message `pas-un-uuid`                                                                                                             | 404 identiques                           | 2 × `{"type":"about:blank","title":"Ressource introuvable","status":404}`              |
+| 5   | `DELETE` sans session                                                                                                                                         | 401                                      | 401 « Authentification requise »                                                       |
+| 6   | Cléo relit le fil                                                                                                                                             | « Deux » disparu, « Un » et sa réponse   | 200, items = [« Réponse de Cléo », « Un »]                                             |
+| 7   | Cléo relit liste et non-lus                                                                                                                                   | non-lus 1                                | liste 200 (dernier : sa réponse), `{"count":1,"more":false}`                           |
+| 8   | Cléo `DELETE` de son propre message                                                                                                                           | 204                                      | 204                                                                                    |
+| 9   | `runRetention` (store mémoire, horloge 2031-06-15) : conversation de 400 j avec un message de 366 j et un d'un jour, conversation vide de 2 j ; deux passages | `{ 1, 1 }` puis `{ 0, 0 }`               | `{"first":{"messages":1,"conversations":1},"second":{"messages":0,"conversations":0}}` |
+
+Capture (sortie de 6, telle que reçue) :
+
+```
+200 {"conversation":{"id":"7073935e-6446-4c5e-8f82-d3ac89d1e232","correspondentName":"Ana","canWrite":true},"items":[{"id":"3200165e-2d00-4d05-b070-5b6f3a9479ee","body":"Réponse de Cléo","sentAt":"2026-11-17T15:15:46.828Z","fromViewer":true,"citation":null},{"id":"a1d4ced1-0d93-425f-adb2-6ed18bf9491b","body":"Un","sentAt":"2026-11-17T15:15:46.765Z","fromViewer":false,"citation":null}],"recipes":[],"nextCursor":null}
+```
+
+Console serveur propre : 0 ligne `error` / `exception` / « Erreur non gérée » dans le journal du
+processus ; les chemins journalisés ne portent que des identifiants. Serveur arrêté ensuite
+(SIGTERM au groupe de processus, `tsx` enfants compris), ports 3000 / 3001 / 4200 / 4201 libres et
+aucun processus `tsx server/index` restant (`ss -ltnp`, `ps`).
 
 ### Tranche 4 — API serveur (2026-11-17)
 

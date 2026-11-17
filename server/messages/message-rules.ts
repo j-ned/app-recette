@@ -12,3 +12,14 @@ export function pairOf(a: UserId, b: UserId): Pair | null {
 export function clampReadMark(through: Date, now: Date): Date {
   return through.getTime() > now.getTime() ? now : through;
 }
+
+export type RetentionCutoffs = Readonly<{ messagesBefore: Date; emptyConversationsBefore: Date }>;
+
+const ONE_DAY_MS = 86_400_000;
+
+/** Un an civil (un 29 février recule au 1ᵉʳ mars) ; une conversation vide survit un jour à son ouverture. */
+export function retentionCutoffs(nowMs: number): RetentionCutoffs {
+  const messagesBefore = new Date(nowMs);
+  messagesBefore.setUTCFullYear(messagesBefore.getUTCFullYear() - 1);
+  return { messagesBefore, emptyConversationsBefore: new Date(nowMs - ONE_DAY_MS) };
+}

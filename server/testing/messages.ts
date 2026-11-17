@@ -191,6 +191,9 @@ export const conversationsPath = '/api/conversations';
 export const conversationMessagesPath = (id: string, query = '') =>
   `${conversationsPath}/${encodeURIComponent(id)}/messages${query === '' ? '' : `?${query}`}`;
 
+export const conversationMessagePath = (id: string, messageId: string) =>
+  `${conversationsPath}/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`;
+
 export const conversationListPath = (query = '') =>
   `${conversationsPath}${query === '' ? '' : `?${query}`}`;
 

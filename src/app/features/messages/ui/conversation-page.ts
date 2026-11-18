@@ -7,6 +7,7 @@ import { ConversationFacade } from '../conversation.facade';
 import { leaveMessagesWhenSignedOut } from '../leave-when-signed-out';
 import { MessageComposer } from './message-composer';
 import { MessageThread } from './message-thread';
+import { PrivacyNotice } from './privacy-notice';
 import { ReadOnlyNotice } from './read-only-notice';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
@@ -15,7 +16,14 @@ const TITLE_CLASS =
 
 @Component({
   selector: 'app-conversation-page',
-  imports: [FocusOnArrival, MessageComposer, MessageThread, ReadOnlyNotice, RouterLink],
+  imports: [
+    FocusOnArrival,
+    MessageComposer,
+    MessageThread,
+    PrivacyNotice,
+    ReadOnlyNotice,
+    RouterLink,
+  ],
   providers: [ConversationFacade],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
@@ -58,6 +66,7 @@ const TITLE_CLASS =
             />
           }
           @if (header.canWrite) {
+            <app-privacy-notice />
             <app-message-composer [send]="send" />
           } @else {
             <app-read-only-notice [correspondentName]="header.correspondentName" />

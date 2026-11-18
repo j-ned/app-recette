@@ -4,11 +4,12 @@ import { FocusOnArrival } from '../../account/ui/focus-on-arrival';
 import { ConversationsFacade } from '../conversations.facade';
 import { leaveMessagesWhenSignedOut } from '../leave-when-signed-out';
 import { ConversationList } from './conversation-list';
+import { PrivacyNotice } from './privacy-notice';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-conversations-page',
-  imports: [FocusOnArrival, ConversationList, RouterLink],
+  imports: [FocusOnArrival, ConversationList, PrivacyNotice, RouterLink],
   providers: [ConversationsFacade],
   host: { class: 'block px-4 pt-28 pb-20 sm:px-8' },
   template: `
@@ -20,12 +21,7 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
       >
         Messages
       </h1>
-      <p class="text-sm text-zinc-300">
-        Vos messages sont privés : seuls vous et votre correspondant pouvez les lire. Ils sont
-        conservés un an puis effacés automatiquement, et supprimés avec votre compte.
-        L’administration du site n’y a pas accès depuis l’application. Ils ne sont pas chiffrés de
-        bout en bout : la personne qui exploite le site peut techniquement y accéder en base.
-      </p>
+      <app-privacy-notice />
       <p role="status" class="text-sm text-zinc-300">
         @if (conversations.state() === 'loading') {
           Chargement des conversations…

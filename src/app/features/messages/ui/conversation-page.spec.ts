@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { openAccountApp } from '../../account/testing/account-app.harness';
-import { type Reply, networkFailure } from '../../auth/testing/auth-page.harness';
+import { type Reply, networkFailure, refuse } from '../../auth/testing/auth-page.harness';
 import { normalized } from '../../groups/testing/group-page.harness';
 import {
   CONVERSATION_ID,
@@ -29,6 +29,7 @@ import {
   threadReadOf,
   unreadCount,
 } from '../testing/messages-http';
+import { PRIVACY_NOTICE, privacyNoticeIn, queryPrivacyNoticeIn } from '../testing/privacy-notice';
 
 const LOADING = 'Chargement de la conversation…';
 const READ_FAILED = 'Cette conversation n’a pas pu être chargée.';
@@ -449,6 +450,133 @@ describe('ConversationPage — /messages/:id', () => {
 
       expect(app.section().getByText(READ_ONLY)).toBeTruthy();
       expect(await axeViolations(app.root)).toEqual([]);
+    });
+  });
+
+  describe('mention d’information', () => {
+    const readOnlyArrival = threadArrival(CONVERSATION_ID, {
+      conversation: { canWrite: false },
+      items: [MINE],
+    });
+
+    // Premier élément après la mention, hors de ses descendants : il doit contenir le formulaire.
+    const nextAfter = (notice: HTMLElement, region: HTMLElement) => {
+      const elements = Array.from(region.querySelectorAll('*'));
+      return elements
+        .slice(elements.indexOf(notice) + 1)
+        .find((element) => !notice.contains(element));
+    };
+
+    it.each([
+      { état: 'fil affiché', items: [RECEIVED, MINE] },
+      { état: 'conversation vide', items: [] },
+    ])('affiche le texte exact juste au-dessus du formulaire : $état', async ({ items }) => {
+      const app = await openConversation([
+        conversation(items),
+        ...(items.length === 0 ? [] : [markReadArrival(CONVERSATION_ID, 0)]),
+      ]);
+
+      const notice = privacyNoticeIn(app.region());
+      const form = app.field().closest('form');
+
+      expect(normalized(notice)).toBe(PRIVACY_NOTICE);
+      expect(form).not.toBeNull();
+      expect(nextAfter(notice, app.region())?.contains(form)).toBe(true);
+    });
+
+    it('place la mention après le fil', async () => {
+      const app = await openConversation([conversation(), markReadArrival(CONVERSATION_ID, 0)]);
+
+      const notice = privacyNoticeIn(app.region());
+      const thread = app.section().getByRole('list', { name: 'Messages' });
+
+      expect(thread.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    });
+
+    it('ne porte aucun lien, ne s’accompagne d’aucun bouton de fermeture et reste exposée à tous', async () => {
+      const app = await openConversation([
+        conversation([RECEIVED]),
+        markReadArrival(CONVERSATION_ID, 0),
+      ]);
+      const buttons = app.section().getAllByRole('button').map(normalized);
+      expect(buttons).toEqual(['Citer une recette', 'Envoyer']);
+
+      const notice = privacyNoticeIn(app.region());
+
+      expect(within(notice).queryAllByRole('link')).toEqual([]);
+      expect(notice.closest('[aria-hidden="true"], [hidden], .sr-only')).toBeNull();
+    });
+
+    it('n’a aucune violation axe avec la mention', async () => {
+      const app = await openConversation([conversation(), markReadArrival(CONVERSATION_ID, 0)]);
+
+      const violations = await axeViolations(app.root);
+
+      expect(normalized(privacyNoticeIn(app.region()))).toBe(PRIVACY_NOTICE);
+      expect(violations).toEqual([]);
+    });
+
+    it('n’apparaît qu’une fois le formulaire affiché, après le chargement', async () => {
+      const app = await startConversation();
+      const first = await app.pending(isThreadRead(CONVERSATION_ID));
+      TestBed.tick();
+      const whileLoading = queryPrivacyNoticeIn(app.region());
+
+      first.flush(aThreadPage({ items: [MINE] }));
+      await app.settle();
+
+      expect(whileLoading).toBeNull();
+      expect(normalized(privacyNoticeIn(app.region()))).toBe(PRIVACY_NOTICE);
+    });
+
+    it('n’apparaît qu’une fois le formulaire rendu par « Réessayer » après un échec', async () => {
+      const app = await openConversation([
+        { request: isThreadRead(CONVERSATION_ID), reply: serverDown },
+      ]);
+      const whileFailed = queryPrivacyNoticeIn(app.region());
+
+      await userEvent.click(app.section().getByRole('button', { name: 'Réessayer' }));
+      await app.respond(conversation(), markReadArrival(CONVERSATION_ID, 0));
+
+      expect(whileFailed).toBeNull();
+      expect(normalized(privacyNoticeIn(app.region()))).toBe(PRIVACY_NOTICE);
+    });
+
+    it('disparaît avec le formulaire quand l’envoi révèle la lecture seule (409)', async () => {
+      const app = await openConversation([conversation([MINE])]);
+      const whileWriting = normalized(privacyNoticeIn(app.region()));
+      await app.draft('Tu es toujours là ?');
+
+      await userEvent.click(app.sendButton());
+      refuse(409, {
+        type: 'about:blank',
+        title: 'Conversation en lecture seule',
+        status: 409,
+        code: 'CONVERSATION_READ_ONLY',
+      })(await app.nextSend());
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(app.queryField()).toBeNull();
+      });
+      await app.settle();
+
+      expect(whileWriting).toBe(PRIVACY_NOTICE);
+      expect(queryPrivacyNoticeIn(app.region())).toBeNull();
+    });
+
+    it.each([
+      { état: 'une conversation ouverte en lecture seule', arrival: readOnlyArrival },
+      {
+        état: 'une conversation introuvable',
+        arrival: { request: isThreadRead(CONVERSATION_ID), reply: notFound },
+      },
+    ])('est absente sur $état, faute de formulaire', async ({ arrival }) => {
+      const app = await openConversation([arrival]);
+
+      expect(app.queryField()).toBeNull();
+      expect(queryPrivacyNoticeIn(app.region())).toBeNull();
     });
   });
 

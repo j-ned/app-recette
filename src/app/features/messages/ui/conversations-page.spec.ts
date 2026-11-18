@@ -17,6 +17,7 @@ import {
   conversationsReadOf,
   isConversationsRead,
 } from '../testing/messages-http';
+import { PRIVACY_NOTICE, privacyNoticeIn } from '../testing/privacy-notice';
 
 const NOW = Date.parse('2026-11-17T09:00:30.000Z');
 const CLOCK = { provide: Clock, useValue: { now: () => NOW } };
@@ -27,8 +28,6 @@ const READ_FAILED = 'Vos conversations n’ont pas pu être chargées.';
 const EMPTY =
   'Vous n’avez encore aucune conversation. Écrivez à un membre depuis la page d’un de vos groupes.';
 const MORE = 'Afficher plus de conversations';
-const NOTICE =
-  'Vos messages sont privés : seuls vous et votre correspondant pouvez les lire. Ils sont conservés un an puis effacés automatiquement, et supprimés avec votre compte. L’administration du site n’y a pas accès depuis l’application. Ils ne sont pas chiffrés de bout en bout : la personne qui exploite le site peut techniquement y accéder en base.';
 const SERVICE_DOWN = 'Erreur : Le service est indisponible. Réessayez plus tard.';
 
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -386,16 +385,8 @@ describe('ConversationsPage — /messages', () => {
   });
 
   describe('mention d’information', () => {
-    const noticeIn = (region: HTMLElement): HTMLElement =>
-      within(region).getByText(
-        (_, element) =>
-          element !== null &&
-          normalized(element) === NOTICE &&
-          Array.from(element.children).every((child) => normalized(child) !== NOTICE),
-      );
-
     const placementOf = (region: HTMLElement) => {
-      const notice = noticeIn(region);
+      const notice = privacyNoticeIn(region);
       const title = within(region).getByRole('heading', { level: 1, name: 'Messages' });
       const status = within(region).getByRole('status');
       return {
@@ -406,7 +397,7 @@ describe('ConversationsPage — /messages', () => {
     };
 
     const underTitle = {
-      text: NOTICE,
+      text: PRIVACY_NOTICE,
       afterTitle: Node.DOCUMENT_POSITION_FOLLOWING,
       beforeContent: Node.DOCUMENT_POSITION_FOLLOWING,
     };
@@ -441,7 +432,7 @@ describe('ConversationsPage — /messages', () => {
     it('ne porte ni lien ni bouton de fermeture, et ne se cache ni à l’écran ni aux lecteurs d’écran', async () => {
       const { region, section } = await openConversations(serving([CLEO]));
 
-      const notice = noticeIn(region());
+      const notice = privacyNoticeIn(region());
 
       expect(within(notice).queryAllByRole('link')).toEqual([]);
       expect(section().queryAllByRole('button')).toEqual([]);
@@ -453,7 +444,7 @@ describe('ConversationsPage — /messages', () => {
 
       const violations = await axeViolations(root);
 
-      expect(normalized(noticeIn(region()))).toBe(NOTICE);
+      expect(normalized(privacyNoticeIn(region()))).toBe(PRIVACY_NOTICE);
       expect(violations).toEqual([]);
     });
   });

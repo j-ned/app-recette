@@ -74,8 +74,10 @@ describe('Journal des erreurs non gérées', () => {
     let ana: TestSession;
     let conversation: string;
     let failure: (row: readonly unknown[]) => NeonDbError;
+    let thrownFrom: (query: DrizzleQueryError) => Error;
 
     beforeEach(async () => {
+      thrownFrom = (query) => query;
       const memory = createInMemoryRecipesAndGroups();
       const messages = createInMemoryMessageStore(memory.groups);
       const testApp = buildTestApp({
@@ -94,7 +96,7 @@ describe('Journal des erreurs non gérées', () => {
               at.toISOString(),
             ];
             return Promise.reject(
-              new DrizzleQueryError(INSERT_MESSAGE_SQL, params, failure(params)),
+              thrownFrom(new DrizzleQueryError(INSERT_MESSAGE_SQL, params, failure(params))),
             );
           },
         },
@@ -183,6 +185,86 @@ describe('Journal des erreurs non gérées', () => {
           },
         ],
       ]);
+    });
+
+    describe('requête en échec imbriquée dans une autre erreur', () => {
+      const releaseFailure = new Error('Photo non libérée : stockage indisponible');
+      const queryLog = {
+        name: 'DrizzleQueryError',
+        query: INSERT_MESSAGE_SQL,
+        cause: {
+          name: 'NeonDbError',
+          code: '23514',
+          message:
+            'new row for relation "messages" violates check constraint "messages_body_check"',
+        },
+      };
+      const nestings = [
+        {
+          enveloppe: 'un AggregateError',
+          wrap: (query: DrizzleQueryError) =>
+            new AggregateError([query, releaseFailure], 'Usage non enregistré, photo non libérée', {
+              cause: releaseFailure,
+            }),
+          expected: {
+            name: 'AggregateError',
+            message: 'Usage non enregistré, photo non libérée',
+            errors: [queryLog, releaseFailure],
+            cause: releaseFailure,
+          },
+        },
+        {
+          enveloppe: 'la cause d’une autre erreur',
+          wrap: (query: DrizzleQueryError) =>
+            new Error('Enregistrement impossible', { cause: query }),
+          expected: { name: 'Error', message: 'Enregistrement impossible', cause: queryLog },
+        },
+      ];
+
+      it.each(nestings)(
+        'ne journalise ni paramètres, ni détail du pilote, ni stack porteuse depuis $enveloppe',
+        async ({ wrap }) => {
+          failure = violatedMessageCheck;
+          thrownFrom = wrap;
+
+          const res = await send();
+
+          expect(await received(res)).toEqual(internalErrorResponse);
+          expect(errorLog).toHaveBeenCalledTimes(1);
+          const text = logged();
+          for (const secret of [
+            MESSAGE_SECRET,
+            FAILED_ROW_ID,
+            ana.userId,
+            SENT_AT,
+            'Failed query',
+            'Failing row contains',
+          ]) {
+            expect(text).not.toContain(secret);
+          }
+        },
+      );
+
+      it.each(nestings)(
+        'journalise la requête par ses seuls champs choisis depuis $enveloppe',
+        async ({ wrap, expected }) => {
+          failure = violatedMessageCheck;
+          thrownFrom = wrap;
+
+          await send();
+
+          expect(errorLog.mock.calls).toEqual([
+            [
+              'Erreur non gérée',
+              {
+                method: 'POST',
+                path: conversationMessagesPath(conversation),
+                error: expected,
+              },
+            ],
+          ]);
+        },
+      );
     });
   });
 

@@ -20,6 +20,12 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
       >
         Messages
       </h1>
+      <p class="text-sm text-zinc-300">
+        Vos messages sont privés : seuls vous et votre correspondant pouvez les lire. Ils sont
+        conservés un an puis effacés automatiquement, et supprimés avec votre compte.
+        L’administration du site n’y a pas accès depuis l’application. Ils ne sont pas chiffrés de
+        bout en bout : la personne qui exploite le site peut techniquement y accéder en base.
+      </p>
       <p role="status" class="text-sm text-zinc-300">
         @if (conversations.state() === 'loading') {
           Chargement des conversations…

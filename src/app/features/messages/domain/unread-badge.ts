@@ -1,6 +1,6 @@
 import { UNREAD_CAP, type UnreadCount } from '../../../core/models/unread-messages.model';
 
-export type UnreadBadge = Readonly<{ text: string; label: string }>;
+type UnreadBadge = Readonly<{ text: string; label: string }>;
 
 export function unreadBadge(unread: UnreadCount | null): UnreadBadge | null {
   if (unread === null) return null;

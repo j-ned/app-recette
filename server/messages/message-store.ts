@@ -80,7 +80,7 @@ export function toUnreadCount(unread: number): UnreadCount {
   return { count: Math.min(unread, UNREAD_CAP), more: unread > UNREAD_CAP };
 }
 
-export type OpenOutcome =
+type OpenOutcome =
   Readonly<{ kind: 'opened'; id: ConversationId }> | Readonly<{ kind: 'unavailable' }>;
 
 type MessageRemovalOutcome = Readonly<{ kind: 'removed' | 'not-found' | 'not-author' }>;

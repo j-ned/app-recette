@@ -40,6 +40,14 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
   fois par minute au retour sur l'onglet ; 30 envois par minute et par IP ; « 99+ » ; « 1 an » =
   date anniversaire ; conversation vide purgée après 24 h ; suppression de ses propres messages
   possible en lecture seule ; rubrique « Messages » aussi dans l'espace compte.
+- 2026-11-17, après la revue de code :
+  - la messagerie est livrée **avant** la page `/confidentialite` (tranche 1, toujours en attente
+    des informations de l'utilisateur), avec une **mention d'information** sur la page « Messages »
+    (CA12) ; la page complète, section « Messagerie interne » comprise, suivra ;
+  - l'écart de bundle initial au-delà de la tolérance du § 6 est **accepté** : 605,82 kB contre
+    602,55 kB sur `main` (+3,27 kB pour une tolérance de 3 kB), dû au menu compact à 1280 px ;
+  - les erreurs de base journalisées ne contiennent plus les paramètres des requêtes (correctif de
+    revue, point 2).
 
 ### Critères d'acceptation
 
@@ -83,6 +91,14 @@ privés, sans temps réel, entre personnes qui partagent un groupe.
   juridique ; toute information que le code ne permet pas d'établir (responsable de traitement,
   contact, éditeur, hébergeur légal…) est fournie par l'utilisateur, jamais inventée. Aucune
   violation axe, rendu à 1280 et 375 px.
+- **CA12 — Mention d'information** (2026-11-17) : tant que la page `/confidentialite` n'existe
+  pas, la page « Messages » affiche, sous son titre, une mention lisible par tous, non masquable,
+  au texte exact : « Vos messages sont privés : seuls vous et votre correspondant pouvez les lire.
+  Ils sont conservés un an puis effacés automatiquement, et supprimés avec votre compte.
+  L’administration du site n’y a pas accès depuis l’application. Ils ne sont pas chiffrés de bout
+  en bout : la personne qui exploite le site peut techniquement y accéder en base. » Pas de lien
+  tant que la page n'existe pas ; la mention sera remplacée par un lien vers la section dédiée
+  quand la tranche 1 sera livrée.
 
 ### Hors périmètre
 
@@ -1804,6 +1820,92 @@ erreur de harnais, aucune erreur non gérée. Tests existants : tous verts (2937
 tranche 8 − 32 exclus − 1 recalibré). `pnpm run test --include` d'une spec exclue : échec de
 construction attendu (`Could not resolve "./message-confirmations"`). Serveur non touché.
 
+### Tranche 9bis — corrective : revue de code, points 2 et 3 (journal des erreurs, mention d'information)
+
+#### Point 2 — journal des erreurs non gérées
+
+Correctif de revue : `onError` journalise l'erreur entière ; un `DrizzleQueryError` porte
+`Failed query: <sql>\nparams: <valeurs>` dans son `message` (donc dans sa `stack`) et `params` en
+propriété, et sa `cause` (erreur du pilote) peut porter la ligne fautive dans `detail` (« Failing
+row contains (…) » pour un `CHECK`, « Key (…)=(…) » pour une unicité). Formes vérifiées dans
+`node_modules` : `DrizzleQueryError(query, params, cause)` de `drizzle-orm` 0.45.4 (aucun `name`
+posé : `error.name === 'Error'`), `NeonDbError` de `@neondatabase/serverless` (`name`, `code`,
+`detail`, `constraint`, `sourceError`…, message réel d'une connexion perdue :
+`Error connecting to database: TypeError: fetch failed`). Doublures : store de messagerie / de
+commentaires en mémoire dont `send` / `create` rejettent un vrai `DrizzleQueryError` construit
+avec les arguments reçus et un vrai `NeonDbError` en `cause`.
+
+Fichier : `server/unhandled-error-log.spec.ts` (`app.request()` via `buildTestApp`, groupes et
+conversation ouverts par les routes, `console.error` espionné après la mise en place).
+
+- **ne journalise pas les paramètres d'une requête SQL en échec sur une contrainte violée / une
+  connexion Neon perdue** (`it.each`) — `POST /api/conversations/:id/messages` dont l'insertion
+  échoue. Assertions : réponse exacte `500` `application/problem+json`
+  `{ type: 'about:blank', title: 'Erreur interne', status: 500 }` ; un seul appel à
+  `console.error` ; sérialisation profonde de tous ses arguments (propriétés non énumérables,
+  `stack` et `cause` comprises) sans le texte du message, ni l'id de ligne, ni l'id de
+  l'expéditeur, ni l'horodatage passés en `params`.
+- **journalise le nom de l'erreur, la requête sans ses paramètres et la cause du pilote sans son
+  détail** — contrat exact (`toEqual`) des arguments : `['Erreur non gérée', { method, path,
+error: { name: 'DrizzleQueryError', query: <sql>, cause: { name: 'NeonDbError', code: '23514',
+message: 'new row for relation "messages" violates check constraint "messages_body_check"' } } }]`.
+- **journalise une connexion perdue par le message du pilote, sans code** — même contrat, `cause`
+  = `{ name: 'NeonDbError', message: 'Error connecting to database: TypeError: fetch failed' }`.
+- **ne journalise ni le texte ni l'auteur d'un commentaire dont l'enregistrement échoue** —
+  `POST /api/recipes/:id/comments` : même 500 exact, un seul appel, ni texte, ni nom ni id de
+  l'auteur, ni id de ligne, ni horodatage dans le journal.
+
+Contrat fixé et pourquoi : `name` = nom de la classe (`DrizzleQueryError`), pas `error.name`
+(qui vaut `Error`) ; `query` = la requête paramétrée seule (`$1…$n`), lisible et sans valeur ;
+`cause` réduite à `name`, `code` (SQLSTATE, absent sur une panne réseau) et `message` du pilote —
+utile au diagnostic (contrainte, connexion) — sans `detail`, `sourceError` ni `stack` ; pas de
+`stack` du `DrizzleQueryError`, qui recopie son `message`. `path` et `method` inchangés (le chemin
+n'expose que des identifiants). Risque résiduel, hors contrat : certains messages Postgres citent
+la valeur fautive (`22P02 invalid input syntax for type …: "…"`) ; les entrées étant validées par
+Zod avant le store, ce cas ne porte pas de texte libre. Les erreurs non Drizzle ne sont pas
+couvertes par cette tranche (test existant `app.spec.ts` « masque le détail… » inchangé).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-17 20:23, 5 failed / 3119 total ; 1 fichier en échec, 95 réussis ; 3114 existants verts).
+Nature : 5 × `AssertionError` — `expected '…' not to contain 'code du portail : 4471'` /
+`'allergie sévère aux arachides'` (le `message`, la `stack` et `params` du `DrizzleQueryError`
+journalisé contiennent les valeurs) et `expected [ [ 'Erreur non gérée', { …(3) } ] ] to deeply
+equal …` (l'erreur brute est journalisée) ; la réponse 500 exacte passe déjà. Aucune erreur de
+harnais. Typecheck serveur, `eslint` et `prettier --check` du fichier verts ; grep d'archéologie
+vide.
+
+#### Point 3 — mention d'information (CA12)
+
+Correctif de revue, décision du 2026-11-17 : la messagerie part avant `/confidentialite`, avec la
+mention de CA12 sur la page « Messages » seule (aucun test sur la page de conversation). Fichier :
+`src/app/features/messages/ui/conversations-page.spec.ts`, nouveau `describe('mention
+d’information')` (constante `NOTICE` = texte exact de CA12, apostrophes typographiques `’`, espaces
+simples avant les deux-points). La mention est cherchée par son texte normalisé (espaces repliés),
+sur l'élément le plus profond qui le porte entier : le découpage en balises reste libre.
+
+- **affiche la mention au texte exact sous le titre, avant le contenu : liste affichée / aucune
+  conversation / échec de lecture** (`it.each`) — texte normalisé égal à `NOTICE` ; la mention suit
+  le `h1` « Messages » et précède la région de statut, donc tout le contenu d'état.
+- **affiche la mention sous le titre dès le chargement** — même placement avant la réponse, statut
+  « Chargement des conversations… ».
+- **ne porte ni lien ni bouton de fermeture, et ne se cache ni à l’écran ni aux lecteurs d’écran** —
+  aucun lien dans la mention ; aucun bouton dans la section (liste sans page suivante) ; ni elle ni
+  un ancêtre ne porte `aria-hidden="true"`, `hidden` ou `.sr-only`.
+- **n’a aucune violation axe avec la mention, liste affichée** — mention présente, `axe` (WCAG 2.2
+  AA, contraste exclu comme ailleurs) sans violation ; les 4 tests axe existants (chargement, liste,
+  vide, échec) couvriront la mention dès qu'elle existe.
+
+Sweeps : aucun test existant n'énumère les paragraphes ni le texte complet de la section ; seul
+comptage de boutons de la section : « Afficher plus » via `more()`, intact. Aucun état seedé ni
+constante touchés.
+
+Tous les tests de ce point échouent à ce stade (RED confirmé via `pnpm run test` le 2026-11-17
+20:32, 6 failed / 3006 total ; 1 fichier en échec, 132 réussis ; 3000 existants verts). Nature :
+6 × `TestingLibraryElementError` « Unable to find an element with the text » sur la mention
+absente, levée par la requête de la mention avant toute autre assertion ; aucune erreur de
+harnais. `tsc -p tsconfig.spec.json`, `eslint` et `prettier` du fichier verts ; grep d'archéologie
+vide.
+
 ## Journal des tranches
 
 - **Tranche 2 — écrire à un co-membre et relire la conversation (serveur)** : GREEN 2913 passed / 2913 total · refactor : aucun.
@@ -1902,8 +2004,42 @@ construction attendu (`Could not resolve "./message-confirmations"`). Serveur no
   reste défilante (état antérieur, non aggravé) ; section « Messagerie interne » de la politique non
   écrite (reportée avec la tranche 1) ; `/groupes` ne réagit toujours pas à la déconnexion (hors
   périmètre, signalé par qa).
+- **Correctifs de revue (tranche 9bis, points 1 à 3)** : GREEN front 3006 passed / 3006 total, serveur 3119 passed / 3119 total · refactor : aucun.
+  Aucun test, harnais ni configuration de test modifié (empreintes SHA-256 de 284 fichiers identiques
+  avant et après les gates). Point 1 : `OpenOutcome` et `UnreadBadge` privés (aucun import hors de
+  leur fichier, `grep -rlw` sur `src`, `server`, `scripts`). Point 2 : `onError` journalise
+  `{ method, path, error: loggable(error) }` ; un `DrizzleQueryError` (import `drizzle-orm`) est
+  réduit à `{ name, query, cause: { name, code?, message } }` ; une erreur qui en porte un dans sa
+  `cause` ou ses `errors` (`AggregateError`) est projetée en `{ name, message, errors?, cause? }`
+  sans `stack`, récursivement ; toute autre erreur reste journalisée telle quelle (stack et
+  propriétés utiles au diagnostic — `uploads.spec.ts` « signale l’échec de la libération… » exige
+  les erreurs d’origine dans `errors`, rouge au premier passage avec une projection générale).
+  Risque résiduel : un `NeonDbError` levé hors de Drizzle garderait son `detail` (aucun appel direct
+  au pilote dans `server/`) ; un message Postgres peut citer une valeur (cas noté par qa). Point 3 :
+  mention de CA12 en `<p>` sous le `h1`, avant la région de statut, hors du `@switch`, `text-zinc-300`
+  sur fond `#141414` (contraste ≈ 13:1). `pnpm run check:quick` vert ; bundle initial 605,82 kB
+  (inchangé) ; chunk `messages-routes` 35,85 kB (+0,41 kB, la mention), lazy.
 
 ## Verify
+
+### Correctifs de revue — mention d’information (2026-11-17)
+
+**Verdict : PASS** (rendu et console). Surface restructurée : `/messages` (mention CA12).
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; front `ng serve --port 4201` avec un proxy `/api` → 3001 (fichier temporaire
+hors dépôt) ; compte de test créé par `POST /api/auth/sign-up/email`, vérifié par le lien journalisé ;
+navigateur intégré sur `/messages` (aucune conversation).
+
+| #   | Action               | Attendu                                        | Observé                                                                                                                                                                |
+| --- | -------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `/messages`, 1280 px | mention sous le titre, avant l’état, sans lien | `<p>` suivant le `h1`, suivi de la région `status` ; 0 lien ; ni `aria-hidden`, ni `hidden`, ni `sr-only` ; 14 px, zinc-300 sur `rgb(20, 20, 20)` ; `scrollWidth` 1280 |
+| 2   | `/messages`, 375 px  | mention lisible, aucun débordement             | `<p>` de 16 à 359 px, `scrollWidth` 375, texte normalisé de 341 caractères                                                                                             |
+
+Captures : `/messages` à 1280 px et à 375 px (mention puis « Vous n’avez encore aucune
+conversation… »). Console : navigateur, 0 message ; API : 0 ligne `error` / `exception`. Arrêt :
+groupes de processus tués, `ss -ltnp` sans écouteur sur 3000 / 3001 / 4200 / 4201.
 
 ### Tranche 9 — supprimer un message et finitions (2026-11-17)
 
@@ -2180,3 +2316,87 @@ content-type: application/json
 
 Console serveur propre : 0 ligne `error` / `exception` / « Erreur non gérée » dans le journal du
 processus. Serveur arrêté ensuite, ports 3000 / 3001 / 4200 / 4201 libres (`ss -ltnp`).
+
+## Review code
+
+Revue de gate du 2026-11-17, diff `main...HEAD` (`3770c02` → `719f92d`, tranches 2 à 9). Périmètre
+déclaré : tranche 1 (`/confidentialite`) et section « Messagerie interne » de la politique **hors
+de cette PR**.
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `pnpm run check:quick` exit 0 (icônes, format, `tsc` app + spec + serveur, `eslint .` sans sortie, `ng test` 3000 / 3000 sur 133 fichiers, `test:server:quick` 2444 passés + 587 ignorés, `ng build`, fonction Vercel `/api/health` 200) ; `pnpm run test:server` complet exit 0, 3114 / 3114 sur 95 fichiers (PGlite compris, 338 s). Cache : le diff ne touche aucun système de cache ; build complet relancé par la gate.
+**Checks mécaniques** : `22 hit(s) — securite immutabilite altitude presenter` (lancé avec `--zoneless --immutability --archaeology <motif du profil> --page-suffix -page.ts`). `securite` : `server/app.ts:172` `console.log` du journal de requêtes, hors hunks du diff, déjà porteur d'un `guardrail-allow` → levé. `immutabilite` × 17 : tous des `.sort()` / `.reverse()` / `push` sur un tableau neuf (`filter`/`map`/copie) ou local à un harnais de test → levés. `archeologie`, `export-default`, `effect-nu`, `zoneless-helpers`, `tests-interdits` : 0. `altitude` / `presenter` : advisory, ci-dessous.
+**Warnings de gate** : (b) « Not implemented: HTMLCanvasElement's getContext() » (jsdom, `canvas-image-encoder` / `sound.service`, fichiers hors diff) — pré-existant, informatif. Aucun warning de lint, de typecheck ni de budget de build.
+**Rendu compilé** : ✅ — aucun composant à sélecteur attribut créé ni modifié ; seul fichier `shared/ui/**` touché : sprite généré (`icons:check` vert) ; chunk `messages-routes` 35,44 kB, lazy, absent des fichiers initiaux.
+**Preuve de verify runtime** : ✅ — sections `## Verify` T6 à T9 complètes (steps, PASS, captures, console 0 erreur JS), cohérentes avec les surfaces du diff (menu, `/messages`, `/messages/:id`, `/messages/ecrire/:id`, page de groupe, `/compte`) ; T2 à T5 pour l'API. Non rejouée. Exécuté en plus par la revue : `scripts/purge-expired-messages.mts` sans `DATABASE_URL` (refus, exit 1) et vers `postgresql://…@127.0.0.1:9` fermé (exit 1, ni mot de passe ni URL dans la sortie) — aucune base réelle ; `ss -ltnp` : aucun écouteur 3000 / 3001 / 4200 / 4201.
+**Score de mutation** : N/A (profil sans outil — `Commande de mutation` à câbler)
+**Conventions Angular 20+** : ❌ (point 1)
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ❌ (point 2)
+**Alignement spec** : ❌ (points 3 et 4 : CA8 texte, CA11, tolérance de poids)
+
+**Confidentialité — vérifié** : lecture, liste, marquage et suppression filtrés par
+`user_low = $u OR user_high = $u` dans la même instruction ; 404 unique (`notFound`) pour inconnue,
+d'autrui et id non UUID ; 422 `RECIPIENT_UNAVAILABLE` unique ; groupe commun dans l'instruction
+même (`INSERT … SELECT … FROM mine JOIN theirs` pour l'ouverture, `INSERT … SELECT … FROM
+conversations WHERE participant AND EXISTS(…)` pour l'envoi) : aucun TOCTOU ; expéditeur pris du
+`Viewer` seul ; citations résolues par `listVisibleAmong(ids, listScopeOf(lecteur))`, variante
+`unavailable` sans id ni titre ni photo ; aucune route `/api/admin/**` sur les messages
+(`admin-message-access.spec.ts`) ; journal de requêtes : chemins à identifiants seulement.
+**Base — vérifié** : `0012` = deux `CREATE TABLE` + FK `CASCADE` + index, aucun `ALTER`/`DROP` sur
+l'existant, `CHECK` `COLLATE "C"` conservé ; unicité de la paire ; liste, non-lus, marquage,
+suppression en une instruction (épinglés par journal d'instructions), purge en deux ; seuils `lt`
+stricts ; `eraseParticipant` + cascade des deux côtés. **Exploitation — vérifié** : script sans
+dotenv, URL et mot de passe masqués (prouvé ci-dessus), sortie = comptes seuls ; workflow
+`cron 17 3 * * *`, `environment: production`, `DATABASE_URL_UNPOOLED`, `contents: read`, actions
+épinglées par SHA, `timeout-minutes: 10`. L'environnement GitHub `production` n'a **aucune règle de
+protection** (`gh api …/environments/production` : `protection_rules: []`) : le cron ne restera pas
+bloqué sur une approbation.
+
+**Tests notables** :
+
+- ✨ `src/app/features/messages/unread-messages.store.spec.ts:307` — oracle `[0, 0]` corrigé au GREEN et prouvé discriminant par mutation (`PendingTasks.add()` réinjecté → rouge) : correction légitime, pas un affaiblissement. Idem T7 (`PlatformNavigation`, mutation `replaceUrl` retirée → rouge), T2 (`CHECK` en égalité exacte, plus strict ; `NULLS FIRST` optionnel = défaut de `DESC` omis par `pg_get_indexdef`), T3 (`z.looseObject` du schéma de lecture du harnais : le `z.object` effaçait les champs comparés), T9 (focus : présence → égalité avec `document.activeElement`, plus strict).
+- ✨ `server/messages/admin-message-access.spec.ts` — énumère les routes `/api/admin/**` réelles et cherche le texte secret dans chaque réponse : résiste à l'ajout d'une route.
+- ✨ `server/message-store.spec.ts:874-933` — absence de N+1 épinglée par le nombre d'instructions, pas par la forme du SQL.
+
+**Altitude composant** (advisory, non bloquant) :
+
+- ⚠️ `src/app/components/navbar/navbar.ts` — 306 LOC / 205 l. de template, déjà au-dessus avant le diff, le diff y ajoute ~10 lignes et un état « icônes seules de `md` à `2xl` » — candidats découpe : barre d'actions connectée (`<app-account-actions>` : création, messages, compte, déconnexion), rangée d'onglets.
+- `message-composer.ts`, `recipe-picker-dialog.ts` (signal `presenter`) : dérivations = état de formulaire (erreur, compteur, `describedBy`), glue légitime ; rien à sortir.
+
+**Duplication / dérivation** (advisory) :
+
+- ⚠️ `src/app/features/messages/ui/message-composer.ts:31` `BODY_MAX = 1000` recopie `MESSAGE_BODY_MAX` (`src/app/core/models/message.model.ts:4`, privé) : un changement de borne laisserait le compteur `n/1000` faux. Remède : exporter la constante du modèle (second consommateur réel) et l'importer.
+- ⚠️ `src/app/features/messages/ui/secondary-button.ts` identique octet pour octet à `features/groups/ui/secondary-button.ts` (assumé au journal T6) — candidat `shared/ui`.
+- `fold` exporté de `features/recipes/domain/catalog-filter.ts` vers `features/messages/domain/` : aucune frontière du profil violée (domaine → domaine, pur, sans `@angular`), et la messagerie importe déjà `account/ui` / `auth/ui` ; mais le précédent de la même spec (`relative-time` → `core/time` au second consommateur) suggérait `core/text/fold.ts`. Non bloquant.
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : code `continu` (Vercel) ; `0012` **irréversible** une fois en prod (additive, l'ancien code ignore les tables) · monitoring : Vercel Observability « à mettre en place » → une régression qui franchit les gates n'est signalée que par un utilisateur.
+- ⚠️ `.github/workflows/messages-retention.yml` — purge quotidienne en production : effacement définitif, aucun revert ne restaure les messages purgés ; seuils testés en pur et en PGlite, mais script et workflow jamais exécutés contre Postgres (driver HTTP Neon) avant le premier `workflow_dispatch` post-fusion.
+- ⚠️ Fusion avant application de `0012` en prod ⇒ toutes les routes de messagerie en 500 et cron rouge chaque nuit ; l'environnement `production` n'a pas de `deployment_branch_policy` : tout titulaire de droits d'écriture peut lancer le workflow depuis n'importe quelle branche (dette commune aux workflows `db-*`).
+- Course purge / envoi (conversation vide de plus de 24 h supprimée pendant un envoi à 03:17) → 500 isolé ; course déconnexion / reconnexion d'un autre compte pendant une relecture de la pastille → compte de l'ancien compte affiché jusqu'à 10 min. Négligeables.
+- non couvert par les gates : envoi réel par le driver HTTP Neon (PGlite seulement), comportement du `schedule:` GitHub.
+
+**CA8 / CA11 et RGPD — avis demandé** : techniquement, la messagerie peut partir sans la tranche 1 :
+aucune dépendance de code. Au regard de la spec, non : CA8 exige que la politique mentionne la
+messagerie et sa durée, CA11 la page elle-même ; la spec 015 n'est donc **pas terminée** par cette
+PR. Au regard du RGPD (art. 12 et 13 : informer au moment de la collecte, durée de conservation
+comprise), l'application traite déjà des données sans politique publiée (manque pré-existant, que la
+tranche 1 comble) ; ouvrir la messagerie ajoute un traitement de **correspondance privée** sans
+information, ce qui aggrave ce manquement — risque juridique et de confiance, pas un défaut de code.
+Ce n'est pas à la revue de trancher : décision de l'utilisateur, à consigner (point 3).
+
+**Points à corriger** :
+
+1. `server/messages/message-store.ts:83` (`export type OpenOutcome`) et `src/app/features/messages/domain/unread-badge.ts:3` (`export type UnreadBadge`) — exportés sans aucun consommateur hors de leur fichier (vérifié par `grep -rlw` sur `src`, `server`, `scripts`), contrairement au précédent de la tranche 5 (`MessageId`, `MessageRemovalOutcome` rendus privés). Correction : retirer `export` (les signatures exportées restent valides en TypeScript).
+2. `server/app.ts:409` — `onError` journalise l'erreur entière ; un `DrizzleQueryError` porte dans son **message** `Failed query: … params: …`, donc le **texte du message privé** (et l'identifiant de recette citée) dès qu'un `POST /api/conversations/:id/messages` échoue côté base. Le § 9 juge ce cas « improbable » (violation de `CHECK`) ; or une simple erreur de connexion Neon produit ce format (reproduit par la revue sur le script de purge : `Error: Failed query: … params: 2025-11-17T19:10:20.707Z`). Contredit le § 4 « Journaux » et la promesse d'aucun accès hors des participants. Correction attendue (petite, globale, profite aussi aux commentaires) : journaliser `name`, la requête sans `params` et la `cause` (message du driver), jamais `params` ; test de régression : une route de messagerie dont le store lève une erreur de requête paramétrée → `console.error` espionné ne contient pas le corps envoyé. À défaut, acceptation explicite de l'utilisateur consignée au § 9 avec l'analyse corrigée.
+3. `## Description` CA8 (texte) et CA11 — non satisfaits par cette PR. Avant fusion : décision explicite de l'utilisateur, consignée dans la spec — (a) attendre la tranche 1 et la section « Messagerie interne », ou (b) fusionner maintenant en assumant le risque RGPD ci-dessus, la tranche 1 suivant au plus vite ; la revue recommande (a), ou au minimum en (b) une mention informative dans l'espace Messages (conservation un an, effacement avec le compte, aucun accès de l'administration, pas de chiffrement de bout en bout), qui n'exige aucune des valeurs du § 10 — à faire spécifier, pas improviser.
+4. Bundle initial 605,82 kB (mesuré par la revue) contre 602,55 kB sur `main` (journal T5) et 602,49 kB au plan : **+3,27 kB** (+3,33 kB vs plan), au-delà de la tolérance de 3 kB du § 6, dont le plan dit « au-delà, remonter avant de continuer » ; le dépassement vient des utilitaires Tailwind du menu compact (T9, +0,37 kB), non du chunk lazy. Correction : acceptation explicite de l'utilisateur consignée au § 6 (le dépassement est faible et justifié), ou retour sous 3 kB.
+
+**Reste avant fusion, hors code** : `ADR-0020` passe de « proposé » à « accepté » ; `0012` répétée sur
+branche Neon jetable (`db-migrate`, cible `repetition`, purger d'abord les `preview/*` des PR
+fusionnées), puis appliquée en production **avec l'accord de l'utilisateur et avant fusion** ; après
+fusion, premier `workflow_dispatch` de `messages-retention` et sortie relue (attendu
+`{"purged":{"messages":0,"conversations":0}}` ou des comptes seuls).

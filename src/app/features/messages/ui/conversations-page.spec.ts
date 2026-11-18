@@ -27,6 +27,8 @@ const READ_FAILED = 'Vos conversations n’ont pas pu être chargées.';
 const EMPTY =
   'Vous n’avez encore aucune conversation. Écrivez à un membre depuis la page d’un de vos groupes.';
 const MORE = 'Afficher plus de conversations';
+const NOTICE =
+  'Vos messages sont privés : seuls vous et votre correspondant pouvez les lire. Ils sont conservés un an puis effacés automatiquement, et supprimés avec votre compte. L’administration du site n’y a pas accès depuis l’application. Ils ne sont pas chiffrés de bout en bout : la personne qui exploite le site peut techniquement y accéder en base.';
 const SERVICE_DOWN = 'Erreur : Le service est indisponible. Réessayez plus tard.';
 
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
@@ -379,6 +381,79 @@ describe('ConversationsPage — /messages', () => {
       const violations = await axeViolations(app.root);
 
       expect(normalized(app.section().getByRole('alert'))).toBe(READ_FAILED);
+      expect(violations).toEqual([]);
+    });
+  });
+
+  describe('mention d’information', () => {
+    const noticeIn = (region: HTMLElement): HTMLElement =>
+      within(region).getByText(
+        (_, element) =>
+          element !== null &&
+          normalized(element) === NOTICE &&
+          Array.from(element.children).every((child) => normalized(child) !== NOTICE),
+      );
+
+    const placementOf = (region: HTMLElement) => {
+      const notice = noticeIn(region);
+      const title = within(region).getByRole('heading', { level: 1, name: 'Messages' });
+      const status = within(region).getByRole('status');
+      return {
+        text: normalized(notice),
+        afterTitle: title.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
+        beforeContent: notice.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING,
+      };
+    };
+
+    const underTitle = {
+      text: NOTICE,
+      afterTitle: Node.DOCUMENT_POSITION_FOLLOWING,
+      beforeContent: Node.DOCUMENT_POSITION_FOLLOWING,
+    };
+
+    it.each([
+      { état: 'liste affichée', reply: serving([CLEO]) },
+      { état: 'aucune conversation', reply: serving([]) },
+      { état: 'échec de lecture', reply: serverDown },
+    ])(
+      'affiche la mention au texte exact sous le titre, avant le contenu : $état',
+      async ({ reply }) => {
+        const { region } = await openConversations(reply);
+
+        expect(placementOf(region())).toEqual(underTitle);
+      },
+    );
+
+    it('affiche la mention sous le titre dès le chargement', async () => {
+      const app = withConversations(await startAccountApp('/messages', ANA_SESSION, [CLOCK]));
+      const first = await app.pending(isConversationsRead());
+      TestBed.tick();
+
+      const whileLoading = placementOf(app.region());
+      const statusText = normalized(app.section().getByRole('status'));
+      first.flush(aConversationListPage());
+      await app.settle();
+
+      expect(statusText).toBe(LOADING);
+      expect(whileLoading).toEqual(underTitle);
+    });
+
+    it('ne porte ni lien ni bouton de fermeture, et ne se cache ni à l’écran ni aux lecteurs d’écran', async () => {
+      const { region, section } = await openConversations(serving([CLEO]));
+
+      const notice = noticeIn(region());
+
+      expect(within(notice).queryAllByRole('link')).toEqual([]);
+      expect(section().queryAllByRole('button')).toEqual([]);
+      expect(notice.closest('[aria-hidden="true"], [hidden], .sr-only')).toBeNull();
+    });
+
+    it('n’a aucune violation axe avec la mention, liste affichée', async () => {
+      const { root, region } = await openConversations(serving([CLEO]));
+
+      const violations = await axeViolations(root);
+
+      expect(normalized(noticeIn(region()))).toBe(NOTICE);
       expect(violations).toEqual([]);
     });
   });

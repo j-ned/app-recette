@@ -8,6 +8,7 @@ import { aPasswordAccount } from '../testing/linked-account.builder';
 import { deviceSessions, linkedAccounts } from '../testing/security-http';
 import { spriteIconsIn } from '../../../shared/ui/icon/testing/sprite-icons';
 import { aGroupSummary, groupsList } from '../../groups/testing/groups-http';
+import { conversationsArrival } from '../../messages/testing/messages-http';
 
 const SIGN_OUT = { method: 'POST', url: '/api/auth/sign-out' };
 
@@ -211,6 +212,7 @@ describe('AccountPage — /compte', () => {
       'Mes recettes',
       'Mes favoris',
       'Mes groupes',
+      'Messages',
       'Administration',
     ]);
     expect(admin.getAttribute('href')).toBe('/admin');
@@ -224,23 +226,29 @@ describe('AccountPage — /compte', () => {
     const { main } = await openAccountApp('/compte/informations');
     const nav = within(main().getByRole('navigation', { name: 'Rubriques du compte' }));
 
-    const links = ['Informations', 'Sécurité', 'Mes recettes', 'Mes favoris', 'Mes groupes'].map(
-      (name) => nav.getByRole('link', { name }),
-    );
+    const links = [
+      'Informations',
+      'Sécurité',
+      'Mes recettes',
+      'Mes favoris',
+      'Mes groupes',
+      'Messages',
+    ].map((name) => nav.getByRole('link', { name }));
 
-    expect(nav.getAllByRole('link')).toHaveLength(5);
+    expect(nav.getAllByRole('link')).toHaveLength(6);
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/compte/informations',
       '/compte/securite',
       '/compte/recettes',
       '/compte/favoris',
       '/groupes',
+      '/messages',
     ]);
     expect(
       links.map((link) =>
         Array.from(link.querySelectorAll('svg')).map((icon) => icon.getAttribute('aria-hidden')),
       ),
-    ).toEqual([['true'], ['true'], ['true'], ['true'], ['true']]);
+    ).toEqual([['true'], ['true'], ['true'], ['true'], ['true'], ['true']]);
   });
 
   it('mène à Mes groupes depuis la rubrique du compte, avec son icône', async () => {
@@ -254,5 +262,18 @@ describe('AccountPage — /compte', () => {
 
     expect(router.url).toBe('/groupes');
     expect(main().getByRole('heading', { level: 1, name: 'Mes groupes' })).toBeTruthy();
+  });
+
+  it('mène à Messages depuis la rubrique du compte, avec son icône', async () => {
+    const { main, router, respond } = await openAccountApp('/compte/informations');
+    const nav = within(main().getByRole('navigation', { name: 'Rubriques du compte' }));
+    const messages = nav.getByRole('link', { name: 'Messages' });
+    expect(spriteIconsIn(messages)).toEqual(['chat-circle']);
+
+    await userEvent.click(messages);
+    await respond(conversationsArrival([]));
+
+    expect(router.url).toBe('/messages');
+    expect(main().getByRole('heading', { level: 1, name: 'Messages' })).toBeTruthy();
   });
 });

@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from 'drizzle-orm';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -24,6 +25,8 @@ import type { FavoriteStore } from './favorites/favorite-store.js';
 import type { CommentStore } from './feedback/comment-store.js';
 import { feedbackRoutes } from './feedback/feedback-routes.js';
 import { groupRoutes } from './groups/group-routes.js';
+import { messageRoutes } from './messages/message-routes.js';
+import type { MessageStore } from './messages/message-store.js';
 import { GroupIdSchema, type GroupStore } from './groups/group-store.js';
 import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
@@ -56,6 +59,7 @@ export interface AppDeps {
   readonly votes: VoteStore;
   readonly comments: CommentStore;
   readonly groups: GroupStore;
+  readonly messages: MessageStore;
   readonly securityLog: SecurityLog;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;
@@ -76,6 +80,8 @@ const GROUP_CREATIONS_PER_MINUTE = 5;
 const GROUP_INVITES_PER_MINUTE = 10;
 /** Partagé par l'aperçu et l'adhésion : borne l'essai de jetons depuis une IP. */
 const GROUP_JOINS_PER_MINUTE = 10;
+/** Partagé par l'ouverture d'une conversation et l'envoi : borne aussi le sondage d'identifiants. */
+const MESSAGES_PER_MINUTE = 30;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -104,6 +110,43 @@ function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolea
 
 function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
+}
+
+function driverCause(cause: Error): Readonly<{ name: string; code?: string; message: string }> {
+  const code = 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined;
+  return { name: cause.name, ...(code === undefined ? {} : { code }), message: cause.message };
+}
+
+function nestedErrors(error: Error): readonly unknown[] {
+  const errors: readonly unknown[] = error instanceof AggregateError ? error.errors : [];
+  return error.cause === undefined ? errors : [...errors, error.cause];
+}
+
+function carriesQueryError(error: unknown): boolean {
+  if (error instanceof DrizzleQueryError) return true;
+  return error instanceof Error && nestedErrors(error).some(carriesQueryError);
+}
+
+// Le message et la stack d'un DrizzleQueryError recopient ses params, et la cause du pilote peut
+// citer la ligne fautive dans `detail` : il n'est journalisé que par des champs choisis, y compris
+// imbriqué dans une autre erreur ; toute autre erreur reste journalisée telle quelle.
+function loggable(error: unknown): unknown {
+  if (error instanceof DrizzleQueryError) {
+    return {
+      name: 'DrizzleQueryError',
+      query: error.query,
+      ...(error.cause === undefined ? {} : { cause: driverCause(error.cause) }),
+    };
+  }
+  if (!(error instanceof Error) || !carriesQueryError(error)) return error;
+  return {
+    name: error.name,
+    message: error.message,
+    ...(error instanceof AggregateError
+      ? { errors: (error.errors as readonly unknown[]).map(loggable) }
+      : {}),
+    ...(error.cause === undefined ? {} : { cause: loggable(error.cause) }),
+  };
 }
 
 /** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
@@ -383,6 +426,11 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  app.route(
+    '/api',
+    messageRoutes({ ...deps, messageLimit: limit('message', MESSAGES_PER_MINUTE), writeLimit }),
+  );
+
   const adminLimit = limit('admin', ADMIN_REQUESTS_PER_MINUTE);
   app.route('/api/admin', adminRoutes({ ...deps, adminLimit, adminAudit: adminAudit(deps) }));
   app.route(
@@ -396,7 +444,11 @@ export function createApp(deps: AppDeps) {
     if (error instanceof HTTPException) {
       return problem(c, { title: error.message || 'Requête refusée', status: error.status });
     }
-    console.error('Erreur non gérée', { path: c.req.path, method: c.req.method, error });
+    console.error('Erreur non gérée', {
+      method: c.req.method,
+      path: c.req.path,
+      error: loggable(error),
+    });
     return problem(c, { title: 'Erreur interne', status: 500 });
   });
 

@@ -13,6 +13,7 @@ import { createAuth } from '../auth/auth.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleUploadStore } from '../db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
@@ -26,6 +27,7 @@ import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-
 import { R2Failure } from '../images/image-storage.js';
 import { createPhotoLibrary, type PhotoLibrary } from '../images/photo-library.js';
 import { createInMemoryUploadStore, type UploadStore } from '../images/upload-store.js';
+import { createInMemoryMessageStore, type MessageStore } from '../messages/message-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 import { CookieJar, setCookies } from '../testing/cookies.js';
@@ -42,6 +44,13 @@ import {
   joinWith,
   jsonRequest,
 } from '../testing/groups.js';
+import {
+  conversationListPath,
+  conversationMessagesPath,
+  openConversation,
+  sendMessage,
+  unreadMessagesPath,
+} from '../testing/messages.js';
 import { aCreateRecipeInput } from '../testing/recipe-builder.js';
 import { RecordingEmailSender } from '../testing/recording-email-sender.js';
 import { RecordingSecurityLog } from '../testing/recording-security-log.js';
@@ -87,6 +96,7 @@ const CreatedRecipeSchema = z.object({ id: z.string() });
 const GroupPageIdsSchema = z.object({ items: RecipeIdsSchema });
 const FavoritesBodySchema = z.object({ recipeIds: z.array(z.string()) });
 const TotpUriSchema = z.object({ totpURI: z.string().startsWith('otpauth://totp/') });
+const ConversationIdsSchema = z.object({ items: z.array(z.looseObject({ id: z.string() })) });
 
 interface DeletionHarness extends TestApp {
   readonly db: AppDatabase | null;
@@ -102,7 +112,10 @@ async function pgliteHarness(): Promise<DeletionHarness> {
   const feedback = drizzleFeedback(db);
   const groups = createDrizzleGroupStore(db, (work) => db.transaction(work));
   return {
-    ...assemble({ kind: 'drizzle', db }, { recipes, favorites, groups, ...feedback }),
+    ...assemble(
+      { kind: 'drizzle', db },
+      { recipes, favorites, groups, messages: createDrizzleMessageStore(db), ...feedback },
+    ),
     db,
     dispose: () => client.close(),
   };
@@ -112,7 +125,16 @@ function memoryHarness(): Promise<DeletionHarness> {
   const { store: recipes, groups } = createInMemoryRecipesAndGroups();
   const favorites = createInMemoryFavoriteStore(recipes);
   return Promise.resolve({
-    ...assemble({ kind: 'memory' }, { recipes, favorites, groups, ...memoryFeedback(recipes) }),
+    ...assemble(
+      { kind: 'memory' },
+      {
+        recipes,
+        favorites,
+        groups,
+        messages: createInMemoryMessageStore(groups),
+        ...memoryFeedback(recipes),
+      },
+    ),
     db: null,
     dispose: () => Promise.resolve(),
   });
@@ -124,6 +146,7 @@ interface AccountData {
   readonly comments: CommentStore;
   readonly votes: VoteStore;
   readonly groups: GroupStore;
+  readonly messages: MessageStore;
   readonly photos?: PhotoLibrary;
 }
 
@@ -161,6 +184,7 @@ function assemble(
     votes: ports.votes,
     comments: ports.comments,
     groups: ports.groups,
+    messages: ports.messages,
     importRecipe: () => Promise.reject(new Error('import hors sujet')),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,
@@ -441,6 +465,34 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
       (await third.request(invitationPreviewPath, jsonRequest('POST', { token: aloneLink })))
         .status,
     ).toBe(404);
+  });
+
+  it('supprimer son compte efface ses conversations pour les deux participants, sans toucher à celles des autres', async () => {
+    const session = await openSession(harness, ana);
+    const other = await openSession(harness, bob);
+    const third = await openSession(harness, cleo);
+    const family = await createGroup(session, aCreateGroupInput({ name: 'Famille Martin' }));
+    const familyLink = await issueLink(session, family);
+    await joinWith(other, familyLink);
+    await joinWith(third, familyLink);
+    const withCleo = await openConversation(session, third.userId);
+    await sendMessage(session, withCleo, 'Ana à Cléo');
+    await sendMessage(third, withCleo, 'Cléo à Ana');
+    const between = await openConversation(other, third.userId);
+    await sendMessage(other, between, 'Bob à Cléo');
+
+    const res = await deleteAccount(session, { password: ana.password });
+
+    expect(res.status).toBe(200);
+    const listed = ConversationIdsSchema.parse(
+      await (await third.request(conversationListPath())).json(),
+    );
+    expect(listed.items.map(({ id }) => id)).toEqual([between]);
+    expect((await third.request(conversationMessagesPath(withCleo))).status).toBe(404);
+    expect(await (await third.request(unreadMessagesPath)).json()).toEqual({
+      count: 1,
+      more: false,
+    });
   });
 
   it('supprimer son compte d’autrice de recettes de groupe efface ses recettes et laisse au groupe transmis celle d’un autre membre', async () => {
@@ -758,6 +810,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
           recipes,
           favorites,
           groups,
+          messages: createInMemoryMessageStore(groups),
           ...memoryFeedback(recipes),
         },
         createInMemoryUploadStore(),
@@ -777,6 +830,7 @@ const photoHarnesses: Record<string, () => Promise<PhotoDeletionHarness>> = {
           recipes: createDrizzleStore(db, (work) => db.transaction(work)),
           favorites: createDrizzleFavoriteStore(db),
           groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
+          messages: createDrizzleMessageStore(db),
           ...drizzleFeedback(db),
         },
         createDrizzleUploadStore(db),

@@ -26,6 +26,9 @@ import { aCreateRecipeInput, aRecipe } from './features/recipes/testing/recipe.b
 import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
 import { answerAccountFavorites } from './features/favorites/testing/favorites-http';
+import { anUnreadCount, isUnreadMessagesRead } from './features/messages/testing/messages-http';
+import { UnreadMessagesGateway } from './features/messages/domain/unread-messages.gateway';
+import { HttpUnreadMessagesGateway } from './features/messages/infra/http-unread-messages.gateway';
 import { ImageEncoder } from './features/uploads/domain/image-encoder';
 import { ImageUploadGateway } from './features/uploads/domain/image-upload.gateway';
 import { FakeImageEncoder } from './features/uploads/testing/fake-image-encoder';
@@ -48,6 +51,7 @@ describe('App', () => {
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
         { provide: AuthGateway, useClass: HttpAuthGateway },
         { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+        { provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway },
       ],
     }).compileComponents();
   });
@@ -93,6 +97,7 @@ const bootAppAt = async (url: string, sessionBody: object | null) => {
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      { provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway },
       { provide: ImageUploadGateway, useValue: new StubImageUploadGateway() },
       { provide: ImageEncoder, useValue: new FakeImageEncoder() },
     ],
@@ -124,6 +129,7 @@ const startAppAt = async (
       req.flush(served);
     }
     for (const req of httpMock.match(GROUPS)) req.flush([]);
+    for (const req of httpMock.match(isUnreadMessagesRead)) req.flush(anUnreadCount());
     await answerAccountFavorites(httpMock);
   };
   await answerCatalogue();
@@ -643,6 +649,7 @@ describe('App — un visiteur qui veut ajouter une recette', () => {
     const reloads = httpMock.match(LIST);
     for (const req of reloads) req.flush(catalogue);
     for (const req of httpMock.match(GROUPS)) req.flush([]);
+    for (const req of httpMock.match(isUnreadMessagesRead)) req.flush(anUnreadCount());
     await fixture.whenStable();
 
     expect(reloads).toHaveLength(1);
@@ -717,6 +724,7 @@ describe('App — accueil pendant le chargement du catalogue', () => {
     TestBed.tick();
     const respond = async (body: readonly object[]): Promise<void> => {
       booted.httpMock.expectOne(LIST).flush(body);
+      for (const req of booted.httpMock.match(isUnreadMessagesRead)) req.flush(anUnreadCount());
       await answerAccountFavorites(booted.httpMock);
       await booted.fixture.whenStable();
     };

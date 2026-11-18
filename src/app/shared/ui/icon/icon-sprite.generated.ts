@@ -5,6 +5,8 @@ export type IconName =
   | 'caret-down'
   | 'caret-left'
   | 'caret-right'
+  | 'chat-circle'
+  | 'chat-circle-fill'
   | 'check-circle-fill'
   | 'check-fill'
   | 'device-mobile'
@@ -37,4 +39,4 @@ export type IconName =
   | 'warning-fill'
   | 'warning-octagon-fill'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.eeb4de20dc17.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.42980f7033a4.svg';

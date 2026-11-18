@@ -9,6 +9,7 @@ import {
 import { type UserId, UserIdSchema } from '../auth/auth-service.js';
 // Import de type seul : `recipe-audience` lit `GroupIdSchema` ici, une valeur importée en retour ferait un cycle.
 import type { GroupDirectory, GroupRecipeRelease } from '../recipes/recipe-audience.js';
+import type { CoMembership } from '../messages/message-store.js';
 import {
   decideCreation,
   decideJoin,
@@ -175,8 +176,10 @@ const NO_GROUP_RECIPES: GroupRecipeRelease = { privatize: () => undefined };
 /** Store de développement et de test ; la prod utilise le store Drizzle. Sans `release`, aucune recette à rendre privée. */
 export function createInMemoryGroupStore(
   release: GroupRecipeRelease = NO_GROUP_RECIPES,
-): GroupStore & GroupDirectory {
+): GroupStore & GroupDirectory & CoMembership {
   let groups: readonly GroupRecord[] = [];
+  // Jamais oubliés : le nom d'un ancien co-membre reste celui de la conversation.
+  let knownNames: ReadonlyMap<UserId, string> = new Map();
   let memberships: readonly Membership[] = [];
   let invitations: readonly InvitationRecord[] = [];
   let nextSeq = 1;
@@ -200,6 +203,7 @@ export function createInMemoryGroupStore(
       { groupId, member, role, joinedAt: at.toISOString(), seq: nextSeq },
     ];
     nextSeq += 1;
+    knownNames = new Map([...knownNames, [member.id, member.name]]);
   };
 
   const rolesByArrival = (groupId: GroupId) =>
@@ -269,6 +273,14 @@ export function createInMemoryGroupStore(
   return {
     isMember(groupId, userId) {
       return roleOf(groupId, userId) !== undefined;
+    },
+
+    shareGroup(a, b) {
+      return membershipsOf(a).some(({ groupId }) => roleOf(groupId, b) !== undefined);
+    },
+
+    knownName(id) {
+      return knownNames.get(id) ?? null;
     },
 
     nameOf(groupId) {

@@ -35,8 +35,22 @@ describe('toMemberRow (ligne de la liste des membres)', () => {
       roleLabel: 'Propriétaire',
       joinedLabel: 'Membre depuis le 3 octobre 2026',
       removable: false,
+      canWrite: false,
     });
   });
+
+  it.each([
+    ['à un autre membre', 'member', false, true],
+    ['à la propriétaire', 'owner', false, true],
+    ['à soi-même', 'member', true, false],
+  ] as const)(
+    'propose d’écrire %s (rôle %s, lecteur : %s)',
+    (_target, role, isViewer, canWrite) => {
+      expect(toMemberRow(aGroupMember({ role, isViewer }), 'member')).toEqual(
+        expect.objectContaining({ canWrite }),
+      );
+    },
+  );
 
   it('nomme le rôle de membre « Membre »', () => {
     expect(toMemberRow(BOB, 'member').roleLabel).toBe('Membre');

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, isNotNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -9,6 +9,7 @@ import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { StoredAudience } from '../recipes/recipe-audience.js';
 import {
+  inRequestOrder,
   type RecipeStore,
   type ReservationOutcome,
   type StoredRecipe,
@@ -128,6 +129,14 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
         .orderBy(desc(recipes.createdAt), desc(recipes.id))
         .limit(limit + 1);
       return toKeysetPage(rows.map(toStoredRecipe), limit);
+    },
+
+    async listVisibleAmong(ids, scope) {
+      if (ids.length === 0) return [];
+      const rows = await selectRecipes(db).where(
+        and(inArray(recipes.id, [...new Set(ids)]), recipeVisibleTo(scope)),
+      );
+      return inRequestOrder(ids, rows.map(toStoredRecipe));
     },
 
     async setHidden(id, hidden) {

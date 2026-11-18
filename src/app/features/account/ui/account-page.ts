@@ -53,6 +53,12 @@ const MEMBER_SECTIONS: readonly AccountSection[] = [
     icon: 'users-three',
     activeIcon: 'users-three-fill',
   },
+  {
+    path: '/messages',
+    label: 'Messages',
+    icon: 'chat-circle',
+    activeIcon: 'chat-circle-fill',
+  },
 ];
 
 const ADMIN_SECTION: AccountSection = {

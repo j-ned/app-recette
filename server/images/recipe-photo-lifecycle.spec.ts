@@ -69,6 +69,7 @@ function storeWithFailingWrite() {
     create: (data, ownerId) => healthy.create(data, ownerId),
     createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),
     pageInGroup: (groupId, request, scope) => healthy.pageInGroup(groupId, request, scope),
+    listVisibleAmong: (ids, scope) => healthy.listVisibleAmong(ids, scope),
     publish: (id, ownerId) => healthy.publish(id, ownerId),
     reserveForGroup: (id, ownerId, groupId) => healthy.reserveForGroup(id, ownerId, groupId),
     update: (id, data) => {

@@ -19,6 +19,14 @@
     "phosphor": "caret-right",
     "weight": "bold"
   },
+  "chat-circle": {
+    "phosphor": "chat-circle",
+    "weight": "bold"
+  },
+  "chat-circle-fill": {
+    "phosphor": "chat-circle",
+    "weight": "fill"
+  },
   "check-circle-fill": {
     "phosphor": "check-circle",
     "weight": "fill"

@@ -356,10 +356,20 @@ const RECIPE_READ_ROUTES: Record<string, Inventoried> = {
     swept: false,
     reason: 'non filtrée : adresse R2 non devinable',
   },
+  'GET /api/conversations/:id/messages': {
+    line: 14,
+    swept: false,
+    reason: 'citations : messages/message-citations.spec.ts',
+  },
+  'POST /api/conversations/:id/messages': {
+    line: 14,
+    swept: false,
+    reason: 'citations : messages/message-citations.spec.ts',
+  },
 };
 
 const READS_RECIPES =
-  /^\/(photos\/|api\/(recipes|comments|me\/(favorites|recipes)|admin\/(recipes|comments|hidden)|groups\/:id\/recipes))/;
+  /^\/(photos\/|api\/(recipes|comments|me\/(favorites|recipes)|admin\/(recipes|comments|hidden)|groups\/:id\/recipes|conversations\/:id\/messages$))/;
 
 const sorted = (values: Iterable<string>) => [...values].sort((a, b) => a.localeCompare(b));
 

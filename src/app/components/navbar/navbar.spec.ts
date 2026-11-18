@@ -14,6 +14,9 @@ import { answerSession as answerSessionRequest } from '../../features/auth/testi
 import { FavoritesGateway } from '../../features/favorites/domain/favorites.gateway';
 import { HttpFavoritesGateway } from '../../features/favorites/infra/http-favorites.gateway';
 import { answerAccountFavorites } from '../../features/favorites/testing/favorites-http';
+import { anUnreadCount, isUnreadMessagesRead } from '../../features/messages/testing/messages-http';
+import { UnreadMessagesGateway } from '../../features/messages/domain/unread-messages.gateway';
+import { HttpUnreadMessagesGateway } from '../../features/messages/infra/http-unread-messages.gateway';
 import { NotificationStore } from '../../core/notifications/notification-store';
 import { shownNotices } from '../../core/notifications/testing/shown-notices';
 
@@ -37,6 +40,7 @@ const renderNavbar = async () => {
       { provide: AuthGateway, useClass: HttpAuthGateway },
       { provide: RecipeGateway, useClass: HttpRecipeGateway },
       { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      { provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway },
     ],
   });
   const httpMock = TestBed.inject(HttpTestingController);
@@ -44,6 +48,7 @@ const renderNavbar = async () => {
   const answerCatalogue = async (): Promise<void> => {
     TestBed.tick();
     for (const req of httpMock.match(LIST)) req.flush([]);
+    for (const req of httpMock.match(isUnreadMessagesRead)) req.flush(anUnreadCount());
     await answerAccountFavorites(httpMock);
   };
   const answerSession = async (body: object | null): Promise<void> => {

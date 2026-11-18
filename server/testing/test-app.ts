@@ -4,6 +4,7 @@ import { createInMemoryFavoriteStore } from '../favorites/favorite-store.js';
 import { createInMemoryCommentStore } from '../feedback/comment-store.js';
 import { createInMemoryVoteStore } from '../feedback/vote-store.js';
 import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
+import { createInMemoryMessageStore } from '../messages/message-store.js';
 import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from '../rate-limit.js';
 import { aCreateRecipeInput } from './recipe-builder.js';
 import { RecordingEmailSender } from './recording-email-sender.js';
@@ -39,6 +40,7 @@ export function buildTestApp(
     votes: createInMemoryVoteStore(store),
     comments: createInMemoryCommentStore(store),
     groups: memory.groups,
+    messages: createInMemoryMessageStore(memory.groups),
     importRecipe: () => Promise.resolve(aCreateRecipeInput()),
     allowedOrigins: [TEST_ORIGIN],
     rateLimiter,

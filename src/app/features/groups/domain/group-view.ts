@@ -15,6 +15,7 @@ export type MemberRow = Readonly<{
   roleLabel: string;
   joinedLabel: string;
   removable: boolean;
+  canWrite: boolean;
 }>;
 
 export type GroupView = Readonly<{
@@ -34,6 +35,7 @@ export function toMemberRow(member: GroupMember, viewerRole: GroupRole): MemberR
     roleLabel: ROLE_LABELS[member.role],
     joinedLabel: `Membre depuis le ${formatLongDate(member.joinedAt)}`,
     removable: viewerRole === 'owner' && member.role === 'member' && !member.isViewer,
+    canWrite: !member.isViewer,
   };
 }
 

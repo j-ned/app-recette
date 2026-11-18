@@ -78,6 +78,11 @@ export const routes: Routes = [
     loadChildren: () => import('./features/groups/groups.routes').then((m) => m.groupsRoutes),
   },
   {
+    path: 'messages',
+    canActivate: [requireSession],
+    loadChildren: () => import('./features/messages/messages.routes').then((m) => m.messagesRoutes),
+  },
+  {
     path: 'invitation',
     loadComponent: () => import('./features/groups/ui/invitation-page'),
   },

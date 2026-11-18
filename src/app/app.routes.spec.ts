@@ -45,6 +45,28 @@ describe('routes de l’application — groupes', () => {
   });
 });
 
+describe('routes de l’application — messagerie', () => {
+  const messagesRoute = () => routes.find((route) => route.path === 'messages');
+
+  it('charge la messagerie à la demande, derrière la garde de session', () => {
+    const messages = messagesRoute();
+
+    expect(typeof messages?.loadChildren).toBe('function');
+    expect(messages?.component).toBeUndefined();
+    expect(messages?.loadComponent).toBeUndefined();
+    expect(messages?.canActivate).toEqual([requireSession]);
+  });
+
+  it('déclare la messagerie avant la route de repli', () => {
+    const messages = messagesRoute();
+
+    expect(messages).toBeDefined();
+    expect(routes.indexOf(messages ?? {})).toBeLessThan(
+      routes.findIndex((route) => route.path === '**'),
+    );
+  });
+});
+
 describe('routes de l’application — invitation', () => {
   const invitationRoute = () => routes.find((route) => route.path === 'invitation');
 

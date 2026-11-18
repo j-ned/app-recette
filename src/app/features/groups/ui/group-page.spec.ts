@@ -106,9 +106,9 @@ describe('GroupPage — /groupes/:id', () => {
       expect(main().getByRole('heading', { level: 2, name: 'Membres (3 sur 30)' })).toBeTruthy();
       expect(rowTexts()).toEqual(
         [
-          'Ana Lefèvre Propriétaire Membre depuis le 3 octobre 2026',
+          'Ana Lefèvre Propriétaire Membre depuis le 3 octobre 2026 Écrire à Ana Lefèvre',
           'Bob Martin (vous) Membre Membre depuis le 1 novembre 2026',
-          'Cléo Durand Membre Membre depuis le 15 novembre 2026',
+          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Écrire à Cléo Durand',
         ].map(compact),
       );
     });
@@ -119,14 +119,50 @@ describe('GroupPage — /groupes/:id', () => {
       expect(rowTexts()).toEqual(
         [
           'Ana Lefèvre (vous) Propriétaire Membre depuis le 3 octobre 2026',
-          'Bob Martin Membre Membre depuis le 1 novembre 2026 Retirer',
-          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Retirer',
+          'Bob Martin Membre Membre depuis le 1 novembre 2026 Écrire à Bob Martin Retirer',
+          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Écrire à Cléo Durand Retirer',
         ].map(compact),
       );
       expect(main().getAllByRole('button', { name: 'Retirer' })).toEqual([
         removeButton('Bob Martin'),
         removeButton('Cléo Durand'),
       ]);
+    });
+
+    it('propose d’écrire à chaque autre membre, nommé, mais pas à soi-même', async () => {
+      const { main, rows } = await openGroup(familleSeenBy(BOB), BOB_SESSION);
+      const writeLinks = main().getAllByRole('link', { name: /^Écrire à / });
+
+      expect(writeLinks.map((link) => [normalized(link), link.getAttribute('href')])).toEqual([
+        ['Écrire à Ana Lefèvre', '/messages/ecrire/user-ana'],
+        ['Écrire à Cléo Durand', '/messages/ecrire/user-cleo'],
+      ]);
+      expect(main().getByRole('link', { name: 'Écrire à Cléo Durand' })).toBe(writeLinks[1]);
+      expect(rows().map((row) => within(row).queryByRole('link') !== null)).toEqual([
+        true,
+        false,
+        true,
+      ]);
+    });
+
+    it('mène à l’écriture d’un message au membre choisi', async () => {
+      const app = await openGroup(familleSeenBy(ANA));
+
+      await userEvent.click(app.main().getByRole('link', { name: 'Écrire à Bob Martin' }));
+      const open = await app.pending(
+        (req) => req.method === 'POST' && req.url === '/api/conversations',
+      );
+
+      expect(app.router.url).toBe('/messages/ecrire/user-bob');
+      expect(open.request.body).toEqual({ recipientId: 'user-bob' });
+      open.flush(
+        { type: 'about:blank', title: 'Destinataire indisponible', status: 422 },
+        {
+          status: 422,
+          statusText: 'Refus',
+        },
+      );
+      await app.settle();
     });
 
     it('un membre ne voit ni Retirer, ni Inviter, ni Modifier, ni Supprimer : seulement Quitter le groupe', async () => {
@@ -334,7 +370,7 @@ describe('GroupPage — /groupes/:id', () => {
       expect(app.rowTexts()).toEqual(
         [
           'Ana Lefèvre (vous) Propriétaire Membre depuis le 3 octobre 2026',
-          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Retirer',
+          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Écrire à Cléo Durand Retirer',
         ].map(compact),
       );
       expect(app.toasts()).toEqual(['Succès : Bob Martin a été retiré du groupe.']);
@@ -372,7 +408,7 @@ describe('GroupPage — /groupes/:id', () => {
       expect(app.rowTexts()).toEqual(
         [
           'Ana Lefèvre (vous) Propriétaire Membre depuis le 3 octobre 2026',
-          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Retirer',
+          'Cléo Durand Membre Membre depuis le 15 novembre 2026 Écrire à Cléo Durand Retirer',
         ].map(compact),
       );
       expect(document.activeElement).toBe(

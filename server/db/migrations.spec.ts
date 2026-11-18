@@ -1517,6 +1517,269 @@ describe('migrations', () => {
     ]);
   });
 
+  it('créent les tables des conversations et des messages depuis zéro', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    const timestamp = (column_name: string, is_nullable: 'YES' | 'NO') => ({
+      column_name,
+      data_type: 'timestamp with time zone',
+      is_nullable,
+      column_default: null,
+    });
+    const text = (column_name: string, is_nullable: 'YES' | 'NO') => ({
+      column_name,
+      data_type: 'text',
+      is_nullable,
+      column_default: null,
+    });
+    expect(await columnDetailsOf(client, 'conversations')).toEqual([
+      timestamp('created_at', 'NO'),
+      timestamp('high_read_at', 'YES'),
+      text('id', 'NO'),
+      timestamp('low_read_at', 'YES'),
+      text('user_high', 'NO'),
+      text('user_low', 'NO'),
+    ]);
+    expect(await columnDetailsOf(client, 'messages')).toEqual([
+      text('body', 'NO'),
+      text('conversation_id', 'NO'),
+      timestamp('created_at', 'NO'),
+      text('id', 'NO'),
+      text('recipe_id', 'YES'),
+      text('sender_id', 'NO'),
+    ]);
+    expect(await primaryKeyOf(client, 'conversations')).toEqual(['id']);
+    expect(await primaryKeyOf(client, 'messages')).toEqual(['id']);
+    expect(await foreignKeysOf(client, 'conversations')).toEqual([
+      {
+        column_name: 'user_high',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'user_low',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    expect(await foreignKeysOf(client, 'messages')).toEqual([
+      {
+        column_name: 'conversation_id',
+        foreign_table: 'conversations',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+      {
+        column_name: 'sender_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    const precisions = await client.query(
+      `SELECT table_name, column_name, datetime_precision FROM information_schema.columns
+       WHERE table_name IN ('conversations', 'messages') AND data_type LIKE 'timestamp%'
+       ORDER BY table_name, column_name`,
+    );
+    expect(precisions.rows).toEqual([
+      { table_name: 'conversations', column_name: 'created_at', datetime_precision: 3 },
+      { table_name: 'conversations', column_name: 'high_read_at', datetime_precision: 3 },
+      { table_name: 'conversations', column_name: 'low_read_at', datetime_precision: 3 },
+      { table_name: 'messages', column_name: 'created_at', datetime_precision: 3 },
+    ]);
+    const indexes = await client.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE tablename IN ('conversations', 'messages')
+         AND indexname NOT LIKE '%_pk' AND indexname NOT LIKE '%_pkey'
+       ORDER BY indexname`,
+    );
+    expect(indexes.rows).toEqual([
+      {
+        indexname: 'conversations_pair_idx',
+        indexdef: expect.stringMatching(
+          /^CREATE UNIQUE INDEX .* \(user_low, user_high\)$/,
+        ) as unknown,
+      },
+      {
+        indexname: 'conversations_user_high_idx',
+        indexdef: expect.stringMatching(/^CREATE INDEX .* \(user_high\)$/) as unknown,
+      },
+      {
+        indexname: 'messages_created_at_idx',
+        indexdef: expect.stringMatching(/^CREATE INDEX .* \(created_at\)$/) as unknown,
+      },
+      {
+        indexname: 'messages_sender_id_idx',
+        indexdef: expect.stringMatching(/^CREATE INDEX .* \(sender_id\)$/) as unknown,
+      },
+      {
+        indexname: 'messages_thread_idx',
+        indexdef: expect.stringMatching(
+          /^CREATE INDEX .* \(conversation_id, created_at DESC( NULLS FIRST)?, id DESC( NULLS FIRST)?\)$/,
+        ) as unknown,
+      },
+    ]);
+    const checks = await client.query<{ conname: string; definition: string }>(
+      `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+       WHERE contype = 'c' AND conrelid IN ('conversations'::regclass, 'messages'::regclass)
+       ORDER BY conname`,
+    );
+    expect(checks.rows).toEqual([
+      {
+        conname: 'conversations_pair_order_check',
+        definition: 'CHECK (((user_low COLLATE "C") < (user_high COLLATE "C")))',
+      },
+      {
+        conname: 'messages_body_check',
+        definition: 'CHECK (((char_length(body) >= 1) AND (char_length(body) <= 1000)))',
+      },
+    ]);
+  });
+
+  it('ajoutent la messagerie sans modifier ni supprimer aucune table existante', async () => {
+    client = new PGlite();
+    const journal = JournalSchema.parse(
+      JSON.parse(await readFile(join(MIGRATIONS, 'meta', '_journal.json'), 'utf8')),
+    );
+    const tag = journal.entries.map((entry) => entry.tag).find((name) => name.startsWith('0012_'));
+    expect(tag).toMatch(/^0012_/);
+    const ddl = await readFile(join(MIGRATIONS, `${tag ?? ''}.sql`), 'utf8');
+
+    const altered = [...ddl.matchAll(/ALTER TABLE "(\w+)"/g)].map((match) => match[1]);
+    const created = [...ddl.matchAll(/CREATE TABLE "(\w+)"/g)].map((match) => match[1]);
+
+    expect(created.sort()).toEqual(['conversations', 'messages']);
+    expect(new Set(altered)).toEqual(new Set(['conversations', 'messages']));
+    expect(ddl).not.toMatch(/\bDROP\b/);
+  });
+
+  describe('contraintes de la messagerie', () => {
+    const migratedWithPeople = async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(`
+        INSERT INTO users (id, name, email) VALUES
+          ('user-a', 'Ana', 'ana@famille.example'),
+          ('user-B', 'Bob', 'bob@famille.example'),
+          ('user-c', 'Cléo', 'cleo@famille.example');
+      `);
+    };
+    const insertConversation = (id: string, low: string, high: string) =>
+      client.query(
+        `INSERT INTO conversations (id, user_low, user_high, created_at)
+         VALUES ($1, $2, $3, '2026-11-16T09:00:00.000Z')`,
+        [id, low, high],
+      );
+    const insertMessage = (id: string, conversationId: string, senderId: string, body: string) =>
+      client.query(
+        `INSERT INTO messages (id, conversation_id, sender_id, body, created_at)
+         VALUES ($1, $2, $3, $4, '2026-11-16T09:00:00.000Z')`,
+        [id, conversationId, senderId, body],
+      );
+
+    it('acceptent une paire rangée par ordre de code et des messages de 1 et 1 000 caractères', async () => {
+      await migratedWithPeople();
+
+      await insertConversation('c-1', 'user-B', 'user-a');
+      await insertConversation('c-2', 'user-a', 'user-c');
+      await insertMessage('m-1', 'c-1', 'user-a', 'é');
+      await insertMessage('m-2', 'c-1', 'user-B', 'é'.repeat(1000));
+
+      expect(
+        (await client.query(`SELECT id, user_low, user_high FROM conversations ORDER BY id`)).rows,
+      ).toEqual([
+        { id: 'c-1', user_low: 'user-B', user_high: 'user-a' },
+        { id: 'c-2', user_low: 'user-a', user_high: 'user-c' },
+      ]);
+      expect((await client.query(`SELECT id FROM messages ORDER BY id`)).rows).toEqual([
+        { id: 'm-1' },
+        { id: 'm-2' },
+      ]);
+    });
+
+    it.each([
+      ['inversée', 'user-c', 'user-a'],
+      ['inversée selon l’ordre de code', 'user-a', 'user-B'],
+      ['d’un compte avec lui-même', 'user-a', 'user-a'],
+    ])('refusent une paire %s', async (_case, low, high) => {
+      await migratedWithPeople();
+
+      await expect(insertConversation('c-1', low, high)).rejects.toThrow(
+        /conversations_pair_order_check/,
+      );
+    });
+
+    it('refusent une seconde conversation pour la même paire', async () => {
+      await migratedWithPeople();
+      await insertConversation('c-1', 'user-a', 'user-c');
+
+      await expect(insertConversation('c-2', 'user-a', 'user-c')).rejects.toThrow(
+        /conversations_pair_idx/,
+      );
+    });
+
+    it.each([
+      ['vide', ''],
+      ['de 1 001 caractères', 'é'.repeat(1001)],
+    ])('refusent un message %s', async (_case, body) => {
+      await migratedWithPeople();
+      await insertConversation('c-1', 'user-a', 'user-c');
+
+      await expect(insertMessage('m-1', 'c-1', 'user-a', body)).rejects.toThrow(
+        /messages_body_check/,
+      );
+    });
+
+    it('effacent conversations et messages avec le compte de l’un des participants, et les messages avec leur conversation', async () => {
+      await migratedWithPeople();
+      await insertConversation('c-ac', 'user-a', 'user-c');
+      await insertConversation('c-ba', 'user-B', 'user-a');
+      await insertConversation('c-bc', 'user-B', 'user-c');
+      await insertMessage('m-ac', 'c-ac', 'user-c', 'Pour Ana');
+      await insertMessage('m-ba', 'c-ba', 'user-B', 'Pour Ana aussi');
+      await insertMessage('m-bc-1', 'c-bc', 'user-c', 'Pour Bob');
+      await insertMessage('m-bc-2', 'c-bc', 'user-B', 'Pour Cléo');
+
+      await client.exec(`DELETE FROM users WHERE id = 'user-a'`);
+      await client.exec(`DELETE FROM messages WHERE id = 'm-bc-1'`);
+
+      expect((await client.query(`SELECT id FROM conversations`)).rows).toEqual([{ id: 'c-bc' }]);
+      expect((await client.query(`SELECT id FROM messages`)).rows).toEqual([{ id: 'm-bc-2' }]);
+
+      await client.exec(`DELETE FROM conversations WHERE id = 'c-bc'`);
+
+      expect((await client.query(`SELECT id FROM messages`)).rows).toEqual([]);
+    });
+  });
+
+  it('s’appliquent sur le schéma déployé (0000 → 0011) sans toucher aux données, messagerie vide', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0011_group_recipes');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO groups (id, name, created_at)
+      VALUES ('g-1', 'Famille Martin', '2026-11-14T09:30:00.000Z');
+      INSERT INTO group_members (group_id, user_id, role, joined_at)
+      VALUES ('g-1', 'user-ana', 'owner', '2026-11-14T09:30:00.000Z');
+    `);
+    expect(await publicTables(client)).not.toContain('conversations');
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT id, name FROM users`)).rows).toEqual([
+      { id: 'user-ana', name: 'Ana' },
+    ]);
+    expect((await client.query(`SELECT group_id, user_id, role FROM group_members`)).rows).toEqual([
+      { group_id: 'g-1', user_id: 'user-ana', role: 'owner' },
+    ]);
+    expect((await client.query(`SELECT * FROM conversations`)).rows).toEqual([]);
+    expect((await client.query(`SELECT * FROM messages`)).rows).toEqual([]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

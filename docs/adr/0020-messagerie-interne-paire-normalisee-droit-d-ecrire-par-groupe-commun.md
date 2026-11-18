@@ -1,6 +1,6 @@
 # ADR-0020 — Messagerie interne : conversation par paire normalisée, droit d'écrire recalculé à chaque envoi, citation filtrée par le lecteur, conservation par tâche planifiée GitHub
 
-- Statut : proposé (spec 015)
+- Statut : accepté (spec 015)
 - Date : 2026-11-16
 - Réglages validés par l'utilisateur le 2026-11-16 : 1 000 caractères, extrait 120, pages de 20
   conversations et 30 messages, relecture des non-lus toutes les 10 min (onglet visible) et au plus

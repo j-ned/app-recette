@@ -2405,47 +2405,32 @@ processus. Serveur arrêté ensuite, ports 3000 / 3001 / 4200 / 4201 libres (`ss
 
 ## Review code
 
-Seconde revue de gate du 2026-11-18, diff `main...HEAD` à `8f8d24f` (tranches 2 à 9 et correctifs de
-la première revue). Les quatre points de la première revue sont soldés, un point neuf reste.
+Troisième revue de gate du 2026-11-18, diff `main...HEAD` à `a14d293`, delta relu : `8f8d24f..a14d293`.
+Tous les points des deux revues précédentes sont soldés.
 
-**Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `pnpm run check:quick` exit 0 (icônes, format, `tsc` app + spec + serveur, `eslint .` sans sortie, `ng test` 3006 / 3006 sur 133 fichiers, `test:server:quick` 2449 passés + 587 ignorés, `ng build`, fonction Vercel) ; `pnpm run test:server` complet exit 0, 3119 / 3119 sur 96 fichiers (PGlite compris, 390 s). Le diff ne touche aucun système de cache.
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `pnpm run check:quick` exit 0 (icônes, format, `tsc` app + spec + serveur, `eslint .` sans sortie, `ng test` 3016 / 3016 sur 133 fichiers, `test:server:quick` 2453 passés + 587 ignorés, `ng build`, fonction Vercel) ; `pnpm run test:server` complet exit 0, 3123 / 3123 sur 96 fichiers (PGlite compris, 361 s). Le diff ne touche aucun système de cache.
 **Checks mécaniques** : `22 hit(s) — securite immutabilite altitude presenter` (`--zoneless --immutability --archaeology <motif du profil> --page-suffix -page.ts`). `securite` : `server/app.ts:210`, journal de requêtes existant, porteur d'un `guardrail-allow` → levé. `immutabilite` : tableaux neufs ou locaux à un harnais → levés. `altitude` / `presenter` : advisory.
 **Warnings de gate** : (b) « Not implemented: HTMLCanvasElement's getContext() » (jsdom, fichiers hors diff) — pré-existant, informatif.
-**Rendu compilé** : ✅ — aucun composant à sélecteur attribut créé ni modifié ; bundle initial 605,82 kB, `messages-routes` 35,85 kB, lazy.
-**Preuve de verify runtime** : ✅ — `## Verify` T2 à T9 et 9bis (mention CA12 à 1280 et 375 px, console propre) cohérentes avec le diff ; non rejouées. `ss -ltnp` : aucun écouteur 3000 / 3001 / 4200 / 4201.
+**Rendu compilé** : ✅ — aucun composant à sélecteur attribut créé ni modifié ; bundle initial 605,82 kB (écart de +3,27 kB accepté par l'utilisateur), `messages-routes` 36,06 kB, lazy.
+**Preuve de verify runtime** : ✅ — `## Verify` T2 à T9, 9bis et seconde revue (mention sur `/messages/:id` et `/messages`, 1280 et 375 px, lecture seule, console propre) cohérentes avec le diff ; non rejouées. `ss -ltnp` : aucun écouteur 3000 / 3001 / 4200 / 4201.
 **Score de mutation** : N/A (profil sans outil — `Commande de mutation` à câbler)
 **Conventions Angular 20+** : ✅
 **Cross-platform** : ✅
-**Tests** : ❌ (point 1)
+**Tests** : ✅
 **Sécurité** : ✅
-**Alignement spec** : ✅ — CA12 tenu ; livraison avant `/confidentialite` et écart de bundle (+3,27 kB) décidés par l'utilisateur et consignés dans les Décisions ; CA8 (texte) et CA11 restent dus à la tranche 1.
+**Alignement spec** : ✅ — CA12 étendu tenu ; livraison avant `/confidentialite` décidée par l'utilisateur et consignée ; CA8 (texte) et CA11 restent dus à la tranche 1.
 
-**Erreurs du pilote hors `DrizzleQueryError` — non bloquant.** Aucun chemin de l'application ne
-porte de donnée de ligne jusqu'à `onError` sous une erreur brute. Preuve par lecture de
-`drizzle-orm` 0.45.4 et par exécution du vrai code avec un client qui échoue :
+**Delta vérifié** :
 
-| Chemin                                                     | Erreur reçue par l'appelant            | Donnée exposée au journal                 |
-| ---------------------------------------------------------- | -------------------------------------- | ----------------------------------------- |
-| HTTP : `select`, `insert`, `execute`, `$count`             | `DrizzleQueryError` (`queryWithCache`) | réduite par `loggable`                    |
-| WebSocket : requête, `begin`, `commit`, `rollback` en `tx` | `DrizzleQueryError` (`tx.execute`)     | réduite par `loggable`                    |
-| WebSocket : `pool.connect()` avant `begin`                 | erreur brute de connexion              | aucune requête envoyée, donc aucune ligne |
-| HTTP : `batch`, `session.all`, `query`, `queryObjects`     | `NeonDbError` brut, `detail` compris   | **non appelés par `server/`**             |
-
-- `session.all` ne sert qu'au migrateur (`pg-core/dialect.js:56`, `server/db/migrate.ts`) : script
-  hors `onError`, sans donnée utilisateur. `seed.ts` non plus ne passe pas par `onError`.
-- Le store de messages n'utilise que le driver HTTP, sans `Transact`.
-- Le bundle Vercel ne contient qu'une classe `DrizzleQueryError` (esbuild, configuration de
-  `scripts/build-vercel-function.mjs`) : `instanceof` y est fiable.
-- Un `ZodError` de relecture d'une ligne ne recopie aucune valeur (essayé sur `StoredMessageSchema`).
-- Garde-fou à connaître : un futur `db.batch()` contournerait `loggable` ; `loggable` laisse alors
-  passer `detail` (constaté sur un `NeonDbError` brut).
+- **Erreurs imbriquées** : `server/unhandled-error-log.spec.ts` couvre `AggregateError` et `cause`. Cinq mutations de `loggable` dans une copie jetable sont toutes détectées : garde retirée (4 rouges), `errors` bruts, `cause` brute, `AggregateError` ignoré, `cause` ignorée (2 rouges chacune).
+- **Mention CA12** : texte unique dans `ui/privacy-notice.ts`, rendu sous le titre de `/messages` et juste au-dessus du formulaire de `/messages/:id`. Le parcours « Écrire » depuis un groupe l'affiche donc avant le premier envoi ; elle disparaît avec le formulaire en lecture seule, où plus rien n'est collecté.
+- **Erreurs brutes du pilote** : non bloquant, conclusion inchangée. Toute requête applicative passe par `DrizzleQueryError` ; `batch`, `session.all`, `query` et `queryObjects`, qui lèvent un `NeonDbError` brut, ne sont pas appelés par `server/` ; `pool.connect()` échoue avant l'envoi de toute requête.
 
 **Tests notables** :
 
-- ⚠️ `server/unhandled-error-log.spec.ts` — aucun cas imbriqué : voir point 1.
-- ✨ `server/unhandled-error-log.spec.ts` — sérialisation profonde du journal (propriétés non énumérables, `stack`, `cause`) et contrat exact des champs : résiste à une fuite par un champ oublié.
-- ✨ `src/app/features/messages/ui/conversations-page.spec.ts` — mention CA12 épinglée au texte exact dans chaque état de la page, axe compris.
+- ✨ `server/unhandled-error-log.spec.ts` — sérialisation profonde du journal et contrat exact des champs, y compris pour une erreur imbriquée.
+- ✨ `src/app/features/messages/ui/conversation-page.spec.ts` — mention suivie dans chaque état du formulaire : chargement, échec puis « Réessayer », bascule 409, lecture seule, introuvable.
 
 **Altitude composant** (advisory, non bloquant) :
 
@@ -2459,14 +2444,11 @@ porte de donnée de ligne jusqu'à `onError` sous une erreur brute. Preuve par l
 **Risque résiduel** (advisory, § 8) :
 
 - réversibilité : code `continu` (Vercel) ; `0012` et la purge **irréversibles** en production · monitoring : Vercel Observability « à mettre en place ».
-- ⚠️ `src/app/features/messages/ui/conversations-page.ts:23` — la mention CA12 n'apparaît que sur `/messages` : le parcours « Écrire » depuis un groupe mène à `/messages/ecrire/:id` puis à la conversation sans jamais l'afficher. CA12 est tenu tel qu'écrit, mais l'information au moment de la collecte (RGPD art. 13) manque sur ce parcours, jusqu'à la tranche 1. À soumettre à l'utilisateur.
-- ⚠️ `node_modules/better-auth/dist/api/index.mjs:211-219` — hors diff, pré-existant : sur `/api/auth/**`, Better Auth journalise lui-même une erreur non-API (`e.message` ou l'erreur entière), donc les `params` d'une requête en échec (email, jetons), sans passer par `onError`. Aucun texte de message concerné ; lu, non exécuté. À traiter par une spec dédiée (`logger` / `onAPIError`).
+- ⚠️ `.github/workflows/messages-retention.yml` — effacement définitif ; script et envoi réels jamais exécutés contre le driver HTTP Neon (PGlite seulement) avant le premier passage manuel.
 - ⚠️ Fusion avant application de `0012` ⇒ routes de messagerie en 500 et cron rouge chaque nuit.
-- non couvert par les gates : script de purge et envoi réels par le driver HTTP Neon (PGlite seulement).
-
-**Points à corriger** :
-
-1. `server/app.ts:120-150` (`carriesQueryError`, `nestedErrors`, projection de `loggable`) — la protection d'un `DrizzleQueryError` imbriqué n'a aucun test, alors qu'elle est atteignable : `withPhotoReleasedOnFailure` (`server/images/photo-usage.ts:43`) lève un `AggregateError` contenant l'erreur d'écriture quand la libération de la photo échoue aussi (recette, copie de recette, profil). Mutation dans une copie jetable (`return error;` à la place de la garde) : `unhandled-error-log.spec.ts` et `app.spec.ts` restent verts (81 / 81), et aucun autre test ne cite `DrizzleQueryError`. Le code est correct aujourd'hui (exécuté : aucune fuite pour `AggregateError` et `cause`), mais il n'a jamais été vu rouge et une régression passerait inaperçue. Correction attendue, sans changer le code applicatif : ajouter à `server/unhandled-error-log.spec.ts` un cas `AggregateError([DrizzleQueryError, Error])` et un cas `Error` avec `cause: DrizzleQueryError` levés par une route, avec la même sérialisation profonde, et les voir rouges sous cette mutation.
+- ⚠️ Politique de confidentialité complète toujours absente : la mention CA12 ne remplace pas l'identité du responsable de traitement ni l'exposé des droits (RGPD art. 13), dus à la tranche 1.
+- ⚠️ `node_modules/better-auth/dist/api/index.mjs:211-219` — hors diff, pré-existant : sur `/api/auth/**`, Better Auth journalise lui-même les erreurs non-API, donc potentiellement les `params` d'une requête en échec (email, jetons). Aucun texte de message concerné ; lu, non exécuté. À traiter par une spec dédiée.
+- Un futur `db.batch()` contournerait `loggable` : un `NeonDbError` brut garderait son `detail`.
 
 **Reste avant fusion, hors code** : `ADR-0020` à passer à « accepté » ; `0012` répétée sur branche Neon
 jetable (`db-migrate`, cible `repetition`, après purge des `preview/*` des PR fusionnées), puis

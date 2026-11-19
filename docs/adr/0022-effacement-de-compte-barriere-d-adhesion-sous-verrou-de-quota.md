@@ -1,6 +1,6 @@
 # ADR-0022 — Effacement de compte : barrière d'adhésion posée sous le verrou de quota
 
-- Statut : proposé (spec 016)
+- Statut : accepté (spec 016)
 - Date : 2026-11-19
 
 ## Context

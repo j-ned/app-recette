@@ -1,6 +1,6 @@
 # ADR-0021 — Photo d'une recette masquée : retenue à la route de diffusion, cache CDN borné et étiqueté
 
-- Statut : proposé (spec 016)
+- Statut : accepté (spec 016)
 - Date : 2026-11-19
 
 ## Context

@@ -1128,9 +1128,9 @@ Vercel `/api/health` → 200) ; `pnpm run test:server` 3224 / 3224 (100 fichiers
 
 ## Review code
 
-**Verdict** : REJECTED
-**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `env -u DATABASE_URL pnpm run check:quick` exit 0 (icônes, prettier, `typecheck` des trois tsconfig dont `tsconfig.spec.json`, `eslint .` muet, front 3016 / 3016, `test:server:quick` 2512 passed + 624 skipped, `ng build`, fonction Vercel `/api/health` → 200) ; `env -u DATABASE_URL pnpm run test:server` exit 0, 3224 / 3224 (100 fichiers), HEAD `8c76a22`. Aucun cache à invalider (aucun fichier `src/`).
-**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology '<motif du profil>'` → 6 hit(s) — securite immutabilite ; tous hors des lignes du diff (le script lit les fichiers entiers) : `server/app.ts:163` `console.log(line)` = journal de requêtes préexistant ; 5 `.sort` préexistants sur des copies fraîches (`filter`/`[...]`) dans `group-store.ts` / `store.ts`. Archéologie, tests interdits, zoneless, irreversible : aucun hit.
+**Verdict** : APPROVED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — re-revue sur HEAD `c624932`, gates lancées l'une après l'autre : `env -u DATABASE_URL pnpm run check:quick` exit 0 (icônes, prettier, `typecheck` des trois tsconfig dont `tsconfig.spec.json`, `eslint .` muet, front 3016 / 3016, `test:server:quick` 2512 passed + 627 skipped, `ng build`, fonction Vercel `/api/health` → 200) ; puis `env -u DATABASE_URL pnpm run test:server` exit 0, 3227 / 3227 (100 fichiers). Aucun cache à invalider (aucun fichier `src/`).
+**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology '<motif du profil>'` (HEAD `c624932`) → 6 hit(s) — securite immutabilite ; aucun ne porte sur une ligne du diff, le script lisant les fichiers entiers : `server/app.ts:163` `console.log(line)` est le journal de requêtes déjà présent ; les 5 `.sort` portent sur des copies fraîches (`filter`/`[...]`) dans `group-store.ts` / `store.ts`. Archéologie, tests interdits, zoneless, irreversible : aucun hit. Delta `8c76a22..c624932` : aucun `any`, `@ts-`, disable ni `console.log` ajouté.
 **Warnings de gate** : (b) préexistant hors diff — jsdom « Not implemented: HTMLCanvasElement's getContext() » pendant `ng test` (aucun fichier front touché). Aucun warning lint, typecheck ni build.
 **Rendu compilé** : N/A
 **Preuve de verify runtime** : ✅ — section `## Verify` : quatre preuves PASS (T1 à T4) cohérentes avec le diff (API seule, port 3001, store mémoire, sorties terminal en scratchpad, console propre, `ss -ltnp` vide avant et après). Après les gates de cette revue, `ss -ltnp` : aucun port 3000/3001/4200/4201 en écoute.
@@ -1138,7 +1138,7 @@ Vercel `/api/health` → 200) ; `pnpm run test:server` 3224 / 3224 (100 fichiers
 **Conventions Angular 20+** : ✅ (aucun fichier front ; conventions serveur respectées : ports injectés, horloge injectée, `readonly`, unions d'issues exhaustives)
 **Cross-platform** : ✅
 **Tests** : ✅
-**Sécurité** : ❌ (CA1 incomplet, point 1)
+**Sécurité** : ✅ (point 1 de la revue précédente soldé, cf. ci-dessous)
 **Alignement spec** : ✅
 
 **Vérifications faites dans le code installé et la documentation** :
@@ -1165,6 +1165,14 @@ Vercel `/api/health` → 200) ; `pnpm run test:server` 3224 / 3224 (100 fichiers
 - T1 : les arguments **objets simples** du journal de la bibliothèque passent par `loggable` sans être parcourus (par exemple `{ providerId, error }` dans `oauth2/callback.mjs:53`). Aucun de ces chemins installés ne porte d'erreur SQL aujourd'hui. À surveiller à chaque montée de version de Better Auth.
 - Hors des gates : entrelacement réel des verrous (essai Neon au job `repetition`) ; premier passage réel de la purge ; comportement du CDN Vercel en production (une photo déjà en cache reste servie au plus 1 h : risque accepté).
 
-**Points à corriger** (si REJECTED) :
+**Re-revue du correctif (`8c76a22..c624932`)** :
 
-1. `server/auth/auth-log.ts:8` — `message` est écrit brut alors que Better Auth y passe parfois l'erreur elle-même : `api/routes/session.mjs:370` (`GET /api/auth/list-sessions`, joignable par la route joker `/api/auth/*` avec une session fraîche) fait `ctx.context.logger.error(e)`. Sur une panne de base (Neon injoignable, par exemple), `e` est une `DrizzleQueryError`, et `console.error` imprime sa stack : `Failed query: select … from "sessions" … params: <user_id>, <date>`. Reproduit dans cette revue avec `betterAuthLogger.log('error', new DrizzleQueryError(…, ['user-SECRET-ID'], …))` : `params: user-SECRET-ID` apparaît dans la sortie. CA1 (« aucun paramètre SQL ») n'est donc pas tenu par le chemin `logger` que T1 annonce couvrir, et ce cas ne relève pas du résidu accepté de l'adaptateur, puisqu'il passe par notre propre `log`. **Correction** : faire passer `message` par le même sérialiseur que `details` (`message: loggable(message)`, ou un message vide avec l'erreur reléguée dans `details`). Ajouter un test de régression dans `auth-log.spec.ts` nommé d'après le symptôme (par exemple « une lecture des sessions en échec ne journalise ni identifiant ni paramètre SQL » : `GET /api/auth/list-sessions` sur une table `sessions` rendue illisible dans le test), vu rouge avant la correction. C'est le seul appel `logger.(error|warn)(<variable>)` de la version installée (grep sur `better-auth/dist` et `@better-auth/core/dist`) ; les autres passent une chaîne en `message`.
+- `server/auth/auth-log.ts` : un `message` qui n'est pas une chaîne s'écrit `message: ''`, et l'erreur passe en tête de `details` par `loggable`, comme tout autre argument. Les messages textuels ne changent pas. La sonde de la revue précédente (`DrizzleQueryError` passée en `message`, `params: ['user-SECRET-ID']`) ne laisse plus aucune trace : 0 occurrence ; il ne reste que `{ name, query, cause }`.
+- `server/auth/auth-log.spec.ts`, bloc « GET /api/auth/list-sessions dont la lecture des sessions échoue en base » : une vraie `DrizzleQueryError` produite par PGlite (une vue `sessions` dont `expires_at` divise par zéro pour toute session autre que la courante, `22012`) fait passer réellement le chemin `session.mjs:370`. Le bloc a trois tests :
+  - un garde-fou : la réponse 500 de la bibliothèque est inchangée ;
+  - aucune fuite d'email, d'identifiant, de jeton ni de sortie brute ;
+  - une forme exacte du journal.
+    Rouge déclaré sur `8c76a22` (2 `AssertionError` comportementales). Le SQL de la vue n'existe que dans le test.
+- Le reste de `git diff main...HEAD` n'a pas bougé depuis la revue précédente : le delta ne touche que `auth-log.ts`, `auth-log.spec.ts` et la spec. Les constats sur T1 à T4 restent valables.
+
+**Points à corriger** : aucun.

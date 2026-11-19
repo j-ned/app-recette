@@ -646,6 +646,38 @@ Auth]: Failed to create user` + `DrizzleQueryError`, puis `# SERVER_ERROR: `). A
 harnais ni échec de chargement. Les 2 garde-fous de la tranche (422 inchangé, email existant) sont
 verts ; tests existants : 3123 / 3123 verts (96 fichiers).
 
+Correctif de revue (REJECTED, point 1 : erreur passée en `message` au logger). Chemin vérifié :
+`better-auth/dist/api/routes/session.mjs:362-370` (`internalAdapter.listSessions(user.id, {
+onlyActiveSessions: true })` → `findMany` sur `sessions` `where user_id = $1 and expires_at > $2`,
+puis `ctx.context.logger.error(e)` et `INTERNAL_SERVER_ERROR`) ; la session courante est lue
+avant, par `findSession` (`where token = $1`). Échec réel : après une seconde connexion de
+l'utilisateur, `sessions` devient dans le test une vue sur la table renommée dont `expires_at`
+divise par zéro pour toute session autre que la courante (`22012`) ; la session s'ouvre, la liste
+échoue avec une vraie `DrizzleQueryError` dont les `params` portent l'identifiant et la date.
+Nouveau `describe` « GET /api/auth/list-sessions dont la lecture des sessions échoue en base » :
+
+- `répond toujours le 500 de Better Auth, sans corps` — `{ status: 500, mediaType:
+'application/json', body: null }`, relevé sur HEAD (garde-fou, vert : une `APIError` reste
+  rendue telle quelle).
+- `ne journalise ni identifiant, ni jeton, ni paramètres SQL quand la lecture des sessions échoue`
+  — `leakedAmong([email, identifiant, jeton de session, ...sorties brutes])` vide (RED :
+  identifiant, `params:`, `Failed query`).
+- `journalise une erreur passée en message par son seul sérialiseur, le message restant textuel`
+  — `console.error` exactement `[[{ source: 'better-auth', level: 'error', message: '', details:
+[{ name: 'DrizzleQueryError', query: /^select .* from "sessions" where /, cause: { name:
+'error', code: '22012', message: 'division by zero' } }] }]]`. Forme fixée : `message` reste
+  toujours une chaîne (un collecteur qui indexe `message` garde un type stable) ; un `message` non
+  textuel est vide et l'erreur passe **en tête** de `details`, par `loggable` comme tout autre
+  argument — un seul sérialiseur, rien de perdu. `message: loggable(message)` est écarté : il
+  mettrait un objet dans un champ textuel.
+
+RED du correctif confirmé via `env -u DATABASE_URL pnpm run test:server` le 2026-11-19 20:37 sur
+HEAD `8c76a22`, 2 failed / 3227 total : 2 `AssertionError` comportementales dans
+`server/auth/auth-log.spec.ts` (`expected [ …(3) ] to deeply equal []` ; `"message":
+DrizzleQueryError {…}` reçu contre `message: ''` et `details` attendus). Aucune erreur de harnais.
+Tests existants : 3224 / 3224 verts (100 fichiers), plus le garde-fou de réponse ; `pnpm
+typecheck`, `pnpm lint`, `pnpm format:check` verts.
+
 ### Tranche 2 — purge de `rate_limits`
 
 Contrat fixé ici : `purgeBefore(windowStart)` efface les lignes de `window_start < windowStart`
@@ -947,6 +979,13 @@ not null and image_url = $1 limit $2` (une instruction, adresse en paramètre). 
   (`switch` exhaustifs). `eraseAccountData` prend `clock` ; `compose.ts` passe `systemClock`.
   `scripts/account-erasure-race-smoke.mts` (non exécuté : réservé au job `repetition`) et son
   étape dans `db-migrate.yml`, après les deux essais existants.
+- **Correctif de revue — erreur passée en `message` au logger de Better Auth** : GREEN 3227 passed / 3227 total · refactor : aucun (diff d'un fichier, une condition, aucune indirection ; passe `simplify` faite à la main, le skill étant indisponible en sous-agent).
+  `betterAuthLogger.log` (`server/auth/auth-log.ts`) : un `message` non textuel (cas de
+  `logger.error(e)` dans `list-sessions`) est journalisé `message: ''` et passe en tête de
+  `details`, sérialisé par `loggable` comme les autres arguments ; un `message` textuel est
+  inchangé. `auth-log.spec.ts` inchangé (empreinte SHA-256 identique avant et après).
+  `pnpm run check:quick` exit 0 (front 3016 / 3016, serveur rapide 2512 passed + 627 skipped,
+  `/api/health` → 200) ; `env -u DATABASE_URL pnpm run test:server` exit 0, 3227 / 3227.
 
 ## Verify
 
@@ -1086,3 +1125,46 @@ au job `repetition` (étape d'exploitation, avec l'accord de l'utilisateur, avan
 Gates : `pnpm run check:quick` code 0 (prettier, typecheck des trois tsconfig, `eslint .` sans
 avertissement, front 3016 / 3016, `test:server:quick` 2512 passed + 624 skipped, build, fonction
 Vercel `/api/health` → 200) ; `pnpm run test:server` 3224 / 3224 (100 fichiers).
+
+## Review code
+
+**Verdict** : REJECTED
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅ — `env -u DATABASE_URL pnpm run check:quick` exit 0 (icônes, prettier, `typecheck` des trois tsconfig dont `tsconfig.spec.json`, `eslint .` muet, front 3016 / 3016, `test:server:quick` 2512 passed + 624 skipped, `ng build`, fonction Vercel `/api/health` → 200) ; `env -u DATABASE_URL pnpm run test:server` exit 0, 3224 / 3224 (100 fichiers), HEAD `8c76a22`. Aucun cache à invalider (aucun fichier `src/`).
+**Checks mécaniques** : `aak-checks.sh --diff main...HEAD --zoneless --immutability --archaeology '<motif du profil>'` → 6 hit(s) — securite immutabilite ; tous hors des lignes du diff (le script lit les fichiers entiers) : `server/app.ts:163` `console.log(line)` = journal de requêtes préexistant ; 5 `.sort` préexistants sur des copies fraîches (`filter`/`[...]`) dans `group-store.ts` / `store.ts`. Archéologie, tests interdits, zoneless, irreversible : aucun hit.
+**Warnings de gate** : (b) préexistant hors diff — jsdom « Not implemented: HTMLCanvasElement's getContext() » pendant `ng test` (aucun fichier front touché). Aucun warning lint, typecheck ni build.
+**Rendu compilé** : N/A
+**Preuve de verify runtime** : ✅ — section `## Verify` : quatre preuves PASS (T1 à T4) cohérentes avec le diff (API seule, port 3001, store mémoire, sorties terminal en scratchpad, console propre, `ss -ltnp` vide avant et après). Après les gates de cette revue, `ss -ltnp` : aucun port 3000/3001/4200/4201 en écoute.
+**Score de mutation** : N/A (profil sans outil : commande de mutation non câblée)
+**Conventions Angular 20+** : ✅ (aucun fichier front ; conventions serveur respectées : ports injectés, horloge injectée, `readonly`, unions d'issues exhaustives)
+**Cross-platform** : ✅
+**Tests** : ✅
+**Sécurité** : ❌ (CA1 incomplet, point 1)
+**Alignement spec** : ✅
+
+**Vérifications faites dans le code installé et la documentation** :
+
+- `onAPIError.throw` n'est lu qu'à `better-auth/dist/api/index.mjs:199`, **après** le retour anticipé des redirections `FOUND` ; `better-call` 1.4.5 `router.mjs:84-96` rend toute `APIError` relancée par `toResponse` (même réponse qu'avant) et ne relance que les erreurs non-API, ce qui court-circuite le `# SERVER_ERROR` brut. OAuth (`errorURL`), lien magique, vérification d'email, 2FA et bannissement ne lisent pas `throw`.
+- Documentation Vercel (CDN cache, purge, 2026-09) : `Vercel-CDN-Cache-Control` ne pilote que le cache Vercel et n'est pas renvoyé au navigateur ; une réponse `private`/`no-store` n'est jamais mise en cache ; `Vercel-Cache-Tag` (liste séparée par des virgules, 256 octets par étiquette) ; la clé de cache contient l'URL du déploiement ; « Delete » (`vercel cache dangerously-delete --tag`) régénère tout de suite, alors qu'« Invalidate » resert une fois le contenu périmé. Le plan l'a bien compris.
+- T4 : ordre des verrous quota → groupe tenu (`join` lit la barrière entre `lockQuotaOf` et `lockGroup`), barrière validée dans sa propre transaction avant la lecture des adhésions, `READ COMMITTED` (la lecture qui suit le verrou voit la barrière validée). Un `at` de requête antérieur à la barrière donne une différence négative, donc « en cours ». Pas de cycle possible. 10 min = 20 × `maxDuration` 30 s.
+- Migration 0013 : une table et une clé étrangère `ON DELETE cascade` vers `users`, ni `DROP`, ni `UPDATE`, ni réécriture ; verrou bref sur `users` à l'ajout de la clé étrangère (table neuve vide).
+- Script d'essai : identifiants préfixés `smoke-erasure-<tag aléatoire>-`, groupes `smoke-<tag>-` ; nettoyage dans `finally`, qui vérifie qu'il ne reste rien ; aucune écriture hors de ses lignes ; `reportExistingOwnerless('')` lit seulement l'invariant sur les données copiées et alerte sans échouer (décision respectée) ; URL et mot de passe masqués (`redactedFor`). Pas exécuté ici, comme prévu.
+- T2 : seuil strict `<`, borne `now − 2 h` > plus longue fenêtre (1 h), garanti par le type `RateLimitWindowMs` et le test épinglé ; workflow : même secret `DATABASE_URL_UNPOOLED`, `permissions: contents: read` inchangé, `if: ${{ !cancelled() }}` ; scripts sans dotenv, sortie limitée aux comptes.
+- Changements de contrat des tests, tous légitimes et déclarés : en-têtes publics des photos (`photo-serving.spec.ts`, valeur attendue changée par contrat, pas une adaptation mécanique) ; `vercel-routing.spec.ts` réaligné sur le nouvel en-tête ; compteur de transactions « effacement interrompu » de 2 à 3 (la barrière occupe la première transaction, l'interruption reste après le premier groupe) ; horloges passées à `leaveAll` / `eraseAccountData`. Aucune assertion relâchée.
+
+**Tests notables** :
+
+- ✨ `server/auth/auth-log.spec.ts` — vraies erreurs Postgres injectées par contrainte, sérialisation profonde de toutes les méthodes `console` : il prouve vraiment l'absence de fuite.
+- ✨ `server/images/hidden-recipe-photo.spec.ts` — 404 refusée comparée octet pour octet à la photo inconnue, et absence de lecture R2 prouvée par le journal du stockage.
+- ✨ `server/account/account-erasure-race.spec.ts` — entrelacement rejoué dans la vraie fenêtre (après `eraseAccountData`, avant `deleteUser`), sur les deux chemins de suppression.
+
+**Risque résiduel** (advisory, § 8) :
+
+- réversibilité : code `continu` (Vercel) ; migration 0013 **irréversible** en production · monitoring : Vercel Observability à mettre en place, donc une régression ne remontera que par un utilisateur.
+- ⚠️ `server/db/migrations/0013_account_erasures.sql` — ordre impératif : un déploiement sans la table ferait échouer **toute** création de groupe, toute adhésion et toute suppression de compte (`relation "account_erasures" does not exist` → 500). La migration doit passer en production **avant** la fusion. Un revert du code laisse la table, inerte.
+- ⚠️ `server/images/photo-routes.ts` (via `recipePhotoUrlAt`) — la retenue compare `image_url` exactement à `${R2_PUBLIC_BASE_URL}/${key}`. Si cette base change (rebranding de domaine prévu au profil), les recettes masquées existantes ne correspondent plus et leur photo redevient publique, sans erreur visible. Lié à la conséquence connue d'ADR-0011 ; à traiter dans la spec du rebranding, ou par une recherche sur la clé.
+- T1 : les arguments **objets simples** du journal de la bibliothèque passent par `loggable` sans être parcourus (par exemple `{ providerId, error }` dans `oauth2/callback.mjs:53`). Aucun de ces chemins installés ne porte d'erreur SQL aujourd'hui. À surveiller à chaque montée de version de Better Auth.
+- Hors des gates : entrelacement réel des verrous (essai Neon au job `repetition`) ; premier passage réel de la purge ; comportement du CDN Vercel en production (une photo déjà en cache reste servie au plus 1 h : risque accepté).
+
+**Points à corriger** (si REJECTED) :
+
+1. `server/auth/auth-log.ts:8` — `message` est écrit brut alors que Better Auth y passe parfois l'erreur elle-même : `api/routes/session.mjs:370` (`GET /api/auth/list-sessions`, joignable par la route joker `/api/auth/*` avec une session fraîche) fait `ctx.context.logger.error(e)`. Sur une panne de base (Neon injoignable, par exemple), `e` est une `DrizzleQueryError`, et `console.error` imprime sa stack : `Failed query: select … from "sessions" … params: <user_id>, <date>`. Reproduit dans cette revue avec `betterAuthLogger.log('error', new DrizzleQueryError(…, ['user-SECRET-ID'], …))` : `params: user-SECRET-ID` apparaît dans la sortie. CA1 (« aucun paramètre SQL ») n'est donc pas tenu par le chemin `logger` que T1 annonce couvrir, et ce cas ne relève pas du résidu accepté de l'adaptateur, puisqu'il passe par notre propre `log`. **Correction** : faire passer `message` par le même sérialiseur que `details` (`message: loggable(message)`, ou un message vide avec l'erreur reléguée dans `details`). Ajouter un test de régression dans `auth-log.spec.ts` nommé d'après le symptôme (par exemple « une lecture des sessions en échec ne journalise ni identifiant ni paramètre SQL » : `GET /api/auth/list-sessions` sur une table `sessions` rendue illisible dans le test), vu rouge avant la correction. C'est le seul appel `logger.(error|warn)(<variable>)` de la version installée (grep sur `better-auth/dist` et `@better-auth/core/dist`) ; les autres passent une chaîne en `message`.

@@ -32,6 +32,8 @@ const internalErrorResponse = {
   body: { type: 'about:blank', title: 'Erreur interne', status: 500 },
 };
 
+const sessionListFailure = { status: 500, mediaType: 'application/json', body: null };
+
 const RAW_LIBRARY_OUTPUT = [
   'params:',
   'Failed query',
@@ -85,6 +87,36 @@ async function holdFavoriteOf(client: PGlite, userId: string, recipeId: string):
     userId,
     recipeId,
   ]);
+}
+
+/**
+ * `sessions` devient une vue dont la date d'expiration est incalculable pour toute autre session
+ * que `readable` : la session courante s'ouvre, la liste des sessions de son compte échoue.
+ */
+async function failReadingSessionsOtherThan(client: PGlite, readable: string): Promise<void> {
+  const { rows } = await client.query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'sessions' ORDER BY ordinal_position`,
+  );
+  const columns = rows.map(({ column_name: name }) =>
+    name === 'expires_at'
+      ? `CASE WHEN token = '${readable}' THEN expires_at
+           ELSE expires_at + interval '1 day' * (1 / (length(token) - length(token))) END AS expires_at`
+      : `"${name}"`,
+  );
+  await client.exec(
+    `ALTER TABLE sessions RENAME TO session_rows;
+     CREATE VIEW sessions AS SELECT ${columns.join(', ')} FROM session_rows;`,
+  );
+}
+
+async function signInOnOtherDevice({ app }: TestApp, user: TestUser): Promise<void> {
+  const res = await app.request('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: user.email, password: user.password }),
+  });
+  assert(res.status === 200, `connexion refusée (${String(res.status)})`);
 }
 
 function sessionTokenOf(session: TestSession): string {
@@ -312,6 +344,54 @@ describe('Journaux d’authentification — Postgres (Better Auth réel)', () =>
                 message: `update or delete on table "favorites" violates foreign key constraint "${FAVORITE_HOLD}" on table "favorite_holds"`,
               },
             },
+          },
+        ],
+      ]);
+    });
+  });
+
+  describe('GET /api/auth/list-sessions dont la lecture des sessions échoue en base', () => {
+    let ana: TestSession;
+
+    beforeEach(async () => {
+      ana = await openSession(auth);
+      await signInOnOtherDevice(auth, aTestUser());
+      await failReadingSessionsOtherThan(auth.client, sessionTokenOf(ana));
+      watchConsole();
+    });
+
+    const listSessions = () => ana.request('/api/auth/list-sessions');
+
+    it('répond toujours le 500 de Better Auth, sans corps', async () => {
+      const res = await listSessions();
+
+      expect(await responseOf(res)).toEqual(sessionListFailure);
+    });
+
+    it('ne journalise ni identifiant, ni jeton, ni paramètres SQL quand la lecture des sessions échoue', async () => {
+      await listSessions();
+
+      expect(
+        leakedAmong([ana.email, ana.userId, sessionTokenOf(ana), ...RAW_LIBRARY_OUTPUT]),
+      ).toEqual([]);
+    });
+
+    it('journalise une erreur passée en message par son seul sérialiseur, le message restant textuel', async () => {
+      await listSessions();
+
+      expect(errorLog.mock.calls).toEqual([
+        [
+          {
+            source: 'better-auth',
+            level: 'error',
+            message: '',
+            details: [
+              {
+                name: 'DrizzleQueryError',
+                query: expect.stringMatching(/^select .* from "sessions" where /) as unknown,
+                cause: { name: 'error', code: '22012', message: 'division by zero' },
+              },
+            ],
           },
         ],
       ]);

@@ -3,8 +3,14 @@ import { loggable } from '../error-log.js';
 
 export const betterAuthLogger: NonNullable<BetterAuthOptions['logger']> = {
   level: 'warn',
-  log(level, message, ...args: readonly unknown[]) {
+  log(level, message: unknown, ...args: readonly unknown[]) {
     const write = level === 'error' ? console.error : console.warn;
-    write({ source: 'better-auth', level, message, details: args.map(loggable) });
+    const textual = typeof message === 'string';
+    write({
+      source: 'better-auth',
+      level,
+      message: textual ? message : '',
+      details: (textual ? args : [message, ...args]).map(loggable),
+    });
   },
 };

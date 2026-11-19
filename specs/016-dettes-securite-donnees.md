@@ -23,6 +23,16 @@ reste bloquée en attente d'informations de l'utilisateur et n'est pas l'objet d
 4. **Course à la suppression de compte** (revue 013) : une requête concurrente pendant la
    suppression d'un compte peut laisser un groupe sans propriétaire.
 
+### Décisions de l'utilisateur (2026-11-19, après le plan technique)
+
+- Cache CDN des photos publiques borné à **1 h** (le navigateur garde 1 an) ; purge immédiate
+  possible à la main par étiquette depuis Vercel ; la purge automatique au masquage (dépendance
+  `@vercel/functions`) est hors périmètre.
+- Les photos des recettes de groupe ou privées restent accessibles à qui connaît leur adresse
+  (risque accepté par ADR-0019) : **pas dans cette spec**.
+- Purge de `rate_limits` **quotidienne** (adresses IP gardées au plus 26 h).
+- Chiffrement des jetons OAuth Google : spec dédiée, hors périmètre.
+
 ### Critères d'acceptation
 
 - **CA1 — Journaux d'authentification** : aucune donnée personnelle (email, nom, jeton, mot de
@@ -51,3 +61,503 @@ reste bloquée en attente d'informations de l'utilisateur et n'est pas l'objet d
 - Jetons OAuth Google stockés en base (comportement par défaut de Better Auth), sauf si le plan
   montre une correction triviale.
 - Monitoring d'erreurs (Vercel Observability).
+
+## Plan technique
+
+Décisions structurantes : cf. ADR-0021 (`docs/adr/0021-photo-d-une-recette-masquee-retenue-a-la-route-cache-cdn-borne.md`)
+et ADR-0022 (`docs/adr/0022-effacement-de-compte-barriere-d-adhesion-sous-verrou-de-quota.md`),
+statut « proposé ». S'appuie sur ADR-0009 (effacement idempotent, sans transaction), ADR-0011
+(inventaire des photos), ADR-0017 (portée de lecture, masquage), ADR-0018 (verrous : quota puis
+groupe), ADR-0019 (risque accepté des photos de groupe), ADR-0020 (purge par tâche GitHub).
+
+Vérifié dans le code installé (`better-auth` 1.7.18, `better-call` 1.4.5, `@better-auth/core`
+1.7.18) et dans la documentation Vercel (CDN, en-têtes de cache, purge par étiquette).
+
+**Écarts relevés dans la `## Description`** :
+
+- Dette 2 : les fenêtres ne durent pas toutes une minute. Le budget d'emails **par adresse**
+  (`auth-email:<sha256>`, `server/auth/auth.ts`) a une fenêtre d'**une heure** ; la table ne
+  stocke pas la durée de fenêtre. La durée de conservation est donc calculée sur la plus longue
+  fenêtre (§ 3, T2).
+- CA4 cite un « transfert » : il n'existe pas de route de transfert explicite ; la propriété se
+  transmet au départ du propriétaire (`leave`, `decideLeave`). Le transfert est couvert par ce
+  chemin.
+- CA1 : « les réponses au client ne changent pas » est tenu pour le statut et pour toute réponse
+  d'erreur attendue (4xx) ; une erreur **non gérée** passait par un 500 au corps vide, elle
+  devient le 500 `application/problem+json` « Erreur interne » du reste de l'API (§ 4). Même
+  statut, aucune donnée ; le front traite les deux à l'identique (`toAppError` : `default` →
+  `{ kind: 'server' }`).
+
+### 1. Architecture
+
+Quatre corrections indépendantes, toutes côté serveur et exploitation ; aucun fichier front.
+
+```
+T1 Journaux d'auth
+  Better Auth ── options.logger = betterAuthLogger (niveau warn, arguments passés par loggable)
+             └─ options.onAPIError.throw = true ── erreur non-API relancée hors du routeur
+  Hono /api/auth/* ── auth.handler ── (erreur) ── app.onError ── loggable ── 500 problem
+
+T2 Purge de rate_limits
+  GitHub Actions (quotidien, workflow existant messages-retention.yml, 2ᵉ étape)
+     └─ scripts/purge-rate-limits.mts ── runRateLimitRetention({ limiter, clock })
+           └─ RateLimitRetention.purgeBefore(cutoff) ── DELETE … WHERE window_start < $cutoff
+
+T3 Photo d'une recette masquée
+  GET /photos/recipes/<id>.<ext> ── photoRoutes
+     ├─ RecipeStore.hiddenWithPhoto(url) = [] ── R2 ── 200 public (navigateur 1 an, CDN 1 h, étiquette)
+     └─ ≠ [] ── auth.getViewer ── RecipeStore.getById(id, readScopeOf(viewer))
+            ├─ lisible (auteur, admin) ── R2 ── 200 private, no-store
+            └─ sinon ── 404 private, no-store (R2 non lu)
+  GET /photos/avatars/* ── inchangé (aucune recherche)
+
+T4 Suppression de compte concurrente
+  eraseAccountData ── photos ── groups.leaveAll(u, at)
+                                  ├─ tx : verrou de quota(u) → UPSERT account_erasures(u, at)
+                                  └─ lecture des adhésions → leave(g) par groupe (inchangé)
+  create / join ── tx : verrou de quota(u) → lecture account_erasures(u) → refus `account-closing`
+```
+
+- **T1 — Journaux Better Auth.** Trois chemins de journalisation existent dans la bibliothèque
+  installée, vérifiés :
+  1. `ctx.logger.*` (instance créée par `createLogger(options.logger)`) : erreurs capturées puis
+     journalisées par la bibliothèque, par exemple `"Failed to create user", e` à l'inscription
+     (`api/routes/sign-up.mjs:230-231`, `e` = erreur Drizzle portant email et nom dans ses
+     `params`) ou `"Failed to run background task:", e` (`context/create-context.mjs`). L'option
+     **`logger.log(level, message, ...args)`** (type `Logger` de `@better-auth/core/env`)
+     remplace la sortie console : seul point d'interception de ces appels. **Décision** :
+     `betterAuthLogger` = `{ level: 'warn', log }` ; `log` écrit sur `console.error`
+     (`error`) ou `console.warn` (autres niveaux) une entrée
+     `{ source: 'better-auth', level, message, details: args.map(loggable) }`. Le niveau `warn`
+     est explicite : il exclut `logger.info("Sign-up attempt for existing email: ${email}")`
+     (le filtre de niveau est appliqué **avant** l'appel de `log`, `env/logger.mjs`).
+  2. Le gestionnaire d'erreur du routeur (`api/index.mjs:197-219`) : sans option, il journalise
+     `e.message` brut (qui, pour une `DrizzleQueryError`, recopie les paramètres) ou l'erreur
+     entière. **Puis** `better-call` (`router.mjs:84-96`) refait un
+     `console.error('# SERVER_ERROR: ', error)` **brut, hors de tout logger**, pour toute erreur
+     non-API. `onAPIError.onError` seul ne suffit donc pas (le second journal reste).
+     **Décision** : `onAPIError: { throw: true }` — le gestionnaire relance avant toute
+     journalisation ; le routeur rend une `APIError` en réponse (inchangé) et relance toute autre
+     erreur hors de `auth.handler`. Elle remonte alors par la route joker d'`authRoutes` jusqu'à
+     `app.onError`, qui journalise `{ method, path, error: loggable(error) }` et répond 500
+     problem. `throw` n'est lu nulle part ailleurs dans la bibliothèque (vérifié : les
+     redirections OAuth lisent `errorURL`, pas `throw`).
+  3. Hors de toute configuration : `console.error(error)` brut dans la jointure de repli de
+     l'adaptateur (`@better-auth/core/dist/db/adapter/factory.mjs:392-396`), sur échec de la
+     requête qui relit l'utilisateur d'une session ou les comptes d'un utilisateur. Ses paramètres
+     sont des **identifiants** (`user_id`, `id`), jamais email, nom ni jeton. **Résidu accepté**
+     (§ 9) : un identifiant opaque est déjà ce que le journal de sécurité écrit.
+     Les erreurs levées par nos propres appels `auth.api.*` / `internalAdapter.*` (hors routeur)
+     remontaient déjà jusqu'à `app.onError`.
+- `loggable` (aujourd'hui privé dans `server/app.ts`) devient le **seul** sérialiseur d'erreur
+  du serveur : déplacé tel quel dans `server/error-log.ts`, importé par `app.ts` et par
+  `auth-log.ts` (réutilisation, aucune seconde politique).
+- **T2 — Purge.** Port séparé `RateLimitRetention` (le middleware ne voit que `RateLimiter`) ;
+  implémenté par le limiteur mémoire et le limiteur Drizzle (même objet, type
+  `RateLimiter & RateLimitRetention`), soumis à la suite de contrat existante. Exécutée par
+  l'étape ajoutée au workflow quotidien existant (§ 4). **Purge paresseuse à l'écriture
+  rejetée** : chaque requête limitée (toutes les écritures, l'auth) paierait une instruction de
+  plus (ou une CTE `DELETE` sur la même table que l'`INSERT … ON CONFLICT`, où une même ligne
+  modifiée deux fois dans une instruction est imprévisible), et toutes les instances
+  verrouilleraient les mêmes lignes périmées en même temps. Gain nul pour la vie privée face à
+  un passage quotidien (l'écart est de quelques heures).
+- **T3 — Photo masquée.** La photo est déjà servie par une route contrôlée (`/photos/*` →
+  fonction, bucket privé, spec 008) : la correction est un contrôle d'accès **sur le chemin
+  d'échec de cache** et un cache CDN **borné**. Options comparées et rejetées : § 9 et ADR-0021.
+  La règle de lecture est celle d'ADR-0017, réutilisée par `getById(id, readScopeOf(viewer))` —
+  aucune seconde traduction du prédicat. Route extraite d'`app.ts` vers
+  `server/images/photo-routes.ts` (précédent `uploadRoutes`).
+- **T4 — Course.** Scénario reproduit depuis le code (§ 6) ; correction par **barrière
+  d'adhésion** posée sous le verrou consultatif de quota déjà pris par `create` et `join`
+  (ADR-0018, décision 4) : même premier verrou, aucun nouvel ordre, aucun cycle possible.
+- **Landmarks / presenter / sous-composants** : sans objet (aucune surface UI).
+
+### 2. Fichiers à créer / modifier
+
+T1 — journaux d'authentification :
+
+| Fichier                              | Action     | Rôle                                                                                                                               |
+| ------------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `server/error-log.ts`                | créer      | `loggable(error)` et ses aides (`driverCause`, `nestedErrors`, `carriesQueryError`), **déplacés sans changement** depuis `app.ts`. |
+| `server/app.ts`                      | modifier   | Import de `loggable` ; `onError` inchangé.                                                                                         |
+| `server/auth/auth-log.ts`            | créer      | `betterAuthLogger: NonNullable<BetterAuthOptions['logger']>` (`level: 'warn'`, `log`).                                             |
+| `server/auth/auth.ts`                | modifier   | `logger: betterAuthLogger`, `onAPIError: { throw: true }`.                                                                         |
+| `server/auth/auth-log.spec.ts`       | créer (qa) | § 8, T1.                                                                                                                           |
+| `server/unhandled-error-log.spec.ts` | inchangé   | Doit rester vert sans modification (preuve du déplacement de `loggable`).                                                          |
+
+T2 — purge de `rate_limits` :
+
+| Fichier                                    | Action         | Rôle                                                                                                                                                                                                                                     |
+| ------------------------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/rate-limit.ts`                     | modifier       | `RATE_LIMIT_WINDOWS`, `RateLimitWindowMs`, `RATE_LIMIT_RETENTION_MS`, `rateLimitCutoff(nowMs)` ; `RateLimitHit.windowMs` et `RateLimitOptions.windowMs` typés `RateLimitWindowMs` ; port `RateLimitRetention` ; mémoire : `purgeBefore`. |
+| `server/rate-limit-retention.ts`           | créer          | `runRateLimitRetention({ limiter, clock })` → `{ rateLimits: number }` (précédent `runRetention`).                                                                                                                                       |
+| `server/db/drizzle-rate-limiter.ts`        | modifier       | `purgeBefore(cutoff)` : une instruction, compte rendu sans rapatrier les clés (`WITH d AS (DELETE … RETURNING 1) SELECT count(*)`).                                                                                                      |
+| `server/app.ts`, `server/auth/auth.ts`     | modifier       | `MINUTE_MS` / `HOUR_MS` tirés de `RATE_LIMIT_WINDOWS` (une seule source).                                                                                                                                                                |
+| `scripts/database-url.mts`                 | créer          | `requiredDatabaseUrl(purpose)` (Zod, refus explicite) et `redactedFor(url)` : extraits de `purge-expired-messages.mts`, second consommateur.                                                                                             |
+| `scripts/purge-expired-messages.mts`       | modifier       | Utilise `database-url.mts` ; comportement inchangé.                                                                                                                                                                                      |
+| `scripts/purge-rate-limits.mts`            | créer          | `createDatabase` + `createDrizzleRateLimiter` + `runRateLimitRetention` ; une ligne JSON `{ purged: { rateLimits: n } }` (aucune clé, aucune IP) ; code de sortie non nul sur erreur.                                                    |
+| `.github/workflows/messages-retention.yml` | modifier       | `name: Conservation des données` ; seconde étape « Purger les compteurs de débit » (`if: ${{ !cancelled() }}`, même `DATABASE_URL`) ; fichier, horaire, environnement et `concurrency` inchangés.                                        |
+| `server/rate-limit.spec.ts`                | modifier (qa)  | Contrat `purgeBefore` (mémoire + PGlite).                                                                                                                                                                                                |
+| `server/rate-limit-retention.spec.ts`      | créer (qa)     | Runner avec horloge figée ; propriété de la constante.                                                                                                                                                                                   |
+| `specs/015-messagerie-interne.md` § 11     | modifier (doc) | Lignes « Envois d'emails limités » et « Limitation de débit » : durée de T2 au lieu de « sans limite » ; § 10 point 12 soldé pour `rate_limits`.                                                                                         |
+
+T3 — photo d'une recette masquée :
+
+| Fichier                                     | Action        | Rôle                                                                                                                                                           |
+| ------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/images/photo-routes.ts`             | créer         | `photoRoutes({ photos, store, auth })` : route `/:folder/:file` et jokers 404 **déplacés** d'`app.ts`, décision d'accès, constantes d'en-têtes (§ 4).          |
+| `server/app.ts`                             | modifier      | `app.route('/photos', photoRoutes(deps))` à la place du bloc inline (même position, avant `/api/auth`).                                                        |
+| `server/images/photo-library.ts`            | modifier      | `recipePhotoUrlAt(key): string \| null` — adresse publique d'une clé définitive `recipes/…`, `null` pour toute autre (avatar, `tmp/`, clé invalide).           |
+| `server/store.ts`                           | modifier      | Port `hiddenWithPhoto(imageUrl): Promise<readonly string[]>` (identifiants des recettes **masquées** dont `imageUrl` est cette adresse, au plus 10) ; mémoire. |
+| `server/db/drizzle-store.ts`                | modifier      | `SELECT id FROM recipes WHERE hidden_at IS NOT NULL AND image_url = $1 LIMIT 10` (index partiel existant `recipes_hidden_at_idx`).                             |
+| `server/images/photo-serving.spec.ts`       | modifier (qa) | Nouveaux en-têtes de la photo publique.                                                                                                                        |
+| `server/images/hidden-recipe-photo.spec.ts` | créer (qa)    | § 8, T3.                                                                                                                                                       |
+| `server/store.spec.ts`                      | modifier (qa) | Contrat `hiddenWithPhoto`.                                                                                                                                     |
+| `docs/adr/0021-…`                           | créé          | Décision et alternatives.                                                                                                                                      |
+
+T4 — suppression de compte concurrente :
+
+| Fichier                                                                               | Action        | Rôle                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/db/schema.ts`                                                                 | modifier      | Table `account_erasures` (§ 3).                                                                                                                                                         |
+| `server/db/migrations/0013_*.sql` + `meta/0013_snapshot.json` + `meta/_journal.json`  | générer       | `pnpm db:generate`, jamais écrits à la main ; SQL relu contre § 3.                                                                                                                      |
+| `server/groups/group-rules.ts`                                                        | modifier      | `ACCOUNT_ERASURE_BARRIER_MS`, `isClosing(startedAt, at)` (pur) ; `decideCreation` et `decideJoin` prennent `accountClosing` et rendent `account-closing` **avant** tout autre motif.    |
+| `server/groups/group-store.ts`                                                        | modifier      | `CreationOutcome` et `JoinOutcome` gagnent `{ kind: 'account-closing' }` ; port `leaveAll(userId, at: Date)` ; mémoire : barrière en `Map`.                                             |
+| `server/db/drizzle-group-store.ts`                                                    | modifier      | `closeMembershipsOf(tx, userId, at)` (verrou de quota → upsert) ; `create` et `join` relisent la barrière **après** `lockQuotaOf` ; `leaveAll` pose la barrière puis lit les adhésions. |
+| `server/groups/group-routes.ts`                                                       | modifier      | `account-closing` → 409 `ACCOUNT_CLOSING` (création et adhésion ; `switch` exhaustif).                                                                                                  |
+| `server/account/account-erasure.ts`                                                   | modifier      | Port `clock: Clock` ; `groups.leaveAll(userId, new Date(clock.now()))`.                                                                                                                 |
+| `server/compose.ts`, `server/testing/*` (harnais qui construisent `eraseAccountData`) | modifier      | Passent l'horloge.                                                                                                                                                                      |
+| `scripts/account-erasure-race-smoke.mts`                                              | créer         | Essai réel Neon (§ 8, T4), précédent `groups-transactions-smoke.mts`.                                                                                                                   |
+| `.github/workflows/db-migrate.yml`                                                    | modifier      | Étape « Éprouver la barrière d'effacement (WebSocket Neon) » dans le job `repetition`, après les deux essais existants.                                                                 |
+| `server/db/migrations.spec.ts`                                                        | modifier (qa) | Table, clé, cascade, 0000 → 0013 sans perte.                                                                                                                                            |
+| `server/group-store.spec.ts`                                                          | modifier (qa) | Contrat de la barrière (mémoire + PGlite).                                                                                                                                              |
+| `server/account/account-erasure-race.spec.ts`                                         | créer (qa)    | Régression bout en bout (PGlite, Better Auth réel).                                                                                                                                     |
+| `docs/adr/0022-…`                                                                     | créé          | Décision et alternatives.                                                                                                                                                               |
+
+### 3. Modèles de données
+
+Immutabilité stricte (profil) : toutes les formes nouvelles sont `readonly` / `as const`.
+
+**T2 — contrainte structurelle encodée dans le type** :
+
+```ts
+export const RATE_LIMIT_WINDOWS = { minute: 60_000, hour: 3_600_000 } as const;
+export type RateLimitWindowMs = (typeof RATE_LIMIT_WINDOWS)[keyof typeof RATE_LIMIT_WINDOWS];
+/** Plus longue fenêtre + une heure de marge : une ligne plus ancienne a toujours sa fenêtre close. */
+export const RATE_LIMIT_RETENTION_MS = 2 * RATE_LIMIT_WINDOWS.hour;
+export const rateLimitCutoff = (nowMs: number) => nowMs - RATE_LIMIT_RETENTION_MS;
+
+export interface RateLimitRetention {
+  /** Efface les compteurs dont la fenêtre a commencé avant `windowStart` ; rend leur nombre. */
+  purgeBefore(windowStart: number): Promise<number>;
+}
+```
+
+Une fenêtre plus longue que la conservation est **non représentable** : `windowMs` n'accepte
+que les membres de `RATE_LIMIT_WINDOWS`, et un test épingle
+`max(RATE_LIMIT_WINDOWS) < RATE_LIMIT_RETENTION_MS`. Ajouter une fenêtre de 3 h casse ce test,
+pas la production.
+
+Calcul : purge des lignes de `window_start < now − 7 200 000 ms`. Une fenêtre d'une heure
+commencée il y a plus de 2 h est close depuis plus d'1 h ; une fenêtre d'une minute, depuis plus
+d'1 h 59. Le passage étant quotidien, une ligne vit au plus `2 h + 24 h = 26 h` après le début
+de sa dernière fenêtre (plus le retard éventuel du `schedule:` GitHub). **Durée déclarée pour la
+future politique** : « effacés chaque jour ; un compteur ne survit pas plus de 26 heures à la
+dernière requête comptée ». Aucune migration : `rate_limits_window_start_idx` (btree,
+`0001`) sert le `DELETE` par intervalle.
+
+**T3** : aucun modèle, aucune migration. `hiddenWithPhoto` lit `recipes.image_url` et
+`hidden_at` existants.
+
+**T4 — `account_erasures`** (migration `0013`, additive) :
+
+```ts
+export const accountErasures = pgTable('account_erasures', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  startedAt: timestamp('started_at', { withTimezone: true, precision: 3 }).notNull(),
+});
+```
+
+- Une ligne par compte en cours d'effacement, effacée par la cascade quand la ligne `users`
+  disparaît. Une suppression avortée la laisse (identifiant + date) jusqu'à la relance ou la
+  suppression effective ; elle n'a plus d'effet passé `ACCOUNT_ERASURE_BARRIER_MS`.
+- `ACCOUNT_ERASURE_BARRIER_MS = 10 * 60_000` : doit dépasser la durée maximale d'une requête
+  (`maxDuration: 30` s dans `vercel.json`), sinon une barrière expirerait pendant l'effacement
+  qu'elle protège ; 10 min = 20 × cette durée. Au-delà, un effacement interrompu ne bloque plus
+  les groupes du compte.
+- `isClosing(startedAt: Date | null, at: Date): boolean` =
+  `startedAt !== null && at.getTime() - startedAt.getTime() < ACCOUNT_ERASURE_BARRIER_MS`.
+- Issues : `type CreationOutcome = … | { readonly kind: 'account-closing' }` ;
+  `JoinOutcome` idem. Le `switch` des routes les rend exhaustives à la compilation.
+
+### 4. API, réactivité et comportements
+
+**T1** :
+
+- Inscription dont l'écriture en base échoue : réponse inchangée (422
+  `FAILED_TO_CREATE_USER` de la bibliothèque) ; journal = une entrée
+  `{ source: 'better-auth', level: 'error', message: 'Failed to create user', details: [<loggable>] }`
+  où `<loggable>` est `{ name: 'DrizzleQueryError', query, cause: { name, code, message } }`.
+- Erreur non gérée sur `/api/auth/**` (ex. échec d'une requête dans `update-user`, ou dans
+  `eraseAccountData` appelé par `beforeDelete`) : journal `Erreur non gérée` `{ method, path,
+error: loggable(error) }` (le journal existant de l'API, désormais commun) ; réponse 500
+  problem « Erreur interne ».
+- `APIError` (4xx et 5xx explicites de la bibliothèque) : réponse inchangée (`toResponse`).
+  Elles ne sont plus journalisées par la bibliothèque ; la ligne du journal de requêtes Hono
+  (`POST /api/auth/… 4xx/5xx`) garde route et statut.
+
+**T2** : aucun changement d'API. `RateLimitResult` et `Retry-After` inchangés (une limite en
+cours n'est jamais purgée : la ligne de fenêtre courante a `window_start ≥ now − 60 s` ou
+`≥ now − 1 h`, toujours après la borne).
+
+**T3 — `GET /photos/:folder/:file`** :
+
+| Cas                                                                           | Statut | `Cache-Control`                             | `Vercel-CDN-Cache-Control` | `Vercel-Cache-Tag` | R2 lu               |
+| ----------------------------------------------------------------------------- | ------ | ------------------------------------------- | -------------------------- | ------------------ | ------------------- |
+| Avatar, ou photo de recette sans recette masquée                              | 200    | `public, max-age=31536000, immutable`       | `max-age=3600`             | `photo-<uuid>`     | oui                 |
+| Photo d'une recette masquée, lecteur qui peut lire la recette (auteur, admin) | 200    | `private, no-store`                         | —                          | —                  | oui                 |
+| Photo d'une recette masquée, autre lecteur (anonyme, membre)                  | 404    | `private, no-store`                         | —                          | —                  | non                 |
+| Clé invalide, objet absent, `photos` non configuré                            | 404    | inchangé (`public, max-age=0, s-maxage=60`) | —                          | —                  | selon le cas actuel |
+
+- Ordre : `recipePhotoUrlAt(key)` (pur) → si `null` (avatar, clé invalide) : chemin actuel ;
+  sinon `hiddenWithPhoto(url)` → si vide : chemin public ; sinon `auth.getViewer` puis
+  `getById(id, readScopeOf(viewer))` sur chaque identifiant (≤ 10, en pratique 1) → lisible si au
+  moins un ; R2 n'est lu qu'ensuite.
+- `s-maxage` disparaît de `Cache-Control` : Vercel transmet `Cache-Control` tel quel au client dès
+  que `Vercel-CDN-Cache-Control` est posé ; le cache partagé est piloté par ce dernier (consommé
+  et retiré par Vercel). Le navigateur garde 1 an.
+- 404 d'une photo retenue : **même corps** problem que la photo inconnue ; seuls les en-têtes de
+  cache diffèrent (`no-store` contre `s-maxage=60`). Ne révèle rien que le demandeur ne sache
+  déjà (il a l'adresse, tirée au hasard) ; la mettre en cache partagé empêcherait l'auteur, dont
+  la requête porte le même chemin, de la voir.
+- `Vercel-Cache-Tag: photo-<uuid>` : permet une éviction **immédiate et manuelle** d'une photo
+  (tableau de bord Vercel « CDN › Caches › Purge », ou `vercel cache dangerously-delete --tag
+photo-<uuid>`) quand l'administration masque une recette pour sa photo — aucune dépendance,
+  aucun secret. Étiquette ≤ 256 octets, sans virgule (limites Vercel).
+- Rétablir : la réponse retenue n'étant jamais en cache partagé, la requête suivante atteint la
+  fonction et sert la photo publique.
+
+**T4 — routes de groupe** : `POST /api/groups` et l'adhésion par lien gagnent 409
+`ACCOUNT_CLOSING` (« Compte en cours de suppression »). Seule la session d'un compte en cours
+d'effacement peut l'obtenir ; aucune interface ne l'affiche spécifiquement (`toAppError` →
+`conflict`). Aucune autre route ne change.
+
+Réactivité front : sans objet.
+
+### 5. État partagé & coordination
+
+Aucun store, facade ni gateway front. Ports serveur : `RateLimitRetention` (nouveau, séparé de
+`RateLimiter` : le middleware n'a pas à pouvoir purger) ; `RecipeStore.hiddenWithPhoto` ;
+`GroupStore.leaveAll(userId, at)` ; `PhotoLibrary.recipePhotoUrlAt`. Chaque port de persistance
+modifié passe sa suite de contrat (mémoire + PGlite). Horloge injectée (`Clock`) partout où le
+temps décide (cutoff de T2, barrière de T4).
+
+### 6. Sécurité, concurrence, rendu
+
+**T4 — scénario reproduit depuis le code** (`account-erasure.ts`, `drizzle-group-store.ts`,
+`better-auth/dist/api/routes/update-user.mjs:330-336`, `db/internal-adapter.mjs:257-271`) :
+
+1. Ève demande la suppression de son compte. Better Auth appelle `beforeDelete` →
+   `eraseAccountData` : photos, puis `leaveAll(ève)` lit ses adhésions (**instantané**) et quitte
+   chaque groupe, une transaction par groupe ; puis messages, favoris, votes, commentaires,
+   recettes. Ensuite seulement `internalAdapter.deleteUser` efface sessions, comptes liés, puis
+   la ligne `users` (trois instructions sans transaction) ; la cascade
+   `group_members.user_id → users` efface toute adhésion restante **sans succession**.
+2. Entre la lecture de l'instantané et le `DELETE users`, la session d'Ève reste valide. Une
+   requête concurrente (autre onglet, autre appareil, ou requête partie juste avant) :
+   - **adhère** à « Famille Martin » par un lien (`join`, rôle `member`, plus petit `seq` après
+     la propriétaire Ana) ; Ana quitte le groupe (ou supprime elle-même son compte) :
+     `decideLeave` désigne Ève héritière ; la cascade efface l'adhésion d'Ève → **groupe sans
+     propriétaire** (avec membres), ou **sans aucun membre** si Ève était seule après Ana ;
+   - **crée** un groupe : Ève propriétaire seule ; la cascade laisse une ligne `groups` sans
+     membre, invisible et jamais purgée.
+     Les verrous d'ADR-0018 ne protègent pas : `leaveAll` ne prend aucun verrou avant sa lecture,
+     et `join` / `create` ne consultent rien qui signale l'effacement.
+
+**Correction** : `leaveAll(u, at)` ouvre d'abord une transaction `lockQuotaOf(tx, u)` →
+`INSERT INTO account_erasures … ON CONFLICT (user_id) DO UPDATE SET started_at = excluded.started_at`,
+validée **avant** la lecture des adhésions. `create` et `join` lisent la barrière juste après
+`lockQuotaOf` (dans leur transaction, `READ COMMITTED` : instantané pris après l'attente du
+verrou) et rendent `account-closing` si `isClosing`.
+
+- Une adhésion ou création validée **avant** la barrière est visible de la lecture des adhésions
+  (qui suit la validation de la barrière) : `leaveAll` la traite par `leave`, succession comprise.
+- Une adhésion ou création qui attend le verrou de quota pendant la pose de la barrière la voit
+  et est refusée ; une qui le tenait déjà fait attendre la barrière, puis est vue par la lecture.
+- Un héritage reçu par Ève pendant `leaveAll` porte sur une adhésion existante, donc dans
+  l'instantané : traité quand `leaveAll` atteint ce groupe (verrou du groupe, ordre inchangé).
+- Ordre des verrous : quota → groupe, inchangé ; la barrière ne prend que le quota ; aucune
+  transaction ne tient deux verrous de quota. Pas de cycle.
+- **Contrainte en base envisagée et rejetée** (ADR-0022) : `group_members.user_id` en
+  `RESTRICT` ferait échouer le `DELETE users` **après** que Better Auth a déjà effacé sessions et
+  comptes liés (instructions séparées, sans transaction) : compte orphelin sans moyen de
+  connexion. Déclencheur de succession en PL/pgSQL : règle dupliquée hors de `decideLeave`,
+  risque d'interblocage avec `join` (groupe puis `users` contre `users` puis groupe), même
+  conséquence si le `DELETE users` est la victime.
+
+**T3** : 404 identiques en corps ; aucune information de modération dans la réponse ; R2 non
+sollicité pour un refus. **T1** : `loggable` reste exhaustivement testé
+(`unhandled-error-log.spec.ts`). **T2** : la sortie du script ne contient que des comptes.
+
+### 7. Bibliothèques
+
+Aucune dépendance ajoutée. Rejeté : `@vercel/functions` (`dangerouslyDeleteByTag`) pour une
+éviction automatique au masquage — nouvelle dépendance, contexte de requête Vercel à vérifier
+dans le bundle `api/_bundle`, limites de débit de purge ; l'étiquette posée en T3 la rend
+possible plus tard sans changer les réponses (question 2, § 10). Réutilisés : `loggable`,
+`createAuthMiddleware` non touché, `BetterAuthOptions` (type exporté par `better-auth`),
+`readScopeOf`, `getById`, `lockQuotaOf`, `runRetention` (modèle), `redacted` (extrait),
+`migratedPglite`, `pgliteHarness`, scènes PGlite existantes.
+
+### 8. Stratégie de test (contrat pour `qa`)
+
+**T1** (`server/auth/auth-log.spec.ts`, PGlite migré, Better Auth Drizzle réel, `console.*`
+espionnés comme dans `unhandled-error-log.spec.ts`, fonction `everythingIn` réutilisée — à
+extraire dans `server/testing/` si un second fichier l'emploie) :
+
+- Échec réel injecté par une contrainte ajoutée au schéma **dans le test**
+  (`ALTER TABLE users ADD CONSTRAINT … CHECK (name <> '<sentinelle>')`) : la cause du pilote porte
+  `detail` « Failing row contains (… email …) », le message Drizzle porte les `params`.
+- Inscription avec le nom sentinelle → 422 inchangé (corps comparé au cas actuel) ; aucune
+  sortie console ne contient l'email, le nom, le mot de passe ni `params:` ; une entrée
+  `source: 'better-auth'` porte `DrizzleQueryError` et le texte SQL.
+- Changement de nom vers la sentinelle (`/api/auth/update-user`) → 500 problem ; une entrée
+  « Erreur non gérée » avec `method`, `path` ; ni email ni nom ; **aucune** ligne
+  `# SERVER_ERROR` ni `[Better Auth]` brute.
+- Effacement de compte dont une étape échoue (contrainte qui fait échouer une écriture
+  d'`eraseAccountData`) → même contrat.
+- Inscription avec un email existant : aucune entrée console contenant l'email (niveau `info`
+  filtré).
+- **RED attendu** sur le code actuel : les trois premiers cas impriment les `params` (vérifié en
+  lecture : `sign-up.mjs:231`, `api/index.mjs:211-219`, `router.mjs:94`).
+
+**T2** :
+
+- Contrat `RateLimitRetention` (`server/rate-limit.spec.ts`, mémoire + PGlite, horloge figée) :
+  ligne de `window_start` exactement à la borne gardée, une milliseconde avant purgée ; fenêtre
+  courante d'une minute et d'une heure jamais purgée ; un `hit` après purge repart à 1 ;
+  nombre rendu exact ; purge sur table vide → 0.
+- `runRateLimitRetention` : borne = `now − 7 200 000` ; propriété épinglée
+  `Math.max(...Object.values(RATE_LIMIT_WINDOWS)) < RATE_LIMIT_RETENTION_MS` ; test de type
+  (`expectTypeOf`) : `windowMs: 7_200_000` refusé par `RateLimitHit`.
+- Script et workflow : non exerçables en CI (précédent spec 015) ; premier passage manuel après
+  fusion.
+- **RED** : `purgeBefore` n'existe pas.
+
+**T3** (`server/images/hidden-recipe-photo.spec.ts`, `app.request()`, scène PGlite de
+modération avec photos en mémoire, sessions réelles) :
+
+- Matrice recette masquée × lecteur {anonyme, autre membre, auteur, admin} → statut et en-têtes
+  du tableau § 4 ; corps du 404 identique (octet pour octet) à celui d'une photo inconnue.
+- Refus : le stockage n'a reçu aucun `get` (doublure de stockage, frontière d'I/O).
+- Rétablir → 200 public avec les en-têtes publics ; masquer à nouveau → 404.
+- Photo publique : `cache-control` sans `s-maxage`, `vercel-cdn-cache-control: max-age=3600`,
+  `vercel-cache-tag: photo-<uuid>` ; avatar inchangé et sans recherche en base.
+- Deux recettes partageant une adresse (chemin `kept` de la copie) dont une masquée → retenue
+  pour un tiers (la retenue l'emporte, ADR-0021).
+- Contrat `hiddenWithPhoto` (mémoire + PGlite) : masquée → son id ; visible → vide ; adresse
+  inconnue → vide ; borne 10.
+- **RED** : le code actuel sert la photo masquée en 200 `immutable`.
+
+**T4** :
+
+- **Régression bout en bout** (`server/account/account-erasure-race.spec.ts`, PGlite, Better
+  Auth Drizzle réel) : l'entrelacement est rejoué **séquentiellement**, ce que PGlite permet —
+  `eraseAccountData` réel enveloppé (pour le seul test) de façon à exécuter, **après** son
+  retour et **avant** le `deleteUser` de la bibliothèque, (a) l'adhésion d'Ève par
+  `app.request()` avec sa session encore valide puis le départ d'Ana ; (b) une création de
+  groupe par Ève. Après la suppression : `SELECT` des groupes sans propriétaire et sans membre
+  → vide. **RED** sur le code actuel : (a) laisse « Famille Martin » sans propriétaire, (b) un
+  groupe sans membre. GREEN : adhésion et création refusées (409 `ACCOUNT_CLOSING`), invariants
+  tenus. Même scénario par la suppression **admin**.
+- Contrat de la barrière (`group-store.spec.ts`, mémoire + PGlite) : barrière posée → `create`
+  et `join` rendent `account-closing` sans écrire ; barrière de plus de 10 min → acceptés ;
+  `leaveAll` relancé (idempotence) ; adhésion validée avant la barrière → quittée par `leaveAll`
+  avec succession.
+- Pur : `isClosing` aux bornes (0, 10 min − 1 ms, 10 min) ; `decideCreation` / `decideJoin` :
+  `account-closing` prime sur `invalid`, `quota-reached`, `group-full`.
+- Migration : table, clé primaire, cascade (`DELETE users` efface la barrière), 0000 → 0013.
+- **Preuve de l'entrelacement réel** (hors CI, PGlite étant mono-connexion) :
+  `scripts/account-erasure-race-smoke.mts` sur la branche Neon jetable du job `repetition` :
+  1. **déterministe** : une connexion du `Pool` ouvre une transaction, prend
+     `pg_advisory_xact_lock(hashtextextended('group-quota:' || ève, 0))` et insère une adhésion
+     (comme un `join` en cours) ; `leaveAll(ève, at)` est lancé et doit **attendre** (sonde :
+     `pg_locks` montre l'attente) ; validation de la première transaction ; `leaveAll` termine
+     et l'adhésion a disparu avec succession ;
+  2. **aléatoire** : 20 itérations de `Promise.all([effacement d'Ève + DELETE users, join(Ève),
+leave(Ana)])` ; après chacune, aucun groupe sans propriétaire ni sans membre ;
+  3. nettoyage des lignes créées (préfixe d'identifiant propre au script) ; lecture seule de
+     l'invariant sur les données copiées de la production (rapport : nombre de groupes sans
+     propriétaire existants, attendu 0).
+     Sortie : comptes et verdicts seulement.
+
+**Hors suite (toutes tranches)** : `pnpm check` ; prettier ; bundle front inchangé (aucun
+fichier `src/` touché).
+
+### Tranches
+
+Quatre tranches indépendantes (aucune ne lit le code d'une autre ; T1 déplace `loggable` sans
+changer son comportement). Ordre proposé par risque décroissant pour la vie privée et
+croissant pour l'exploitation : T4 porte la seule migration.
+
+- **Tranche 1 — journaux d'authentification sans donnée personnelle** : `error-log.ts`,
+  `auth-log.ts`, options `logger` et `onAPIError` de `auth.ts`. **Fin** : CA1 ;
+  `unhandled-error-log.spec.ts` vert sans modification.
+- **Tranche 2 — purge de `rate_limits`** : constantes et type des fenêtres, port
+  `RateLimitRetention` (mémoire + Drizzle), runner, scripts (`database-url.mts`,
+  `purge-rate-limits.mts`), étape du workflow, § 11 de la spec 015. **Fin** : CA2 côté code ;
+  après fusion, `workflow_dispatch` de « Conservation des données » et sortie relue (étape
+  d'exploitation).
+- **Tranche 3 — photo d'une recette masquée retenue** : `photo-routes.ts`,
+  `recipePhotoUrlAt`, `hiddenWithPhoto` (mémoire + Drizzle), en-têtes de cache. **Fin** : CA3 ;
+  aucune migration.
+- **Tranche 4 — barrière d'effacement de compte** : `0013`, `account_erasures`, règles pures,
+  issues `account-closing`, `leaveAll(u, at)`, routes 409, horloge d'`eraseAccountData`,
+  régression PGlite, essai Neon. **Fin** : CA4 ; puis, **avec l'accord de l'utilisateur et avant
+  fusion** : purge des branches `preview/*` des PR fusionnées, `db-migrate` cible `repetition`
+  (migration + trois essais), puis `production` (étapes d'exploitation, hors agents).
+
+### 9. Risques & retour arrière
+
+- **Photo (T3)** : une photo déjà vue reste dans le cache des navigateurs qui l'ont affichée
+  (1 an, `immutable`) — irréductible côté serveur ; au CDN, au plus 1 h après le masquage (ou
+  jusqu'au prochain déploiement, chaque déploiement ayant sa propre clé de cache), ou tout de
+  suite par purge manuelle de l'étiquette. Coût : au plus une invocation, une requête SQL et une
+  lecture R2 par photo, par région et par heure de consultation, au lieu d'une par an. Les copies
+  de recette (spec 014) ont leur propre objet : masquer l'originale ne retient pas la copie.
+  **Retour arrière** : code seul (Vercel), sans effet de données.
+- **Journaux (T1)** : `throw: true` supprime la journalisation des `APIError` 5xx explicites de
+  la bibliothèque (la ligne de requête Hono reste) ; résidu de la jointure de repli de
+  l'adaptateur (identifiant opaque, § 1) ; un message de la bibliothèque peut citer une URL
+  fournie par le client (`Invalid redirect URL: …`), jamais une donnée lue en base. Une montée
+  de version de Better Auth peut changer ces chemins : le test T1 est le garde-fou.
+- **Barrière (T4)** : migration additive, **irréversible en production** ; un revert du code
+  laisse la table, inerte. Annoncée et appliquée **avant** la fusion (incident PR #11). Une
+  personne dont l'effacement échoue ne peut ni créer ni rejoindre de groupe pendant 10 min. Le
+  `DELETE users` sans transaction de Better Auth reste un risque connu hors périmètre (compte
+  partiellement effacé si la base tombe entre deux instructions).
+- **Purge (T2)** : effacement définitif de compteurs éphémères (aucun impact fonctionnel) ; la
+  première exécution réelle n'a lieu qu'après fusion (précédent spec 015) ; `schedule:` GitHub
+  peut être retardé ; dépôt rendu public → tâche désactivée après 60 jours sans activité.
+
+### 10. Questions ouvertes pour l'utilisateur
+
+1. **Durée du cache CDN des photos publiques** : 1 h retenue (fenêtre d'exposition après
+   masquage contre coût). Hypothèse couplée : l'audience reste familiale (peu de consultations
+   par heure) ; à une audience publique large, 1 h multiplie le trafic d'origine — revoir alors
+   la valeur ou automatiser la purge. Valider 1 h, ou proposer une autre valeur.
+2. **Éviction automatique au masquage** (`@vercel/functions`, `dangerouslyDeleteByTag`) : non
+   retenue ici (dépendance et contexte d'exécution à vérifier) ; l'étiquette posée en T3 permet
+   la purge manuelle. Souhaitez-vous une spec dédiée ?
+3. **Photos des recettes de groupe et privées** (ADR-0019, risque accepté) : le mécanisme de T3
+   pourrait les retenir aussi (même chemin, `getById` avec la portée du lecteur), au prix de
+   réponses `private, no-store` à **chaque** affichage d'une recette de groupe (aucun cache
+   partagé). Hors périmètre de cette spec sauf décision contraire.
+4. **Purge quotidienne** de `rate_limits` (≤ 26 h) plutôt qu'horaire (≤ 3 h, environ 24 fois
+   plus de minutes GitHub Actions sur un dépôt privé) : valider.
+5. **Jetons OAuth Google** (hors périmètre) : `account.encryptOAuthTokens` existe dans la
+   version installée (`@better-auth/core` `init-options.d.mts:1188`, défaut `false`) mais ne
+   chiffre que les jetons écrits ensuite, et la lecture des jetons déjà stockés en clair n'a pas
+   été vérifiée. Non trivial : laissé à une spec dédiée.

@@ -60,6 +60,11 @@ jobs:
         run: pnpm exec tsx scripts/messages-smoke.mts
         env:
           DATABASE_URL: ${{ steps.branch.outputs.db_url_pooled }}
+      # PGlite est mono-connexion : seul un vrai Postgres prouve l'attente du verrou de quota.
+      - name: Éprouver la barrière d'effacement (WebSocket Neon)
+        run: pnpm exec tsx scripts/account-erasure-race-smoke.mts
+        env:
+          DATABASE_URL: ${{ steps.branch.outputs.db_url_pooled }}
       - name: Supprimer la branche jetable
         if: always() && steps.branch.outputs.branch_id != ''
         # v3.2.1

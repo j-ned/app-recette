@@ -11,6 +11,7 @@ import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import * as schema from '../db/schema.js';
 import { seedRecipes } from '../db/seed-data.js';
+import { systemClock } from '../rate-limit.js';
 import { jsonRequest } from '../testing/groups.js';
 import { everythingIn } from '../testing/log-text.js';
 import { migratedPglite } from '../testing/pglite.js';
@@ -60,6 +61,7 @@ async function authOnPglite(): Promise<PgliteAuth> {
         votes: createDrizzleVoteStore(db),
         groups: createDrizzleGroupStore(db, transact),
         messages: createDrizzleMessageStore(db),
+        clock: systemClock,
       }),
     },
   );

@@ -377,6 +377,45 @@ describe('Groupes — inviter et rejoindre par lien', () => {
         { id: groupId, name: 'Famille Martin', memberCount: 1, role: 'owner' },
       ]);
     });
+
+    it('refuse 409 ACCOUNT_CLOSING l’adhésion d’un compte dont la suppression est en cours, sans rien révéler du groupe', async () => {
+      const groupId = await createGroup(ana);
+      const issued = await issueLink(ana, groupId);
+      await scene.groups.leaveAll(UserIdSchema.parse(dan.userId), new Date(now));
+      now += 10 * 60_000 - 1;
+
+      const res = await accept(dan, { token: issued });
+
+      expect(await received(res)).toEqual({
+        status: 409,
+        mediaType: 'application/problem+json',
+        body: {
+          type: 'about:blank',
+          title: 'Compte en cours de suppression',
+          status: 409,
+          code: 'ACCOUNT_CLOSING',
+        },
+      });
+      expect(await listOf(dan)).toEqual([]);
+      expect(await listOf(ana)).toEqual([
+        { id: groupId, name: 'Famille Martin', memberCount: 1, role: 'owner' },
+      ]);
+    });
+
+    it('fait adhérer de nouveau dix minutes après le début d’une suppression interrompue', async () => {
+      const groupId = await createGroup(ana);
+      const issued = await issueLink(ana, groupId);
+      await scene.groups.leaveAll(UserIdSchema.parse(dan.userId), new Date(now));
+      now += 10 * 60_000;
+
+      const res = await accept(dan, { token: issued });
+
+      expect(await received(res)).toEqual({
+        status: 200,
+        mediaType: 'application/json',
+        body: { groupId },
+      });
+    });
   });
 
   describe('accès et validation', () => {

@@ -88,6 +88,7 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
       photos,
       groups,
       messages,
+      clock: systemClock,
     }),
   });
 

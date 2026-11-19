@@ -5,6 +5,7 @@ import type { FavoriteStore } from '../favorites/favorite-store.js';
 import type { GroupStore } from '../groups/group-store.js';
 import type { PhotoLibrary } from '../images/photo-library.js';
 import type { MessageStore } from '../messages/message-store.js';
+import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 
 interface ErasurePorts {
@@ -15,6 +16,7 @@ interface ErasurePorts {
   readonly groups: Pick<GroupStore, 'leaveAll'>;
   readonly messages: Pick<MessageStore, 'eraseParticipant'>;
   readonly photos?: Pick<PhotoLibrary, 'eraseAllOf'> | undefined;
+  readonly clock: Clock;
 }
 
 /**
@@ -29,11 +31,12 @@ export function eraseAccountData({
   photos,
   groups,
   messages,
+  clock,
 }: ErasurePorts) {
   return async (userId: UserId): Promise<void> => {
     await photos?.eraseAllOf(userId);
     // Avant la cascade de la suppression du compte, qui effacerait ses adhésions sans transmettre la propriété.
-    await groups.leaveAll(userId);
+    await groups.leaveAll(userId, new Date(clock.now()));
     await messages.eraseParticipant(userId);
     await favorites.clear(userId);
     await votes.clear(userId);

@@ -799,6 +799,110 @@ no-store` (autrice, admin), photo partagée servie, précondition `photo masqué
 Aucune erreur de harnais. Tests existants : 3148 / 3148 verts (3152 de T2 moins les 4 cas
 réalignés de `photo-serving.spec.ts`).
 
+### Tranche 4 — barrière d'effacement de compte
+
+Contrat fixé ici : `GroupStore.leaveAll(userId, at: Date)` pose (ou réarme à la date `at`) la
+barrière du compte dans **sa propre transaction**, sous
+`pg_advisory_xact_lock(hashtextextended('group-quota:' || userId, 0))`, avant la lecture des
+adhésions ; `create` et `join` (lien existant) lisent `account_erasures` **après** ce verrou et
+**avant** toute écriture, et rendent `{ kind: 'account-closing' }` sans rien écrire tant que
+`at − started_at < 600 000 ms`. `decideCreation({ groupsOfUser, accountClosing })` (forme objet,
+comme `decideJoin`) et `decideJoin({ …, accountClosing })` rendent `account-closing` avant
+**tout** autre motif (`invalid`, `already-member`, `group-full`, `quota-reached`) ;
+`isClosing(startedAt | null, at)` ; `ACCOUNT_ERASURE_BARRIER_MS = 600_000` ;
+`eraseAccountData({ …, clock })` date la barrière de `clock.now()`. Routes : 409
+`application/problem+json`, corps exact `{ type: 'about:blank', title: 'Compte en cours de
+suppression', status: 409, code: 'ACCOUNT_CLOSING' }`, rien d'autre. Migration :
+`account_erasures (user_id text PK NOT NULL → users.id ON DELETE CASCADE, started_at
+timestamptz(3) NOT NULL)`, aucun index secondaire — formes relevées sur Postgres (PGlite, DDL de
+la forme que génère `drizzle-kit`, appliquée en sonde) avant d'écrire les égalités.
+
+`server/account/account-erasure-race.spec.ts` (PGlite, Better Auth Drizzle réel, stores Drizzle,
+horloge figée `2026-11-19 10:00 UTC`) : `eraseAccountData` réel enveloppé pour exécuter, après
+son retour et avant le `deleteUser` de la bibliothèque, des requêtes `app.request()` portées par
+la session encore valide d'Ève ; `describe.each` sur la suppression demandée par la personne
+(`POST /api/auth/delete-user` → 200) et faite par l'administration
+(`DELETE /api/admin/accounts/:id` → 204) :
+
+- `une adhésion pendant la suppression d’un compte ne laisse aucun groupe sans propriétaire` —
+  pendant la fenêtre : adhésion d'Ève par lien, adhésion de Bob, départ d'Ana (propriétaire
+  seule) ; après : `{ withoutOwner: [], withoutMember: [] }`, Famille Martin = `[Bob owner]`,
+  adhésion d'Ève = `ACCOUNT_CLOSING`, départ d'Ana 200 `{ outcome: 'left' }`.
+- `une création de groupe pendant la suppression d’un compte ne laisse aucun groupe sans membre`
+  — création par Ève → `ACCOUNT_CLOSING` ; seule Famille Martin reste en base.
+
+`server/group-store.spec.ts`, suite de contrat (mémoire + PGlite), bloc `compte en cours
+d’effacement` : création refusée sans écriture ; adhésion par lien valide refusée à
+10 min − 1 ms, membres du groupe inchangés ; création refusée à 10 min − 1 ms ; à 10 min,
+création **et** adhésion acceptées (garde-fou) ; les autres comptes créent et adhèrent
+(garde-fou) ; une relance de `leaveAll` repart de sa propre date (`DO UPDATE`, pas
+`DO NOTHING`). Bloc Postgres (`logQuery`) : verrou de quota du compte < écriture de la barrière
+< lecture des adhésions, ligne `{ user_id, started_at }` exacte ; transaction perdue au premier
+groupe → barrière restée posée, adhésions intactes, création refusée ; création et adhésion :
+verrou < lecture de `account_erasures` < `insert`. Succession d'une adhésion validée avant la
+barrière : tests existants `quitte tous les groupes d’un compte…` (store) et `account-erasure.spec.ts`.
+
+`server/groups/group-rules.spec.ts` : `account-closing` prime (création à 0 et 10 groupes ;
+adhésion : lien valide, invalide, déjà membre, groupe complet, quota, tous à la fois) ;
+`isClosing` à 0, 10 min − 1 ms, 10 min, 1 h, et `null` ; constante 600 000, supérieure à la plus
+grande `maxDuration` de `vercel.json` (en ms).
+
+`server/account/account-erasure.spec.ts` (mémoire + PGlite, horloge `2031-06-15 03:00 UTC`) :
+`retient le compte effacé de tout nouveau groupe pendant dix minutes à l’heure de l’horloge` —
+création refusée à `ERASED_AT + 10 min − 1 ms`, acceptée à `+ 10 min` (une date prise ailleurs
+que dans `clock` fait échouer le test).
+
+Routes : `group-routes.spec.ts` — `refuse 409 ACCOUNT_CLOSING la création…` (corps exact, liste
+vide) et `crée de nouveau dix minutes après…` (garde-fou) ; `invitation-routes.spec.ts` —
+`refuse 409 ACCOUNT_CLOSING l’adhésion…` (corps exact, rien du groupe, membres inchangés) et
+`fait adhérer de nouveau dix minutes après…` (garde-fou).
+
+`server/db/migrations.spec.ts` : table, colonnes, précision 3, clé primaire, clé étrangère en
+cascade, aucun index secondaire ; doublon refusé `23505`, compte inconnu `23503` (codes exacts,
+précondition « table présente ») ; `DELETE users` n'efface que la barrière du compte ; DDL de
+`0013_*` : une seule table créée, `ALTER TABLE` sur elle seule, ni `DROP`, `TRUNCATE`,
+`DELETE FROM` ni `UPDATE "…"` ; 0000 → 0012 peuplé (comptes, groupe, adhésions, conversation,
+message) → 0013 : données intactes, table vide.
+
+Non écrits, conformément au plan : `scripts/account-erasure-race-smoke.mts` et l'étape du job
+`repetition` (code applicatif, entrelacement réel hors CI).
+
+Sweep (`leaveAll`, `eraseAccountData(`, `ErasurePorts`, `decideCreation`, `decideJoin`,
+`account_erasures`, listes de tables et de migrations) sur `server/` et `scripts/` : aucune suite
+n'épingle la liste complète des tables ni le nombre de migrations ; aucun test ne crée ni ne
+fait adhérer un compte après son effacement (réinscription = nouvel identifiant) ; l'effacement
+refusé sur panne R2 s'arrête avant `leaveAll` (aucune barrière). Adaptation mécanique :
+`group-store.spec.ts` (7 appels `leaveAll` reçoivent `at` ; le compteur de transactions de « un
+effacement interrompu se termine à la relance » échoue à la 3ᵉ au lieu de la 2ᵉ, la barrière
+occupant la 1ʳᵉ — même interruption après le premier groupe), `group-recipe-release.spec.ts`
+(1 `leaveAll` + `AT`), `group-rules.spec.ts` (9 situations de `decideJoin` reçoivent
+`accountClosing: false`, `decideCreation` en forme objet), `account-erasure.spec.ts` (harnais +
+`clock`), `account-deletion.spec.ts`, `admin-account-delete.spec.ts`, `auth/auth-log.spec.ts`
+(`clock` passé à `eraseAccountData` : `systemClock` ou l'horloge figée de la scène) — 25 sites
+repointés, aucune valeur attendue modifiée, aucune assertion ajoutée ni retirée. Trois de ces
+tests adaptés sont rouges jusqu'au GREEN par leur seule forme d'entrée : `decideCreation` à 10
+et 11 groupes (l'objet n'est pas encore lu, `create` rendu) et le test de relance (aucune 3ᵉ
+transaction aujourd'hui).
+
+Scaffold dû au GREEN (`tsconfig.server.json`, 30 erreurs, aucune autre ; `tsconfig.spec.json` et
+`tsconfig.app.json` verts) : `TS2554` `leaveAll` à deux arguments (21) ; `TS2353` `clock` absent
+d'`ErasurePorts` (4) et `accountClosing` absent de `JoinSituation` (1) ; `TS2305`
+`ACCOUNT_ERASURE_BARRIER_MS`, `isClosing` (2) ; `TS2345` `decideCreation` en objet (2). Lint : 2
+`no-unsafe-call` en cascade (`isClosing`) ; format vert ; aucun hit du motif d'archéologie.
+Aucun cache concerné (`test:server` hors `.angular/cache`).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-19 19:29, 42 failed / 3224 total ; 7 fichiers en échec, 93 réussis). Nature : 39 échecs
+des tests neufs, tous d'assertion comportementale — race : `withoutOwner: ['Famille Martin']`
+(adhésion), `withoutOwner` et `withoutMember: ['Carnet d’Ève']` (création), sur les deux chemins
+de suppression ; store : `created` / `joined` au lieu de `account-closing`, verrou absent
+(`-1`), ordre `[true, false, true]`, `promise resolved "undefined" instead of rejecting` ;
+routes : 201 / 200 au lieu du 409 ; migration : table absente (`to include 'account_erasures'`,
+colonnes `[]`, tag `0013_` absent) ; règles : autre motif que `account-closing`, constante
+`undefined`, `isClosing is not a function` (export absent, comme T2) — plus les 3 adaptés
+ci-dessus. Aucune erreur de harnais, aucun blocage PGlite dans la fenêtre enveloppée. Tests
+existants : 3176 / 3179 verts ; garde-fous neufs : 6 verts.
+
 ## Journal des tranches
 
 - **Tranche 1 — journaux d'authentification sans donnée personnelle** : GREEN 3133 passed / 3133 total · refactor : aucun (diff de trois fichiers déjà minimal : `loggable` déplacé sans changement, consommé par `app.ts` et `auth-log.ts`).
@@ -830,6 +934,19 @@ immutable` + `Vercel-CDN-Cache-Control: max-age=3600` + `Vercel-Cache-Tag: photo
   (filtre exact sur les masquées, borne 10) ; Drizzle `select id from recipes where hidden_at is
 not null and image_url = $1 limit $2` (une instruction, adresse en paramètre). `vercel.json` :
   aucun `Cache-Control` sur `/photos/*`, inchangé.
+- **Tranche 4 — barrière d'effacement de compte** : GREEN 3224 passed / 3224 total · refactor : aucun dans le code serveur (diff relu : `accountClosingOf` a deux sites, `create` et `join` ; `closeMembershipsOf` est prescrit par le plan ; passe `simplify` faite à la main, le skill étant indisponible en sous-agent) ; dans le script d'essai, le compte des groupes sans membre est fusionné dans celui des groupes sans propriétaire (un groupe sans membre n'a pas de propriétaire).
+  Migration `0013_account_erasures` générée par `pnpm db:generate --name account_erasures` (SQL
+  relu : une table, une clé étrangère `ON DELETE cascade`, ni `DROP` ni `UPDATE`), puis formatée
+  par prettier comme les précédentes. Règles pures : `ACCOUNT_ERASURE_BARRIER_MS = 10 * 60_000`,
+  `isClosing`, `decideCreation({ groupsOfUser, accountClosing })`, `decideJoin` avec
+  `accountClosing` en premier motif. Store mémoire : date de barrière par compte, posée par
+  `leaveAll(u, at)` avant les départs. Store Drizzle : `closeMembershipsOf(tx, u, at)` (verrou de
+  quota puis `INSERT … ON CONFLICT DO UPDATE`) dans sa propre transaction, validée avant la
+  lecture des adhésions ; `accountClosingOf` lu juste après `lockQuotaOf` dans `create` et `join`
+  (ordre quota → groupe inchangé). Routes : 409 `ACCOUNT_CLOSING` sur création et adhésion
+  (`switch` exhaustifs). `eraseAccountData` prend `clock` ; `compose.ts` passe `systemClock`.
+  `scripts/account-erasure-race-smoke.mts` (non exécuté : réservé au job `repetition`) et son
+  étape dans `db-migrate.yml`, après les deux essais existants.
 
 ## Verify
 
@@ -930,3 +1047,42 @@ masquée, contrat `hiddenWithPhoto` mémoire + PGlite (instruction unique, `EXPL
 Gates : `pnpm run check:quick` code 0 (front 3016 / 3016, `test:server:quick` 2482 passed + 614
 skipped, build, fonction Vercel `/api/health` → 200) ; `pnpm run test:server` 3179 / 3179
 (99 fichiers).
+
+### Tranche 4 — barrière d'effacement de compte (2026-11-19)
+
+**Verdict : PASS.** Surfaces atteignables restructurées : `POST /api/groups`,
+`POST /api/invitations/accept`, la suppression de compte (personne et administration, via
+`eraseAccountData` et `leaveAll`). API seule, aucune surface front. Aucune base réelle
+sollicitée ; le script d'essai Neon et la migration n'ont pas été exécutés contre une base.
+
+Steps reproductibles : script de scratchpad `verify-t4.mts` (`env -u DATABASE_URL pnpm exec tsx
+…/verify-t4.mts`) : `buildTestApp` en store mémoire, `eraseAccountData` réel sur ces stores
+(horloge système), enveloppé pour exécuter des requêtes **après** son retour et **avant** le
+`deleteUser` de Better Auth ; servi par `@hono/node-server` sur **3001** ; requêtes HTTP réelles
+vers `http://localhost:3001` :
+
+0. Ana crée « Famille Martin » (201) et émet un lien (200).
+1. Ève `POST /api/auth/delete-user` → 200 `{"success":true,"message":"User deleted"}` ; pendant la
+   fenêtre, avec la session encore valide d'Ève :
+2. Ève adhère par le lien → 409 `application/problem+json`
+   `{"type":"about:blank","title":"Compte en cours de suppression","status":409,"code":"ACCOUNT_CLOSING"}`.
+3. Ève crée un groupe → même 409.
+4. Ana crée « Amis du jeudi » → 201 (seul le compte effacé est retenu).
+5. Session d'Ève après suppression → `null`.
+6. Groupes d'Ana → « Amis du jeudi » et « Famille Martin », chacun 1 membre, Ana propriétaire ;
+   aucun groupe d'Ève, aucun groupe sans propriétaire.
+
+Capture (sortie terminal, hors dépôt) : scratchpad de session (`verify-t4.txt`, une ligne JSON par
+étape + journal de requêtes Hono ; `verify-t4.err` vide). Console serveur : aucune erreur.
+`ss -ltnp` avant et après : aucun port 3000/3001/4200/4201 en écoute.
+
+Hors runtime manuel (prouvé par la suite) : entrelacement rejoué sur PGlite et Better Auth Drizzle
+(`account-erasure-race.spec.ts`, suppression par la personne et par l'administration), ordre
+verrou de quota < barrière < lecture des adhésions et verrou < lecture de la barrière < écriture
+(`logQuery`), barrière restée posée après une transaction perdue, réarmement `DO UPDATE`,
+migration 0000 → 0013. Entrelacement réel des verrous : `scripts/account-erasure-race-smoke.mts`
+au job `repetition` (étape d'exploitation, avec l'accord de l'utilisateur, avant fusion).
+
+Gates : `pnpm run check:quick` code 0 (prettier, typecheck des trois tsconfig, `eslint .` sans
+avertissement, front 3016 / 3016, `test:server:quick` 2512 passed + 624 skipped, build, fonction
+Vercel `/api/health` → 200) ; `pnpm run test:server` 3224 / 3224 (100 fichiers).

@@ -1780,6 +1780,135 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM messages`)).rows).toEqual([]);
   });
 
+  it('créent la table des effacements de compte en cours depuis zéro : un compte, une date à la milliseconde', async () => {
+    client = new PGlite();
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(await columnDetailsOf(client, 'account_erasures')).toEqual([
+      {
+        column_name: 'started_at',
+        data_type: 'timestamp with time zone',
+        is_nullable: 'NO',
+        column_default: null,
+      },
+      { column_name: 'user_id', data_type: 'text', is_nullable: 'NO', column_default: null },
+    ]);
+    const precision = await client.query(
+      `SELECT datetime_precision FROM information_schema.columns
+       WHERE table_name = 'account_erasures' AND column_name = 'started_at'`,
+    );
+    expect(precision.rows).toEqual([{ datetime_precision: 3 }]);
+    expect(await primaryKeyOf(client, 'account_erasures')).toEqual(['user_id']);
+    expect(await foreignKeysOf(client, 'account_erasures')).toEqual([
+      {
+        column_name: 'user_id',
+        foreign_table: 'users',
+        foreign_column: 'id',
+        delete_rule: 'CASCADE',
+      },
+    ]);
+    const secondaryIndexes = await client.query(
+      `SELECT indexname FROM pg_indexes
+       WHERE tablename = 'account_erasures' AND indexname NOT LIKE '%_pkey'`,
+    );
+    expect(secondaryIndexes.rows).toEqual([]);
+  });
+
+  describe('contraintes des effacements de compte en cours', () => {
+    const migratedWithAccounts = async () => {
+      client = new PGlite();
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      await client.exec(`
+        INSERT INTO users (id, name, email) VALUES
+          ('user-eve', 'Ève', 'eve@famille.example'),
+          ('user-bob', 'Bob', 'bob@famille.example');
+      `);
+    };
+    const insertErasure = (userId: string) =>
+      client.query(
+        `INSERT INTO account_erasures (user_id, started_at) VALUES ($1, '2026-11-19T10:00:00.000Z')`,
+        [userId],
+      );
+
+    it('refusent une seconde barrière pour le même compte et une barrière sans compte', async () => {
+      await migratedWithAccounts();
+      expect(await publicTables(client)).toContain('account_erasures');
+      await insertErasure('user-eve');
+
+      await expect(insertErasure('user-eve')).rejects.toMatchObject({ code: '23505' });
+      await expect(insertErasure('user-inconnu')).rejects.toMatchObject({ code: '23503' });
+    });
+
+    it('effacent la barrière avec son compte, sans toucher à celle d’un autre', async () => {
+      await migratedWithAccounts();
+      expect(await publicTables(client)).toContain('account_erasures');
+      await insertErasure('user-eve');
+      await insertErasure('user-bob');
+
+      await client.exec(`DELETE FROM users WHERE id = 'user-eve'`);
+
+      expect((await client.query(`SELECT user_id FROM account_erasures`)).rows).toEqual([
+        { user_id: 'user-bob' },
+      ]);
+    });
+  });
+
+  it('ajoutent les effacements de compte sans modifier ni supprimer aucune table existante', async () => {
+    client = new PGlite();
+    const journal = JournalSchema.parse(
+      JSON.parse(await readFile(join(MIGRATIONS, 'meta', '_journal.json'), 'utf8')),
+    );
+    const tag = journal.entries.map((entry) => entry.tag).find((name) => name.startsWith('0013_'));
+    expect(tag).toMatch(/^0013_/);
+    const ddl = await readFile(join(MIGRATIONS, `${tag ?? ''}.sql`), 'utf8');
+
+    const altered = [...ddl.matchAll(/ALTER TABLE "(\w+)"/g)].map((match) => match[1]);
+    const created = [...ddl.matchAll(/CREATE TABLE "(\w+)"/g)].map((match) => match[1]);
+
+    expect(created).toEqual(['account_erasures']);
+    expect(new Set(altered)).toEqual(new Set(['account_erasures']));
+    expect(ddl).not.toMatch(/\bDROP\b|\bTRUNCATE\b|\bDELETE FROM\b|\bUPDATE "/);
+  });
+
+  it('s’appliquent sur le schéma déployé (0000 → 0012) sans toucher aux données, aucun effacement en cours', async () => {
+    client = new PGlite();
+    await migrateFrom(client, '0012_messaging');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES
+        ('user-ana', 'Ana', 'ana@famille.example'),
+        ('user-bob', 'Bob', 'bob@famille.example');
+      INSERT INTO groups (id, name, created_at)
+      VALUES ('g-1', 'Famille Martin', '2026-11-14T09:30:00.000Z');
+      INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES
+        ('g-1', 'user-ana', 'owner', '2026-11-14T09:30:00.000Z'),
+        ('g-1', 'user-bob', 'member', '2026-11-14T09:31:00.000Z');
+      INSERT INTO conversations (id, user_low, user_high, created_at)
+      VALUES ('c-ab', 'user-ana', 'user-bob', '2026-11-16T09:00:00.000Z');
+      INSERT INTO messages (id, conversation_id, sender_id, body, created_at)
+      VALUES ('m-1', 'c-ab', 'user-bob', 'Pour Ana', '2026-11-16T09:00:00.000Z');
+    `);
+    expect(await publicTables(client)).not.toContain('account_erasures');
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect((await client.query(`SELECT id, email FROM users ORDER BY id`)).rows).toEqual([
+      { id: 'user-ana', email: 'ana@famille.example' },
+      { id: 'user-bob', email: 'bob@famille.example' },
+    ]);
+    expect(
+      (await client.query(`SELECT group_id, user_id, role FROM group_members ORDER BY seq`)).rows,
+    ).toEqual([
+      { group_id: 'g-1', user_id: 'user-ana', role: 'owner' },
+      { group_id: 'g-1', user_id: 'user-bob', role: 'member' },
+    ]);
+    expect((await client.query(`SELECT id, sender_id, body FROM messages`)).rows).toEqual([
+      { id: 'm-1', sender_id: 'user-bob', body: 'Pour Ana' },
+    ]);
+    expect(await publicTables(client)).toContain('account_erasures');
+    expect((await client.query(`SELECT * FROM account_erasures`)).rows).toEqual([]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

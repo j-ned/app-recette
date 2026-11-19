@@ -9,6 +9,7 @@ import { UNRESTRICTED_SCOPE } from '../moderation/read-scope.js';
 import { toKeysetPage } from '../pagination/keyset-cursor.js';
 import type { StoredAudience } from '../recipes/recipe-audience.js';
 import {
+  HIDDEN_WITH_PHOTO_LIMIT,
   inRequestOrder,
   type RecipeStore,
   type ReservationOutcome,
@@ -162,6 +163,15 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
         .from(recipes)
         .where(isNotNull(recipes.hiddenAt));
       return row?.hidden ?? 0;
+    },
+
+    async hiddenWithPhoto(imageUrl) {
+      const rows = await db
+        .select({ id: recipes.id })
+        .from(recipes)
+        .where(and(isNotNull(recipes.hiddenAt), eq(recipes.imageUrl, imageUrl)))
+        .limit(HIDDEN_WITH_PHOTO_LIMIT);
+      return rows.map(({ id }) => id);
     },
 
     async listOwnedBy(ownerId, limit) {

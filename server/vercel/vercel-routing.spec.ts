@@ -105,7 +105,7 @@ describe('vercel.json — diffusion des photos par la fonction', () => {
   });
 
   it('ne pose sur une photo aucun Cache-Control qui contredise le cache définitif de la fonction', () => {
-    expect([undefined, 'public, max-age=31536000, s-maxage=31536000, immutable']).toContain(
+    expect([undefined, 'public, max-age=31536000, immutable']).toContain(
       cacheControlAt(`/photos/${PHOTO_PATH}`),
     );
   });

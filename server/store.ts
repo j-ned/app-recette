@@ -39,6 +39,9 @@ export type ReservationOutcome =
   | { readonly kind: 'group-unavailable' }
   | { readonly kind: 'not-found' };
 
+/** Une seule recette masquée suffit à retenir une photo : la borne garde la lecture courte. */
+export const HIDDEN_WITH_PHOTO_LIMIT = 10;
+
 export interface RecipeStore {
   getAll(scope: ListScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
@@ -54,6 +57,8 @@ export interface RecipeStore {
   /** Toutes les recettes masquées, de tous les auteurs, du plus récent au plus ancien masquage. */
   listHidden(limit: number): Promise<StoredRecipe[]>;
   countHidden(): Promise<number>;
+  /** Identifiants des recettes masquées dont la photo est exactement `imageUrl`, au plus `HIDDEN_WITH_PHOTO_LIMIT`. */
+  hiddenWithPhoto(imageUrl: string): Promise<readonly string[]>;
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
   /** Toujours publique : une recette de groupe passe par `createInGroup`. */
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
@@ -146,6 +151,15 @@ class InMemoryStore implements RecipeStore {
 
   countHidden(): Promise<number> {
     return Promise.resolve(this.hidden().length);
+  }
+
+  hiddenWithPhoto(imageUrl: string): Promise<readonly string[]> {
+    return Promise.resolve(
+      this.hidden()
+        .filter((r) => r.imageUrl === imageUrl)
+        .slice(0, HIDDEN_WITH_PHOTO_LIMIT)
+        .map((r) => r.id),
+    );
   }
 
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]> {

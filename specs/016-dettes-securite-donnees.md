@@ -727,6 +727,78 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm r
 module sous test absent : `rate-limit-retention.spec.ts` (`./rate-limit-retention.js`), 5 tests
 hors décompte. Aucune erreur de harnais. Tests existants : 3133 / 3133 verts = référence T1.
 
+### Tranche 3 — photo d'une recette masquée retenue
+
+Contrat fixé ici : réponse publique (photo de recette sans recette masquée, et **tout avatar**)
+`200`, `cache-control: public, max-age=31536000, immutable`, `vercel-cdn-cache-control:
+max-age=3600`, `vercel-cache-tag: photo-<uuid>` ; photo retenue, lecteur qui peut lire une des
+recettes masquées → `200`, `private, no-store`, aucun en-tête `vercel-*`, mêmes octets, une
+lecture R2 ; autre lecteur → statut, corps (texte exact) et tous les en-têtes hors
+`cache-control` **identiques** à ceux d'une photo inconnue demandée par le même lecteur,
+`cache-control: private, no-store`, **aucune** opération de stockage ; 404 existants inchangés
+(`public, max-age=0, s-maxage=60`, sans `vercel-*`). `hiddenWithPhoto(url)` : égalité exacte de
+l'adresse, recettes masquées seulement, au plus 10, une instruction SQL paramétrée servie par
+`recipes_hidden_at_idx`.
+
+`server/images/hidden-recipe-photo.spec.ts` (`groupRecipesScene` PGlite, stores Drizzle, Better
+Auth réel, photos sur `InMemoryImageStorage`, journal `operations` comme preuve des lectures R2 ;
+horloge figée `2026-11-19 10:00 UTC`) :
+
+- `sert la photo d'une recette visible en cache public : un an au navigateur, une heure au CDN,
+étiquetée par photo` — en-têtes publics, `image/webp`, octets, R2 = `[get recipes/<id>.webp]`.
+- `une photo de recette masquée reste servie à qui a son adresse : %s reçoit la 404 d'une photo
+inconnue, sans cache partagé` (`it.each` : visiteur, Bob, Cléo qui l'avait en favori) —
+  comparaison à `/photos/recipes/<uuid inconnu>.webp` ; R2 non sollicité.
+- `montre à %s la photo de la recette masquée, hors de tout cache partagé` (Ana autrice,
+  l'admin) — `private, no-store`, `nosniff`, octets, une lecture R2.
+- `sert de nouveau la photo en cache public quand la recette est rétablie, et la retient quand
+elle est masquée à nouveau`.
+- `retient une photo partagée par plusieurs recettes dès que l'une d'elles est masquée` —
+  recette visible de Bob posée au store avec la même adresse (état du chemin `kept`) ; visiteur
+  → 404 `private, no-store`, R2 non lu.
+- Copie (spec 014, photo dupliquée par `POST /api/recipes/:id/copies`) :
+  `sert la photo de la copie en cache public quand l'originale est masquée`, et l'inverse.
+- `sert un avatar en cache public, même à l'adresse que porte une recette masquée` — preuve
+  comportementale qu'aucune recherche n'est faite pour un avatar (une recherche le retiendrait).
+
+`server/store.spec.ts`, suite de contrat (mémoire + PGlite), bloc `recettes masquées portant une
+photo` : masquée → `[id]` ; visible → `[]` ; rétablie → `[]` ; adresse inconnue → `[]` ;
+`${url}?v=2` ne correspond pas à `url` ; trois recettes partageant l'adresse dont deux masquées →
+les deux ; onze masquées → 10 identifiants distincts parmi les onze. Bloc `RecipeStore.hiddenWithPhoto
+— Postgres (Drizzle)` (`logQuery` avec paramètres) : une seule instruction, l'adresse dans les
+paramètres et jamais dans le texte SQL ; oracle relu par Postgres : `EXPLAIN` de l'instruction
+capturée (mêmes paramètres, `enable_seqscan = off`) mentionne `recipes_hidden_at_idx`, aucun
+`Seq Scan` (sonde préalable : la forme `hidden_at is not null and image_url = $1 limit $2` donne
+`Bitmap Index Scan on recipes_hidden_at_idx`).
+
+Recalibration (`s-maxage=31536000` disparaît, nouveaux en-têtes) : `grep` de `31536000`,
+`immutable`, `s-maxage`, `cache-control`, `vercel-c`, `/photos/` sur `server/**/*.spec.ts` —
+`server/images/photo-serving.spec.ts` : test paramétré des 4 formats (recettes **et avatars**)
+réaligné sur le contrat public (valeur attendue changée : contrat, pas adaptation mécanique) ;
+`outcomeOf` asserte aussi l'absence de `vercel-*` sur les 404 (verts) ;
+`server/vercel/vercel-routing.spec.ts` : littéral de l'ancien `Cache-Control` remplacé par le
+nouveau (reste vert, `vercel.json` n'en pose aucun) ; `recipe-copy-routes.spec.ts` et
+`recipe-photo-lifecycle.spec.ts` ne lisent que statut et octets (inchangés).
+Adaptation mécanique : `server/images/recipe-photo-lifecycle.spec.ts`,
+`server/images/uploads.spec.ts` — 2 doublures littérales `RecipeStore` complétées par la
+délégation `hiddenWithPhoto`, aucune valeur attendue modifiée.
+Non écrit : spec unitaire de `recipePhotoUrlAt` (non prescrit ; tout écart d'adresse ou un avatar
+non exclu fait échouer la suite de route).
+
+Scaffold dû au GREEN (typecheck : 15 erreurs, toutes `hiddenWithPhoto` absent de `RecipeStore`
+— `TS2339`/`TS2353` — et `TS7006` en cascade ; lint : 17 `no-unsafe-*` en cascade dans
+`store.spec.ts`, `uploads.spec.ts`, `recipe-photo-lifecycle.spec.ts`) ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-19 18:37, 31 failed / 3179 total ; 3 fichiers en échec, 96 réussis). Nature : 16
+`TypeError: store.hiddenWithPhoto is not a function` (contrat mémoire + PGlite, bloc Postgres) ;
+15 `AssertionError` comportementales — photos servies `200` avec l'ancien
+`public, max-age=31536000, s-maxage=31536000, immutable` sans `vercel-*` (public, copie, avatar,
+4 cas de `photo-serving`), `expected 200 to be 404` (3 lecteurs refusés), `200` non `private,
+no-store` (autrice, admin), photo partagée servie, précondition `photo masquée servie (200)`.
+Aucune erreur de harnais. Tests existants : 3148 / 3148 verts (3152 de T2 moins les 4 cas
+réalignés de `photo-serving.spec.ts`).
+
 ## Journal des tranches
 
 - **Tranche 1 — journaux d'authentification sans donnée personnelle** : GREEN 3133 passed / 3133 total · refactor : aucun (diff de trois fichiers déjà minimal : `loggable` déplacé sans changement, consommé par `app.ts` et `auth-log.ts`).
@@ -746,6 +818,18 @@ select count(*)`, une instruction, aucune clé rapatriée ; `runRateLimitRetenti
   `redactedFor` extraits tels quels ; seconde étape du workflow (`if: ${{ !cancelled() }}`),
   `name:` « Conservation des données », fichier, horaire, environnement, `concurrency` et
   permissions inchangés ; spec 015 § 10 point 12 et § 11 mis à jour (26 h).
+- **Tranche 3 — photo d'une recette masquée retenue** : GREEN 3179 passed / 3179 total · refactor : aucun (diff relu : route extraite sans indirection ; `HIDDEN_WITH_PHOTO_LIMIT` a deux consommateurs réels, store mémoire et store Drizzle ; `recipePhotoUrlAt` prescrit par le plan, un site d'appel).
+  `server/images/photo-routes.ts` : route `/:folder/:file` et jokers 404 déplacés d'`app.ts`
+  (montés par `app.route('/photos', …)` à la même position) ; décision `public` / `per-reader` /
+  `refused` : avatar ou clé non-recette → public sans recherche ; `hiddenWithPhoto(url)` vide →
+  public ; sinon `auth.getViewer` puis `getById(id, readScopeOf(viewer))` sur chaque identifiant,
+  lisible si au moins un ; R2 lu seulement ensuite. Réponse publique `public, max-age=31536000,
+immutable` + `Vercel-CDN-Cache-Control: max-age=3600` + `Vercel-Cache-Tag: photo-<uuid>` (uuid de
+  la clé, avatars compris) ; retenue lisible → `private, no-store` ; refus → même `photoNotFound`
+  que la photo inconnue, `cache-control` seul différent. `RecipeStore.hiddenWithPhoto` : mémoire
+  (filtre exact sur les masquées, borne 10) ; Drizzle `select id from recipes where hidden_at is
+not null and image_url = $1 limit $2` (une instruction, adresse en paramètre). `vercel.json` :
+  aucun `Cache-Control` sur `/photos/*`, inchangé.
 
 ## Verify
 
@@ -810,3 +894,39 @@ avertissement, front 3016 / 3016, `test:server:quick` 2464 passed + 605 skipped,
 fonction Vercel `/api/health` → 200) ; `pnpm run test:server` 3152 / 3152 (98 fichiers).
 Non exerçables ici (plan § 8) : workflow et script contre la vraie base — premier
 `workflow_dispatch` de « Conservation des données » après fusion.
+
+### Tranche 3 — photo d'une recette masquée retenue (2026-11-19)
+
+**Verdict : PASS.** Surface atteignable restructurée : `GET /photos/*` (toutes les photos et
+avatars servis en production, en-têtes de cache changés). API seule, aucune surface front.
+
+Steps reproductibles : script de scratchpad `verify-t3.mts` (`env -u DATABASE_URL pnpm exec tsx
+…/verify-t3.mts`) : application de `buildTestApp` (store mémoire, Better Auth mémoire, photos sur
+`InMemoryImageStorage`) servie par `@hono/node-server` sur **3001** ; Ana et Bob inscrits et
+vérifiés, photo WebP envoyée puis recette publiée (201) ; requêtes HTTP réelles vers
+`http://localhost:3001` :
+
+1. Recette visible, visiteur → 200 `image/webp`, 2048 octets, `public, max-age=31536000,
+immutable`, `vercel-cdn-cache-control: max-age=3600`, `vercel-cache-tag: photo-<uuid>`,
+   `nosniff` ; R2 : un `get`.
+2. Recette masquée (`setHidden` sur le store, le masquage par la route admin est couvert par la
+   suite), visiteur → 404 problem `{"type":"about:blank","title":"Ressource introuvable","status":404}`,
+   `private, no-store`, aucun `vercel-*` ; R2 : aucune opération. Photo inconnue, visiteur →
+   même corps, mêmes en-têtes sauf `public, max-age=0, s-maxage=60`.
+3. Masquée, Bob → 404 identique à l'étape 2, R2 non lu.
+4. Masquée, Ana autrice → 200, mêmes 2048 octets, `private, no-store`, aucun `vercel-*` ; un `get`.
+5. Rétablie, visiteur → 200 public avec les trois en-têtes de l'étape 1.
+6. Clé invalide `/photos/tmp/x` → 404 `public, max-age=0, s-maxage=60`, R2 non lu.
+
+Capture (sortie terminal, hors dépôt) : scratchpad de session (`verify-t3.txt`, une ligne JSON par
+étape + journal de requêtes Hono ; `verify-t3.err` vide). Console serveur : aucune erreur.
+`ss -ltnp` avant et après : aucun port 3000/3001/4200/4201 en écoute.
+
+Hors runtime manuel (prouvé par la suite) : lecture par l'admin (`private, no-store`), Cléo en
+favori, photo partagée par deux recettes, copie de groupe, avatar à l'adresse d'une recette
+masquée, contrat `hiddenWithPhoto` mémoire + PGlite (instruction unique, `EXPLAIN` sur
+`recipes_hidden_at_idx`).
+
+Gates : `pnpm run check:quick` code 0 (front 3016 / 3016, `test:server:quick` 2482 passed + 614
+skipped, build, fonction Vercel `/api/health` → 200) ; `pnpm run test:server` 3179 / 3179
+(99 fichiers).

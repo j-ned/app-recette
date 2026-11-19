@@ -91,6 +91,8 @@ export interface PhotoLibrary {
   eraseAllOf(ownerId: UserId): Promise<void>;
   /** Photo définitive à cette clé ; `null` sans lire le stockage si la clé n'en est pas une. */
   photoAt(key: string): Promise<StoredObject | null>;
+  /** Adresse publique d'une clé définitive de photo de recette ; `null` pour toute autre clé. */
+  recipePhotoUrlAt(key: string): string | null;
   /** Vrai pour toute adresse sous la base des photos, envoi temporaire ou adresse décorée compris. */
   isHosted(url: string): boolean;
 }
@@ -312,6 +314,10 @@ export function createPhotoLibrary({
 
     photoAt(key) {
       return parseFinalKey(key) ? storage.get(key) : Promise.resolve(null);
+    },
+
+    recipePhotoUrlAt(key) {
+      return parseFinalKey(key)?.purpose === 'recipe' ? `${publicBaseUrl}/${key}` : null;
     },
 
     isHosted(url) {

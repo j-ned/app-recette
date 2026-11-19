@@ -1,3 +1,4 @@
+import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type CreateRecipeInput, UpdateRecipeSchema } from '../src/app/core/models/recipe.model.js';
@@ -9,6 +10,8 @@ import { seedRecipes } from './db/seed-data.js';
 import type { ListScope, ReadScope } from './moderation/read-scope.js';
 import { createInMemoryStore, type RecipeStore, type StoredRecipe } from './store.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
+import { TEST_PHOTOS_BASE_URL } from './testing/test-photos.js';
+import { anUploadId } from './testing/upload-builder.js';
 import { migratedPglite } from './testing/pglite.js';
 import {
   MATRIX_HIDDEN_AT,
@@ -513,5 +516,128 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
       expect(await listed(10)).toEqual([{ id: 'recette-3', hiddenAt: at(9).toISOString() }]);
       expect(await store.countHidden()).toBe(1);
     });
+  });
+
+  describe('recettes masquées portant une photo', () => {
+    const HIDING = { at: new Date('2026-11-19T09:00:00.000Z') };
+    const PHOTO = `${TEST_PHOTOS_BASE_URL}/recipes/${anUploadId(1)}.webp`;
+    const OTHER_PHOTO = `${TEST_PHOTOS_BASE_URL}/recipes/${anUploadId(2)}.webp`;
+    const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompare(b));
+    const withPhoto = (imageUrl: string) => store.create(aCreateRecipeInput({ imageUrl }), owner);
+
+    it('rend l’identifiant de la recette masquée qui porte cette photo', async () => {
+      const recipe = await withPhoto(PHOTO);
+      await store.setHidden(recipe.id, HIDING);
+
+      expect(await store.hiddenWithPhoto(PHOTO)).toEqual([recipe.id]);
+    });
+
+    it('ne rend rien pour la photo d’une recette visible', async () => {
+      await withPhoto(PHOTO);
+
+      expect(await store.hiddenWithPhoto(PHOTO)).toEqual([]);
+    });
+
+    it('ne rend plus rien une fois la recette rétablie', async () => {
+      const recipe = await withPhoto(PHOTO);
+      await store.setHidden(recipe.id, HIDING);
+
+      await store.setHidden(recipe.id, null);
+
+      expect(await store.hiddenWithPhoto(PHOTO)).toEqual([]);
+    });
+
+    it('ne rend rien pour une adresse qu’aucune recette ne porte', async () => {
+      const recipe = await withPhoto(OTHER_PHOTO);
+      await store.setHidden(recipe.id, HIDING);
+
+      expect(await store.hiddenWithPhoto(PHOTO)).toEqual([]);
+    });
+
+    it('compare l’adresse entière : une adresse qui la prolonge n’est pas la même photo', async () => {
+      const recipe = await withPhoto(`${PHOTO}?v=2`);
+      await store.setHidden(recipe.id, HIDING);
+
+      expect(await store.hiddenWithPhoto(PHOTO)).toEqual([]);
+    });
+
+    it('rend seulement les recettes masquées parmi celles qui partagent la photo', async () => {
+      const first = await withPhoto(PHOTO);
+      const second = await withPhoto(PHOTO);
+      await withPhoto(PHOTO);
+      await store.setHidden(first.id, HIDING);
+      await store.setHidden(second.id, HIDING);
+
+      expect(sorted(await store.hiddenWithPhoto(PHOTO))).toEqual(sorted([first.id, second.id]));
+    });
+
+    it('rend au plus dix recettes masquées pour une même photo', async () => {
+      const hidden: string[] = [];
+      for (let i = 0; i < 11; i++) {
+        const recipe = await withPhoto(PHOTO);
+        await store.setHidden(recipe.id, HIDING);
+        hidden.push(recipe.id);
+      }
+
+      const found = await store.hiddenWithPhoto(PHOTO);
+
+      expect(found).toHaveLength(10);
+      expect(new Set(found).size).toBe(10);
+      expect(hidden).toEqual(expect.arrayContaining([...found]));
+    });
+  });
+});
+
+describe('RecipeStore.hiddenWithPhoto — Postgres (Drizzle)', () => {
+  const PHOTO = `${TEST_PHOTOS_BASE_URL}/recipes/${anUploadId(1)}.webp`;
+  let client: PGlite;
+  let store: RecipeStore;
+  let logged: { readonly query: string; readonly params: unknown[] }[];
+
+  beforeEach(async () => {
+    client = await migratedPglite();
+    logged = [];
+    const db = drizzle({
+      client,
+      schema,
+      logger: {
+        logQuery: (query, params) => {
+          logged.push({ query, params });
+        },
+      },
+    });
+    await db.insert(schema.users).values({ id: owner, name: 'Ana', email: 'ana@famille.example' });
+    store = createDrizzleStore(db, (work) => db.transaction(work));
+    const recipe = await store.create(aCreateRecipeInput({ imageUrl: PHOTO }), owner);
+    await store.setHidden(recipe.id, { at: new Date('2026-11-19T09:00:00.000Z') });
+    logged.length = 0;
+  });
+
+  afterEach(async () => {
+    await client.close();
+  });
+
+  it('cherche en une seule instruction, l’adresse passée en paramètre', async () => {
+    await store.hiddenWithPhoto(PHOTO);
+
+    expect(logged).toHaveLength(1);
+    expect(logged[0]?.params).toContain(PHOTO);
+    expect(logged[0]?.query).not.toContain(PHOTO);
+  });
+
+  it('passe par l’index partiel des recettes masquées, sans parcourir la table', async () => {
+    await store.hiddenWithPhoto(PHOTO);
+    const [statement] = logged;
+    assert(statement, 'aucune instruction journalisée');
+
+    await client.exec('SET enable_seqscan = off');
+    const plan = await client.query<{ 'QUERY PLAN': string }>(
+      `EXPLAIN ${statement.query}`,
+      statement.params,
+    );
+    const text = plan.rows.map((row) => row['QUERY PLAN']).join('\n');
+
+    expect(text).toContain('recipes_hidden_at_idx');
+    expect(text).not.toContain('Seq Scan');
   });
 });

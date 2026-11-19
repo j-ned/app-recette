@@ -176,7 +176,7 @@ function assemble(
     emailSender: emails,
     rateLimiter,
     clock: systemClock,
-    eraseAccountData: eraseAccountData(ports),
+    eraseAccountData: eraseAccountData({ ...ports, clock: systemClock }),
   });
   const app = createApp({
     store: ports.recipes,

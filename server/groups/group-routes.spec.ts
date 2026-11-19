@@ -150,6 +150,35 @@ describe('Groupes — créer, lister, consulter', () => {
     expect(names.map((group) => group.name)).not.toContain('Onzième');
   });
 
+  it('refuse 409 ACCOUNT_CLOSING la création d’un compte dont la suppression est en cours, sans rien créer ni rien révéler', async () => {
+    await scene.groups.leaveAll(identityOf(ana, 'Ana').id, new Date(NOW - 60_000));
+
+    const res = await create(ana, aCreateGroupInput({ name: 'Pendant la suppression' }));
+
+    expect(await received(res)).toEqual({
+      status: 409,
+      mediaType: 'application/problem+json',
+      body: {
+        type: 'about:blank',
+        title: 'Compte en cours de suppression',
+        status: 409,
+        code: 'ACCOUNT_CLOSING',
+      },
+    });
+    expect(await listOf(ana)).toEqual([]);
+  });
+
+  it('crée de nouveau dix minutes après le début d’une suppression interrompue', async () => {
+    await scene.groups.leaveAll(identityOf(ana, 'Ana').id, new Date(NOW - 10 * 60_000));
+
+    const res = await create(ana, aCreateGroupInput({ name: 'Après la suppression avortée' }));
+
+    expect(res.status).toBe(201);
+    expect(await listOf(ana)).toEqual([
+      { id: uuid, name: 'Après la suppression avortée', memberCount: 1, role: 'owner' },
+    ]);
+  });
+
   it.each([
     { label: 'un nom vide', body: { name: '', description: null } },
     { label: 'un nom fait d’espaces', body: { name: '   ', description: null } },

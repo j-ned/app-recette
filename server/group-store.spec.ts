@@ -868,7 +868,7 @@ describe.each(Object.entries(harnesses))('GroupStore — %s', (_name, makeHarnes
     it('quitte tous les groupes d’un compte, en transmettant ou supprimant chacun, sans toucher aux groupes des autres', async () => {
       const { family, bobs } = await anaEverywhere();
 
-      await groups.leaveAll(ana.id);
+      await groups.leaveAll(ana.id, atMinute(36));
 
       expect(await stateAfterAna(family, bobs)).toEqual({
         ana: [],
@@ -902,14 +902,102 @@ describe.each(Object.entries(harnesses))('GroupStore — %s', (_name, makeHarnes
 
     it('recommence sans effet, et ne fait rien pour un compte sans groupe', async () => {
       const { family, bobs } = await anaEverywhere();
-      await groups.leaveAll(ana.id);
+      await groups.leaveAll(ana.id, atMinute(36));
       const once = await stateAfterAna(family, bobs);
 
-      await expect(groups.leaveAll(ana.id)).resolves.toBeUndefined();
-      await expect(groups.leaveAll(latecomer.id)).resolves.toBeUndefined();
+      await expect(groups.leaveAll(ana.id, atMinute(37))).resolves.toBeUndefined();
+      await expect(groups.leaveAll(latecomer.id, atMinute(37))).resolves.toBeUndefined();
 
       expect(await stateAfterAna(family, bobs)).toEqual(once);
       expect(once.ana).toEqual([]);
+    });
+  });
+
+  describe('compte en cours d’effacement', () => {
+    const ERASURE_STARTED = atMinute(40);
+    const BARRIER_MS = 10 * 60_000;
+    const afterErasure = (ms: number) => new Date(ERASURE_STARTED.getTime() + ms);
+
+    const familyOfAnaWithLink = async () => {
+      const group = await createAt(ana, 0, 'Famille Martin');
+      await issue(group.id, ana, LINK_A, 1);
+      return group.id;
+    };
+
+    it('refuse la création à un compte dont l’effacement a commencé, sans rien écrire', async () => {
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      const outcome = await groups.create(dan, aCreateGroupInput(), afterErasure(0));
+
+      expect(outcome).toEqual({ kind: 'account-closing' });
+      expect(await groups.listFor(dan.id)).toEqual([]);
+    });
+
+    it('refuse l’adhésion par un lien valide à un compte dont l’effacement a commencé, sans rien écrire', async () => {
+      const family = await familyOfAnaWithLink();
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      const outcome = await groups.join(LINK_A, dan, afterErasure(BARRIER_MS - 1));
+
+      expect(outcome).toEqual({ kind: 'account-closing' });
+      expect(await groups.listFor(dan.id)).toEqual([]);
+      expect((await groups.getForMember(family, ana.id))?.members).toEqual([
+        { id: ana.id, name: 'Ana', role: 'owner', joinedAt: isoAtMinute(0) },
+      ]);
+    });
+
+    it('refuse la création jusqu’à la dernière milliseconde des dix minutes', async () => {
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      const outcome = await groups.create(dan, aCreateGroupInput(), afterErasure(BARRIER_MS - 1));
+
+      expect(outcome).toEqual({ kind: 'account-closing' });
+    });
+
+    it('accepte création et adhésion dix minutes après le début d’un effacement interrompu', async () => {
+      const family = await familyOfAnaWithLink();
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      const created = await groups.create(
+        dan,
+        aCreateGroupInput({ name: 'Carnet de Dan' }),
+        afterErasure(BARRIER_MS),
+      );
+      const joined = await groups.join(LINK_A, dan, afterErasure(BARRIER_MS));
+
+      expect([created.kind, joined]).toEqual(['created', { kind: 'joined', groupId: family }]);
+      expect((await groups.listFor(dan.id)).map(({ name, role }) => ({ name, role }))).toEqual([
+        { name: 'Famille Martin', role: 'member' },
+        { name: 'Carnet de Dan', role: 'owner' },
+      ]);
+    });
+
+    it('ne retient que le compte effacé : les autres créent et adhèrent', async () => {
+      const family = await familyOfAnaWithLink();
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      const created = await groups.create(
+        bob,
+        aCreateGroupInput({ name: 'Amis du jeudi' }),
+        afterErasure(0),
+      );
+      const joined = await groups.join(LINK_A, cleo, afterErasure(0));
+
+      expect([created.kind, joined]).toEqual(['created', { kind: 'joined', groupId: family }]);
+    });
+
+    it('une relance de l’effacement repart de sa propre date', async () => {
+      const relaunch = 15 * 60_000;
+      await groups.leaveAll(dan.id, ERASURE_STARTED);
+
+      await expect(groups.leaveAll(dan.id, afterErasure(relaunch))).resolves.toBeUndefined();
+
+      expect(
+        await groups.create(dan, aCreateGroupInput(), afterErasure(relaunch + BARRIER_MS - 1)),
+      ).toEqual({ kind: 'account-closing' });
+      expect(
+        (await groups.create(dan, aCreateGroupInput(), afterErasure(relaunch + BARRIER_MS))).kind,
+      ).toBe('created');
     });
   });
 });
@@ -1113,7 +1201,7 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
       'transaction indisponible',
     );
     await expect(groups.remove(groupId, ana.id)).rejects.toThrow('transaction indisponible');
-    await expect(groups.leaveAll(ana.id)).rejects.toThrow('transaction indisponible');
+    await expect(groups.leaveAll(ana.id, atMinute(40))).rejects.toThrow('transaction indisponible');
     expect(await groupFields()).toEqual([
       { name: 'Famille Martin', description: 'Les recettes du dimanche' },
     ]);
@@ -1158,9 +1246,9 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
     );
     assert(alone.kind === 'created', `création refusée (${alone.kind})`);
     let calls = 0;
-    const lostOnSecond: Transact = (work) => {
+    const lostOnSecondGroup: Transact = (work) => {
       calls += 1;
-      return calls === 2 ? Promise.reject(new Error('connexion perdue')) : db.transaction(work);
+      return calls === 3 ? Promise.reject(new Error('connexion perdue')) : db.transaction(work);
     };
     const membershipsOfAna = async () =>
       (
@@ -1170,12 +1258,12 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
         )
       ).rows;
 
-    await expect(createDrizzleGroupStore(db, lostOnSecond).leaveAll(ana.id)).rejects.toThrow(
-      'connexion perdue',
-    );
+    await expect(
+      createDrizzleGroupStore(db, lostOnSecondGroup).leaveAll(ana.id, atMinute(40)),
+    ).rejects.toThrow('connexion perdue');
     expect(await membershipsOfAna()).toEqual([{ memberships: 1 }]);
 
-    await writer.leaveAll(ana.id);
+    await writer.leaveAll(ana.id, atMinute(41));
 
     expect(await membershipsOfAna()).toEqual([{ memberships: 0 }]);
     expect(await membersByArrival()).toEqual([
@@ -1183,6 +1271,98 @@ describe('GroupStore — Postgres : écritures en transaction', () => {
       { user_id: cleo.id, role: 'member' },
     ]);
     expect(await groupTables()).toEqual([{ groups: 1, members: 2, invitations: 0 }]);
+  });
+
+  const loggedQueries = () => {
+    const queries: { readonly sql: string; readonly params: readonly unknown[] }[] = [];
+    const logged: AppDatabase = drizzle({
+      client,
+      schema,
+      logger: {
+        logQuery: (query, params) => {
+          queries.push({ sql: query, params });
+        },
+      },
+    });
+    const indexOf = (pattern: RegExp, param?: string) =>
+      queries.findIndex(
+        (query) => pattern.test(query.sql) && (param === undefined || query.params.includes(param)),
+      );
+    return {
+      groups: createDrizzleGroupStore(logged, (work) => logged.transaction(work)),
+      queries,
+      indexOf,
+    };
+  };
+
+  const QUOTA_LOCK = /pg_advisory_xact_lock\(hashtextextended\('group-quota:'/;
+  const BARRIER_WRITE = /insert into "account_erasures"/i;
+  const BARRIER_READ = /from "account_erasures"/i;
+
+  const barriers = async () =>
+    (await client.query('SELECT user_id, started_at FROM account_erasures ORDER BY user_id')).rows;
+
+  it('pose la barrière d’effacement datée sous le verrou de quota du compte, avant de lire ses adhésions', async () => {
+    await familyOfThree();
+    const { groups, indexOf } = loggedQueries();
+
+    await groups.leaveAll(ana.id, atMinute(40));
+
+    const lock = indexOf(QUOTA_LOCK, ana.id);
+    const barrier = indexOf(BARRIER_WRITE);
+    const memberships = indexOf(
+      /from "group_members" where "group_members"."user_id" = \$1/i,
+      ana.id,
+    );
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect([lock < barrier, barrier < memberships]).toEqual([true, true]);
+    expect(await barriers()).toEqual([{ user_id: ana.id, started_at: atMinute(40) }]);
+  });
+
+  it('valide la barrière avant de quitter le premier groupe : un effacement interrompu la laisse posée', async () => {
+    await familyOfThree();
+    let calls = 0;
+    const lostOnFirstGroup: Transact = (work) => {
+      calls += 1;
+      return calls === 2 ? Promise.reject(new Error('connexion perdue')) : db.transaction(work);
+    };
+
+    await expect(
+      createDrizzleGroupStore(db, lostOnFirstGroup).leaveAll(ana.id, atMinute(40)),
+    ).rejects.toThrow('connexion perdue');
+
+    expect(await barriers()).toEqual([{ user_id: ana.id, started_at: atMinute(40) }]);
+    expect(await membersByArrival()).toEqual(familyRows);
+    const writer = createDrizzleGroupStore(db, (work) => db.transaction(work));
+    expect(await writer.create(ana, aCreateGroupInput(), atMinute(41))).toEqual({
+      kind: 'account-closing',
+    });
+  });
+
+  it('relit la barrière après le verrou de quota et avant toute écriture, dans la création comme dans l’adhésion', async () => {
+    await groupWithLink();
+    const { groups, indexOf, queries } = loggedQueries();
+
+    expect((await groups.create(bob, aCreateGroupInput(), atMinute(5))).kind).toBe('created');
+    const creation = {
+      lock: indexOf(QUOTA_LOCK, bob.id),
+      read: indexOf(BARRIER_READ, bob.id),
+      write: indexOf(/insert into "groups"/i),
+    };
+    queries.length = 0;
+    expect((await groups.join(LINK_A, cleo, atMinute(6))).kind).toBe('joined');
+    const adhesion = {
+      lock: indexOf(QUOTA_LOCK, cleo.id),
+      read: indexOf(BARRIER_READ, cleo.id),
+      write: indexOf(/insert into "group_members"/i),
+    };
+
+    expect(
+      [creation, adhesion].map(({ lock, read, write }) => [lock >= 0, lock < read, read < write]),
+    ).toEqual([
+      [true, true, true],
+      [true, true, true],
+    ]);
   });
 
   it('lit l’aperçu d’un lien sans ouvrir de transaction', async () => {

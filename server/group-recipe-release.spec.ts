@@ -170,7 +170,7 @@ describe.each(Object.entries(audienceHarnesses))(
     });
 
     it('rend privées, en quittant tous ses groupes, les recettes d’Ana dans chacun d’eux, sans toucher à celles des autres', async () => {
-      await harness.groups.leaveAll(ana.id);
+      await harness.groups.leaveAll(ana.id, AT);
 
       expect(await harness.groups.listFor(ana.id)).toEqual([]);
       expect(await audiencesOf(ALL_GROUP_RECIPES)).toEqual({

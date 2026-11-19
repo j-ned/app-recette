@@ -58,6 +58,7 @@ const storeFailingOnCreate = (failure: Error): RecipeStore => {
     setHidden: (id, hidden) => healthy.setHidden(id, hidden),
     listHidden: (limit) => healthy.listHidden(limit),
     countHidden: () => healthy.countHidden(),
+    hiddenWithPhoto: (imageUrl) => healthy.hiddenWithPhoto(imageUrl),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: () => Promise.reject(failure),
     createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),

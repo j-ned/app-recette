@@ -8,7 +8,12 @@ import { withPhotos } from '../testing/test-photos.js';
 import { aCreateUploadInput, anUploadId, photoBytes } from '../testing/upload-builder.js';
 
 const ID = anUploadId(42);
-const FOREVER = 'public, max-age=31536000, s-maxage=31536000, immutable';
+/** Le navigateur garde une clé définitive un an ; le CDN, une heure : une photo retenue cesse vite d'être servie. */
+const PUBLIC_PHOTO = {
+  cacheControl: 'public, max-age=31536000, immutable',
+  cdnCacheControl: 'max-age=3600',
+  cacheTag: `photo-${ID}`,
+};
 /** Une adresse inconnue redemandée en rafale n'atteint R2 qu'une fois par minute. */
 const BRIEFLY = 'public, max-age=0, s-maxage=60';
 
@@ -24,12 +29,16 @@ const outcomeOf = (res: Response) => ({
   status: res.status,
   contentType: res.headers.get('content-type'),
   cacheControl: res.headers.get('cache-control'),
+  cdnCacheControl: res.headers.get('vercel-cdn-cache-control'),
+  cacheTag: res.headers.get('vercel-cache-tag'),
 });
 
 const BRIEFLY_CACHED_NOT_FOUND = {
   status: 404,
   contentType: 'application/problem+json; charset=utf-8',
   cacheControl: BRIEFLY,
+  cdnCacheControl: null,
+  cacheTag: null,
 };
 
 describe('Diffusion des photos hébergées', () => {
@@ -68,15 +77,13 @@ describe('Diffusion des photos hébergées', () => {
     ['un avatar WebP', 'avatars', 'webp', 'image/webp', photoBytes('webp', 1024)],
     ['un avatar JPEG', 'avatars', 'jpg', 'image/jpeg', photoBytes('jpeg', 1024)],
   ] as const)(
-    'sert %s avec son type, en cache définitif navigateur et CDN, sans détection de type',
+    'sert %s avec son type, un an au navigateur, une heure au CDN, étiquetée par photo, sans détection de type',
     async (_case, folder, extension, contentType, bytes) => {
       photos.storage.put(`${folder}/${ID}.${extension}`, bytes, contentType);
 
       const res = await testApp.app.request(`/photos/${folder}/${ID}.${extension}`);
 
-      expect(res.status).toBe(200);
-      expect(res.headers.get('content-type')).toBe(contentType);
-      expect(res.headers.get('cache-control')).toBe(FOREVER);
+      expect(outcomeOf(res)).toEqual({ status: 200, contentType, ...PUBLIC_PHOTO });
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       expect(await bytesOf(res)).toEqual(bytes);
       expect(photos.storage.operations).toEqual([

@@ -1,6 +1,7 @@
-name: Conservation des messages
+name: Conservation des données
 
-# Efface chaque jour les messages de plus d'un an et les conversations restées vides plus d'un jour.
+# Efface chaque jour les messages de plus d'un an, les conversations restées vides plus d'un jour
+# et les compteurs de débit de plus de deux heures.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -30,5 +31,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Purger les messages expirés
         run: pnpm exec tsx scripts/purge-expired-messages.mts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL_UNPOOLED }}
+      # Indépendante de la précédente : un échec de la purge des messages n'empêche pas celle-ci.
+      - name: Purger les compteurs de débit
+        if: ${{ !cancelled() }}
+        run: pnpm exec tsx scripts/purge-rate-limits.mts
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL_UNPOOLED }}

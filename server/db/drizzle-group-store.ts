@@ -8,6 +8,7 @@ import {
   decideLeave,
   decideOwnerAction,
   decideRemoval,
+  isClosing,
 } from '../groups/group-rules.js';
 import {
   type GroupId,
@@ -20,7 +21,7 @@ import {
   StoredGroupSummarySchema,
 } from '../groups/group-store.js';
 import type { AppDatabase } from './drizzle-store.js';
-import { groupInvitations, groupMembers, groups, users } from './schema.js';
+import { accountErasures, groupInvitations, groupMembers, groups, users } from './schema.js';
 import type { Transact } from './transactions.js';
 import { privatizeGroupRecipes } from './visibility.js';
 
@@ -31,6 +32,24 @@ async function lockQuotaOf(tx: AppDatabase, userId: UserId): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(hashtextextended('group-quota:' || ${userId}, 0))`,
   );
+}
+
+/** À lire après `lockQuotaOf` : une barrière posée pendant l'attente du verrou est alors visible. */
+async function accountClosingOf(tx: AppDatabase, userId: UserId, at: Date): Promise<boolean> {
+  const [erasure] = await tx
+    .select({ startedAt: accountErasures.startedAt })
+    .from(accountErasures)
+    .where(eq(accountErasures.userId, userId));
+  return isClosing(erasure?.startedAt ?? null, at);
+}
+
+/** Sous le verrou de quota : toute création ou adhésion qui le tenait est validée avant la barrière. */
+async function closeMembershipsOf(tx: AppDatabase, userId: UserId, at: Date): Promise<void> {
+  await lockQuotaOf(tx, userId);
+  await tx
+    .insert(accountErasures)
+    .values({ userId, startedAt: at })
+    .onConflictDoUpdate({ target: accountErasures.userId, set: { startedAt: at } });
 }
 
 const membershipOf = (id: GroupId, userId: UserId) =>
@@ -158,10 +177,10 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
     create(owner, { name, description }, at) {
       return transact(async (tx) => {
         await lockQuotaOf(tx, owner.id);
-        const groupsOfOwner = await tx.$count(groupMembers, eq(groupMembers.userId, owner.id));
-        if (decideCreation(groupsOfOwner).kind === 'quota-reached') {
-          return { kind: 'quota-reached' } as const;
-        }
+        const accountClosing = await accountClosingOf(tx, owner.id, at);
+        const groupsOfUser = await tx.$count(groupMembers, eq(groupMembers.userId, owner.id));
+        const decision = decideCreation({ groupsOfUser, accountClosing });
+        if (decision.kind !== 'create') return { kind: decision.kind };
         const id = randomUUID();
         await tx.insert(groups).values({ id, name, description, createdAt: at });
         await tx
@@ -232,6 +251,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
         if (!link) return { kind: 'invalid' } as const;
         const groupId = GroupIdSchema.parse(link.groupId);
         await lockQuotaOf(tx, member.id);
+        const accountClosing = await accountClosingOf(tx, member.id, at);
         await lockGroup(tx, groupId);
         // Relu sous verrou : un lien révoqué ou remplacé entre-temps ne fait plus adhérer.
         const [stillActive] = await tx
@@ -247,6 +267,7 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
           alreadyMember: members.some(({ userId }) => userId === member.id),
           memberCount: members.length,
           groupsOfUser: await tx.$count(groupMembers, eq(groupMembers.userId, member.id)),
+          accountClosing,
         });
         if (decision.kind === 'join') {
           await tx
@@ -286,7 +307,9 @@ export function createDrizzleGroupStore(db: AppDatabase, transact: Transact): Gr
 
     leave,
 
-    async leaveAll(userId) {
+    async leaveAll(userId, at) {
+      // Validée avant la lecture : toute adhésion antérieure y figure, toute adhésion ultérieure est refusée.
+      await transact((tx) => closeMembershipsOf(tx, userId, at));
       const memberships = await db
         .select({ groupId: groupMembers.groupId })
         .from(groupMembers)

@@ -65,6 +65,7 @@ function storeWithFailingWrite() {
     setHidden: (id, hidden) => healthy.setHidden(id, hidden),
     listHidden: (limit) => healthy.listHidden(limit),
     countHidden: () => healthy.countHidden(),
+    hiddenWithPhoto: (imageUrl) => healthy.hiddenWithPhoto(imageUrl),
     listOwnedBy: (ownerId, limit) => healthy.listOwnedBy(ownerId, limit),
     create: (data, ownerId) => healthy.create(data, ownerId),
     createInGroup: (data, ownerId, groupId) => healthy.createInGroup(data, ownerId, groupId),

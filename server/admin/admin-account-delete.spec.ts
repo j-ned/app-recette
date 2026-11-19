@@ -127,6 +127,7 @@ async function erasureScene(): Promise<ErasureScene> {
         photos,
         groups,
         messages,
+        clock: frozenClock,
       }),
     },
   );

@@ -92,6 +92,13 @@
       "when": 1794917275923,
       "tag": "0012_messaging",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795113561751,
+      "tag": "0013_account_erasures",
+      "breakpoints": true
     }
   ]
 }

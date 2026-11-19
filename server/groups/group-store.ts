@@ -16,6 +16,7 @@ import {
   decideLeave,
   decideOwnerAction,
   decideRemoval,
+  isClosing,
 } from './group-rules.js';
 
 export const GroupIdSchema = z.uuid().brand<'GroupId'>();
@@ -60,7 +61,7 @@ export type StoredGroupDetail = z.infer<typeof StoredGroupDetailSchema>;
 
 type CreationOutcome =
   | { readonly kind: 'created'; readonly group: StoredGroupDetail }
-  | { readonly kind: 'quota-reached' };
+  | { readonly kind: 'quota-reached' | 'account-closing' };
 
 /** Sans `T`, l'action ne rend rien : `done` n'a pas de `value`. */
 type OwnerActionOutcome<T = never> =
@@ -74,7 +75,7 @@ type PreviewOutcome =
 
 type JoinOutcome =
   | Readonly<{ kind: 'joined' | 'already-member'; groupId: GroupId }>
-  | Readonly<{ kind: 'invalid' | 'group-full' | 'quota-reached' }>;
+  | Readonly<{ kind: 'invalid' | 'group-full' | 'quota-reached' | 'account-closing' }>;
 
 /** Rend l'issue d'une adhésion décidée, écrite au préalable si la décision l'a permise. */
 export function joinOutcomeOf(
@@ -89,6 +90,7 @@ export function joinOutcomeOf(
     case 'invalid':
     case 'group-full':
     case 'quota-reached':
+    case 'account-closing':
       return { kind: decision };
   }
 }
@@ -126,7 +128,7 @@ export interface GroupStore {
   listFor(userId: UserId): Promise<readonly StoredGroupSummary[]>;
   /** Membres par ordre d'arrivée ; `null` pour un groupe inconnu ou dont `userId` n'est pas membre. */
   getForMember(id: GroupId, userId: UserId): Promise<StoredGroupDetail | null>;
-  /** Refuse au-delà du quota de groupes de `owner`, décidé sous verrou. */
+  /** Refuse au-delà du quota de groupes de `owner`, ou pendant l'effacement de son compte, décidé sous verrou. */
   create(owner: GroupMemberIdentity, input: CreateGroupInput, at: Date): Promise<CreationOutcome>;
   /** Réservé au propriétaire ; ne touche qu'aux champs présents dans `patch`. */
   update(
@@ -146,14 +148,17 @@ export interface GroupStore {
   revokeInvitation(id: GroupId, actor: UserId): Promise<OwnerActionOutcome>;
   /** Un lien est valide tant que `at` précède strictement son expiration. */
   previewInvitation(tokenHash: string, userId: UserId, at: Date): Promise<PreviewOutcome>;
-  /** Plafonds de membres et de groupes décidés sous verrou. */
+  /** Plafonds de membres et de groupes, et effacement du compte en cours, décidés sous verrou. */
   join(tokenHash: string, member: GroupMemberIdentity, at: Date): Promise<JoinOutcome>;
   /** Le plus ancien des autres membres hérite de la propriété, sans le lien ; le dernier départ supprime le groupe. */
   leave(id: GroupId, userId: UserId): Promise<LeaveOutcome>;
   /** Réservé au propriétaire, qui ne se retire pas lui-même ; le lien reste actif. */
   removeMember(id: GroupId, actor: UserId, member: UserId): Promise<RemovalOutcome>;
-  /** Quitte chaque groupe de `userId` comme `leave` ; idempotent, relançable après une interruption. */
-  leaveAll(userId: UserId): Promise<void>;
+  /**
+   * Retient d'abord le compte de toute création ou adhésion à partir de `at`, puis quitte chaque
+   * groupe comme `leave` ; idempotent, relançable après une interruption.
+   */
+  leaveAll(userId: UserId, at: Date): Promise<void>;
 }
 
 type Membership = Readonly<{
@@ -182,7 +187,11 @@ export function createInMemoryGroupStore(
   let knownNames: ReadonlyMap<UserId, string> = new Map();
   let memberships: readonly Membership[] = [];
   let invitations: readonly InvitationRecord[] = [];
+  let erasuresStartedAt: ReadonlyMap<UserId, Date> = new Map();
   let nextSeq = 1;
+
+  const accountClosing = (userId: UserId, at: Date) =>
+    isClosing(erasuresStartedAt.get(userId) ?? null, at);
 
   const membershipsOf = (userId: UserId) => memberships.filter((m) => m.member.id === userId);
   const membersOf = (groupId: GroupId) =>
@@ -305,9 +314,11 @@ export function createInMemoryGroupStore(
     },
 
     create(owner, { name, description }, at) {
-      if (decideCreation(membershipsOf(owner.id).length).kind === 'quota-reached') {
-        return Promise.resolve({ kind: 'quota-reached' });
-      }
+      const decision = decideCreation({
+        groupsOfUser: membershipsOf(owner.id).length,
+        accountClosing: accountClosing(owner.id, at),
+      });
+      if (decision.kind !== 'create') return Promise.resolve({ kind: decision.kind });
       const group: GroupRecord = { id: GroupIdSchema.parse(randomUUID()), name, description };
       groups = [...groups, group];
       addMembership(group.id, owner, 'owner', at);
@@ -351,6 +362,7 @@ export function createInMemoryGroupStore(
         alreadyMember: roleOf(groupId, member.id) !== undefined,
         memberCount: membersOf(groupId).length,
         groupsOfUser: membershipsOf(member.id).length,
+        accountClosing: accountClosing(member.id, at),
       });
       if (decision.kind === 'join') addMembership(groupId, member, 'member', at);
       return Promise.resolve(joinOutcomeOf(decision.kind, groupId));
@@ -379,7 +391,8 @@ export function createInMemoryGroupStore(
       return Promise.resolve(leaveGroup(id, userId));
     },
 
-    leaveAll(userId) {
+    leaveAll(userId, at) {
+      erasuresStartedAt = new Map([...erasuresStartedAt, [userId, at]]);
       for (const { groupId } of membershipsOf(userId)) leaveGroup(groupId, userId);
       return Promise.resolve();
     },

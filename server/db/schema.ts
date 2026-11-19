@@ -328,6 +328,14 @@ export const groupMembers = pgTable(
   ],
 );
 
+/** Une ligne par compte en cours d'effacement ; la suppression du compte l'emporte. */
+export const accountErasures = pgTable('account_erasures', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  startedAt: timestamp('started_at', { withTimezone: true, precision: 3 }).notNull(),
+});
+
 export const groupInvitations = pgTable(
   'group_invitations',
   {

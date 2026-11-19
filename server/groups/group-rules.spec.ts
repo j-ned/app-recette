@@ -1,6 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { UserIdSchema } from '../auth/auth-service.js';
-import { decideCreation, decideJoin, decideLeave, decideRemoval } from './group-rules.js';
+import {
+  ACCOUNT_ERASURE_BARRIER_MS,
+  decideCreation,
+  decideJoin,
+  decideLeave,
+  decideRemoval,
+  isClosing,
+} from './group-rules.js';
 
 const ana = UserIdSchema.parse('user-ana');
 const bob = UserIdSchema.parse('user-bob');
@@ -17,59 +26,185 @@ describe('decideCreation', () => {
     [10, { kind: 'quota-reached' }],
     [11, { kind: 'quota-reached' }],
   ])('pour une personne membre de %i groupes, décide %o', (groupsOfUser, expected) => {
-    expect(decideCreation(groupsOfUser)).toEqual(expected);
+    expect(decideCreation({ groupsOfUser, accountClosing: false })).toEqual(expected);
   });
+
+  it.each([0, 10])(
+    'refuse à un compte en cours d’effacement, membre de %i groupes, avant le quota',
+    (groupsOfUser) => {
+      expect(decideCreation({ groupsOfUser, accountClosing: true })).toEqual({
+        kind: 'account-closing',
+      });
+    },
+  );
 });
 
 describe('decideJoin', () => {
   it.each([
     {
       label: 'fait adhérer par un lien valide',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 1, groupsOfUser: 0 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 1,
+        groupsOfUser: 0,
+        accountClosing: false,
+      },
       expected: { kind: 'join' },
     },
     {
       label: 'fait adhérer le 30ᵉ membre, dont c’est le 10ᵉ groupe',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 29, groupsOfUser: 9 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 29,
+        groupsOfUser: 9,
+        accountClosing: false,
+      },
       expected: { kind: 'join' },
     },
     {
       label: 'refuse un lien invalide avant tout autre motif',
-      situation: { invitationValid: false, alreadyMember: true, memberCount: 30, groupsOfUser: 10 },
+      situation: {
+        invitationValid: false,
+        alreadyMember: true,
+        memberCount: 30,
+        groupsOfUser: 10,
+        accountClosing: false,
+      },
       expected: { kind: 'invalid' },
     },
     {
       label: 'reconnaît un membre avant de regarder les plafonds',
-      situation: { invitationValid: true, alreadyMember: true, memberCount: 30, groupsOfUser: 10 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: true,
+        memberCount: 30,
+        groupsOfUser: 10,
+        accountClosing: false,
+      },
       expected: { kind: 'already-member' },
     },
     {
       label: 'refuse un groupe de 30 membres',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 30, groupsOfUser: 0 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 30,
+        groupsOfUser: 0,
+        accountClosing: false,
+      },
       expected: { kind: 'group-full' },
     },
     {
       label: 'refuse un groupe au-delà de 30 membres',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 31, groupsOfUser: 0 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 31,
+        groupsOfUser: 0,
+        accountClosing: false,
+      },
       expected: { kind: 'group-full' },
     },
     {
       label: 'refuse une personne qui a 10 groupes',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 29, groupsOfUser: 10 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 29,
+        groupsOfUser: 10,
+        accountClosing: false,
+      },
       expected: { kind: 'quota-reached' },
     },
     {
       label: 'refuse une personne qui a plus de 10 groupes',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 1, groupsOfUser: 11 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 1,
+        groupsOfUser: 11,
+        accountClosing: false,
+      },
       expected: { kind: 'quota-reached' },
     },
     {
       label: 'signale le groupe plein avant le quota de la personne',
-      situation: { invitationValid: true, alreadyMember: false, memberCount: 30, groupsOfUser: 10 },
+      situation: {
+        invitationValid: true,
+        alreadyMember: false,
+        memberCount: 30,
+        groupsOfUser: 10,
+        accountClosing: false,
+      },
       expected: { kind: 'group-full' },
     },
   ])('$label', ({ situation, expected }) => {
     expect(decideJoin(situation)).toEqual(expected);
+  });
+
+  it.each([
+    {
+      label: 'un lien valide',
+      situation: { invitationValid: true, alreadyMember: false, memberCount: 1, groupsOfUser: 0 },
+    },
+    {
+      label: 'un lien invalide',
+      situation: { invitationValid: false, alreadyMember: false, memberCount: 1, groupsOfUser: 0 },
+    },
+    {
+      label: 'un groupe dont il est déjà membre',
+      situation: { invitationValid: true, alreadyMember: true, memberCount: 2, groupsOfUser: 1 },
+    },
+    {
+      label: 'un groupe complet',
+      situation: { invitationValid: true, alreadyMember: false, memberCount: 30, groupsOfUser: 0 },
+    },
+    {
+      label: 'un quota de groupes atteint',
+      situation: { invitationValid: true, alreadyMember: false, memberCount: 1, groupsOfUser: 10 },
+    },
+    {
+      label: 'tous les motifs à la fois',
+      situation: { invitationValid: false, alreadyMember: true, memberCount: 30, groupsOfUser: 10 },
+    },
+  ])('refuse un compte en cours d’effacement avant tout autre motif : $label', ({ situation }) => {
+    expect(decideJoin({ ...situation, accountClosing: true })).toEqual({
+      kind: 'account-closing',
+    });
+  });
+});
+
+describe('isClosing', () => {
+  const startedAt = new Date(Date.UTC(2031, 5, 15, 3, 0, 0));
+  const after = (ms: number) => new Date(startedAt.getTime() + ms);
+
+  it.each([
+    { label: 'à l’instant où l’effacement commence', at: after(0), expected: true },
+    { label: 'dix minutes moins une milliseconde après', at: after(599_999), expected: true },
+    { label: 'dix minutes après', at: after(600_000), expected: false },
+    { label: 'une heure après', at: after(3_600_000), expected: false },
+  ])('retient un compte $label : $expected', ({ at, expected }) => {
+    expect(isClosing(startedAt, at)).toBe(expected);
+  });
+
+  it('ne retient pas un compte sans effacement commencé', () => {
+    expect(isClosing(null, startedAt)).toBe(false);
+  });
+
+  it('dure dix minutes', () => {
+    expect(ACCOUNT_ERASURE_BARRIER_MS).toBe(600_000);
+  });
+
+  it('dure plus longtemps que la plus longue requête de la fonction, pour ne pas expirer pendant l’effacement qu’elle protège', () => {
+    const vercel = z
+      .object({ functions: z.record(z.string(), z.object({ maxDuration: z.number() })) })
+      .parse(JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8')));
+    const longestRequestMs =
+      Math.max(...Object.values(vercel.functions).map(({ maxDuration }) => maxDuration)) * 1000;
+
+    expect(ACCOUNT_ERASURE_BARRIER_MS).toBeGreaterThan(longestRequestMs);
   });
 });
 

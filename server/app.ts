@@ -1,4 +1,3 @@
-import { DrizzleQueryError } from 'drizzle-orm';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -38,12 +37,14 @@ import { toRecipeView } from './recipes/recipe-view.js';
 import { visibilityRoutes } from './recipes/visibility-routes.js';
 import { writeAsAuthor } from './recipes/write-as-author.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
+import { loggable } from './error-log.js';
 import type { PhotoLibrary } from './images/photo-library.js';
+import { photoRoutes } from './images/photo-routes.js';
 import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.js';
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
-import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import { RATE_LIMIT_WINDOWS, rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
 import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
@@ -65,7 +66,7 @@ export interface AppDeps {
   readonly photos?: PhotoLibrary | undefined;
 }
 
-const MINUTE_MS = 60_000;
+const MINUTE_MS = RATE_LIMIT_WINDOWS.minute;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
@@ -110,54 +111,6 @@ function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolea
 
 function notFound(c: Context): Response {
   return problem(c, { title: 'Ressource introuvable', status: 404 });
-}
-
-function driverCause(cause: Error): Readonly<{ name: string; code?: string; message: string }> {
-  const code = 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined;
-  return { name: cause.name, ...(code === undefined ? {} : { code }), message: cause.message };
-}
-
-function nestedErrors(error: Error): readonly unknown[] {
-  const errors: readonly unknown[] = error instanceof AggregateError ? error.errors : [];
-  return error.cause === undefined ? errors : [...errors, error.cause];
-}
-
-function carriesQueryError(error: unknown): boolean {
-  if (error instanceof DrizzleQueryError) return true;
-  return error instanceof Error && nestedErrors(error).some(carriesQueryError);
-}
-
-// Le message et la stack d'un DrizzleQueryError recopient ses params, et la cause du pilote peut
-// citer la ligne fautive dans `detail` : il n'est journalisé que par des champs choisis, y compris
-// imbriqué dans une autre erreur ; toute autre erreur reste journalisée telle quelle.
-function loggable(error: unknown): unknown {
-  if (error instanceof DrizzleQueryError) {
-    return {
-      name: 'DrizzleQueryError',
-      query: error.query,
-      ...(error.cause === undefined ? {} : { cause: driverCause(error.cause) }),
-    };
-  }
-  if (!(error instanceof Error) || !carriesQueryError(error)) return error;
-  return {
-    name: error.name,
-    message: error.message,
-    ...(error instanceof AggregateError
-      ? { errors: (error.errors as readonly unknown[]).map(loggable) }
-      : {}),
-    ...(error.cause === undefined ? {} : { cause: loggable(error.cause) }),
-  };
-}
-
-/** Les clés définitives ne sont jamais réécrites : une photo servie l'est pour toujours. */
-const PHOTO_CACHE_CONTROL = 'public, max-age=31536000, s-maxage=31536000, immutable';
-/** Sans `s-maxage`, le CDN ne garde pas le 404 : chaque redemande irait jusqu'à R2. */
-const MISSING_PHOTO_CACHE_CONTROL = 'public, max-age=0, s-maxage=60';
-
-function photoNotFound(c: Context): Response {
-  c.header('cache-control', MISSING_PHOTO_CACHE_CONTROL);
-  c.header('x-content-type-options', 'nosniff');
-  return notFound(c);
 }
 
 /** `null` : le groupe visé n'accueille pas cette recette, rien n'est créé. */
@@ -223,17 +176,7 @@ export function createApp(deps: AppDeps) {
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
-  app.get('/photos/:folder/:file', async (c) => {
-    const photo = await photos?.photoAt(`${c.req.param('folder')}/${c.req.param('file')}`);
-    if (!photo) return photoNotFound(c);
-    return c.body(photo.body, 200, {
-      'content-type': photo.contentType,
-      'cache-control': PHOTO_CACHE_CONTROL,
-      'x-content-type-options': 'nosniff',
-    });
-  });
-  app.all('/photos', photoNotFound);
-  app.all('/photos/*', photoNotFound);
+  app.route('/photos', photoRoutes({ photos, store, auth: deps.auth }));
 
   app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
 

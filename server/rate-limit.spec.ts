@@ -1,15 +1,22 @@
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
+import type { AppDatabase } from './db/drizzle-store.js';
 import * as schema from './db/schema.js';
-import { createInMemoryRateLimiter, type RateLimiter } from './rate-limit.js';
+import {
+  createInMemoryRateLimiter,
+  RATE_LIMIT_WINDOWS,
+  rateLimitCutoff,
+  type RateLimiter,
+  type RateLimitRetention,
+} from './rate-limit.js';
 import { migratedPglite } from './testing/pglite.js';
 
 const WINDOW_MS = 60_000;
 const T0 = Date.UTC(2026, 10, 6, 12, 0, 0);
 
 interface Harness {
-  readonly limiter: RateLimiter;
+  readonly limiter: RateLimiter & RateLimitRetention;
   readonly dispose: () => Promise<void>;
 }
 
@@ -36,6 +43,9 @@ describe.each(Object.entries(harnesses))('RateLimiter — %s', (_name, makeHarne
 
   const hit = (key: string, now: number) =>
     harness.limiter.hit({ key, limit: 3, windowMs: WINDOW_MS, now });
+
+  const hitHourly = (key: string, now: number) =>
+    harness.limiter.hit({ key, limit: 3, windowMs: RATE_LIMIT_WINDOWS.hour, now });
 
   it('autorise jusqu’à la limite puis refuse dans la même fenêtre', async () => {
     const results = [];
@@ -69,5 +79,117 @@ describe.each(Object.entries(harnesses))('RateLimiter — %s', (_name, makeHarne
     const results = await Promise.all(Array.from({ length: 10 }, () => hit('ip:1', T0)));
 
     expect(results.filter((r) => r.allowed)).toHaveLength(3);
+  });
+
+  describe('purgeBefore', () => {
+    it('efface les compteurs dont la fenêtre a commencé avant la borne et rend leur nombre exact', async () => {
+      await hit('write:203.0.113.7', T0);
+      await hit('auth:203.0.113.8', T0 + 1);
+      await hitHourly('auth-email:9f86d081884c7d659a2feaa0c55ad015', T0);
+      await hit('write:203.0.113.9', T0 + WINDOW_MS);
+
+      expect(await harness.limiter.purgeBefore(T0 + WINDOW_MS)).toBe(3);
+    });
+
+    it('garde le compteur dont la fenêtre commence exactement à la borne', async () => {
+      await hit('write:203.0.113.9', T0 + WINDOW_MS);
+      await hit('write:203.0.113.9', T0 + WINDOW_MS);
+
+      expect(await harness.limiter.purgeBefore(T0 + WINDOW_MS)).toBe(0);
+      expect(await hit('write:203.0.113.9', T0 + WINDOW_MS)).toMatchObject({
+        allowed: true,
+        remaining: 0,
+      });
+    });
+
+    it('efface le compteur dont la fenêtre a commencé une milliseconde avant la borne', async () => {
+      await hit('write:203.0.113.7', T0);
+
+      expect(await harness.limiter.purgeBefore(T0 + 1)).toBe(1);
+    });
+
+    it('fait repartir à 1 un compteur effacé, même dans sa fenêtre d’origine', async () => {
+      await hit('write:203.0.113.7', T0);
+      await hit('write:203.0.113.7', T0);
+
+      await harness.limiter.purgeBefore(T0 + 1);
+
+      expect(await hit('write:203.0.113.7', T0)).toMatchObject({ allowed: true, remaining: 2 });
+    });
+
+    it('ne libère aucune limite en cours : une requête limitée juste après la purge reste refusée', async () => {
+      const now = T0 + RATE_LIMIT_WINDOWS.hour - 1;
+      for (let i = 0; i < 3; i++) await hit('auth:203.0.113.7', now);
+      await hitHourly('auth-email:9f86d081884c7d659a2feaa0c55ad015', T0);
+      await hitHourly('auth-email:9f86d081884c7d659a2feaa0c55ad015', now);
+
+      expect(await harness.limiter.purgeBefore(rateLimitCutoff(now))).toBe(0);
+      expect(await hit('auth:203.0.113.7', now)).toMatchObject({ allowed: false, remaining: 0 });
+      expect(await hitHourly('auth-email:9f86d081884c7d659a2feaa0c55ad015', now)).toMatchObject({
+        allowed: true,
+        remaining: 0,
+      });
+    });
+
+    it('rend 0 quand il n’y a aucun compteur', async () => {
+      expect(await harness.limiter.purgeBefore(T0)).toBe(0);
+    });
+  });
+});
+
+describe('RateLimitRetention — Postgres (Drizzle)', () => {
+  let close: () => Promise<void>;
+  let db: AppDatabase;
+  let limiter: RateLimiter & RateLimitRetention;
+  const queries: string[] = [];
+
+  beforeEach(async () => {
+    const client = await migratedPglite();
+    close = () => client.close();
+    db = drizzle({
+      client,
+      schema,
+      logger: {
+        logQuery: (query) => {
+          queries.push(query);
+        },
+      },
+    });
+    limiter = createDrizzleRateLimiter(db);
+    for (let i = 0; i < 5; i++) {
+      await limiter.hit({
+        key: `write:198.51.100.${String(i)}`,
+        limit: 3,
+        windowMs: WINDOW_MS,
+        now: T0,
+      });
+    }
+    await limiter.hit({
+      key: 'write:203.0.113.9',
+      limit: 3,
+      windowMs: WINDOW_MS,
+      now: T0 + WINDOW_MS,
+    });
+    queries.length = 0;
+  });
+
+  afterEach(async () => {
+    await close();
+  });
+
+  it('efface en une seule instruction, bornée sur le début de fenêtre, sans relire les clés', async () => {
+    expect(await limiter.purgeBefore(T0 + WINDOW_MS)).toBe(5);
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatch(/delete from "?rate_limits"?/i);
+    expect(queries[0]).toMatch(/"?window_start"?\s*<\s*\$1/i);
+  });
+
+  it('ne laisse en base que les compteurs de fenêtre non close', async () => {
+    await limiter.purgeBefore(T0 + WINDOW_MS);
+
+    expect(await db.select().from(schema.rateLimits)).toEqual([
+      { key: 'write:203.0.113.9', windowStart: T0 + WINDOW_MS, count: 1 },
+    ]);
   });
 });

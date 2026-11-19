@@ -11,7 +11,7 @@ import { UserRoleSchema } from '../../src/app/core/models/user-role.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { accounts, sessions, twoFactors, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
-import type { Clock, RateLimiter } from '../rate-limit.js';
+import { RATE_LIMIT_WINDOWS, type Clock, type RateLimiter } from '../rate-limit.js';
 import {
   UserIdSchema,
   type AuthService,
@@ -21,6 +21,7 @@ import {
   type UserId,
   type Viewer,
 } from './auth-service.js';
+import { betterAuthLogger } from './auth-log.js';
 import { redirectBannedLinkSignIn } from './banned-sign-in-policy.js';
 import { createBetterAuthAdministration } from './better-auth-administration.js';
 import type { EmailSender } from './email.js';
@@ -97,7 +98,7 @@ const TOTP_ISSUER = 'RecetteFlix';
 const FRESH_SESSION_SECONDS = 600;
 
 const EMAILS_PER_ADDRESS_PER_HOUR = 3;
-const HOUR_MS = 60 * 60_000;
+const HOUR_MS = RATE_LIMIT_WINDOWS.hour;
 
 /** Empreinte de l'adresse normalisée : le compteur ne garde jamais l'email en clair. */
 function addressKey(email: string): string {
@@ -137,6 +138,9 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     baseURL: options.baseURL,
     trustedOrigins: [...options.trustedOrigins],
     telemetry: { enabled: false },
+    logger: betterAuthLogger,
+    // Sans relance, la bibliothèque puis `better-call` journalisent l'erreur brute, paramètres SQL compris.
+    onAPIError: { throw: true },
     rateLimit: { enabled: false },
     session: { freshAge: FRESH_SESSION_SECONDS },
     user: {

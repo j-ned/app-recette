@@ -20,6 +20,7 @@ import {
   createInMemoryMessageStore,
   type MessageStore,
 } from '../messages/message-store.js';
+import type { Clock } from '../rate-limit.js';
 import type { RecipeStore } from '../store.js';
 import { aCommentInput } from '../testing/comment-builder.js';
 import { aCreateGroupInput } from '../testing/group-builder.js';
@@ -41,6 +42,9 @@ const ALL = { after: null, limit: 50 };
 
 const sorted = (ids: readonly string[]) => [...ids].sort((a, b) => a.localeCompare(b));
 
+const ERASED_AT = Date.UTC(2031, 5, 15, 3, 0, 0);
+const erasureClock: Clock = { now: () => ERASED_AT };
+
 interface ErasureHarness {
   readonly recipes: RecipeStore;
   readonly favorites: FavoriteStore;
@@ -48,6 +52,7 @@ interface ErasureHarness {
   readonly votes: VoteStore;
   readonly groups: GroupStore;
   readonly messages: MessageStore;
+  readonly clock: Clock;
   readonly dispose: () => Promise<void>;
 }
 
@@ -67,6 +72,7 @@ async function pgliteHarness(): Promise<ErasureHarness> {
     votes: createDrizzleVoteStore(db),
     groups: createDrizzleGroupStore(db, (work) => db.transaction(work)),
     messages: createDrizzleMessageStore(db),
+    clock: erasureClock,
     dispose: () => client.close(),
   };
 }
@@ -80,6 +86,7 @@ function memoryHarness(): Promise<ErasureHarness> {
     votes: createInMemoryVoteStore(recipes),
     groups,
     messages: createInMemoryMessageStore(groups),
+    clock: erasureClock,
     dispose: () => Promise.resolve(),
   });
 }
@@ -275,6 +282,18 @@ describe.each(Object.entries(harnesses))('eraseAccountData — %s', (_name, make
       { id: cleo, role: 'owner' },
     ]);
   });
+  it('retient le compte effacé de tout nouveau groupe pendant dix minutes à l’heure de l’horloge', async () => {
+    const eraseAna = eraseAccountData(harness);
+    const anaIdentity: GroupMemberIdentity = { id: ana, name: 'Ana' };
+    const createAt = (ms: number) =>
+      harness.groups.create(anaIdentity, aCreateGroupInput(), new Date(ms));
+
+    await eraseAna(ana);
+
+    expect(await createAt(ERASED_AT + 10 * 60_000 - 1)).toEqual({ kind: 'account-closing' });
+    expect((await createAt(ERASED_AT + 10 * 60_000)).kind).toBe('created');
+  });
+
   describe('messagerie', () => {
     const at = (second: number) => new Date(Date.UTC(2026, 10, 16, 9, 0, second));
     const EMPTY = { items: [], next: null };

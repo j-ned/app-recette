@@ -5,14 +5,26 @@ import {
 } from '../../src/app/core/models/group.model.js';
 import type { UserId } from '../auth/auth-service.js';
 
-type CreationDecision = { readonly kind: 'create' } | { readonly kind: 'quota-reached' };
+/** Doit dépasser la plus longue requête : une barrière expirée pendant l'effacement ne protégerait plus rien. */
+export const ACCOUNT_ERASURE_BARRIER_MS = 10 * 60_000;
+
+export const isClosing = (startedAt: Date | null, at: Date): boolean =>
+  startedAt !== null && at.getTime() - startedAt.getTime() < ACCOUNT_ERASURE_BARRIER_MS;
+
+type CreationDecision = Readonly<{ kind: 'create' | 'quota-reached' | 'account-closing' }>;
+
+type CreationSituation = Readonly<{ groupsOfUser: number; accountClosing: boolean }>;
 
 /** `groupsOfUser` compte toutes les adhésions, possédées et rejointes. */
-export const decideCreation = (groupsOfUser: number): CreationDecision =>
-  groupsOfUser >= MAX_GROUPS_PER_USER ? { kind: 'quota-reached' } : { kind: 'create' };
+export function decideCreation(situation: CreationSituation): CreationDecision {
+  if (situation.accountClosing) return { kind: 'account-closing' };
+  return situation.groupsOfUser >= MAX_GROUPS_PER_USER
+    ? { kind: 'quota-reached' }
+    : { kind: 'create' };
+}
 
 type JoinDecision = Readonly<{
-  kind: 'join' | 'invalid' | 'already-member' | 'group-full' | 'quota-reached';
+  kind: 'join' | 'invalid' | 'already-member' | 'group-full' | 'quota-reached' | 'account-closing';
 }>;
 
 type JoinSituation = Readonly<{
@@ -20,10 +32,12 @@ type JoinSituation = Readonly<{
   alreadyMember: boolean;
   memberCount: number;
   groupsOfUser: number;
+  accountClosing: boolean;
 }>;
 
 /** Un membre qui rouvre le lien n'est jamais refusé pour un plafond qu'il occupe déjà. */
 export function decideJoin(situation: JoinSituation): JoinDecision {
+  if (situation.accountClosing) return { kind: 'account-closing' };
   if (!situation.invitationValid) return { kind: 'invalid' };
   if (situation.alreadyMember) return { kind: 'already-member' };
   if (situation.memberCount >= GROUP_MAX_MEMBERS) return { kind: 'group-full' };

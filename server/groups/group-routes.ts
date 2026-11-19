@@ -55,6 +55,10 @@ const quotaReached = (c: Context) =>
     code: 'GROUP_QUOTA_REACHED',
   });
 
+/** Seule la session d'un compte dont l'effacement a commencé peut l'obtenir. */
+const accountClosing = (c: Context) =>
+  problem(c, { title: 'Compte en cours de suppression', status: 409, code: 'ACCOUNT_CLOSING' });
+
 /** Inconnu, expiré ou révoqué : même réponse, sans rien du groupe. */
 const invitationInvalid = (c: Context) =>
   problem(c, {
@@ -93,6 +97,8 @@ export function groupRoutes({
       switch (outcome.kind) {
         case 'quota-reached':
           return quotaReached(c);
+        case 'account-closing':
+          return accountClosing(c);
         case 'created':
           return c.json(toGroupDetailView(outcome.group, viewer.id, at), 201);
       }
@@ -281,6 +287,8 @@ export function groupRoutes({
             return problem(c, { title: 'Groupe complet', status: 409, code: 'GROUP_FULL' });
           case 'quota-reached':
             return quotaReached(c);
+          case 'account-closing':
+            return accountClosing(c);
           case 'joined':
           case 'already-member':
             return c.json(JoinedGroupSchema.parse({ groupId: outcome.groupId }));

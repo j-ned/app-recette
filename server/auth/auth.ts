@@ -21,6 +21,7 @@ import {
   type UserId,
   type Viewer,
 } from './auth-service.js';
+import { betterAuthLogger } from './auth-log.js';
 import { redirectBannedLinkSignIn } from './banned-sign-in-policy.js';
 import { createBetterAuthAdministration } from './better-auth-administration.js';
 import type { EmailSender } from './email.js';
@@ -137,6 +138,9 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     baseURL: options.baseURL,
     trustedOrigins: [...options.trustedOrigins],
     telemetry: { enabled: false },
+    logger: betterAuthLogger,
+    // Sans relance, la bibliothèque puis `better-call` journalisent l'erreur brute, paramètres SQL compris.
+    onAPIError: { throw: true },
     rateLimit: { enabled: false },
     session: { freshAge: FRESH_SESSION_SECONDS },
     user: {

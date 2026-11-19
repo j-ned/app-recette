@@ -561,3 +561,130 @@ croissant pour l'exploitation : T4 porte la seule migration.
    version installée (`@better-auth/core` `init-options.d.mts:1188`, défaut `false`) mais ne
    chiffre que les jetons écrits ensuite, et la lecture des jetons déjà stockés en clair n'a pas
    été vérifiée. Non trivial : laissé à une spec dédiée.
+
+## Plan de test
+
+### Tranche 1 — journaux d'authentification sans donnée personnelle
+
+Fichier : `server/auth/auth-log.spec.ts` (PGlite migré, Better Auth Drizzle réel via
+`buildTestApp`, `eraseAccountData` réel sur les stores Drizzle). Toutes les méthodes de `console`
+(`debug`, `error`, `info`, `log`, `trace`, `warn`) sont espionnées après la mise en place ; le texte
+contrôlé est la sérialisation profonde `everythingIn` (propriétés non énumérables, `stack`,
+`cause`, `params` du pilote). Échecs réels injectés par le test : `CHECK (name <> 'Zéphyrine
+Lebrun')` ajouté à `users` (la cause PGlite porte `detail` « Failing row contains (id, nom,
+email, …) ») ; pour l'effacement, une table `favorite_holds` dont la clé étrangère retient le
+favori du compte (`23503`, `detail` « Key (user_id, recipe_id)=(…) is still referenced … »).
+
+Chemins vérifiés dans le code installé avant d'écrire les oracles : `sign-up.mjs:230-231`
+(`ctx.context.logger?.error("Failed to create user", e)`), `api/index.mjs:197-219`
+(`ctx.logger.error(name, e)`, court-circuité par `onAPIError.throw`), `better-call`
+`router.mjs:94` (`console.error('# SERVER_ERROR: ', error)`), `@better-auth/core`
+`env/logger.mjs` (filtre de niveau appliqué avant `options.log` ; défaut `warn`), `sign-up.mjs:194`
+(`logger.info("Sign-up attempt for existing email: …")`). Sonde préalable : la cause PGlite a
+`name: 'error'` et `code` ; le message Drizzle et sa `stack` recopient les `params`.
+
+Inscription dont l'écriture du compte échoue :
+
+- `répond toujours 422 FAILED_TO_CREATE_USER` — corps `{ message: 'Failed to create user', code:
+'FAILED_TO_CREATE_USER' }`, `application/json` (relevé sur le code actuel ; garde-fou, vert).
+- `ne journalise ni l'email, ni le nom, ni le mot de passe, ni les paramètres SQL` — aucun de :
+  email, nom, mot de passe, `params:`, `Failed query`, `Failing row contains`, `is still
+referenced`, `# SERVER_ERROR`, `[Better Auth]` dans aucun argument d'aucune méthode (RED : 6
+  fuites).
+- `journalise l'échec de Better Auth par la requête et la cause du pilote, sans paramètres` —
+  `console.error` appelé exactement une fois avec l'unique argument `{ source: 'better-auth',
+level: 'error', message: 'Failed to create user', details: [{ name: 'DrizzleQueryError', query:
+/^insert into "users" \("id", "name", "email"/, cause: { name: 'error', code: '23514', message:
+'new row for relation "users" violates check constraint "users_name_sentinel_check"' } }] }`.
+
+`POST /api/auth/update-user` dont l'écriture échoue (nom sentinelle) :
+
+- `répond 500 problem « Erreur interne » au lieu d'un 500 au corps vide` — `{ status: 500,
+mediaType: 'application/problem+json', body: { type: 'about:blank', title: 'Erreur interne',
+status: 500 } }` (écart CA1 acté au plan, § Écarts).
+- `ne journalise ni l'email, ni le nom, ni le jeton de session, ni les paramètres SQL` — ni email,
+  ni nom sentinelle, ni identifiant, ni jeton de session, ni sorties brutes de la bibliothèque.
+- `journalise l'échec comme toute erreur non gérée de l'API : méthode, route, requête et cause` —
+  `console.error` exactement `[['Erreur non gérée', { method: 'POST', path:
+'/api/auth/update-user', error: { name: 'DrizzleQueryError', query: /^update "users" set "name"
+= \$1, "updated_at" = \$2/, cause: { name: 'error', code: '23514', message: … } } }]]` (exclut
+  toute ligne `[Better Auth]` ou `# SERVER_ERROR`).
+
+`POST /api/auth/delete-user` dont l'effacement des données échoue (`favorites.clear` retenu) :
+
+- `répond 500 problem « Erreur interne » au lieu d'un 500 au corps vide` — même contrat.
+- `ne journalise ni l'email, ni le nom, ni le mot de passe, ni le jeton, ni les paramètres SQL` —
+  ajoute l'identifiant et la recette retenue (valeurs du `detail`).
+- `journalise l'échec comme toute erreur non gérée de l'API : méthode, route, requête et cause` —
+  `path: '/api/auth/delete-user'`, `query: 'delete from "favorites" where
+"favorites"."user_id" = $1'`, cause `{ name: 'error', code: '23503', message: 'update or delete
+on table "favorites" violates foreign key constraint "favorite_holds_favorite_fkey" on table
+"favorite_holds"' }`.
+
+Inscription sur une adresse déjà inscrite :
+
+- `ne journalise pas l'adresse déjà inscrite` — garde-fou du niveau `warn` (vert aujourd'hui par
+  le défaut de la bibliothèque ; rouge si `betterAuthLogger` descend à `info`/`debug`).
+
+Pas de spec unitaire isolé de `betterAuthLogger` : le plan (§ 8) ne le prescrit pas, et sa forme
+d'entrée, son niveau et son canal (`console.error`) sont épinglés de bout en bout ci-dessus ; un
+import du module absent ferait un échec de chargement, pas un RED d'assertion.
+
+Adaptation mécanique : `server/unhandled-error-log.spec.ts` — 1 site repointé (`everythingIn`
+extrait tel quel dans `server/testing/log-text.ts`, second consommateur), aucune valeur attendue
+modifiée, aucune assertion ajoutée ni retirée ; ses 11 tests restent verts.
+
+Gates : `pnpm typecheck` vert, `pnpm lint` vert, `pnpm format:check` vert ; aucun cache concerné
+(aucun fichier `src/` touché, `.angular/cache` hors chemin de `test:server`).
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-19 17:17, 8 failed / 3133 total). Nature : 8 `AssertionError` comportementales, toutes
+dans `server/auth/auth-log.spec.ts` — fuites listées (`expected [ 'zephyrine@famille.example',
+…(5) ] to deeply equal []`, `[ 'ana@famille.example', …(7) ]`, `[ …(7) ]`), 500 au corps vide
+(`mediaType: null`, `body: null` contre le problem attendu), journaux bruts (`… ERROR [Better
+Auth]: Failed to create user` + `DrizzleQueryError`, puis `# SERVER_ERROR: `). Aucune erreur de
+harnais ni échec de chargement. Les 2 garde-fous de la tranche (422 inchangé, email existant) sont
+verts ; tests existants : 3123 / 3123 verts (96 fichiers).
+
+## Journal des tranches
+
+- **Tranche 1 — journaux d'authentification sans donnée personnelle** : GREEN 3133 passed / 3133 total · refactor : aucun (diff de trois fichiers déjà minimal : `loggable` déplacé sans changement, consommé par `app.ts` et `auth-log.ts`).
+  `loggable` et ses aides déplacés tels quels de `server/app.ts` vers `server/error-log.ts` ;
+  `betterAuthLogger` (`server/auth/auth-log.ts`) ; `logger` et `onAPIError: { throw: true }` dans
+  `createAuth`. `unhandled-error-log.spec.ts` vert sans autre changement que l'import qa. Options
+  vérifiées dans le code installé : `Logger.log` / `level` (`@better-auth/core` `env/logger`),
+  `onAPIError.throw` lu au seul `api/index.mjs:199`, relance par `better-call` `router.mjs`
+  (une erreur non-API relancée par `config.onError` est relancée telle quelle ⇒ elle remonte à
+  `app.onError`).
+
+## Verify
+
+### Tranche 1 — journaux d'authentification (2026-11-19)
+
+**Verdict : PASS.** Surface atteignable restructurée : toutes les routes `/api/auth/**`
+(configuration Better Auth commune). API seule, aucune surface front touchée.
+
+Steps reproductibles : API `DATABASE_URL= PORT=3001 ALLOWED_ORIGINS=http://localhost:4201
+BETTER_AUTH_URL=http://localhost:3001 RESEND_API_KEY= setsid pnpm exec tsx server/index.ts`
+(« Store : mémoire ») ; requêtes `curl` avec `Origin: http://localhost:4201` :
+
+1. `POST /api/auth/sign-up/email` → 200 (email de vérification écrit par l'expéditeur local).
+2. `POST /api/auth/sign-in/email` avant vérification → 403 `EMAIL_NOT_VERIFIED`.
+3. `GET /api/auth/verify-email?token=…` (lien du journal local) → 302 vers `/`.
+4. `POST /api/auth/sign-in/email` → 200, cookie `rf.session_token` posé ;
+   `GET /api/auth/get-session` → 200 avec la session.
+5. Mauvais mot de passe → 401 `INVALID_EMAIL_OR_PASSWORD`.
+6. Inscription sur l'adresse déjà inscrite → 200 (réponse de la bibliothèque inchangée).
+7. `POST /api/auth/sign-out` → 200 `{"success":true}` ; `get-session` → `null`.
+8. `GET /api/auth/inexistant` → 404.
+
+Capture (sortie terminal, hors dépôt) : statuts et corps ci-dessus relevés dans le scratchpad de
+session (`verify-t1.txt`, journal serveur `api-t1.log`). Console serveur : aucune erreur ; aucune
+ligne `[Better Auth]` brute ni `# SERVER_ERROR` ; la seule sortie de la bibliothèque est l'entrée
+structurée `{ source: 'better-auth', level: 'warn', message: 'Invalid password', details: [] }`
+du mauvais mot de passe ; aucune trace de l'adresse déjà inscrite (niveau `info` filtré). Serveur
+arrêté, `ss -ltnp` : aucun port 3000/3001/4200/4201 en écoute.
+
+Hors runtime manuel (prouvé par la suite) : 422 inchangé à l'inscription en échec, 500 problem
+« Erreur interne » sur `update-user` / `delete-user` en échec, OAuth, lien magique, vérification
+d'email, 2FA et bannissement — `pnpm run test:server` 3133 / 3133.

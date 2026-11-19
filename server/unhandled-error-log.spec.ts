@@ -9,6 +9,7 @@ import type { Clock } from './rate-limit.js';
 import { aCommentInput } from './testing/comment-builder.js';
 import { aCreateGroupInput } from './testing/group-builder.js';
 import { createGroup, issueLink, joinWith, jsonRequest, received } from './testing/groups.js';
+import { everythingIn } from './testing/log-text.js';
 import { conversationMessagesPath, openConversation } from './testing/messages.js';
 import { aTestUser, openSession, type TestSession } from './testing/session.js';
 import { buildTestApp } from './testing/test-app.js';
@@ -49,16 +50,6 @@ function lostConnection(): NeonDbError {
   const cause = new NeonDbError('Error connecting to database: TypeError: fetch failed');
   cause.sourceError = new TypeError('fetch failed');
   return cause;
-}
-
-/** Tout ce qu'un collecteur de journaux pourrait sérialiser : propriétés non énumérables et `cause` comprises. */
-function everythingIn(value: unknown, seen = new WeakSet()): string {
-  if (typeof value !== 'object' || value === null) return String(value);
-  if (seen.has(value)) return '';
-  seen.add(value);
-  return Object.getOwnPropertyNames(value)
-    .map((key) => `${key}=${everythingIn(Reflect.get(value, key), seen)}`)
-    .join('\n');
 }
 
 describe('Journal des erreurs non gérées', () => {

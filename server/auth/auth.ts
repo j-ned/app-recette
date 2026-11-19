@@ -11,7 +11,7 @@ import { UserRoleSchema } from '../../src/app/core/models/user-role.model.js';
 import type { AppDatabase } from '../db/drizzle-store.js';
 import { accounts, sessions, twoFactors, users, verifications } from '../db/schema.js';
 import type { ServerEnv, Stage } from '../env.js';
-import type { Clock, RateLimiter } from '../rate-limit.js';
+import { RATE_LIMIT_WINDOWS, type Clock, type RateLimiter } from '../rate-limit.js';
 import {
   UserIdSchema,
   type AuthService,
@@ -98,7 +98,7 @@ const TOTP_ISSUER = 'RecetteFlix';
 const FRESH_SESSION_SECONDS = 600;
 
 const EMAILS_PER_ADDRESS_PER_HOUR = 3;
-const HOUR_MS = 60 * 60_000;
+const HOUR_MS = RATE_LIMIT_WINDOWS.hour;
 
 /** Empreinte de l'adresse normalisée : le compteur ne garde jamais l'email en clair. */
 function addressKey(email: string): string {

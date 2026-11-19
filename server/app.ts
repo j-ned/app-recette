@@ -43,7 +43,7 @@ import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.j
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
-import { rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import { RATE_LIMIT_WINDOWS, rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
 import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
@@ -65,7 +65,7 @@ export interface AppDeps {
   readonly photos?: PhotoLibrary | undefined;
 }
 
-const MINUTE_MS = 60_000;
+const MINUTE_MS = RATE_LIMIT_WINDOWS.minute;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;

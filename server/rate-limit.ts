@@ -1,10 +1,19 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { problem } from './problem.js';
 
+export const RATE_LIMIT_WINDOWS = { minute: 60_000, hour: 3_600_000 } as const;
+
+export type RateLimitWindowMs = (typeof RATE_LIMIT_WINDOWS)[keyof typeof RATE_LIMIT_WINDOWS];
+
+/** Plus longue fenêtre + une heure de marge : une ligne plus ancienne a toujours sa fenêtre close. */
+export const RATE_LIMIT_RETENTION_MS = 2 * RATE_LIMIT_WINDOWS.hour;
+
+export const rateLimitCutoff = (nowMs: number): number => nowMs - RATE_LIMIT_RETENTION_MS;
+
 export interface RateLimitHit {
   readonly key: string;
   readonly limit: number;
-  readonly windowMs: number;
+  readonly windowMs: RateLimitWindowMs;
   /** Instant courant (ms epoch), injecté pour des tests déterministes. */
   readonly now: number;
 }
@@ -19,6 +28,12 @@ export interface RateLimitResult {
 /** Fenêtre fixe : chaque appel compte, l'incrément doit être atomique côté implémentation. */
 export interface RateLimiter {
   hit(request: RateLimitHit): Promise<RateLimitResult>;
+}
+
+/** Séparé de `RateLimiter` : le middleware n'a pas à pouvoir purger. */
+export interface RateLimitRetention {
+  /** Efface les compteurs dont la fenêtre a commencé avant `windowStart` ; rend leur nombre. */
+  purgeBefore(windowStart: number): Promise<number>;
 }
 
 export interface Clock {
@@ -40,7 +55,7 @@ export function toResult(count: number, limit: number, windowStart: number, wind
 }
 
 /** Pour le développement et les tests : en serverless, chaque instance aurait son compteur. */
-export function createInMemoryRateLimiter(): RateLimiter {
+export function createInMemoryRateLimiter(): RateLimiter & RateLimitRetention {
   const windows = new Map<string, { windowStart: number; count: number }>();
   return {
     hit({ key, limit, windowMs, now }) {
@@ -49,6 +64,11 @@ export function createInMemoryRateLimiter(): RateLimiter {
       const count = current?.windowStart === windowStart ? current.count + 1 : 1;
       windows.set(key, { windowStart, count });
       return Promise.resolve(toResult(count, limit, windowStart, windowMs));
+    },
+    purgeBefore(cutoff) {
+      const expired = [...windows].filter(([, window]) => window.windowStart < cutoff);
+      for (const [key] of expired) windows.delete(key);
+      return Promise.resolve(expired.length);
     },
   };
 }
@@ -60,7 +80,7 @@ export interface RateLimitOptions {
   /** Préfixe de clé : sépare les budgets (import, écritures…). */
   readonly bucket: string;
   readonly limit: number;
-  readonly windowMs: number;
+  readonly windowMs: RateLimitWindowMs;
 }
 
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {

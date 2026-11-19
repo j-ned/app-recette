@@ -646,6 +646,87 @@ Auth]: Failed to create user` + `DrizzleQueryError`, puis `# SERVER_ERROR: `). A
 harnais ni échec de chargement. Les 2 garde-fous de la tranche (422 inchangé, email existant) sont
 verts ; tests existants : 3123 / 3123 verts (96 fichiers).
 
+### Tranche 2 — purge de `rate_limits`
+
+Contrat fixé ici : `purgeBefore(windowStart)` efface les lignes de `window_start < windowStart`
+(strict), rend leur nombre ; une instruction SQL unique, `DELETE` sur `rate_limits` filtré par
+`window_start < $1`, sans relecture des clés ; `createInMemoryRateLimiter()` et
+`createDrizzleRateLimiter(db)` rendent `RateLimiter & RateLimitRetention` ;
+`runRateLimitRetention({ limiter, clock })` → `{ rateLimits: n }` avec la borne
+`clock.now() − 7 200 000`. Horloges figées loin de l'heure réelle (`2026-11-06 12:00 UTC`,
+`2031-06-15 03:00 UTC`, alignées sur l'heure).
+
+`server/rate-limit.spec.ts`, suite de contrat existante (mémoire + PGlite), bloc `purgeBefore` :
+
+- `efface les compteurs dont la fenêtre a commencé avant la borne et rend leur nombre exact` —
+  trois clés anciennes (écriture, auth, empreinte d'email en fenêtre horaire) et une à la borne →
+  `3`.
+- `garde le compteur dont la fenêtre commence exactement à la borne` — `0`, puis le `hit` suivant
+  compte 3 (`remaining: 0`, toujours autorisé).
+- `efface le compteur dont la fenêtre a commencé une milliseconde avant la borne` — `purgeBefore(T0 + 1 ms)` → `1`.
+- `fait repartir à 1 un compteur effacé, même dans sa fenêtre d'origine` — `remaining: 2`.
+- `ne libère aucune limite en cours : une requête limitée juste après la purge reste refusée` — à
+  `T0 + 1 h − 1 ms` (pire cas de la fenêtre horaire), budget minute épuisé et budget horaire à 2 ;
+  `purgeBefore(rateLimitCutoff(now))` → `0` ; requête suivante refusée (`allowed: false`), budget
+  horaire à 3.
+- `rend 0 quand il n'y a aucun compteur`.
+
+Même fichier, `RateLimitRetention — Postgres (Drizzle)` (Drizzle `logQuery`, comme
+`comment-store.spec.ts`) :
+
+- `efface en une seule instruction, bornée sur le début de fenêtre, sans relire les clés` — `5`
+  rendu ; exactement 1 requête journalisée, `/delete from "?rate_limits"?/i` et
+  `/"?window_start"?\s*<\s*\$1/i`.
+- `ne laisse en base que les compteurs de fenêtre non close` — `SELECT` = la seule ligne
+  `{ key: 'write:203.0.113.9', windowStart: T0 + 60 000, count: 1 }`.
+
+`server/rate-limit-retention.spec.ts` :
+
+- Types (`expectTypeOf`, prouvés par `pnpm typecheck`) : `RateLimitWindowMs` =
+  `60_000 | 3_600_000` ; `RateLimitHit['windowMs']` et `RateLimitOptions['windowMs']` =
+  `RateLimitWindowMs` ; `7_200_000` ne s'étend pas à `RateLimitHit['windowMs']`.
+- `garde chaque compteur deux heures après le début de sa fenêtre` — `RATE_LIMIT_RETENTION_MS =
+7 200 000` (valeur déclarée à la politique : 26 h) ; `rateLimitCutoff(NOW) = NOW − 7 200 000`.
+- `dépasse toute fenêtre déclarée : une ligne effacée a toujours sa fenêtre close` —
+  `Math.max(...Object.values(RATE_LIMIT_WINDOWS)) < RATE_LIMIT_RETENTION_MS`.
+- `efface à l'heure de l'horloge les compteurs de plus de deux heures et rend leur nombre` —
+  limiteur mémoire réel, trois clés (minute à borne − 1 min, minute à la borne, heure commencée à
+  borne − 1 h) → `{ rateLimits: 2 }` ; la clé à la borne continue (`remaining: 1`), l'effacée
+  repart (`remaining: 2`).
+- `efface une milliseconde plus tard le compteur qui commençait à la borne` — horloge `NOW + 1` →
+  `{ rateLimits: 3 }` (borne exacte à la milliseconde, pas une constante voisine).
+- `ne rend qu'un compte, nul quand rien n'a expiré` — `{ rateLimits: 0 }`.
+
+Non écrits, conformément au plan (§ 8, T2) : `scripts/purge-rate-limits.mts`,
+`scripts/database-url.mts` et le workflow (premier passage manuel après fusion) ; aucun test du
+script existant `purge-expired-messages.mts` ne sert de modèle.
+
+Sweep de recalibration (`windowMs` passe de `number` à l'union) : `grep` de `windowMs`,
+`MINUTE_MS`, `HOUR_MS`, `.hit(`, `createInMemoryRateLimiter`, `createDrizzleRateLimiter`,
+`rate_limits` sur `server/` et `scripts/` — seuls `server/rate-limit.spec.ts` (`WINDOW_MS =
+60_000`, littéral membre) et les sites applicatifs `server/app.ts` / `server/auth/auth.ts` (dus au
+GREEN, plan § 2) portent une fenêtre ; `auth-routes.spec.ts`, `security-log.spec.ts`,
+`avatar.spec.ts`, `account-deletion.spec.ts`, `testing/test-app.ts`, `testing/auth-spec-harness.ts`
+ne passent qu'un `RateLimiter` (inchangés) ; `migrations.spec.ts` lit la table sans fenêtre.
+Adaptation mécanique : `server/rate-limit.spec.ts` — 1 site repointé (type du harnais
+`RateLimiter & RateLimitRetention`), aucune valeur attendue modifiée ; ses 10 tests restent verts.
+
+Scaffold dû au GREEN (typecheck `tsconfig.server.json`, 11 erreurs, aucune autre ;
+`tsconfig.spec.json` vert) : `TS2305` `RATE_LIMIT_WINDOWS`, `RATE_LIMIT_RETENTION_MS`,
+`RateLimitWindowMs`, `rateLimitCutoff`, `RateLimitRetention` (`server/rate-limit.ts`) ; `TS2307`
+`./rate-limit-retention.js` ; `TS2554` sur `not.toExtend` (RED de type réel : `windowMs` est
+encore `number`) ; `TS2345` / `TS7006` en cascade. Lint : 58 `no-unsafe-*` /
+`no-redundant-type-constituents` / `restrict-plus-operands` en cascade des types absents, dans
+les deux seules suites touchées ; format vert.
+
+Tous les tests de cette tranche échouent à ce stade (RED confirmé via `pnpm run test:server` le
+2026-11-19 17:53, 14 failed / 3147 total ; 2 fichiers en échec, 96 réussis). Nature : port absent
+→ `TypeError: harness.limiter.purgeBefore is not a function` (contrat, mémoire et PGlite) et
+`limiter.purgeBefore is not a function` (bloc Postgres) ; `Cannot read properties of undefined
+(reading 'hour')` (`RATE_LIMIT_WINDOWS` absent, lu dans le test). Échec de chargement attendu,
+module sous test absent : `rate-limit-retention.spec.ts` (`./rate-limit-retention.js`), 5 tests
+hors décompte. Aucune erreur de harnais. Tests existants : 3133 / 3133 verts = référence T1.
+
 ## Journal des tranches
 
 - **Tranche 1 — journaux d'authentification sans donnée personnelle** : GREEN 3133 passed / 3133 total · refactor : aucun (diff de trois fichiers déjà minimal : `loggable` déplacé sans changement, consommé par `app.ts` et `auth-log.ts`).
@@ -656,6 +737,15 @@ verts ; tests existants : 3123 / 3123 verts (96 fichiers).
   `onAPIError.throw` lu au seul `api/index.mjs:199`, relance par `better-call` `router.mjs`
   (une erreur non-API relancée par `config.onError` est relancée telle quelle ⇒ elle remonte à
   `app.onError`).
+- **Tranche 2 — purge de `rate_limits`** : GREEN 3152 passed / 3152 total · refactor : aucun (diff relu : port, deux implémentations et runner sans indirection ; `database-url.mts` a deux consommateurs réels, `purge-expired-messages.mts` et `purge-rate-limits.mts`).
+  `RATE_LIMIT_WINDOWS`, `RateLimitWindowMs`, `RATE_LIMIT_RETENTION_MS`, `rateLimitCutoff` et le
+  port `RateLimitRetention` dans `server/rate-limit.ts` ; mémoire : filtre strict puis
+  suppression ; Drizzle : `with "purged" as (delete from "rate_limits" where … < $1 returning 1)
+select count(*)`, une instruction, aucune clé rapatriée ; `runRateLimitRetention` ;
+  `MINUTE_MS` / `HOUR_MS` tirés de `RATE_LIMIT_WINDOWS` ; `requiredDatabaseUrl` /
+  `redactedFor` extraits tels quels ; seconde étape du workflow (`if: ${{ !cancelled() }}`),
+  `name:` « Conservation des données », fichier, horaire, environnement, `concurrency` et
+  permissions inchangés ; spec 015 § 10 point 12 et § 11 mis à jour (26 h).
 
 ## Verify
 
@@ -688,3 +778,35 @@ arrêté, `ss -ltnp` : aucun port 3000/3001/4200/4201 en écoute.
 Hors runtime manuel (prouvé par la suite) : 422 inchangé à l'inscription en échec, 500 problem
 « Erreur interne » sur `update-user` / `delete-user` en échec, OAuth, lien magique, vérification
 d'email, 2FA et bannissement — `pnpm run test:server` 3133 / 3133.
+
+### Tranche 2 — purge de `rate_limits` (2026-11-19)
+
+**Verdict : PASS.** Surfaces atteignables restructurées : le type des fenêtres de tous les
+budgets de l'API (`rateLimit`, `MINUTE_MS`) et du budget d'emails par adresse (`HOUR_MS`) ;
+valeurs inchangées. Aucune surface front. Aucune base réelle sollicitée.
+
+Steps reproductibles (scripts lancés en local, jamais contre Neon) :
+
+1. `env -u DATABASE_URL pnpm exec tsx scripts/purge-rate-limits.mts` → code 1, `ZodError`
+   « DATABASE_URL (postgresql://…) est requise pour purger les compteurs de débit » ; idem
+   `purge-expired-messages.mts` (« … pour purger les messages expirés ») : refus inchangé.
+2. `DATABASE_URL='postgresql://verify:<sentinelle>@localhost:5999/verify'` (ports 443 et 5999
+   fermés, aucune requête hors de la machine) → code 1 ; sortie : `Failed query: with "purged" as
+(delete from "rate_limits" where "rate_limits"."window_start" < $1 returning 1 as "one") select
+count(*) from "purged"`, `params:` = la seule borne (horodatage), `cause : NeonDbError: Error
+connecting to database: TypeError: fetch failed`. Ni l'URL ni le mot de passe sentinelle
+   (0 occurrence, `grep -c`) ; même résultat pour `purge-expired-messages.mts`.
+3. `runRateLimitRetention` exercé sur le limiteur mémoire, et `purgeBefore` sur PGlite migré
+   (instruction unique, `window_start < $1`, une seule ligne restante) : suites
+   `rate-limit-retention.spec.ts` et `rate-limit.spec.ts`, 29 / 29.
+
+Capture (sortie terminal, hors dépôt) : scratchpad de session (`purge-rate-limits.out`,
+`purge-expired-messages.out`, `check-quick-t2.log`, `test-server-t2.log`). Console : aucune
+erreur hors des refus attendus des étapes 1–2. Aucun serveur lancé ; `ss -ltnp` : aucun port
+3000/3001/4200/4201 en écoute.
+
+Gates : `pnpm run check:quick` code 0 (prettier, typecheck des trois tsconfig, `eslint .` sans
+avertissement, front 3016 / 3016, `test:server:quick` 2464 passed + 605 skipped, build,
+fonction Vercel `/api/health` → 200) ; `pnpm run test:server` 3152 / 3152 (98 fichiers).
+Non exerçables ici (plan § 8) : workflow et script contre la vraie base — premier
+`workflow_dispatch` de « Conservation des données » après fusion.

@@ -125,9 +125,11 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
   it('crée une recette publique avec id, date et valeurs par défaut', async () => {
     const created = await store.create(pizza, owner);
 
-    expect(created).toMatchObject({
+    expect(created).toEqual({
       ...pizza,
-      matchPercentage: 98,
+      id: created.id,
+      createdAt: created.createdAt,
+      ownerId: owner,
       hiddenAt: null,
       audience: { kind: 'public' },
     });

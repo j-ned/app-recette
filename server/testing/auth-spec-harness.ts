@@ -28,9 +28,23 @@ export interface DatabaseHarness {
   readonly dispose: () => Promise<void>;
 }
 
-export async function pgliteHarness(): Promise<DatabaseHarness> {
+/** `statements` reçoit chaque instruction SQL émise sur la base, dans l'ordre. */
+export async function pgliteHarness({
+  statements,
+}: { readonly statements?: string[] } = {}): Promise<DatabaseHarness> {
   const client = await migratedPglite();
-  const db = drizzle({ client, schema });
+  const db =
+    statements === undefined
+      ? drizzle({ client, schema })
+      : drizzle({
+          client,
+          schema,
+          logger: {
+            logQuery: (query) => {
+              statements.push(query);
+            },
+          },
+        });
   return { database: { kind: 'drizzle', db }, dispose: () => client.close() };
 }
 

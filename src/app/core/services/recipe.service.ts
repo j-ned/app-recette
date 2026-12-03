@@ -7,6 +7,7 @@ import {
   Recipe,
   RecipeCategory,
 } from '../models/recipe.model';
+import type { RecipeRating } from '../models/recipe-rating.model';
 import { SoundService } from './sound.service';
 import { NotificationStore } from '../notifications/notification-store';
 import { failureNotice } from '../http/failure-message';
@@ -153,12 +154,11 @@ export class RecipeService {
   }
 
   replaceRecipe(recipe: Recipe): void {
-    if (this.catalogue.hasValue()) {
-      this.catalogue.update((current) => current.map((r) => (r.id === recipe.id ? recipe : r)));
-    }
-    if (this.selectedRecipeSignal()?.id === recipe.id) {
-      this.selectedRecipeSignal.set(recipe);
-    }
+    this.changeRecipe(recipe.id, () => recipe);
+  }
+
+  applyRating(id: string, rating: RecipeRating): void {
+    this.changeRecipe(id, (recipe) => ({ ...recipe, rating }));
   }
 
   forgetRecipe(id: string): void {
@@ -175,6 +175,13 @@ export class RecipeService {
       this.sound.playPop();
       this.notifications.notify(importedNotice(extracted));
     });
+  }
+
+  private changeRecipe(id: string, change: (recipe: Recipe) => Recipe): void {
+    if (this.catalogue.hasValue()) {
+      this.catalogue.update((current) => current.map((r) => (r.id === id ? change(r) : r)));
+    }
+    this.selectedRecipeSignal.update((open) => (open?.id === id ? change(open) : open));
   }
 
   // Effets appliqués dans le flux, au moment de la réponse : l'appelant qui attend la promesse

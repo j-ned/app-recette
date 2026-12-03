@@ -40,6 +40,7 @@ export const recipes = pgTable(
     cookTimeMinutes: integer('cook_time_minutes').notNull(),
     servings: integer('servings').notNull(),
     difficulty: text('difficulty').$type<RecipeDifficulty>().notNull(),
+    // Colonne gelée, plus lue ni écrite : la retirer d'ici génère sa suppression, à n'appliquer qu'une fois ce retrait déployé.
     matchPercentage: integer('match_percentage').notNull().default(98),
     tags: jsonb('tags')
       .$type<string[]>()
@@ -88,7 +89,7 @@ export const recipes = pgTable(
   ],
 );
 
-export type RecipeRow = typeof recipes.$inferSelect;
+export type RecipeRow = Omit<typeof recipes.$inferSelect, 'matchPercentage'>;
 export type NewRecipeRow = typeof recipes.$inferInsert;
 
 /** Une ligne par clé (budget + IP) : la fenêtre courante et son compteur. */

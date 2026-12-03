@@ -1,10 +1,14 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { VoteTallySchema } from '../../src/app/core/models/recipe-vote.model.js';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { type VoteCounts, VoteCountsSchema } from '../../src/app/core/models/recipe-vote.model.js';
 import type { UserId } from '../auth/auth-service.js';
-import type { VoteStore } from '../feedback/vote-store.js';
+import { StoredVoteTallySchema, type VoteStore } from '../feedback/vote-store.js';
 import type { AppDatabase } from './drizzle-store.js';
 import { recipes, recipeVotes } from './schema.js';
 import { recipeVisibleTo } from './visibility.js';
+
+// count(*) est un bigint que le pilote rend en chaîne.
+const upVotes = sql<number>`count(*) FILTER (WHERE ${recipeVotes.value} = 1)`.mapWith(Number);
+const downVotes = sql<number>`count(*) FILTER (WHERE ${recipeVotes.value} = -1)`.mapWith(Number);
 
 export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
   const voteOf = (userId: UserId, recipeId: string) =>
@@ -13,11 +17,10 @@ export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
   return {
     // Partir de `recipes` rend une ligne par recette visible, même sans vote, et aucune sinon.
     async tally(recipeId, voter, scope) {
-      // count(*) est un bigint que le pilote rend en chaîne.
       const [row] = await db
         .select({
-          up: sql<number>`count(*) FILTER (WHERE ${recipeVotes.value} = 1)`.mapWith(Number),
-          down: sql<number>`count(*) FILTER (WHERE ${recipeVotes.value} = -1)`.mapWith(Number),
+          up: upVotes,
+          down: downVotes,
           mine: sql<
             number | null
           >`max(${recipeVotes.value}) FILTER (WHERE ${recipeVotes.userId} = ${voter})`,
@@ -26,7 +29,7 @@ export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
         .leftJoin(recipeVotes, eq(recipeVotes.recipeId, recipes.id))
         .where(and(eq(recipes.id, recipeId), recipeVisibleTo(scope)))
         .groupBy(recipes.id);
-      return row ? VoteTallySchema.parse(row) : null;
+      return row ? StoredVoteTallySchema.parse(row) : null;
     },
 
     // L'existence de la recette est vérifiée par l'insertion elle-même : aucune course lecture/écriture.
@@ -57,6 +60,22 @@ export function createDrizzleVoteStore(db: AppDatabase): VoteStore {
 
     async clear(userId) {
       await db.delete(recipeVotes).where(eq(recipeVotes.userId, userId));
+    },
+
+    async countAmong(recipeIds) {
+      const ids = [...new Set(recipeIds)];
+      if (ids.length === 0) return new Map();
+      const rows = await db
+        .select({ recipeId: recipeVotes.recipeId, up: upVotes, down: downVotes })
+        .from(recipeVotes)
+        .where(inArray(recipeVotes.recipeId, ids))
+        .groupBy(recipeVotes.recipeId);
+      return new Map(
+        rows.map(({ recipeId, ...counts }): [string, VoteCounts] => [
+          recipeId,
+          VoteCountsSchema.parse(counts),
+        ]),
+      );
     },
   };
 }

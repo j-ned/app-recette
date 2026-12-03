@@ -8,6 +8,7 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { RatingBadge } from '../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../shared/ui/visibility-label';
 import { SessionStore } from '../../features/auth/session.store';
@@ -21,6 +22,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
     FavoriteToggle,
     HiddenNotice,
     Icon,
+    RatingBadge,
     RecipeFeedback,
     RecipeModeration,
     RecipeVisibilityPanel,
@@ -154,9 +156,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
               <!-- Colonne principale : Métadonnées + Synopsis -->
               <div class="md:col-span-2 space-y-4">
                 <div class="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-semibold">
-                  <span class="text-green-400 font-bold">
-                    {{ r.matchPercentage }}% Recommandé
-                  </span>
+                  <app-rating-badge [rating]="r.rating" />
                   <span class="px-2 py-0.5 border border-zinc-600 rounded text-zinc-300 text-xs">
                     {{ r.difficulty }}
                   </span>

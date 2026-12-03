@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { RecipeRatingSchema } from './recipe-rating.model.js';
 import { RecipeVisibilitySchema, VisibleToSchema } from './recipe-visibility.model.js';
 
 export const RecipeIngredientSchema = z.object({
@@ -25,7 +26,6 @@ export const RecipeCategorySchema = z.enum([
 
 export const RecipeDifficultySchema = z.enum(['Facile', 'Moyen', 'Difficile']);
 
-const MatchPercentageSchema = z.number().int().min(50).max(100);
 const TagsSchema = z.array(z.string());
 
 /** Champs sans valeur par défaut : une mise à jour partielle ne doit rien compléter. */
@@ -40,7 +40,6 @@ const RecipeFieldsSchema = z.object({
   cookTimeMinutes: z.number().int().nonnegative(),
   servings: z.number().int().positive(),
   difficulty: RecipeDifficultySchema,
-  matchPercentage: MatchPercentageSchema,
   tags: TagsSchema,
   caloriesPerServing: z.number().int().positive().optional(),
   ingredients: z.array(RecipeIngredientSchema).min(1, 'Au moins un ingrédient requis'),
@@ -49,7 +48,6 @@ const RecipeFieldsSchema = z.object({
 });
 
 export const RecipeContentSchema = RecipeFieldsSchema.extend({
-  matchPercentage: MatchPercentageSchema.default(98),
   tags: TagsSchema.default([]),
 });
 
@@ -59,6 +57,7 @@ export const RecipeSchema = RecipeContentSchema.extend({
   canCopy: z.boolean(),
   hiddenAt: z.iso.datetime().nullable(),
   visibility: RecipeVisibilitySchema,
+  rating: RecipeRatingSchema,
 });
 
 /** Ici plutôt qu'à côté des schémas de visibilité : `recipe-visibility.model` ne peut importer `RecipeSchema` sans cycle. */
@@ -69,9 +68,6 @@ export const GroupRecipePageSchema = z
 export const CreateRecipeSchema = RecipeContentSchema.omit({
   id: true,
   createdAt: true,
-  matchPercentage: true,
-}).extend({
-  matchPercentage: MatchPercentageSchema.optional(),
 });
 
 /** Corps de création : sans cible, la recette est publique. */

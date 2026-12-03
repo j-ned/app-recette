@@ -16,6 +16,9 @@ import {
   type TimeLimit,
 } from './domain/catalog-filter';
 import { isCatalogueUrl, parseCatalogQuery, serializeCatalogQuery } from './domain/catalog-query';
+import { topRecipes } from './domain/top-recipes';
+
+const TOP_SIZE = 10;
 
 interface CriteriaPatch {
   readonly maxTotalMinutes?: TimeLimit | null;
@@ -65,9 +68,7 @@ export class CatalogFacade {
     );
   });
 
-  readonly top10 = computed<readonly Recipe[]>(() =>
-    [...this.visibleRecipes()].sort((a, b) => b.matchPercentage - a.matchPercentage).slice(0, 10),
-  );
+  readonly top10 = computed<readonly Recipe[]>(() => topRecipes(this.visibleRecipes(), TOP_SIZE));
 
   readonly favorites = computed<readonly Recipe[]>(() => {
     const favoriteIds = this.favoriteIds();

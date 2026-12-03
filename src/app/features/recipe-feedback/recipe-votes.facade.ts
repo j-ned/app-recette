@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { failureNotice } from '../../core/http/failure-message';
 import type { VoteTally, VoteValue } from '../../core/models/recipe-vote.model';
 import { NotificationStore } from '../../core/notifications/notification-store';
+import { RecipeService } from '../../core/services/recipe.service';
 import { SessionStore } from '../auth/session.store';
 import { nextVote, withVote } from './domain/vote-tally';
 import { VotesGateway } from './domain/votes.gateway';
@@ -23,6 +24,7 @@ export class RecipeVotesFacade {
   private readonly gateway = inject(VotesGateway);
   private readonly session = inject(SessionStore);
   private readonly notifications = inject(NotificationStore);
+  private readonly recipes = inject(RecipeService);
 
   private readonly recipeId: Signal<string>;
   private readonly current: WritableSignal<VoteTally | null>;
@@ -59,18 +61,21 @@ export class RecipeVotesFacade {
     this.writing = true;
     this.announced.set('');
     this.current.set(withVote(before, next));
+    let confirmed: VoteTally;
     try {
-      const confirmed = await firstValueFrom(
+      confirmed = await firstValueFrom(
         next === null ? this.gateway.retract(recipeId) : this.gateway.cast(recipeId, next),
       );
-      if (this.recipeId() !== recipeId) return;
-      this.current.set(confirmed);
-      this.announced.set(acknowledgement(confirmed.mine));
     } catch (cause) {
       if (this.recipeId() === recipeId) this.current.set(before);
       this.notifications.notify(failureNotice(cause));
+      return;
     } finally {
       this.writing = false;
     }
+    this.recipes.applyRating(recipeId, confirmed.rating);
+    if (this.recipeId() !== recipeId) return;
+    this.current.set(confirmed);
+    this.announced.set(acknowledgement(confirmed.mine));
   }
 }

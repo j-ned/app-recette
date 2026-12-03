@@ -4,7 +4,12 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { firstValueFrom } from 'rxjs';
 import { ZodError } from 'zod';
 import { HttpRecipeGateway } from './http-recipe.gateway';
-import { aCreateRecipeInput, aNewRecipeRequest, aRecipe } from '../testing/recipe.builder';
+import {
+  aCreateRecipeInput,
+  aNewRecipeRequest,
+  aRatedRecipe,
+  aRecipe,
+} from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY, browserStorageSnapshot } from '../testing/browser-storage';
 import {
   CREATE,
@@ -63,6 +68,29 @@ describe('HttpRecipeGateway', () => {
       const result = firstValueFrom(gateway.getAll());
 
       httpMock.expectOne(LIST).flush([aRecipe({ id: 'r-1' }), { id: 'r-2', title: 'Incomplète' }]);
+
+      await expect(result).rejects.toBeInstanceOf(ZodError);
+    });
+
+    it('renvoie le score servi de chaque recette, tel quel', async () => {
+      const served = [aRatedRecipe(80, 5, { id: 'r-1' }), aRecipe({ id: 'r-2' })];
+      const result = firstValueFrom(gateway.getAll());
+
+      httpMock.expectOne(LIST).flush(served);
+
+      await expect(result).resolves.toEqual(served);
+    });
+
+    it.each([
+      ['sans score', undefined],
+      ['avec un pourcentage sous 5 votes', { kind: 'rated', percent: 80, votes: 4 }],
+      ['avec un pourcentage sans sorte de score', { percent: 98 }],
+    ])('rejette un catalogue dont une recette est servie %s', async (_case, rating) => {
+      const result = firstValueFrom(gateway.getAll());
+
+      httpMock
+        .expectOne(LIST)
+        .flush([aRecipe({ id: 'r-1' }), { ...aRecipe({ id: 'r-2' }), rating }]);
 
       await expect(result).rejects.toBeInstanceOf(ZodError);
     });
@@ -170,7 +198,7 @@ describe('HttpRecipeGateway', () => {
 
       const req = httpMock.expectOne(IMPORT);
       expect(req.request.body).toEqual({ url: MARMITON_POIREAUX });
-      req.flush({ ...extracted, ownerId: 'user-ana' });
+      req.flush({ ...extracted, ownerId: 'user-ana', matchPercentage: 87 });
 
       await expect(result).resolves.toEqual(extracted);
     });

@@ -38,6 +38,7 @@ import type { CommentPage, RecipeComment } from '../../../core/models/recipe-com
 import { Clock } from '../../../core/time/clock';
 import type { VoteTally } from '../../../core/models/recipe-vote.model';
 import { NotificationStore } from '../../../core/notifications/notification-store';
+import { RecipeService } from '../../../core/services/recipe.service';
 import { shownNotices } from '../../../core/notifications/testing/shown-notices';
 import { AuthGateway } from '../../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../auth/infra/http-auth.gateway';
@@ -50,8 +51,13 @@ import {
   refuse,
 } from '../../auth/testing/auth-page.harness';
 import { aSessionBody } from '../../auth/testing/session-body.builder';
+import { FavoritesGateway } from '../../favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from '../../favorites/infra/http-favorites.gateway';
+import { answerAccountFavorites } from '../../favorites/testing/favorites-http';
+import { RecipeGateway } from '../../recipes/domain/gateways/recipe.gateway';
+import { HttpRecipeGateway } from '../../recipes/infra/http-recipe.gateway';
 import { aRecipe } from '../../recipes/testing/recipe.builder';
-import { WRITE_FAILURES } from '../../recipes/testing/write-failures';
+import { LIST, WRITE_FAILURES } from '../../recipes/testing/write-failures';
 import { spriteIconsIn } from '../../../shared/ui/icon/testing/sprite-icons';
 import { hiddenBadgesIn } from '../../../shared/ui/testing/hidden-badges';
 
@@ -91,12 +97,15 @@ const mountFeedback = async (deferBlockBehavior = DeferBlockBehavior.Playthrough
       provideHttpClient(),
       provideHttpClientTesting(),
       { provide: AuthGateway, useClass: HttpAuthGateway },
+      { provide: RecipeGateway, useClass: HttpRecipeGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
       { provide: VotesGateway, useClass: HttpVotesGateway },
       { provide: CommentsGateway, useClass: HttpCommentsGateway },
       { provide: Clock, useValue: { now: () => NOW } },
     ],
   });
   TestBed.inject(SessionStore);
+  TestBed.inject(RecipeService);
   const router = TestBed.inject(Router);
   await router.navigateByUrl(ORIGIN);
   const httpMock = TestBed.inject(HttpTestingController);
@@ -135,9 +144,20 @@ const mountFeedback = async (deferBlockBehavior = DeferBlockBehavior.Playthrough
   };
 };
 
+// Le catalogue et les favoris suivent la session : en vol, ils retiendraient la stabilité de la fiche.
+const answerReader = async (
+  httpMock: HttpTestingController,
+  session: object | null,
+): Promise<void> => {
+  await answerSession(httpMock, session);
+  TestBed.tick();
+  httpMock.expectOne(LIST).flush([GRATIN, SOUPE]);
+  await answerAccountFavorites(httpMock);
+};
+
 const openFiche = async (session: object | null, tally: VoteTally) => {
   const fiche = await mountFeedback();
-  await answerSession(fiche.httpMock, session);
+  await answerReader(fiche.httpMock, session);
   (await fiche.nextRequest(readVotes('gratin'))).flush(tally);
   await answerComments(fiche.httpMock);
   await fiche.fixture.whenStable();
@@ -168,7 +188,7 @@ describe('RecipeFeedback — compteurs des pouces', () => {
     TestBed.tick();
     const beforeSession = httpMock.match(isVotesRead).length;
 
-    await answerSession(httpMock, aSessionBody());
+    await answerReader(httpMock, aSessionBody());
     await nextRequest(readVotes('gratin'));
 
     expect(beforeSession).toBe(0);
@@ -529,7 +549,7 @@ const openComments = async (
   deferBlockBehavior = DeferBlockBehavior.Playthrough,
 ) => {
   const fiche = await mountFeedback(deferBlockBehavior);
-  await answerSession(fiche.httpMock, session);
+  await answerReader(fiche.httpMock, session);
   (await fiche.nextRequest(readVotes('gratin'))).flush(aTally());
   reply(await fiche.nextRequest(readComments('gratin')));
   await fiche.fixture.whenStable();
@@ -614,7 +634,7 @@ describe('RecipeFeedback — lecture des commentaires', () => {
     TestBed.tick();
     const beforeSession = httpMock.match(isCommentsRead).length;
 
-    await answerSession(httpMock, aSessionBody());
+    await answerReader(httpMock, aSessionBody());
     await nextRequest(readComments('gratin'));
 
     expect(beforeSession).toBe(0);

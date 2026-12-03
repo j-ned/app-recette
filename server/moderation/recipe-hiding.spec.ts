@@ -227,6 +227,7 @@ describe('Masquer et rétablir une recette (admin)', () => {
         up: 1,
         down: 0,
         mine: 1,
+        rating: { kind: 'new' },
       });
       expect(await (await bob.request(`/api/recipes/${hidden}/comments`)).json()).toEqual({
         items: [],
@@ -278,7 +279,7 @@ describe('Masquer et rétablir une recette (admin)', () => {
     const favorite = await ana.request(`/api/me/favorites/${hidden}`, { method: 'PUT' });
 
     expect(vote.status).toBe(200);
-    expect(await vote.json()).toEqual({ up: 1, down: 0, mine: 1 });
+    expect(await vote.json()).toEqual({ up: 1, down: 0, mine: 1, rating: { kind: 'new' } });
     expect(comment.status).toBe(201);
     expect(favorite.status).toBe(204);
     expect(await (await ana.request('/api/me/favorites')).json()).toEqual({ recipeIds: [hidden] });

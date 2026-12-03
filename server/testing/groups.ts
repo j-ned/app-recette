@@ -8,6 +8,7 @@ import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import { createDrizzleCommentStore } from '../db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from '../db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from '../db/drizzle-group-store.js';
+import { createDrizzleMessageStore } from '../db/drizzle-message-store.js';
 import { type AppDatabase, createDrizzleStore } from '../db/drizzle-store.js';
 import { createDrizzleVoteStore } from '../db/drizzle-vote-store.js';
 import { users } from '../db/schema.js';
@@ -40,14 +41,17 @@ export async function groupScene(clock: Clock): Promise<GroupScene> {
 
 export interface GroupRecipesScene extends GroupScene {
   readonly recipes: RecipeStore;
+  /** Instructions SQL émises depuis la dernière remise à zéro (`statements.length = 0`). */
+  readonly statements: string[];
 }
 
-/** Recettes, retours, groupes et authentification sur la même base, sous une même transaction. */
+/** Recettes, retours, groupes, messages et authentification sur la même base, sous une même transaction. */
 export async function groupRecipesScene(
   clock: Clock,
   { photos }: { readonly photos?: PhotoLibrary } = {},
 ): Promise<GroupRecipesScene> {
-  const harness = await pgliteHarness();
+  const statements: string[] = [];
+  const harness = await pgliteHarness({ statements });
   assert(harness.database.kind === 'drizzle', 'base Drizzle attendue');
   const { db } = harness.database;
   await seedRecipes(db, INITIAL_RECIPES);
@@ -63,10 +67,11 @@ export async function groupRecipesScene(
       favorites: createDrizzleFavoriteStore(db),
       votes: createDrizzleVoteStore(db),
       comments: createDrizzleCommentStore(db),
+      messages: createDrizzleMessageStore(db),
     },
     { database: harness.database },
   );
-  return { ...testApp, db, groups, recipes, dispose: harness.dispose };
+  return { ...testApp, db, groups, recipes, statements, dispose: harness.dispose };
 }
 
 /** État que laisse le départ de son autrice : la recette n'est plus lisible que d'elle. */

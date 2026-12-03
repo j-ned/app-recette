@@ -18,7 +18,7 @@ import { invalidCursor } from '../pagination/invalid-cursor.js';
 import { decodeCursor, encodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
-import { toRecipeView } from '../recipes/recipe-view.js';
+import { recipeViews, type VoteCounter } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
 import { validate } from '../validate.js';
 import { GroupIdSchema, type GroupStore } from './group-store.js';
@@ -29,6 +29,7 @@ interface GroupRoutesDeps {
   readonly auth: AuthService;
   readonly groups: GroupStore;
   readonly store: RecipeStore;
+  readonly votes: VoteCounter;
   readonly clock: Clock;
   readonly groupCreateLimit: MiddlewareHandler;
   readonly groupInviteLimit: MiddlewareHandler;
@@ -72,6 +73,7 @@ export function groupRoutes({
   auth,
   groups,
   store,
+  votes,
   clock,
   groupCreateLimit,
   groupInviteLimit,
@@ -125,7 +127,7 @@ export function groupRoutes({
         const page = await store.pageInGroup(group.id, { after, limit }, listScopeOf(viewer));
         return c.json(
           GroupRecipePageSchema.parse({
-            items: page.items.map((recipe) => toRecipeView(recipe, viewer)),
+            items: await recipeViews(page.items, viewer, votes),
             nextCursor: page.next === null ? null : encodeCursor(page.next),
           }),
         );

@@ -13,7 +13,7 @@ import {
 import { UploadIdSchema } from '../images/upload-store.js';
 import { problem } from '../problem.js';
 import type { SecurityAudit } from '../security-log.js';
-import { toRecipeView } from '../recipes/recipe-view.js';
+import { recipeViews, type VoteCounter } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 
@@ -22,6 +22,7 @@ const MY_RECIPES_LIMIT = 100;
 interface AccountDeps {
   readonly auth: AuthService;
   readonly store: RecipeStore;
+  readonly votes: VoteCounter;
   readonly authLimit: MiddlewareHandler;
   readonly writeLimit: MiddlewareHandler;
   readonly audit: SecurityAudit['audit'];
@@ -29,7 +30,15 @@ interface AccountDeps {
   readonly photos?: PhotoLibrary | undefined;
 }
 
-export function accountRoutes({ auth, store, authLimit, writeLimit, audit, photos }: AccountDeps) {
+export function accountRoutes({
+  auth,
+  store,
+  votes,
+  authLimit,
+  writeLimit,
+  audit,
+  photos,
+}: AccountDeps) {
   return new Hono()
     .get('/sessions', requireUser(auth), async (c) =>
       c.json(await auth.listSessions(c.req.raw.headers)),
@@ -60,7 +69,7 @@ export function accountRoutes({ auth, store, authLimit, writeLimit, audit, photo
       const { viewer } = c.var;
       const owned = await store.listOwnedBy(viewer.id, MY_RECIPES_LIMIT + 1);
       return c.json({
-        recipes: owned.slice(0, MY_RECIPES_LIMIT).map((recipe) => toRecipeView(recipe, viewer)),
+        recipes: await recipeViews(owned.slice(0, MY_RECIPES_LIMIT), viewer, votes),
         hasMore: owned.length > MY_RECIPES_LIMIT,
       } satisfies MyRecipes);
     })

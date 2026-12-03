@@ -3,10 +3,11 @@ import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { Icon } from '../../shared/ui/icon/icon';
+import { RatingBadge } from '../../shared/ui/rating-badge';
 
 @Component({
   selector: 'app-hero-banner',
-  imports: [FavoriteToggle, Icon],
+  imports: [FavoriteToggle, Icon, RatingBadge],
   template: `
     @if (recipe(); as r) {
       <div
@@ -53,9 +54,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 
             <!-- Métadonnées style Netflix -->
             <div class="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-semibold">
-              <span class="text-green-400 font-bold tracking-wide">
-                {{ r.matchPercentage }}% Recommandé
-              </span>
+              <app-rating-badge [rating]="r.rating" />
               <span
                 class="px-1.5 py-0.5 border border-zinc-500 rounded text-zinc-300 text-xs uppercase"
               >

@@ -1,9 +1,11 @@
 import { Component, computed, inject, input } from '@angular/core';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeService } from '../../../core/services/recipe.service';
+import { RatingBadge } from '../../../shared/ui/rating-badge';
 
 @Component({
   selector: 'app-similar-recipes',
+  imports: [RatingBadge],
   host: {
     class: 'space-y-4 pt-4 border-t border-zinc-800',
     '[class.block]': 'similarRecipes().length > 0',
@@ -29,9 +31,13 @@ import { RecipeService } from '../../../core/services/recipe.service';
               <h5 class="text-xs font-bold text-white line-clamp-1 group-hover:text-red-400">
                 {{ sim.title }}
               </h5>
-              <div class="flex items-center justify-between text-[10px] text-zinc-400">
-                <span class="text-green-400">{{ sim.matchPercentage }}% Match</span>
-                <span>{{ sim.prepTimeMinutes + sim.cookTimeMinutes }} min</span>
+              <div
+                class="flex flex-wrap items-center justify-between gap-x-2 text-[10px] text-zinc-400"
+              >
+                <app-rating-badge [rating]="sim.rating" class="whitespace-nowrap" />
+                <span class="whitespace-nowrap"
+                  >{{ sim.prepTimeMinutes + sim.cookTimeMinutes }} min</span
+                >
               </div>
             </div>
           </div>

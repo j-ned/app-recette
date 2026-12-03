@@ -32,7 +32,6 @@ const richContent = {
   title: 'Tarte Tatin de mamie',
   bannerUrl: 'https://images.unsplash.com/photo-1568571780765-9276ac8b75a2?w=1600',
   caloriesPerServing: 420,
-  matchPercentage: 87,
   tags: ['Dessert', 'Automne'],
 } satisfies Partial<CreateRecipeInput>;
 

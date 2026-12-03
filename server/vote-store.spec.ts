@@ -190,6 +190,55 @@ describe.each(Object.entries(harnesses))('VoteStore — %s', (_name, makeHarness
     expect(await votes.tally(first, bob, unrestrictedScope)).toEqual({ up: 1, down: 0, mine: 1 });
   });
 
+  describe('décompte agrégé d’une liste de recettes', () => {
+    it('rend une carte vide pour une liste vide', async () => {
+      await votes.cast(ana, first, 1, unrestrictedScope);
+
+      expect(await votes.countAmong([])).toEqual(new Map());
+    });
+
+    it('ne rend que les recettes demandées qui ont au moins un vote', async () => {
+      await votes.cast(ana, first, 1, unrestrictedScope);
+
+      expect(await votes.countAmong([first, second, 'recette-inconnue'])).toEqual(
+        new Map([[first, { up: 1, down: 0 }]]),
+      );
+    });
+
+    it('compte chaque recette après un vote, un changement d’avis et un retrait', async () => {
+      await votes.cast(ana, first, 1, unrestrictedScope);
+      await votes.cast(bob, first, 1, unrestrictedScope);
+      await votes.cast(cleo, first, -1, unrestrictedScope);
+      await votes.cast(bob, second, -1, unrestrictedScope);
+      await votes.cast(ana, first, -1, unrestrictedScope);
+      await votes.retract(cleo, first);
+
+      expect(await votes.countAmong([first, second])).toEqual(
+        new Map([
+          [first, { up: 1, down: 1 }],
+          [second, { up: 0, down: 1 }],
+        ]),
+      );
+    });
+
+    it('compte une seule fois une recette demandée plusieurs fois', async () => {
+      await votes.cast(ana, first, 1, unrestrictedScope);
+      await votes.cast(bob, first, -1, unrestrictedScope);
+
+      expect(await votes.countAmong([first, first, first])).toEqual(
+        new Map([[first, { up: 1, down: 1 }]]),
+      );
+    });
+
+    it('ne compte pas les votes des recettes qui ne sont pas demandées', async () => {
+      await votes.cast(ana, first, 1, unrestrictedScope);
+      await votes.cast(bob, second, 1, unrestrictedScope);
+      await votes.cast(cleo, second, -1, unrestrictedScope);
+
+      expect(await votes.countAmong([second])).toEqual(new Map([[second, { up: 1, down: 1 }]]));
+    });
+  });
+
   describe('visibilité', () => {
     const seedVotedMatrix = async () => {
       const m = await seedRecipeVisibilityMatrix(harness.recipes, ana);

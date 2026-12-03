@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { Router, provideRouter } from '@angular/router';
@@ -12,7 +12,13 @@ import { HttpRecipeGateway } from '../infra/http-recipe.gateway';
 import { AuthGateway } from '../../auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../auth/infra/http-auth.gateway';
 import { type Reply, answerSession, networkFailure } from '../../auth/testing/auth-page.harness';
-import { FAMILLE_MARTIN, aGroupRecipe, aPrivateRecipe, aRecipe } from '../testing/recipe.builder';
+import {
+  FAMILLE_MARTIN,
+  aGroupRecipe,
+  aPrivateRecipe,
+  aRatedRecipe,
+  aRecipe,
+} from '../testing/recipe.builder';
 import { LEGACY_CUSTOM_RECIPES_KEY } from '../testing/browser-storage';
 import { LIST, WRITE_FAILURES, type WriteFailure, deletion } from '../testing/write-failures';
 import { SessionStore } from '../../auth/session.store';
@@ -49,6 +55,17 @@ import {
   visibilityBadgesIn,
   visibilityLabelsIn,
 } from '../../../shared/ui/testing/visibility-badges';
+import {
+  ratingBadgeParts,
+  ratingBadgesIn,
+  scoreIn,
+} from '../../../shared/ui/testing/rating-badges';
+import { RecipeDetailModalComponent } from '../../../components/recipe-detail-modal/recipe-detail-modal';
+import { VotesGateway } from '../../recipe-feedback/domain/votes.gateway';
+import { HttpVotesGateway } from '../../recipe-feedback/infra/http-votes.gateway';
+import { CommentsGateway } from '../../recipe-feedback/domain/comments.gateway';
+import { HttpCommentsGateway } from '../../recipe-feedback/infra/http-comments.gateway';
+import { aTally, answerComments, isVotesRead } from '../../recipe-feedback/testing/feedback-http';
 
 const SERVED = [aRecipe({ id: 'r-1', title: 'Risotto aux cèpes du serveur' })];
 
@@ -570,12 +587,12 @@ describe('CatalogPage — profil actif', () => {
         [
           "Top 10 des recettes aujourd'hui",
           [
-            'Smash burger',
-            'Bœuf bourguignon',
-            'Cacio e pepe',
-            'Tarte Tatin',
             'Curry vert',
             'Mousse au chocolat',
+            'Cacio e pepe',
+            'Bœuf bourguignon',
+            'Smash burger',
+            'Tarte Tatin',
           ],
         ],
         ['Prêt en 20 minutes (Express)', ['Cacio e pepe', 'Mousse au chocolat']],
@@ -598,7 +615,7 @@ describe('CatalogPage — profil actif', () => {
     expect(shownCatalogue(view)).toEqual({
       hero: ['Tarte Tatin'],
       rows: [
-        ["Top 10 des recettes aujourd'hui", ['Tarte Tatin', 'Mousse au chocolat']],
+        ["Top 10 des recettes aujourd'hui", ['Mousse au chocolat', 'Tarte Tatin']],
         ['Prêt en 20 minutes (Express)', ['Mousse au chocolat']],
         ['Ma Liste (Vos Recettes Favorites)', ['Mousse au chocolat']],
         ['Desserts, Pâtisseries & Douceurs', ['Tarte Tatin', 'Mousse au chocolat']],
@@ -1131,5 +1148,215 @@ describe('CatalogPage — visibilité des recettes d’un membre', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+});
+
+describe('CatalogPage — score « Recommandé » dans les résultats', () => {
+  const TATIN = aRatedRecipe(80, 5, { id: 'tatin', title: 'Tarte tatin' });
+  const TAJINE = aRecipe({ id: 'tajine', title: 'Tajine aux abricots' });
+  const TIRAMISU = aRatedRecipe(0, 6, { id: 'tiramisu', title: 'Tiramisu raté' });
+
+  const openResults = async () => {
+    const mounted = await openCatalog(flushList([TATIN, TAJINE, TIRAMISU]));
+    TestBed.inject(RecipeService).setActiveCategory('Tendances');
+    await mounted.fixture.whenStable();
+    return mounted;
+  };
+
+  const badgesOf = (view: CatalogView, title: string) =>
+    cardsOf(view, title).flatMap(ratingBadgesIn).map(ratingBadgeParts);
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('montre le score servi sur la carte d’une recette qui a assez de votes', async () => {
+    const { view } = await openResults();
+
+    expect(badgesOf(view, 'Tarte tatin')).toEqual([
+      { shown: '80% Recommandé', spoken: '80% Recommandé', readable: true },
+    ]);
+  });
+
+  it('montre « Nouveau » sans pourcentage sur la carte d’une recette qui n’a pas assez de votes', async () => {
+    const { view } = await openResults();
+
+    expect(badgesOf(view, 'Tajine aux abricots')).toEqual([
+      { shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true },
+    ]);
+  });
+
+  it('montre « 0% Recommandé » plutôt que « Nouveau » pour une recette notée 0 %', async () => {
+    const { view } = await openResults();
+
+    expect(badgesOf(view, 'Tiramisu raté').map(({ shown }) => shown)).toEqual(['0% Recommandé']);
+  });
+
+  it('fait entendre le score dans le nom de la carte, après son titre', async () => {
+    const { view } = await openResults();
+
+    expect(view.queryAllByRole('button', { name: /Tarte tatin 80% Recommandé/ })).toEqual(
+      cardsOf(view, 'Tarte tatin'),
+    );
+    expect(
+      view.queryAllByRole('button', {
+        name: /Tajine aux abricots Nouveau, pas encore assez de votes/,
+      }),
+    ).toEqual(cardsOf(view, 'Tajine aux abricots'));
+  });
+
+  it('ne présente aucune violation axe avec des cartes notées et nouvelles', async () => {
+    const { root, view } = await openResults();
+
+    const results = await axe.run(root, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(badgesOf(view, 'Tarte tatin').map(({ spoken }) => spoken)).toEqual(['80% Recommandé']);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('CatalogPage — score « Recommandé » dans la bannière et les carrousels', () => {
+  const TATIN = aRatedRecipe(80, 5, { id: 'tatin', title: 'Tarte tatin' });
+  const TAJINE = aRecipe({ id: 'tajine', title: 'Tajine aux abricots' });
+
+  const heroOf = (root: HTMLElement): HTMLElement => {
+    const hero = root.querySelector<HTMLElement>('app-hero-banner');
+    if (hero === null) throw new Error('Aucune bannière');
+    return hero;
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('montre dans la bannière le score servi de la recette à l’affiche, et lui seul', async () => {
+    const { root, view } = await openCatalog(flushList([TATIN, TAJINE]));
+
+    expect(level1Titles(view)).toEqual(['Tarte tatin']);
+    expect(scoreIn(heroOf(root))).toEqual({
+      badges: [{ shown: '80% Recommandé', spoken: '80% Recommandé', readable: true }],
+      percentages: ['80%'],
+    });
+  });
+
+  it('montre « Nouveau » sans aucun pourcentage dans la bannière d’une recette sans assez de votes', async () => {
+    const { root, view } = await openCatalog(flushList([TAJINE, TATIN]));
+
+    expect(level1Titles(view)).toEqual(['Tajine aux abricots']);
+    expect(scoreIn(heroOf(root))).toEqual({
+      badges: [{ shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true }],
+      percentages: [],
+    });
+  });
+
+  it('montre « 80% Recommandé » sur chaque carte de carrousel d’une recette notée', async () => {
+    const { view } = await openCatalog(flushList([TATIN, TAJINE]));
+
+    const rated = {
+      badges: [{ shown: '80% Recommandé', spoken: '80% Recommandé', readable: true }],
+      percentages: ['80%'],
+    };
+    expect(cardsOf(view, 'Tarte tatin').map(scoreIn)).toEqual([rated, rated]);
+  });
+
+  it('montre « Nouveau » sans aucun pourcentage sur chaque carte de carrousel d’une recette sans assez de votes', async () => {
+    const { view } = await openCatalog(flushList([TATIN, TAJINE]));
+
+    const fresh = {
+      badges: [{ shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true }],
+      percentages: [],
+    };
+    expect(cardsOf(view, 'Tajine aux abricots').map(scoreIn)).toEqual([fresh, fresh]);
+  });
+
+  it('ne présente aucune violation axe avec une bannière et des cartes notées et nouvelles', async () => {
+    const { root } = await openCatalog(flushList([TATIN, TAJINE]));
+
+    const results = await axe.run(root, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(ratingBadgesIn(root).map((badge) => ratingBadgeParts(badge).spoken)).toEqual([
+      '80% Recommandé',
+      '80% Recommandé',
+      'Nouveau, pas encore assez de votes',
+      '80% Recommandé',
+      'Nouveau, pas encore assez de votes',
+    ]);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('CatalogPage — même score dans le carrousel et dans la fiche', () => {
+  const TATIN = aRatedRecipe(80, 5, { id: 'tatin', title: 'Tarte tatin' });
+
+  const openCatalogWithFiche = async () => {
+    const { fixture } = await render('<app-catalog-page /><app-recipe-detail-modal />', {
+      deferBlockBehavior: DeferBlockBehavior.Playthrough,
+      imports: [CatalogPage, RecipeDetailModalComponent],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: RecipeGateway, useClass: HttpRecipeGateway },
+        { provide: AuthGateway, useClass: HttpAuthGateway },
+        { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+        { provide: VotesGateway, useClass: HttpVotesGateway },
+        { provide: CommentsGateway, useClass: HttpCommentsGateway },
+      ],
+    });
+    const httpMock = TestBed.inject(HttpTestingController);
+    await answerSession(httpMock, null);
+    TestBed.tick();
+    httpMock.expectOne(LIST).flush([TATIN]);
+    await answerAccountFavorites(httpMock, []);
+    await fixture.whenStable();
+    return { root: fixture.nativeElement as HTMLElement, fixture, httpMock };
+  };
+
+  const spokenIn = (element: Element) =>
+    ratingBadgesIn(element).map((badge) => ratingBadgeParts(badge).spoken);
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('fait entendre le même score sur la carte du carrousel et dans la fiche qu’elle ouvre', async () => {
+    const { root, fixture, httpMock } = await openCatalogWithFiche();
+    const catalog = root.querySelector<HTMLElement>('app-catalog-page');
+    const fiche = root.querySelector<HTMLElement>('app-recipe-detail-modal');
+    if (catalog === null || fiche === null) throw new Error('Catalogue et fiche attendus');
+    const [cardTitle] = within(catalog).getAllByRole('button', {
+      name: 'Tarte tatin',
+    });
+    if (cardTitle === undefined) throw new Error('Aucune carte « Tarte tatin »');
+
+    await userEvent.click(cardTitle);
+    const votesRead = await vi.waitFor(() => {
+      TestBed.tick();
+      return httpMock.expectOne(isVotesRead);
+    });
+    votesRead.flush(aTally({ up: 4, down: 1, rating: { kind: 'rated', percent: 80, votes: 5 } }));
+    await answerComments(httpMock);
+    await fixture.whenStable();
+
+    expect({ carrousel: spokenIn(catalog), fiche: spokenIn(fiche) }).toEqual({
+      carrousel: ['80% Recommandé', '80% Recommandé', '80% Recommandé'],
+      fiche: ['80% Recommandé'],
+    });
   });
 });

@@ -16,7 +16,7 @@ import { invalidCursor } from '../pagination/invalid-cursor.js';
 import { decodeCursor } from '../pagination/keyset-cursor.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
-import { toRecipeView } from '../recipes/recipe-view.js';
+import { recipeViews, type VoteCounter } from '../recipes/recipe-view.js';
 import type { RecipeStore } from '../store.js';
 import { validate } from '../validate.js';
 import { clampReadMark } from './message-rules.js';
@@ -27,6 +27,7 @@ interface MessageRoutesDeps {
   readonly auth: AuthService;
   readonly messages: MessageStore;
   readonly store: RecipeStore;
+  readonly votes: VoteCounter;
   readonly clock: Clock;
   /** Partagé par l'ouverture et l'envoi : deux seaux doubleraient le sondage d'identifiants. */
   readonly messageLimit: MiddlewareHandler;
@@ -66,6 +67,7 @@ export function messageRoutes({
   auth,
   messages,
   store,
+  votes,
   clock,
   messageLimit,
   writeLimit,
@@ -74,9 +76,7 @@ export function messageRoutes({
   const now = () => new Date(clock.now());
   // Même portée que le catalogue du lecteur : l'administration n'y gagne aucun accès.
   const readableRecipes = async (ids: readonly string[], viewer: Viewer) =>
-    (await store.listVisibleAmong(ids, listScopeOf(viewer))).map((recipe) =>
-      toRecipeView(recipe, viewer),
-    );
+    recipeViews(await store.listVisibleAmong(ids, listScopeOf(viewer)), viewer, votes);
 
   return new Hono()
     .post(

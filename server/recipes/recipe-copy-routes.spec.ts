@@ -51,7 +51,6 @@ const tarteContent = {
   title: 'Tarte Tatin d’Ana',
   bannerUrl: 'https://images.unsplash.com/photo-1568571780765-9276ac8b75a2?w=1600',
   caloriesPerServing: 420,
-  matchPercentage: 87,
   tags: ['Dessert', 'Automne'],
 } satisfies Partial<CreateRecipeInput>;
 
@@ -293,9 +292,14 @@ describe('POST /api/recipes/:id/copies', () => {
       expect((await ficheOf(cleo, tarte)).visibility).toEqual(PUBLIC);
       expect(await statusFor(null, tarte)).toBe(200);
       expect(await commentsOn(tarte)).toEqual(['La meilleure tatin.']);
-      expect(await tallyOn(tarte)).toEqual({ up: 1, down: 0, mine: 1 });
+      expect(await tallyOn(tarte)).toEqual({ up: 1, down: 0, mine: 1, rating: { kind: 'new' } });
       expect(await commentsOn(duplicate.id)).toEqual([]);
-      expect(await tallyOn(duplicate.id)).toEqual({ up: 0, down: 0, mine: null });
+      expect(await tallyOn(duplicate.id)).toEqual({
+        up: 0,
+        down: 0,
+        mine: null,
+        rating: { kind: 'new' },
+      });
       expect(
         FavoritesSchema.parse(await (await cleo.request('/api/me/favorites')).json()).recipeIds,
       ).toEqual([tarte]);

@@ -32,17 +32,18 @@ import { Icon } from '../../shared/ui/icon/icon';
     >
       <!-- Logo et Liens -->
       <div class="flex min-w-0 items-center gap-6">
-        <!-- Logo Netflix-style RecetteFlix -->
         <button
           type="button"
           (click)="selectCategory('Tous')"
           class="flex shrink-0 items-center gap-2 group text-left cursor-pointer transition-transform duration-300 hover:scale-105"
         >
-          <div
-            class="w-8 h-8 md:w-9 md:h-9 bg-red-600 rounded flex items-center justify-center font-black text-xl text-white shadow-lg shadow-red-600/40 tracking-tighter"
-          >
-            R
-          </div>
+          <img
+            src="logo-cocotte.svg"
+            alt=""
+            width="36"
+            height="36"
+            class="w-8 h-8 md:w-9 md:h-9 shadow-lg shadow-red-600/40 rounded-[20%]"
+          />
           <span
             class="sr-only sm:not-sr-only text-xl md:text-2xl font-black tracking-wider text-red-600 uppercase drop-shadow"
           >

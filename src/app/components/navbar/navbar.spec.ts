@@ -227,6 +227,29 @@ describe('NavbarComponent — ajout de recette', () => {
   );
 });
 
+describe('NavbarComponent — logo', () => {
+  it('montre la cocotte comme image du logo', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(null);
+
+    const logo = view.getByRole('button', { name: /RECETTEFLIX/i });
+    const images = Array.from(logo.querySelectorAll('img'), (img) => ({
+      src: img.getAttribute('src'),
+      alt: img.getAttribute('alt'),
+    }));
+    expect(images).toEqual([{ src: 'logo-cocotte.svg', alt: '' }]);
+  });
+
+  it('nomme le logo « RECETTEFLIX » sans lettre parasite pour les lecteurs d’écran', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(null);
+
+    expect(view.getByRole('button', { name: 'RECETTEFLIX' })).toBeInstanceOf(HTMLButtonElement);
+  });
+});
+
 describe('NavbarComponent — ajout de recette sous la largeur sm', () => {
   let baseUtilities: HTMLStyleElement;
 

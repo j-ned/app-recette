@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="160 130 760 760">
+  <defs>
+    <radialGradient id="bg" cx="540" cy="380" r="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff7a55"/>
+      <stop offset=".6" stop-color="#e2382b"/>
+      <stop offset="1" stop-color="#b3201c"/>
+    </radialGradient>
+    <linearGradient id="cr" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffaf3"/>
+      <stop offset="1" stop-color="#f3dcc2"/>
+    </linearGradient>
+  </defs>
+  <rect x="160" y="130" width="760" height="760" rx="150" fill="url(#bg)"/>
+  <path d="M540 455C430 385 375 330 375 270c0-48 37-80 80-80 40 0 73 25 85 60 12-35 45-60 85-60 43 0 80 32 80 80 0 60-55 115-165 185" fill="none" stroke="#fff6ea" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="268" y="640" width="90" height="56" rx="28" fill="url(#cr)"/>
+  <rect x="722" y="640" width="90" height="56" rx="28" fill="url(#cr)"/>
+  <path d="M320 610h440v150c0 70-50 110-120 110H440c-70 0-120-40-120-110z" fill="url(#cr)"/>
+  <path d="M320 690h440v32H320z" fill="#e2382b"/>
+  <path d="M300 615c30-95 450-95 480 0z" fill="#fffaf3"/>
+  <rect x="295" y="600" width="490" height="30" rx="15" fill="#fffaf3"/>
+  <rect x="500" y="500" width="80" height="50" rx="22" fill="#e2382b"/>
+</svg>

@@ -20,7 +20,7 @@ import { HttpFavoritesGateway } from '../favorites/infra/http-favorites.gateway'
 import { FavoritesStore } from '../favorites/favorites.store';
 import { LOCAL_FAVORITES_KEY } from '../favorites/testing/favorites-http';
 import type { Recipe } from '../../core/models/recipe.model';
-import { aRecipe } from './testing/recipe.builder';
+import { aRatedRecipe, aRecipe } from './testing/recipe.builder';
 import { LIST } from './testing/write-failures';
 import {
   PROFILE_CATALOGUE,
@@ -94,15 +94,30 @@ describe('CatalogFacade', () => {
     ).toBe(true);
   });
 
-  it('classe le Top 10 par affinité décroissante et le borne à dix recettes', async () => {
-    const catalogue = Array.from({ length: 12 }, (_, index) =>
-      aRecipe({ id: `r-${String(index)}`, matchPercentage: 60 + ((index * 7) % 12) }),
+  it('classe le Top 10 par score puis par date et le borne à dix recettes', async () => {
+    const rated = Array.from({ length: 6 }, (_, index) =>
+      aRatedRecipe(50 + index * 10, 5, { id: `notee-${String(50 + index * 10)}` }),
+    );
+    const fresh = Array.from({ length: 6 }, (_, index) =>
+      aRecipe({
+        id: `nouvelle-${String(index + 1)}`,
+        createdAt: `2026-11-0${String(index + 1)}T10:00:00.000Z`,
+      }),
     );
 
-    const { facade } = await startFacade(catalogue);
+    const { facade } = await startFacade([...fresh, ...rated]);
 
-    expect(facade.top10().map((recipe) => recipe.matchPercentage)).toEqual([
-      71, 70, 69, 68, 67, 66, 65, 64, 63, 62,
+    expect(idsOf(facade.top10())).toEqual([
+      'notee-100',
+      'notee-90',
+      'notee-80',
+      'notee-70',
+      'notee-60',
+      'notee-50',
+      'nouvelle-6',
+      'nouvelle-5',
+      'nouvelle-4',
+      'nouvelle-3',
     ]);
   });
 });
@@ -258,11 +273,11 @@ describe('CatalogFacade — le profil filtre tout le catalogue', () => {
   it.each([
     {
       profile: DEFAULT_PROFILES[0],
-      top10: ['burger', 'boeuf', 'cacio', 'tatin', 'curry', 'mousse'],
+      top10: ['curry', 'mousse', 'cacio', 'boeuf', 'burger', 'tatin'],
     },
-    { profile: DEFAULT_PROFILES[1], top10: ['tatin', 'mousse'] },
-    { profile: DEFAULT_PROFILES[2], top10: ['cacio', 'mousse'] },
-    { profile: DEFAULT_PROFILES[3], top10: ['cacio', 'curry'] },
+    { profile: DEFAULT_PROFILES[1], top10: ['mousse', 'tatin'] },
+    { profile: DEFAULT_PROFILES[2], top10: ['mousse', 'cacio'] },
+    { profile: DEFAULT_PROFILES[3], top10: ['curry', 'cacio'] },
   ])('classe le Top 10 de « $profile.name » : $top10', async ({ profile, top10 }) => {
     const { facade } = await startAs(profile.id);
 

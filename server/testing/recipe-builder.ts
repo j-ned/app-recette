@@ -31,7 +31,6 @@ export const aStoredRecipe = (overrides: Partial<StoredRecipe> = {}): StoredReci
     ...defaults,
     id: 'recette-stockee',
     createdAt: '2026-11-07T10:00:00.000Z',
-    matchPercentage: 98,
     ownerId: null,
     hiddenAt: null,
     audience: { kind: 'public' },

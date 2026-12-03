@@ -1,4 +1,4 @@
-import { aRecipe } from './recipe.builder';
+import { aRatedRecipe, aRecipe } from './recipe.builder';
 
 export const ACTIVE_PROFILE_KEY = 'recetteflix_active_profile_v1';
 
@@ -17,23 +17,22 @@ const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1
 
 export const BURGER = aRecipe({
   id: 'burger',
+  createdAt: '2026-11-08T10:00:00.000Z',
   title: 'Smash burger',
   category: 'Tendances',
   prepTimeMinutes: 15,
   cookTimeMinutes: 10,
   difficulty: 'Moyen',
-  matchPercentage: 99,
   bannerUrl: BANNER,
   tags: ['Fait maison'],
 });
-export const CACIO = aRecipe({
+export const CACIO = aRatedRecipe(90, 20, {
   id: 'cacio',
   title: 'Cacio e pepe',
   category: 'Express (<20m)',
   prepTimeMinutes: 5,
   cookTimeMinutes: 10,
   difficulty: 'Facile',
-  matchPercentage: 96,
   bannerUrl: BANNER,
   tags: ['Rapide'],
 });
@@ -44,39 +43,35 @@ export const TATIN = aRecipe({
   prepTimeMinutes: 20,
   cookTimeMinutes: 40,
   difficulty: 'Moyen',
-  matchPercentage: 90,
   bannerUrl: BANNER,
   tags: ['Fait maison'],
 });
-export const MOUSSE = aRecipe({
+export const MOUSSE = aRatedRecipe(95, 10, {
   id: 'mousse',
   title: 'Mousse au chocolat',
   category: 'Desserts & Douceurs',
   prepTimeMinutes: 15,
   cookTimeMinutes: 0,
   difficulty: 'Moyen',
-  matchPercentage: 85,
   tags: ['Rapide'],
 });
-export const BOEUF = aRecipe({
+export const BOEUF = aRatedRecipe(90, 8, {
   id: 'boeuf',
   title: 'Bœuf bourguignon',
   category: 'Classiques & Terroir',
   prepTimeMinutes: 30,
   cookTimeMinutes: 180,
   difficulty: 'Difficile',
-  matchPercentage: 97,
   bannerUrl: BANNER,
   tags: ['Rapide'],
 });
-export const CURRY = aRecipe({
+export const CURRY = aRatedRecipe(100, 6, {
   id: 'curry',
   title: 'Curry vert',
   category: 'Végétarien',
   prepTimeMinutes: 15,
   cookTimeMinutes: 25,
   difficulty: 'Facile',
-  matchPercentage: 88,
   tags: ['Fait maison'],
 });
 

@@ -4,13 +4,14 @@ import { CatalogFacade } from '../catalog.facade';
 import { totalMinutes } from '../domain/catalog-filter';
 import { foundLabel } from '../domain/catalog-view';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { RatingBadge } from '../../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { NoMatchingRecipes } from './no-matching-recipes';
 
 @Component({
   selector: 'app-catalog-results',
-  imports: [HiddenNotice, NoMatchingRecipes, VisibilityBadge],
+  imports: [HiddenNotice, NoMatchingRecipes, RatingBadge, VisibilityBadge],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
     <ng-content />
@@ -53,7 +54,7 @@ import { NoMatchingRecipes } from './no-matching-recipes';
             (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(recipe)"
             class="group relative rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-zinc-500 cursor-pointer transition-all duration-300 hover:scale-105 hover:z-20 hover:shadow-2xl hover:shadow-black"
           >
-            <div class="aspect-16/10 w-full overflow-hidden bg-zinc-800">
+            <div class="relative aspect-16/10 w-full overflow-hidden bg-zinc-800">
               <img
                 [src]="recipe.imageUrl"
                 [alt]="recipe.title"
@@ -82,11 +83,11 @@ import { NoMatchingRecipes } from './no-matching-recipes';
               @if (visibilityLabel(recipe.visibility, { showPublic: false }); as label) {
                 <app-visibility-badge [label]="label" class="relative" />
               }
-              <div class="flex items-center justify-between text-[11px] text-zinc-400">
-                <span class="text-green-400 font-semibold"
-                  >{{ recipe.matchPercentage }}% Match</span
-                >
-                <span>{{ totalMinutes(recipe) }} min</span>
+              <div
+                class="flex flex-wrap items-center justify-between gap-x-2 text-[11px] text-zinc-400"
+              >
+                <app-rating-badge [rating]="recipe.rating" class="whitespace-nowrap" />
+                <span class="whitespace-nowrap">{{ totalMinutes(recipe) }} min</span>
               </div>
             </div>
           </div>

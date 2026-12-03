@@ -4,7 +4,7 @@ import {
   CreateCommentSchema,
   UpdateCommentSchema,
 } from '../../src/app/core/models/recipe-comment.model.js';
-import { CastVoteSchema } from '../../src/app/core/models/recipe-vote.model.js';
+import { CastVoteSchema, type VoteTally } from '../../src/app/core/models/recipe-vote.model.js';
 import type { AuthService, UserId, Viewer } from '../auth/auth-service.js';
 import { loadViewer, requireUser } from '../auth/session.js';
 import { type ReadScope, readScopeOf } from '../moderation/read-scope.js';
@@ -17,7 +17,8 @@ import { IdParamSchema, validate } from '../validate.js';
 import { decideCommentAction } from './comment-authorization.js';
 import type { CommentStore } from './comment-store.js';
 import { toCommentView } from './comment-view.js';
-import type { VoteStore } from './vote-store.js';
+import { ratingOf } from './recipe-rating.js';
+import type { StoredVoteTally, VoteStore } from './vote-store.js';
 
 interface FeedbackRoutesDeps {
   readonly auth: AuthService;
@@ -29,6 +30,8 @@ interface FeedbackRoutesDeps {
   readonly commentLimit: MiddlewareHandler;
   readonly writeLimit: MiddlewareHandler;
 }
+
+const tallyView = (stored: StoredVoteTally): VoteTally => ({ ...stored, rating: ratingOf(stored) });
 
 const notFound = (c: Context) => problem(c, { title: 'Ressource introuvable', status: 404 });
 
@@ -85,7 +88,7 @@ export function feedbackRoutes({
     scope: ReadScope,
   ): Promise<Response> {
     const tally = await votes.tally(recipeId, voter, scope);
-    return tally ? c.json(tally) : notFound(c);
+    return tally ? c.json(tallyView(tally)) : notFound(c);
   }
 
   return new Hono()
@@ -165,7 +168,7 @@ export function feedbackRoutes({
       if (!tally) return notFound(c);
       // `mine` dépend du lecteur : aucune réponse ne doit être servie par un cache partagé.
       c.header('cache-control', 'no-store');
-      return c.json(tally);
+      return c.json(tallyView(tally));
     })
     .put(
       '/recipes/:id/vote',

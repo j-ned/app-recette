@@ -17,7 +17,7 @@ import type { PhotoLibrary } from '../images/photo-library.js';
 import { problem } from '../problem.js';
 import type { Clock } from '../rate-limit.js';
 import { removeRecipe } from '../recipes/recipe-removal.js';
-import { toRecipeView } from '../recipes/recipe-view.js';
+import { recipeView, type VoteCounter } from '../recipes/recipe-view.js';
 import type { ModerationAudit } from '../security-log.js';
 import type { RecipeStore } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
@@ -30,6 +30,7 @@ interface ModerationDeps {
   readonly clock: Clock;
   readonly store: RecipeStore;
   readonly comments: CommentStore;
+  readonly votes: VoteCounter;
   readonly photos?: PhotoLibrary | undefined;
   readonly adminLimit: MiddlewareHandler;
   readonly moderationAudit: ModerationAudit;
@@ -55,6 +56,7 @@ export function moderationRoutes({
   clock,
   store,
   comments,
+  votes,
   photos,
   adminLimit,
   moderationAudit,
@@ -65,7 +67,7 @@ export function moderationRoutes({
 
   async function setRecipeHidden(c: Context, { id, admin, hiding }: HidingRequest) {
     const recipe = await store.setHidden(id, hiding);
-    return recipe ? c.json(toRecipeView(recipe, admin)) : notFound(c);
+    return recipe ? c.json(await recipeView(recipe, admin, votes)) : notFound(c);
   }
 
   async function setCommentHidden(c: Context, { id, admin, hiding }: HidingRequest) {
@@ -100,7 +102,7 @@ export function moderationRoutes({
       });
     }
     const updated = await store.update(id, patch);
-    return updated ? c.json(toRecipeView(updated, admin)) : notFound(c);
+    return updated ? c.json(await recipeView(updated, admin, votes)) : notFound(c);
   }
 
   /** Lit `page × 20` lignes de chaque type : la page fusionnée ne peut venir que de ces lignes. */

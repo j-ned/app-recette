@@ -431,8 +431,13 @@ describe('DELETE /api/admin/accounts/:id — supprimer un compte', () => {
     expect(await commentBodiesOn(scene, demo)).toEqual(['Carl sur la démo']);
     expect(await commentBodiesOn(scene, gratin)).toEqual([]);
     expect((await scene.app.request(`/api/recipes/${tarte}/comments`)).status).toBe(404);
-    expect(await tallyOn(carl, demo)).toEqual({ up: 1, down: 0, mine: 1 });
-    expect(await tallyOn(carl, gratin)).toEqual({ up: 0, down: 0, mine: null });
+    expect(await tallyOn(carl, demo)).toEqual({ up: 1, down: 0, mine: 1, rating: { kind: 'new' } });
+    expect(await tallyOn(carl, gratin)).toEqual({
+      up: 0,
+      down: 0,
+      mine: null,
+      rating: { kind: 'new' },
+    });
     expect(await sessionEmailOf(scene, carl.cookie)).toBe(CARL.email);
     expect(await sessionEmailOf(scene, admin.cookie)).toBe(admin.email);
     expect(await rowsOf(scene, carl.userId)).toMatchObject({ users: 1, recipes: 1, uploads: 2 });

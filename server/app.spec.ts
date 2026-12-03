@@ -252,7 +252,7 @@ describe('Écritures réservées aux sessions', () => {
     const { app, session } = await buildSignedInApp();
     const created = await session.request(
       '/api/recipes',
-      jsonRequest('POST', aCreateRecipeInput({ tags: ['Italien', 'Four'], matchPercentage: 87 })),
+      jsonRequest('POST', aCreateRecipeInput({ tags: ['Italien', 'Four'] })),
     );
     const { id } = CreatedRecipeSchema.parse(await created.json());
 
@@ -262,7 +262,6 @@ describe('Écritures réservées aux sessions', () => {
     expect(await (await app.request(`/api/recipes/${id}`)).json()).toMatchObject({
       title: 'Revue',
       tags: ['Italien', 'Four'],
-      matchPercentage: 87,
     });
   });
 

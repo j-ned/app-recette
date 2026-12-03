@@ -4,12 +4,13 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
 import { Icon } from '../../shared/ui/icon/icon';
+import { RatingBadge } from '../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../shared/ui/visibility-label';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle, HiddenNotice, Icon, VisibilityBadge],
+  imports: [FavoriteToggle, HiddenNotice, Icon, RatingBadge, VisibilityBadge],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -134,12 +135,12 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
 
                   <!-- Métadonnées & actions rapides -->
                   <div
-                    class="flex items-center justify-between pt-1 border-t border-zinc-800/60 text-[11px]"
+                    class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-1 border-t border-zinc-800/60 text-[11px]"
                   >
                     <div class="flex items-center gap-2">
-                      <span class="text-green-400 font-bold">
-                        {{ recipe.matchPercentage }}% Match
-                      </span>
+                      <div class="pointer-events-none relative z-20 rounded bg-zinc-900">
+                        <app-rating-badge [rating]="recipe.rating" />
+                      </div>
                       <span class="text-zinc-400">
                         {{ recipe.prepTimeMinutes + recipe.cookTimeMinutes }}m
                       </span>

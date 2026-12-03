@@ -42,13 +42,20 @@ export const aRecipe = (overrides: Partial<Recipe> = {}): Recipe =>
     ...defaults,
     id: 'recette-serveur',
     createdAt: '2026-11-07T10:00:00.000Z',
-    matchPercentage: 98,
     canEdit: true,
     canCopy: false,
     hiddenAt: null,
     visibility: { kind: 'public' },
+    rating: { kind: 'new' },
     ...overrides,
   });
+
+/** Score tel que le serveur le sert : le builder ne le calcule pas. */
+export const aRatedRecipe = (
+  percent: number,
+  votes: number,
+  overrides: Partial<Recipe> = {},
+): Recipe => aRecipe({ ...overrides, rating: { kind: 'rated', percent, votes } });
 
 export type GroupRef = Readonly<{ id: string; name: string }>;
 

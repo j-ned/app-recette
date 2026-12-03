@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import type {
   CreateRecipeInput,
@@ -60,10 +60,33 @@ export function toRow({ audience, ...recipe }: StoredRecipe): NewRecipeRow {
   };
 }
 
+const recipeReadColumns = {
+  id: recipes.id,
+  title: recipes.title,
+  synopsis: recipes.synopsis,
+  category: recipes.category,
+  imageUrl: recipes.imageUrl,
+  bannerUrl: recipes.bannerUrl,
+  prepTimeMinutes: recipes.prepTimeMinutes,
+  cookTimeMinutes: recipes.cookTimeMinutes,
+  servings: recipes.servings,
+  difficulty: recipes.difficulty,
+  tags: recipes.tags,
+  caloriesPerServing: recipes.caloriesPerServing,
+  isFavorite: recipes.isFavorite,
+  ingredients: recipes.ingredients,
+  steps: recipes.steps,
+  createdAt: recipes.createdAt,
+  ownerId: recipes.ownerId,
+  hiddenAt: recipes.hiddenAt,
+  groupId: recipes.groupId,
+  visibility: recipes.visibility,
+} satisfies Record<keyof RecipeRow, unknown>;
+
 /** Recettes avec le nom courant de leur groupe. */
 const selectRecipes = (db: AppDatabase) =>
   db
-    .select({ ...getTableColumns(recipes), groupName: groups.name })
+    .select({ ...recipeReadColumns, groupName: groups.name })
     .from(recipes)
     .leftJoin(groups, eq(groups.id, recipes.groupId));
 

@@ -12,18 +12,22 @@ import { ConfirmDialog } from '../../shared/ui/dialog/confirm-dialog';
 import { ToastStack } from '../../shared/ui/toasts/toast-stack';
 import { asDialog, openedAsModal } from '../../../testing/dialog-polyfill';
 import { RecipeService } from '../../core/services/recipe.service';
+import { NotificationStore } from '../../core/notifications/notification-store';
+import { shownNotices } from '../../core/notifications/testing/shown-notices';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../../features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from '../../features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
-import { answerSession } from '../../features/auth/testing/auth-page.harness';
+import { type Reply, answerSession, refuse } from '../../features/auth/testing/auth-page.harness';
 import { aSessionBody } from '../../features/auth/testing/session-body.builder';
 import {
   FAMILLE_MARTIN,
   aGroupRecipe,
   aPrivateRecipe,
+  aRatedRecipe,
   aRecipe,
 } from '../../features/recipes/testing/recipe.builder';
+import { ratingBadgeParts, ratingBadgesIn, scoreIn } from '../../shared/ui/testing/rating-badges';
 import {
   visibilityBadgeParts,
   visibilityBadgeTitle,
@@ -47,7 +51,10 @@ import { HttpCommentsGateway } from '../../features/recipe-feedback/infra/http-c
 import {
   aTally,
   answerComments,
+  answerVotes,
+  castVote,
   isVotesRead,
+  retractVote,
 } from '../../features/recipe-feedback/testing/feedback-http';
 
 // Les modales de la fiche, de la confirmation et des notifications sont sœurs, comme dans le shell.
@@ -70,6 +77,7 @@ interface FicheOptions {
   readonly accountFavorites?: readonly string[];
   readonly otherRecipes?: readonly Recipe[];
   readonly tally?: VoteTally;
+  readonly answerCatalogue?: Reply;
 }
 
 const openFicheOf = async (
@@ -79,6 +87,9 @@ const openFicheOf = async (
     accountFavorites = [],
     otherRecipes = [],
     tally = aTally(),
+    answerCatalogue = (req) => {
+      req.flush([recipe, ...otherRecipes]);
+    },
   }: FicheOptions = {},
 ) => {
   const { fixture } = await render(SHELL_MODALS, {
@@ -98,7 +109,7 @@ const openFicheOf = async (
   const httpMock = TestBed.inject(HttpTestingController);
   await answerSession(httpMock, session);
   TestBed.tick();
-  httpMock.expectOne(LIST).flush([recipe, ...otherRecipes]);
+  answerCatalogue(httpMock.expectOne(LIST));
   await answerAccountFavorites(httpMock, accountFavorites);
   await fixture.whenStable();
 
@@ -594,5 +605,345 @@ describe('RecipeDetailModalComponent — badge de visibilité', () => {
         (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
       ),
     ).toEqual([]);
+  });
+});
+
+const ficheOf = (fixture: { nativeElement: unknown }): HTMLElement => {
+  const fiche = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+    'app-recipe-detail-modal',
+  );
+  assert(fiche, 'fiche attendue');
+  return fiche;
+};
+
+/** Score de la recette ouverte, sans celui de ses titres similaires. */
+const spokenScoresOf = (fixture: { nativeElement: unknown }): string[] =>
+  ratingBadgesIn(ficheOf(fixture))
+    .filter((badge) => badge.closest('app-similar-recipes') === null)
+    .map((badge) => ratingBadgeParts(badge).spoken);
+
+const SIMILAR = [
+  aRatedRecipe(80, 5, { id: 't-1', title: 'Lasagnes' }),
+  aRecipe({ id: 't-2', title: 'Quiche lorraine' }),
+  aRatedRecipe(0, 6, { id: 't-3', title: 'Hachis parmentier' }),
+];
+
+describe('RecipeDetailModalComponent — score « Recommandé »', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('affiche dans la fiche le score servi d’une recette qui a assez de votes, et lui seul', async () => {
+    const { fixture } = await openFicheOf(
+      aRatedRecipe(80, 5, { id: 'r-1', title: 'Gratin de la maison' }),
+      { tally: aTally({ up: 4, down: 1, rating: { kind: 'rated', percent: 80, votes: 5 } }) },
+    );
+
+    expect(scoreIn(ficheOf(fixture))).toEqual({
+      badges: [{ shown: '80% Recommandé', spoken: '80% Recommandé', readable: true }],
+      percentages: ['80%'],
+    });
+  });
+
+  it('affiche « Nouveau » sans aucun pourcentage dans la fiche d’une recette sans assez de votes', async () => {
+    const { fixture } = await openDetailOf(false);
+
+    expect(scoreIn(ficheOf(fixture))).toEqual({
+      badges: [{ shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true }],
+      percentages: [],
+    });
+  });
+
+  it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec le score dans la fiche et ses titres similaires', async () => {
+    const { fixture } = await openFicheOf(
+      aRatedRecipe(80, 5, { id: 'r-1', title: 'Gratin de la maison' }),
+      { otherRecipes: SIMILAR },
+    );
+
+    const results = await axe.run(ficheOf(fixture), AXE_OPTIONS);
+
+    expect(ratingBadgesIn(ficheOf(fixture)).map((badge) => ratingBadgeParts(badge).spoken)).toEqual(
+      ['80% Recommandé', '80% Recommandé', 'Nouveau, pas encore assez de votes', '0% Recommandé'],
+    );
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('RecipeDetailModalComponent — score « Recommandé » des titres similaires', () => {
+  const similarCards = (view: Awaited<ReturnType<typeof openDetailOf>>['view']) => {
+    const heading = view.getByRole('heading', { level: 3, name: 'Titres Similaires' });
+    assert(heading.parentElement, 'section des titres similaires attendue');
+    return within(heading.parentElement).getAllByRole('button');
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('montre sur chaque titre similaire le score servi, « Nouveau » sans pourcentage sous le seuil', async () => {
+    const { view } = await openDetailOf(false, [], SIMILAR);
+
+    expect(similarCards(view).map(scoreIn)).toEqual([
+      {
+        badges: [{ shown: '80% Recommandé', spoken: '80% Recommandé', readable: true }],
+        percentages: ['80%'],
+      },
+      {
+        badges: [
+          { shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true },
+        ],
+        percentages: [],
+      },
+      {
+        badges: [{ shown: '0% Recommandé', spoken: '0% Recommandé', readable: true }],
+        percentages: ['0%'],
+      },
+    ]);
+  });
+
+  it('fait entendre le score dans le nom de chaque titre similaire, après son titre', async () => {
+    const { view } = await openDetailOf(false, [], SIMILAR);
+
+    const names = [
+      /Lasagnes 80% Recommandé/,
+      /Quiche lorraine Nouveau, pas encore assez de votes/,
+      /Hachis parmentier 0% Recommandé/,
+    ];
+    expect(names.map((name) => view.queryAllByRole('button', { name }))).toEqual(
+      similarCards(view).map((card) => [card]),
+    );
+  });
+
+  it('fait entendre dans la fiche ouverte depuis un titre similaire le même score que sur ce titre', async () => {
+    const { view, httpMock, fixture } = await openDetailOf(false, [], SIMILAR);
+    const [lasagnes] = similarCards(view);
+    assert(lasagnes, 'un titre similaire attendu');
+    const onCard = ratingBadgesIn(lasagnes).map((badge) => ratingBadgeParts(badge).spoken);
+
+    await userEvent.click(lasagnes);
+    await vi.waitFor(() => {
+      TestBed.tick();
+      expect(
+        view.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent.trim()),
+      ).toEqual(['Lasagnes']);
+    });
+    await answerVotes(
+      httpMock,
+      aTally({ up: 4, down: 1, rating: { kind: 'rated', percent: 80, votes: 5 } }),
+    );
+    await answerComments(httpMock);
+    await fixture.whenStable();
+    const inFiche = spokenScoresOf(fixture);
+
+    expect({ onCard, inFiche }).toEqual({
+      onCard: ['80% Recommandé'],
+      inFiche: ['80% Recommandé'],
+    });
+  });
+});
+
+describe('RecipeDetailModalComponent — score « Recommandé » après un vote', () => {
+  const LIKE = /^J’aime \d+$/;
+  const DISLIKE = /^Je n’aime pas \d+$/;
+  const NEW = 'Nouveau, pas encore assez de votes';
+  const GRATIN = aRecipe({ id: 'r-1', title: 'Gratin de la maison' });
+  const RATED_GRATIN = aRatedRecipe(80, 5, { id: 'r-1', title: 'Gratin de la maison' });
+  const LASAGNES = aRatedRecipe(100, 6, { id: 't-1', title: 'Lasagnes' });
+  const rated = (percent: number, votes: number) => ({ kind: 'rated', percent, votes }) as const;
+  const serverDown = refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 });
+
+  const openVotable = async (recipe: Recipe, options: FicheOptions) => {
+    const fiche = await openFicheOf(recipe, { otherRecipes: [LASAGNES], ...options });
+    const { view, httpMock, fixture } = fiche;
+    const press = async (thumb: RegExp) => {
+      await userEvent.click(view.getByRole('button', { name: thumb }));
+    };
+    const nextWrite = (match: ReturnType<typeof castVote>) =>
+      vi.waitFor(() => {
+        TestBed.tick();
+        return httpMock.expectOne(match);
+      });
+    const announced = async (text: string) => {
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(view.getByText(text)).toBeTruthy();
+      });
+      await fixture.whenStable();
+    };
+    const thumbNames = () =>
+      [LIKE, DISLIKE].map((name) => textOf(view.getByRole('button', { name })));
+    const catalogue = () => TestBed.inject(RecipeService).recipes();
+    const notices = () => shownNotices(TestBed.inject(NotificationStore));
+    return { ...fiche, press, nextWrite, announced, thumbNames, catalogue, notices };
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    {
+      change: 'de « Nouveau » à 80 % quand le vote est le cinquième',
+      recipe: GRATIN,
+      tally: aTally({ up: 3, down: 1 }),
+      thumb: LIKE,
+      write: castVote('r-1'),
+      optimistic: ['J’aime 4', 'Je n’aime pas 1'],
+      served: aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }),
+      status: 'Vous aimez cette recette.',
+      before: NEW,
+      after: '80% Recommandé',
+    },
+    {
+      change: 'de 80 % à « Nouveau » quand le retrait ne laisse que quatre votes',
+      recipe: RATED_GRATIN,
+      tally: aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }),
+      thumb: LIKE,
+      write: retractVote('r-1'),
+      optimistic: ['J’aime 3', 'Je n’aime pas 1'],
+      served: aTally({ up: 3, down: 1 }),
+      status: 'Vote retiré.',
+      before: '80% Recommandé',
+      after: NEW,
+    },
+    {
+      change: 'de 80 % à 60 % quand le membre change d’avis',
+      recipe: RATED_GRATIN,
+      tally: aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }),
+      thumb: DISLIKE,
+      write: castVote('r-1'),
+      optimistic: ['J’aime 3', 'Je n’aime pas 2'],
+      served: aTally({ up: 3, down: 2, mine: -1, rating: rated(60, 5) }),
+      status: 'Vous n’aimez pas cette recette.',
+      before: '80% Recommandé',
+      after: '60% Recommandé',
+    },
+    {
+      change: 'au score servi, d’autres votes étant arrivés entre-temps',
+      recipe: GRATIN,
+      tally: aTally({ up: 3, down: 1 }),
+      thumb: LIKE,
+      write: castVote('r-1'),
+      optimistic: ['J’aime 4', 'Je n’aime pas 1'],
+      served: aTally({ up: 7, down: 1, mine: 1, rating: rated(88, 8) }),
+      status: 'Vous aimez cette recette.',
+      before: NEW,
+      after: '88% Recommandé',
+    },
+  ])(
+    'fait passer la fiche et le catalogue $change, à la réponse du serveur seulement',
+    async ({ recipe, tally, thumb, write, optimistic, served, status, before, after }) => {
+      const { httpMock, fixture, press, nextWrite, announced, thumbNames, catalogue } =
+        await openVotable(recipe, { tally });
+
+      await press(thumb);
+      const pendingWrite = await nextWrite(write);
+      TestBed.tick();
+      const pending = { thumbs: thumbNames(), fiche: spokenScoresOf(fixture), list: catalogue() };
+      pendingWrite.flush(served);
+      await announced(status);
+
+      expect(pending).toEqual({ thumbs: optimistic, fiche: [before], list: [recipe, LASAGNES] });
+      expect({ fiche: spokenScoresOf(fixture), list: catalogue() }).toEqual({
+        fiche: [after],
+        list: [{ ...recipe, rating: served.rating }, LASAGNES],
+      });
+      httpMock.verify();
+    },
+  );
+
+  it('met la fiche à jour même quand le catalogue est indisponible, sans annoncer d’échec', async () => {
+    const { fixture, press, nextWrite, announced, thumbNames, notices } = await openVotable(
+      GRATIN,
+      { tally: aTally({ up: 3, down: 1 }), answerCatalogue: serverDown },
+    );
+
+    await press(LIKE);
+    (await nextWrite(castVote('r-1'))).flush(
+      aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }),
+    );
+    await announced('Vous aimez cette recette.');
+
+    expect(spokenScoresOf(fixture)).toEqual(['80% Recommandé']);
+    expect(thumbNames()).toEqual(['J’aime 4', 'Je n’aime pas 1']);
+    expect(notices()).toEqual([]);
+    expect(TestBed.inject(RecipeService).catalogueUnavailable()).toBe(true);
+  });
+
+  it('met le catalogue à jour sans rouvrir la fiche fermée avant la réponse', async () => {
+    const { view, fixture, press, nextWrite, catalogue } = await openVotable(GRATIN, {
+      tally: aTally({ up: 3, down: 1 }),
+    });
+    await press(LIKE);
+    const pendingWrite = await nextWrite(castVote('r-1'));
+
+    await userEvent.click(view.getByRole('button', { name: 'Fermer' }));
+    pendingWrite.flush(aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }));
+    await vi.waitFor(() => {
+      expect(catalogue()).toEqual([{ ...GRATIN, rating: rated(80, 5) }, LASAGNES]);
+    });
+    await fixture.whenStable();
+
+    expect(view.queryAllByRole('heading', { level: 2 })).toEqual([]);
+  });
+
+  it('garde le score de la fiche et du catalogue quand le vote échoue', async () => {
+    const { fixture, press, nextWrite, thumbNames, catalogue, notices } = await openVotable(
+      RATED_GRATIN,
+      { tally: aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }) },
+    );
+
+    await press(LIKE);
+    serverDown(await nextWrite(retractVote('r-1')));
+    await vi.waitFor(() => {
+      expect(notices()).toHaveLength(1);
+    });
+    await fixture.whenStable();
+
+    expect(thumbNames()).toEqual(['J’aime 4', 'Je n’aime pas 1']);
+    expect(spokenScoresOf(fixture)).toEqual(['80% Recommandé']);
+    expect(catalogue()).toEqual([RATED_GRATIN, LASAGNES]);
+  });
+
+  it('ne change pas le score à la simple lecture des votes à l’ouverture', async () => {
+    const { fixture, thumbNames, catalogue } = await openVotable(GRATIN, {
+      tally: aTally({ up: 4, down: 1, rating: rated(80, 5) }),
+    });
+
+    expect(thumbNames()).toEqual(['J’aime 4', 'Je n’aime pas 1']);
+    expect(spokenScoresOf(fixture)).toEqual([NEW]);
+    expect(catalogue()).toEqual([GRATIN, LASAGNES]);
+  });
+
+  it('donne le score du vote à la recette votée dans le catalogue, pas à celle ouverte entre-temps', async () => {
+    const { view, httpMock, fixture, press, nextWrite, thumbNames, catalogue } = await openVotable(
+      GRATIN,
+      { tally: aTally({ up: 3, down: 1 }) },
+    );
+    await press(LIKE);
+    const pendingWrite = await nextWrite(castVote('r-1'));
+
+    await userEvent.click(view.getByRole('button', { name: /Lasagnes/ }));
+    (
+      await vi.waitFor(() => {
+        TestBed.tick();
+        return httpMock.expectOne(isVotesRead);
+      })
+    ).flush(aTally({ up: 6, down: 0, rating: rated(100, 6) }));
+    await answerComments(httpMock);
+    pendingWrite.flush(aTally({ up: 4, down: 1, mine: 1, rating: rated(80, 5) }));
+    await fixture.whenStable();
+    // Un nouveau vote n'est accepté qu'une fois la réponse précédente traitée.
+    await press(LIKE);
+    await nextWrite(castVote('t-1'));
+
+    expect(view.getByRole('heading', { level: 2, name: 'Lasagnes' })).toBeTruthy();
+    expect(thumbNames()).toEqual(['J’aime 7', 'Je n’aime pas 0']);
+    expect(spokenScoresOf(fixture)).toEqual(['100% Recommandé']);
+    expect(catalogue()).toEqual([{ ...GRATIN, rating: rated(80, 5) }, LASAGNES]);
   });
 });

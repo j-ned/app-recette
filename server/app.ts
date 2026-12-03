@@ -33,7 +33,7 @@ import { listScopeOf, readScopeOf } from './moderation/read-scope.js';
 import { groupUnavailable } from './recipes/group-unavailable.js';
 import { recipeCopyRoutes } from './recipes/recipe-copy-routes.js';
 import { removeRecipe } from './recipes/recipe-removal.js';
-import { toRecipeView } from './recipes/recipe-view.js';
+import { recipeView, recipeViews } from './recipes/recipe-view.js';
 import { visibilityRoutes } from './recipes/visibility-routes.js';
 import { writeAsAuthor } from './recipes/write-as-author.js';
 import type { RecipeStore, StoredRecipe } from './store.js';
@@ -129,7 +129,7 @@ function createVisibleTo(
 }
 
 export function createApp(deps: AppDeps) {
-  const { store, favorites, importRecipe, allowedOrigins, photos } = deps;
+  const { store, favorites, votes, importRecipe, allowedOrigins, photos } = deps;
   const app = new Hono();
   const limit = (bucket: string, perMinute: number) =>
     rateLimit({
@@ -202,18 +202,17 @@ export function createApp(deps: AppDeps) {
     const { viewer } = c.var;
     // La réponse dépend du rôle et de l'auteur : aucun cache partagé ne doit la servir.
     c.header('cache-control', 'no-store');
-    return c.json(
-      (await store.getAll(listScopeOf(viewer)))
-        .filter((r) => matchesQuery(r, query))
-        .map((r) => toRecipeView(r, viewer)),
+    const matching = (await store.getAll(listScopeOf(viewer))).filter((r) =>
+      matchesQuery(r, query),
     );
+    return c.json(await recipeViews(matching, viewer, votes));
   });
 
   app.get('/api/recipes/:id', withViewer, validate('param', IdParamSchema), async (c) => {
     const { viewer } = c.var;
     c.header('cache-control', 'no-store');
     const recipe = await store.getById(c.req.valid('param').id, readScopeOf(viewer));
-    return recipe ? c.json(toRecipeView(recipe, viewer)) : notFound(c);
+    return recipe ? c.json(await recipeView(recipe, viewer, votes)) : notFound(c);
   });
 
   app.post(
@@ -226,8 +225,8 @@ export function createApp(deps: AppDeps) {
       const { visibleTo, ...input } = c.req.valid('json');
       const record = (content: CreateRecipeInput) =>
         createVisibleTo(store, content, viewer.id, visibleTo);
-      const created = (recipe: StoredRecipe | null) =>
-        recipe ? c.json(toRecipeView(recipe, viewer), 201) : groupUnavailable(c);
+      const created = async (recipe: StoredRecipe | null) =>
+        recipe ? c.json(await recipeView(recipe, viewer, votes), 201) : groupUnavailable(c);
       if (!photos) return created(await record(input));
       const photo = await photos.attachImageUrl(viewer.id, 'recipe', input.imageUrl);
       switch (photo.kind) {
@@ -256,8 +255,8 @@ export function createApp(deps: AppDeps) {
       const { viewer } = c.var;
       const patch = c.req.valid('json');
       return writeAsAuthor(c, store, { id, viewer }, async (current) => {
-        const updatedView = (updated: StoredRecipe | null) =>
-          updated ? c.json(toRecipeView(updated, viewer)) : notFound(c);
+        const updatedView = async (updated: StoredRecipe | null) =>
+          updated ? c.json(await recipeView(updated, viewer, votes)) : notFound(c);
         if (!photos || patch.imageUrl === undefined || patch.imageUrl === current.imageUrl) {
           return updatedView(await store.update(id, patch));
         }

@@ -28,7 +28,7 @@ export const isVotesRead = (req: HttpRequest<unknown>): boolean =>
   req.method === 'GET' && VOTES_READ.test(req.url);
 
 export const aTally = (overrides: Partial<VoteTally> = {}): VoteTally =>
-  VoteTallySchema.parse({ up: 0, down: 0, mine: null, ...overrides });
+  VoteTallySchema.parse({ up: 0, down: 0, mine: null, rating: { kind: 'new' }, ...overrides });
 
 export async function answerVotes(
   httpMock: HttpTestingController,

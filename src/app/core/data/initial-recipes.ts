@@ -15,7 +15,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 10,
     servings: 2,
     difficulty: 'Facile',
-    matchPercentage: 99,
     caloriesPerServing: 750,
     tags: ['Top 10', 'Street Food', 'Américain', 'Ultra Gourmand'],
     ingredients: [
@@ -71,7 +70,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 180,
     servings: 6,
     difficulty: 'Moyen',
-    matchPercentage: 97,
     caloriesPerServing: 620,
     tags: ['Cuisine Française', 'Mijoté', 'Repas de Famille', 'Hiver'],
     ingredients: [
@@ -131,7 +129,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 45,
     servings: 2,
     difficulty: 'Moyen',
-    matchPercentage: 98,
     caloriesPerServing: 580,
     tags: ['Japonais', 'Street Food', 'Bouillon', 'Confort'],
     ingredients: [
@@ -179,7 +176,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 10,
     servings: 2,
     difficulty: 'Facile',
-    matchPercentage: 96,
     caloriesPerServing: 510,
     tags: ['Italien', 'Express', 'Moins de 20 min', 'Pâtes', 'Végétarien'],
     ingredients: [
@@ -235,7 +231,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 0,
     servings: 6,
     difficulty: 'Facile',
-    matchPercentage: 99,
     caloriesPerServing: 420,
     tags: ['Dessert', 'Italien', 'Café', 'Sans cuisson', 'Gourmandise'],
     ingredients: [
@@ -289,7 +284,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 15,
     servings: 4,
     difficulty: 'Facile',
-    matchPercentage: 94,
     caloriesPerServing: 460,
     tags: ['Végétarien', 'Thaï', 'Épicé', 'Santé & Vitalité'],
     ingredients: [
@@ -343,7 +337,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 120,
     servings: 4,
     difficulty: 'Moyen',
-    matchPercentage: 97,
     caloriesPerServing: 590,
     tags: ['Mexicain', 'Street Food', 'Convivial', 'Top 10'],
     ingredients: [
@@ -390,7 +383,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 12,
     servings: 4,
     difficulty: 'Facile',
-    matchPercentage: 99,
     caloriesPerServing: 380,
     tags: ['Dessert', 'Chocolat', 'Express', 'Plaisir Coupable'],
     ingredients: [
@@ -434,7 +426,6 @@ export const INITIAL_RECIPES: RecipeContent[] = [
     cookTimeMinutes: 25,
     servings: 6,
     difficulty: 'Facile',
-    matchPercentage: 98,
     caloriesPerServing: 440,
     tags: ['Marmiton', 'Tarte Salée', 'Familial', 'Terroir'],
     ingredients: [

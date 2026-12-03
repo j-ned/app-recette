@@ -431,8 +431,18 @@ describe.each(Object.entries(harnesses))('Suppression du compte — %s', (_name,
     expect(await commentBodiesOn(harness, demo)).toEqual(['Bob sur la démo']);
     expect(await commentBodiesOn(harness, gratin)).toEqual([]);
     expect((await harness.app.request(`/api/recipes/${tarte}/comments`)).status).toBe(404);
-    expect(await tallyOn(other, demo)).toEqual({ up: 1, down: 0, mine: 1 });
-    expect(await tallyOn(other, gratin)).toEqual({ up: 0, down: 0, mine: null });
+    expect(await tallyOn(other, demo)).toEqual({
+      up: 1,
+      down: 0,
+      mine: 1,
+      rating: { kind: 'new' },
+    });
+    expect(await tallyOn(other, gratin)).toEqual({
+      up: 0,
+      down: 0,
+      mine: null,
+      rating: { kind: 'new' },
+    });
   });
 
   it('supprimer son compte transmet ses groupes au plus ancien membre et supprime ceux où il était seul, sans toucher aux groupes des autres', async () => {

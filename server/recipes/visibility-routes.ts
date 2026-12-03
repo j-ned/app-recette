@@ -7,12 +7,13 @@ import { problem } from '../problem.js';
 import type { RecipeStore, ReservationOutcome } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 import { groupUnavailable } from './group-unavailable.js';
-import { toRecipeView } from './recipe-view.js';
+import { recipeView, type VoteCounter } from './recipe-view.js';
 import { writeAsAuthor } from './write-as-author.js';
 
 interface VisibilityRoutesDeps {
   readonly auth: AuthService;
   readonly store: RecipeStore;
+  readonly votes: VoteCounter;
   readonly visibilityLimit: MiddlewareHandler;
 }
 
@@ -26,10 +27,15 @@ const notPrivate = (c: Context) =>
     code: 'RECIPE_NOT_PRIVATE',
   });
 
-function reservationResponse(c: Context, outcome: ReservationOutcome, viewer: Viewer): Response {
+async function reservationResponse(
+  c: Context,
+  outcome: ReservationOutcome,
+  viewer: Viewer,
+  votes: VoteCounter,
+): Promise<Response> {
   switch (outcome.kind) {
     case 'reserved':
-      return c.json(toRecipeView(outcome.recipe, viewer));
+      return c.json(await recipeView(outcome.recipe, viewer, votes));
     case 'not-private':
       return notPrivate(c);
     case 'group-unavailable':
@@ -40,7 +46,7 @@ function reservationResponse(c: Context, outcome: ReservationOutcome, viewer: Vi
 }
 
 /** Publier est définitif : aucune cible ne ramène une recette publique vers un groupe. */
-export function visibilityRoutes({ auth, store, visibilityLimit }: VisibilityRoutesDeps) {
+export function visibilityRoutes({ auth, store, votes, visibilityLimit }: VisibilityRoutesDeps) {
   return new Hono().put(
     '/recipes/:id/visibility',
     visibilityLimit,
@@ -55,13 +61,14 @@ export function visibilityRoutes({ auth, store, visibilityLimit }: VisibilityRou
         switch (target.kind) {
           case 'public': {
             const published = await store.publish(id, viewer.id);
-            return published ? c.json(toRecipeView(published, viewer)) : notFound(c);
+            return published ? c.json(await recipeView(published, viewer, votes)) : notFound(c);
           }
           case 'group':
             return reservationResponse(
               c,
               await store.reserveForGroup(id, viewer.id, GroupIdSchema.parse(target.groupId)),
               viewer,
+              votes,
             );
         }
       });

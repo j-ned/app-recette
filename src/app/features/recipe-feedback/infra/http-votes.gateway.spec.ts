@@ -25,9 +25,16 @@ describe('HttpVotesGateway', () => {
   it('renvoie les compteurs servis pour la recette', async () => {
     const read = firstValueFrom(gateway.tally('tatin'));
 
-    httpMock.expectOne(readVotes('tatin')).flush({ up: 3, down: 1, mine: -1 });
+    const served = aTally({
+      up: 4,
+      down: 1,
+      mine: -1,
+      rating: { kind: 'rated', percent: 80, votes: 5 },
+    });
 
-    await expect(read).resolves.toEqual({ up: 3, down: 1, mine: -1 });
+    httpMock.expectOne(readVotes('tatin')).flush(served);
+
+    await expect(read).resolves.toEqual(served);
   });
 
   it('rejette des compteurs qui ne respectent pas le schéma', async () => {
@@ -45,15 +52,23 @@ describe('HttpVotesGateway', () => {
     req.flush(aTally({ up: 2, down: 5, mine: value }));
 
     expect(req.request.body).toEqual({ value });
-    await expect(cast).resolves.toEqual({ up: 2, down: 5, mine: value });
+    await expect(cast).resolves.toEqual(aTally({ up: 2, down: 5, mine: value }));
   });
 
   it('retire le vote et renvoie les compteurs à jour', async () => {
     const retracted = firstValueFrom(gateway.retract('tatin'));
 
-    httpMock.expectOne(retractVote('tatin')).flush({ up: 2, down: 4, mine: null });
+    httpMock.expectOne(retractVote('tatin')).flush(aTally({ up: 2, down: 4, mine: null }));
 
-    await expect(retracted).resolves.toEqual({ up: 2, down: 4, mine: null });
+    await expect(retracted).resolves.toEqual(aTally({ up: 2, down: 4, mine: null }));
+  });
+
+  it('rejette des compteurs servis sans score', async () => {
+    const read = firstValueFrom(gateway.tally('tatin'));
+
+    httpMock.expectOne(readVotes('tatin')).flush({ up: 3, down: 1, mine: -1 });
+
+    await expect(read).rejects.toBeInstanceOf(ZodError);
   });
 
   it('rejette des compteurs à jour qui ne respectent pas le schéma', async () => {

@@ -12,12 +12,13 @@ import type { RecipeStore, StoredRecipe } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 import { groupUnavailable } from './group-unavailable.js';
 import { copyDecision } from './recipe-copy.js';
-import { toRecipeView } from './recipe-view.js';
+import { recipeView, type VoteCounter } from './recipe-view.js';
 import { authorOnly, recipeNotFound } from './write-as-author.js';
 
 interface RecipeCopyRoutesDeps {
   readonly auth: AuthService;
   readonly store: RecipeStore;
+  readonly votes: VoteCounter;
   /** Absent : R2 n'est pas configuré, l'adresse de la photo est reprise telle quelle. */
   readonly photos?: PhotoLibrary | undefined;
   readonly visibilityLimit: MiddlewareHandler;
@@ -45,7 +46,13 @@ const photoUnavailable = (c: Context) =>
   });
 
 /** La copie est une nouvelle recette du groupe ; l'originale reste publique et inchangée. */
-export function recipeCopyRoutes({ auth, store, photos, visibilityLimit }: RecipeCopyRoutesDeps) {
+export function recipeCopyRoutes({
+  auth,
+  store,
+  votes,
+  photos,
+  visibilityLimit,
+}: RecipeCopyRoutesDeps) {
   const createdIn = async (
     c: Context,
     viewer: Extract<Viewer, { kind: 'user' }>,
@@ -53,8 +60,8 @@ export function recipeCopyRoutes({ auth, store, photos, visibilityLimit }: Recip
     content: CreateRecipeInput,
   ): Promise<Response> => {
     const record = (copied: CreateRecipeInput) => store.createInGroup(copied, viewer.id, groupId);
-    const created = (recipe: StoredRecipe | null) =>
-      recipe ? c.json(toRecipeView(recipe, viewer), 201) : groupUnavailable(c);
+    const created = async (recipe: StoredRecipe | null) =>
+      recipe ? c.json(await recipeView(recipe, viewer, votes), 201) : groupUnavailable(c);
     if (!photos) return created(await record(content));
     const photo = await photos.duplicate(viewer.id, 'recipe', content.imageUrl);
     switch (photo.kind) {

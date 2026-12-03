@@ -1,8 +1,10 @@
 import { assert } from 'vitest';
 import { INITIAL_RECIPES } from '../data/initial-recipes';
+import { aCreateRecipeInput } from '../../features/recipes/testing/recipe.builder';
 import { CreateRecipeSchema, RecipeSchema, UpdateRecipeSchema } from './recipe.model';
 
 const visibility = { kind: 'public' } as const;
+const rating = { kind: 'new' } as const;
 
 describe('RecipeSchema (vue publique servie par l’API)', () => {
   const [content] = INITIAL_RECIPES;
@@ -15,6 +17,7 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
       canCopy: true,
       hiddenAt: null,
       visibility,
+      rating,
       ownerId: 'user-ana',
     };
 
@@ -24,18 +27,21 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
       canCopy: true,
       hiddenAt: null,
       visibility,
+      rating,
     });
   });
 
   it('refuse une recette qui ne dit pas si le lecteur peut l’éditer', () => {
     expect(
-      RecipeSchema.safeParse({ ...content, canCopy: false, hiddenAt: null, visibility }).success,
+      RecipeSchema.safeParse({ ...content, canCopy: false, hiddenAt: null, visibility, rating })
+        .success,
     ).toBe(false);
   });
 
   it('refuse une recette qui ne dit pas si le lecteur peut la copier', () => {
     expect(
-      RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: null, visibility }).success,
+      RecipeSchema.safeParse({ ...content, canEdit: true, hiddenAt: null, visibility, rating })
+        .success,
     ).toBe(false);
   });
 
@@ -47,6 +53,7 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
         canCopy: 'oui',
         hiddenAt: null,
         visibility,
+        rating,
       }).success,
     ).toBe(false);
   });
@@ -58,6 +65,7 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
       canCopy: false,
       hiddenAt: '2026-11-12T09:30:00.000Z',
       visibility,
+      rating,
     };
 
     expect(RecipeSchema.parse(response)).toEqual(response);
@@ -65,7 +73,8 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
 
   it('refuse une recette qui ne dit pas si elle est masquée', () => {
     expect(
-      RecipeSchema.safeParse({ ...content, canEdit: true, canCopy: false, visibility }).success,
+      RecipeSchema.safeParse({ ...content, canEdit: true, canCopy: false, visibility, rating })
+        .success,
     ).toBe(false);
   });
 
@@ -77,14 +86,54 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
         canCopy: false,
         hiddenAt: 'hier',
         visibility,
+        rating,
       }).success,
     ).toBe(false);
   });
 
   it('refuse une recette qui ne dit pas qui peut la voir', () => {
     expect(
-      RecipeSchema.safeParse({ ...content, canEdit: true, canCopy: false, hiddenAt: null }).success,
+      RecipeSchema.safeParse({ ...content, canEdit: true, canCopy: false, hiddenAt: null, rating })
+        .success,
     ).toBe(false);
+  });
+
+  it('refuse une recette qui ne dit pas son score', () => {
+    expect(
+      RecipeSchema.safeParse({
+        ...content,
+        canEdit: true,
+        canCopy: false,
+        hiddenAt: null,
+        visibility,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('refuse un score illisible', () => {
+    expect(
+      RecipeSchema.safeParse({
+        ...content,
+        canEdit: true,
+        canCopy: false,
+        hiddenAt: null,
+        visibility,
+        rating: { kind: 'rated', percent: 98 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('lit le score d’une recette qui a assez de votes', () => {
+    const response = {
+      ...content,
+      canEdit: false,
+      canCopy: false,
+      hiddenAt: null,
+      visibility,
+      rating: { kind: 'rated', percent: 80, votes: 5 },
+    };
+
+    expect(RecipeSchema.parse(response)).toEqual(response);
   });
 
   it.each([
@@ -97,6 +146,7 @@ describe('RecipeSchema (vue publique servie par l’API)', () => {
       canCopy: false,
       hiddenAt: null,
       visibility: served,
+      rating,
     };
 
     expect(RecipeSchema.parse(response)).toEqual(response);
@@ -115,6 +165,7 @@ describe('Le favori n’appartient pas à la recette', () => {
         canCopy: false,
         hiddenAt: null,
         visibility,
+        rating,
         isFavorite: true,
       }),
     ).not.toHaveProperty('isFavorite');
@@ -134,5 +185,40 @@ describe('Le favori n’appartient pas à la recette', () => {
     expect(UpdateRecipeSchema.parse({ title: 'Revue', isFavorite: true })).not.toHaveProperty(
       'isFavorite',
     );
+  });
+});
+
+describe('Le pourcentage ne vient pas du client', () => {
+  const sentPercentages = [87, 98, 12, 'élevé', null];
+
+  it.each(sentPercentages)('écarte sans refus celui envoyé à la création (%j)', (sent) => {
+    const input = aCreateRecipeInput();
+
+    expect(CreateRecipeSchema.safeParse({ ...input, matchPercentage: sent })).toEqual({
+      success: true,
+      data: input,
+    });
+  });
+
+  it.each(sentPercentages)('écarte sans refus celui envoyé dans une mise à jour (%j)', (sent) => {
+    expect(UpdateRecipeSchema.safeParse({ title: 'Revue', matchPercentage: sent })).toEqual({
+      success: true,
+      data: { title: 'Revue' },
+    });
+  });
+
+  it('n’ajoute rien à une recette servie', () => {
+    const response = {
+      ...aCreateRecipeInput(),
+      id: 'recette-serveur',
+      createdAt: '2026-11-07T10:00:00.000Z',
+      canEdit: true,
+      canCopy: true,
+      hiddenAt: null,
+      visibility,
+      rating,
+    };
+
+    expect(RecipeSchema.parse(response)).toEqual(response);
   });
 });

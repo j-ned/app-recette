@@ -125,7 +125,7 @@ describe('composeApp', () => {
       expect(comments.items).toEqual([]);
       expect(
         VoteTallySchema.parse(await (await app.request(`/api/recipes/${demo}/votes`)).json()),
-      ).toEqual({ up: 0, down: 0, mine: null });
+      ).toEqual({ up: 0, down: 0, mine: null, rating: { kind: 'new' } });
     });
 
     it('journalise la suppression en une ligne JSON sans donnée personnelle sur la sortie d’information', async () => {

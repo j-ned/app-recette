@@ -3,7 +3,9 @@ import type { VoteTally, VoteValue } from '../../../core/models/recipe-vote.mode
 export const nextVote = (mine: VoteValue | null, clicked: VoteValue): VoteValue | null =>
   mine === clicked ? null : clicked;
 
+// Le score reste celui du serveur : l'optimisme ne déplace que les compteurs.
 export const withVote = (tally: VoteTally, next: VoteValue | null): VoteTally => ({
+  ...tally,
   up: recount(tally.up, 1, tally.mine, next),
   down: recount(tally.down, -1, tally.mine, next),
   mine: next,

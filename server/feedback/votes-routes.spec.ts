@@ -2,8 +2,12 @@ import { assert, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../../src/app/core/data/initial-recipes.js';
 import type { AppDeps } from '../app.js';
+import { UserIdSchema } from '../auth/auth-service.js';
+import { createInMemoryRecipesAndGroups } from '../groups/in-memory-recipes-and-groups.js';
+import { unrestrictedScope } from '../testing/read-scopes.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from '../testing/session.js';
 import { buildTestApp } from '../testing/test-app.js';
+import { createInMemoryVoteStore } from './vote-store.js';
 
 const [first] = INITIAL_RECIPES.map((recipe) => recipe.id);
 assert(first, 'au moins une recette de démonstration');
@@ -23,7 +27,9 @@ const castVote = (session: TestSession, recipeId: string, value: unknown) =>
 const retractVote = (session: TestSession, recipeId: string) =>
   session.request(votePath(recipeId), { method: 'DELETE' });
 
-const noVote = { up: 0, down: 0, mine: null };
+const NEW = { kind: 'new' } as const;
+
+const noVote = { up: 0, down: 0, mine: null, rating: NEW };
 
 async function buildAppWithTwoUsers(overrides: Partial<AppDeps> = {}) {
   const testApp = buildTestApp(overrides);
@@ -76,7 +82,7 @@ describe('Votes — lecture des compteurs', () => {
 
     const res = await app.request(votesPath(first));
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 1, mine: null }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 1, mine: null, rating: NEW }));
   });
 
   it('rend à chaque personne connectée les compteurs et son propre vote', async () => {
@@ -88,8 +94,10 @@ describe('Votes — lecture des compteurs', () => {
     const forBob = await bob.request(votesPath(first));
 
     expect(forAna.headers.get('cache-control')).toBe('no-store');
-    expect(await received(forAna)).toEqual(tallyResponse({ up: 1, down: 1, mine: 1 }));
-    expect(await received(forBob)).toEqual(tallyResponse({ up: 1, down: 1, mine: -1 }));
+    expect(await received(forAna)).toEqual(tallyResponse({ up: 1, down: 1, mine: 1, rating: NEW }));
+    expect(await received(forBob)).toEqual(
+      tallyResponse({ up: 1, down: 1, mine: -1, rating: NEW }),
+    );
   });
 
   it('refuse 404 les compteurs d’une recette inconnue', async () => {
@@ -107,7 +115,7 @@ describe('Votes — voter', () => {
 
     const res = await castVote(ana, first, 1);
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: 1 }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: 1, rating: NEW }));
   });
 
   it('change le vote quand la personne baisse le pouce après l’avoir levé', async () => {
@@ -116,7 +124,7 @@ describe('Votes — voter', () => {
 
     const res = await castVote(ana, first, -1);
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 0, down: 1, mine: -1 }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 0, down: 1, mine: -1, rating: NEW }));
   });
 
   it('garde un seul vote quand le même pouce est envoyé deux fois', async () => {
@@ -125,7 +133,7 @@ describe('Votes — voter', () => {
 
     const res = await castVote(ana, first, 1);
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: 1 }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: 1, rating: NEW }));
   });
 
   it('retire le vote par DELETE et rend les compteurs à jour', async () => {
@@ -135,7 +143,7 @@ describe('Votes — voter', () => {
 
     const res = await retractVote(ana, first);
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: null }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: null, rating: NEW }));
   });
 
   it('répond 200 au retrait d’un vote absent, compteurs inchangés', async () => {
@@ -144,7 +152,7 @@ describe('Votes — voter', () => {
 
     const res = await retractVote(ana, first);
 
-    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: null }));
+    expect(await received(res)).toEqual(tallyResponse({ up: 1, down: 0, mine: null, rating: NEW }));
   });
 
   it.each([
@@ -158,7 +166,7 @@ describe('Votes — voter', () => {
 
     expect(await receivedProblem(res)).toEqual(problemResponse(401));
     expect(await received(await app.request(votesPath(first)))).toEqual(
-      tallyResponse({ up: 1, down: 0, mine: null }),
+      tallyResponse({ up: 1, down: 0, mine: null, rating: NEW }),
     );
   });
 
@@ -187,6 +195,58 @@ describe('Votes — voter', () => {
 
     expect(await receivedProblem(res)).toEqual(problemResponse(400));
     expect(await received(await ana.request(votesPath(first)))).toEqual(tallyResponse(noVote));
+  });
+});
+
+describe('Votes — score « Recommandé » rendu avec les compteurs', () => {
+  const RATED_80 = { kind: 'rated', percent: 80, votes: 5 } as const;
+
+  const buildAppWithFourVotes = async () => {
+    const { store, groups } = createInMemoryRecipesAndGroups();
+    const votes = createInMemoryVoteStore(store);
+    for (const [index, value] of ([1, 1, 1, -1] as const).entries()) {
+      const voter = UserIdSchema.parse(`user-votant-${String(index + 1)}`);
+      await votes.cast(voter, first, value, unrestrictedScope);
+    }
+    return buildAppWithTwoUsers({ store, groups, votes });
+  };
+
+  it('rend « nouvelle » à 4 votes, sans pourcentage', async () => {
+    const { app } = await buildAppWithFourVotes();
+
+    const res = await app.request(votesPath(first));
+
+    expect(await received(res)).toEqual(tallyResponse({ up: 3, down: 1, mine: null, rating: NEW }));
+  });
+
+  it('rend 80 % dès que le cinquième vote est enregistré', async () => {
+    const { ana } = await buildAppWithFourVotes();
+
+    const res = await castVote(ana, first, 1);
+
+    expect(await received(res)).toEqual(
+      tallyResponse({ up: 4, down: 1, mine: 1, rating: RATED_80 }),
+    );
+  });
+
+  it('rend le même score au visiteur qui lit les compteurs après ce cinquième vote', async () => {
+    const { app, ana } = await buildAppWithFourVotes();
+    await castVote(ana, first, 1);
+
+    const res = await app.request(votesPath(first));
+
+    expect(await received(res)).toEqual(
+      tallyResponse({ up: 4, down: 1, mine: null, rating: RATED_80 }),
+    );
+  });
+
+  it('repasse à « nouvelle » quand un retrait ramène la recette à 4 votes', async () => {
+    const { ana } = await buildAppWithFourVotes();
+    await castVote(ana, first, 1);
+
+    const res = await retractVote(ana, first);
+
+    expect(await received(res)).toEqual(tallyResponse({ up: 3, down: 1, mine: null, rating: NEW }));
   });
 });
 

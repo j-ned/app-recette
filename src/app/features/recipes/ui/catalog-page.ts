@@ -1,4 +1,4 @@
-import { Component, type Signal, computed, inject } from '@angular/core';
+import { Component, ElementRef, type Signal, computed, inject, viewChild } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
 import type { Recipe, RecipeCategory } from '../../../core/models/recipe.model';
@@ -12,6 +12,7 @@ import { CatalogResults } from './catalog-results';
 import { CatalogueSkeleton } from './catalogue-skeleton';
 import { EmptyCatalogue } from './empty-catalogue';
 import { ProfileFilterChip } from './profile-filter-chip';
+import { VisitorHero } from './visitor-hero';
 
 @Component({
   selector: 'app-catalog-page',
@@ -23,9 +24,11 @@ import { ProfileFilterChip } from './profile-filter-chip';
     EmptyCatalogue,
     CatalogResults,
     ProfileFilterChip,
+    VisitorHero,
   ],
   template: `
-    @switch (view().kind) {
+    @let current = view();
+    @switch (current.kind) {
       @case ('unavailable') {
         <section class="pt-28 px-4 md:px-12 max-w-3xl mx-auto pb-20 space-y-4 text-center">
           <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">
@@ -63,9 +66,18 @@ import { ProfileFilterChip } from './profile-filter-chip';
             <app-profile-filter-chip [name]="profile.name" (remove)="catalog.clearProfile()" />
           </div>
         }
-        <app-hero-banner [recipe]="catalog.heroRecipe()" />
+        @if (current.audience === 'visitor') {
+          <app-visitor-hero (explore)="focusCatalogue()" />
+        } @else {
+          <app-hero-banner [recipe]="catalog.heroRecipe()" />
+        }
 
         <div class="relative z-20 -mt-8 sm:-mt-16 md:-mt-24 space-y-4 sm:space-y-6 pb-20">
+          @if (current.audience === 'visitor') {
+            <h2 #catalogueStart id="catalogue" tabindex="-1" class="sr-only scroll-mt-24">
+              Recettes du catalogue
+            </h2>
+          }
           <app-row-slider
             title="Tendances actuelles sur RecetteFlix"
             [recipes]="trendingRecipes()"
@@ -116,6 +128,7 @@ export default class CatalogPage {
       catalogue: this.recipeService.catalogueState().status,
       refined: this.catalog.refined(),
       visibleCount: this.catalog.visibleRecipes().length,
+      session: this.session.state().status,
     }),
   );
   protected readonly announcement = computed<string>(() =>
@@ -127,6 +140,8 @@ export default class CatalogPage {
     }),
   );
 
+  private readonly catalogueStart = viewChild<ElementRef<HTMLElement>>('catalogueStart');
+
   protected readonly trendingRecipes = this.visibleIn('Tendances');
   protected readonly expressRecipes = computed<readonly Recipe[]>(() =>
     this.catalog
@@ -137,6 +152,14 @@ export default class CatalogPage {
   protected readonly worldRecipes = this.visibleIn('Saveurs du Monde');
   protected readonly dessertRecipes = this.visibleIn('Desserts & Douceurs');
   protected readonly veggieRecipes = this.visibleIn('Végétarien');
+
+  protected focusCatalogue(): void {
+    const target = this.catalogueStart()?.nativeElement;
+    if (target === undefined) return;
+    // Saut immédiat, sans animation : respecte d'office prefers-reduced-motion.
+    target.scrollIntoView({ block: 'start' });
+    target.focus({ preventScroll: true });
+  }
 
   private visibleIn(category: RecipeCategory): Signal<readonly Recipe[]> {
     return computed(() => this.catalog.visibleRecipes().filter((r) => r.category === category));

@@ -11,11 +11,18 @@ describe('foundLabel', () => {
   });
 });
 
+const SESSIONS = ['loading', 'anonymous', 'authenticated'] as const;
+
 describe('catalogView', () => {
-  it.each([
+  const sessionFreeCases = [
     {
       cas: 'le catalogue est indisponible, même affiné',
       state: { catalogue: 'unavailable', refined: true, visibleCount: 3 },
+      kind: 'unavailable',
+    },
+    {
+      cas: 'le catalogue est indisponible sans affinage',
+      state: { catalogue: 'unavailable', refined: false, visibleCount: 0 },
       kind: 'unavailable',
     },
     {
@@ -26,6 +33,11 @@ describe('catalogView', () => {
     {
       cas: 'la vue est affinée sur un catalogue vide',
       state: { catalogue: 'empty', refined: true, visibleCount: 0 },
+      kind: 'results',
+    },
+    {
+      cas: 'la vue est affinée sur des recettes visibles',
+      state: { catalogue: 'ready', refined: true, visibleCount: 4 },
       kind: 'results',
     },
     {
@@ -43,18 +55,35 @@ describe('catalogView', () => {
       state: { catalogue: 'ready', refined: false, visibleCount: 0 },
       kind: 'results',
     },
-    {
-      cas: 'des recettes restent visibles sans affinage',
-      state: { catalogue: 'ready', refined: false, visibleCount: 1 },
-      kind: 'home',
-    },
-  ] as const)('choisit « $kind » quand $cas', ({ state, kind }) => {
-    expect(catalogView(state)).toEqual({ kind });
+  ] as const;
+
+  it.each(
+    sessionFreeCases.flatMap((example) => SESSIONS.map((session) => ({ ...example, session }))),
+  )('choisit « $kind » quand $cas, session « $session »', ({ state, session, kind }) => {
+    expect(catalogView({ ...state, session })).toEqual({ kind });
   });
+
+  it.each([
+    { session: 'loading', label: 'loading', view: { kind: 'loading' } },
+    { session: 'anonymous', label: 'home / visitor', view: { kind: 'home', audience: 'visitor' } },
+    {
+      session: 'authenticated',
+      label: 'home / member',
+      view: { kind: 'home', audience: 'member' },
+    },
+  ] as const)(
+    'choisit « $label » quand des recettes restent visibles sans affinage, session « $session »',
+    ({ session, view }) => {
+      expect(catalogView({ catalogue: 'ready', refined: false, visibleCount: 1, session })).toEqual(
+        view,
+      );
+    },
+  );
 });
 
 describe('resultsAnnouncement', () => {
-  const view = (kind: CatalogView['kind']): CatalogView => ({ kind });
+  const view = (kind: Exclude<CatalogView['kind'], 'home'>): CatalogView => ({ kind });
+  const home: CatalogView = { kind: 'home', audience: 'visitor' };
 
   it.each([
     {
@@ -64,7 +93,7 @@ describe('resultsAnnouncement', () => {
     },
     {
       cas: 'compte les recettes visibles de l’accueil quand le profil filtre',
-      input: { view: view('home'), filtering: true, resultCount: 1, visibleCount: 4 },
+      input: { view: home, filtering: true, resultCount: 1, visibleCount: 4 },
       text: '4 recettes trouvées',
     },
     {
@@ -74,7 +103,7 @@ describe('resultsAnnouncement', () => {
     },
     {
       cas: 'reste vide sur l’accueil sans aucun filtre',
-      input: { view: view('home'), filtering: false, resultCount: 6, visibleCount: 6 },
+      input: { view: home, filtering: false, resultCount: 6, visibleCount: 6 },
       text: '',
     },
     {

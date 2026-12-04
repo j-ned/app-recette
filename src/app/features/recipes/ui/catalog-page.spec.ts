@@ -1,7 +1,7 @@
 import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router, provideRouter } from '@angular/router';
+import { NavigationStart, Router, provideRouter } from '@angular/router';
 import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import CatalogPage from './catalog-page';
@@ -151,8 +151,8 @@ describe('CatalogPage — catalogue indisponible', () => {
     expect(view.queryAllByText('Recette tronquée')).toEqual([]);
   });
 
-  it('recharge le catalogue quand le visiteur clique « Réessayer »', async () => {
-    const { view, answerList } = await openCatalog(networkFailure);
+  it('recharge le catalogue quand l’utilisateur clique « Réessayer »', async () => {
+    const { view, answerList } = await openCatalog(networkFailure, aSessionBody());
 
     await userEvent.click(view.getByRole('button', { name: 'Réessayer' }));
     await answerList(flushList(SERVED));
@@ -178,7 +178,7 @@ describe('CatalogPage — catalogue indisponible', () => {
   });
 
   it('affiche le catalogue quand le rechargement réussit après « Réessayer »', async () => {
-    const { view, answerList } = await openCatalog(networkFailure);
+    const { view, answerList } = await openCatalog(networkFailure, aSessionBody());
     const retry = view.getByRole('button', { name: 'Réessayer' });
 
     await userEvent.click(retry);
@@ -237,6 +237,12 @@ describe('CatalogPage — boutons « Ma liste »', () => {
     view
       .getAllByRole('button', { name: favoriteButtonName(title) })
       .map((button) => button.getAttribute('aria-pressed'));
+  const rowCardButtons = (view: View, title: string) =>
+    view
+      .getAllByRole('button', { name: favoriteButtonName(title) })
+      .filter((button) => button.closest('app-row-slider') !== null);
+  const rowCardStates = (view: View, title: string) =>
+    rowCardButtons(view, title).map((button) => button.getAttribute('aria-pressed'));
   const heroButtonOf = (view: View, title: string): HTMLElement => {
     const button = view.getAllByRole('button', { name: favoriteButtonName(title) }).at(0);
     if (button === undefined) throw new Error(`Aucun bouton « Ma liste » pour ${title}`);
@@ -251,16 +257,18 @@ describe('CatalogPage — boutons « Ma liste »', () => {
     localStorage.clear();
   });
 
-  it('ajoute la recette du héros à « Ma Liste » et toutes ses cartes l’indiquent', async () => {
+  it('ajoute une recette à « Ma Liste » depuis une carte de rangée et toutes ses cartes l’indiquent', async () => {
     const { view, fixture, httpMock } = await openCatalog(flushList([TATIN, CURRY]));
-    const before = pressedStates(view, 'Tarte Tatin');
+    const before = rowCardStates(view, 'Tarte Tatin');
+    const [firstCard] = rowCardButtons(view, 'Tarte Tatin');
+    if (firstCard === undefined) throw new Error('Aucune carte « Tarte Tatin »');
 
-    await userEvent.click(heroButtonOf(view, 'Tarte Tatin'));
+    await userEvent.click(firstCard);
     await fixture.whenStable();
 
-    expect(before).toEqual(['false', 'false', 'false']);
-    expect(pressedStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true', 'true']);
-    expect(pressedStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
+    expect(before).toEqual(['false', 'false']);
+    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true']);
+    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
     expect(view.getByRole('heading', { level: 2, name: MY_LIST })).toBeTruthy();
     expect(storedFavoriteIds()).toEqual(['tatin']);
     httpMock.verify();
@@ -269,16 +277,14 @@ describe('CatalogPage — boutons « Ma liste »', () => {
   it('retire la recette de « Ma Liste » depuis une carte et toutes ses cartes l’indiquent', async () => {
     localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(['tatin', 'curry']));
     const { view, fixture, httpMock } = await openCatalog(flushList([TATIN, CURRY]));
-    const lastCurryButton = view
-      .getAllByRole('button', { name: favoriteButtonName('Curry de légumes') })
-      .at(-1);
+    const lastCurryButton = rowCardButtons(view, 'Curry de légumes').at(-1);
     if (lastCurryButton === undefined) throw new Error('Aucune carte « Curry de légumes »');
 
     await userEvent.click(lastCurryButton);
     await fixture.whenStable();
 
-    expect(pressedStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
-    expect(pressedStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true', 'true']);
+    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
+    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true']);
     expect(storedFavoriteIds()).toEqual(['tatin']);
     httpMock.verify();
   });
@@ -389,7 +395,7 @@ describe('CatalogPage — un seul état du catalogue à la fois', () => {
     { cas: 'des recettes servies', reply: flushList(SERVED), state: 'rempli' },
     { cas: 'une panne réseau', reply: networkFailure, state: 'indisponible' },
   ])('montre seulement l’état « $state » après $cas', async ({ reply, state }) => {
-    const { view } = await openCatalog(reply);
+    const { view } = await openCatalog(reply, aSessionBody());
 
     expect(visibleStates(view, SERVED_TITLE)).toEqual([state]);
     expect(level1Titles(view)).toHaveLength(1);
@@ -496,7 +502,8 @@ describe('CatalogPage — sortie du chargement', () => {
 
   it('passe du chargement au catalogue rempli sans afficher l’écran vide entre les deux', async () => {
     const { view, root, httpMock, fixture } = await mountCatalog();
-    await answerSession(httpMock, null);
+    await answerSession(httpMock, aSessionBody());
+    await answerAccountFavorites(httpMock);
     TestBed.tick();
     const before = visibleStates(view, SERVED_TITLE);
     const recorder = addedTexts(root);
@@ -568,7 +575,6 @@ describe('CatalogPage — profil actif', () => {
 
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(PROFILE_CATALOGUE_FAVORITES));
   });
 
   afterEach(() => {
@@ -578,7 +584,11 @@ describe('CatalogPage — profil actif', () => {
   it('montre le catalogue complet, comme sans profil, pour « Chef de Famille »', async () => {
     storeActiveProfile('chef-family');
 
-    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const { view } = await openCatalog(
+      flushList(PROFILE_CATALOGUE),
+      aSessionBody(),
+      PROFILE_CATALOGUE_FAVORITES,
+    );
 
     expect(shownCatalogue(view)).toEqual({
       hero: ['Bœuf bourguignon'],
@@ -610,7 +620,11 @@ describe('CatalogPage — profil actif', () => {
   it('ne montre que des desserts dans la bannière, le Top 10 et les carrousels pour « Atelier Sucré »', async () => {
     storeActiveProfile('patissier');
 
-    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const { view } = await openCatalog(
+      flushList(PROFILE_CATALOGUE),
+      aSessionBody(),
+      PROFILE_CATALOGUE_FAVORITES,
+    );
 
     expect(shownCatalogue(view)).toEqual({
       hero: ['Tarte Tatin'],
@@ -622,6 +636,30 @@ describe('CatalogPage — profil actif', () => {
       ],
     });
   });
+
+  it.each([
+    {
+      profile: 'chef-family',
+      expected: ['Mousse au chocolat', 'Bœuf bourguignon', 'Curry vert'],
+    },
+    { profile: 'patissier', expected: ['Mousse au chocolat'] },
+  ])(
+    'filtre selon le profil « $profile » la « Ma Liste » du visiteur, lue sur l’appareil',
+    async ({ profile, expected }) => {
+      localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(PROFILE_CATALOGUE_FAVORITES));
+      storeActiveProfile(profile);
+
+      const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+
+      const myList = view.getByRole('heading', { level: 2, name: /^Ma Liste/ }).closest('section');
+      if (myList === null) throw new Error('Rangée « Ma Liste » sans section');
+      expect(
+        within(myList)
+          .getAllByRole('heading', { level: 3 })
+          .map((card) => card.textContent.trim()),
+      ).toEqual(expected);
+    },
+  );
 });
 
 describe('CatalogPage — pastille du profil, état vide et annonce', () => {
@@ -648,7 +686,7 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
   it('signale le profil filtrant par une pastille au-dessus de la bannière', async () => {
     storeActiveProfile('patissier');
 
-    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const { view } = await openCatalog(flushList(PROFILE_CATALOGUE), aSessionBody());
 
     const chip = view.getByText('Profil : Atelier Sucré');
     expect(view.getAllByRole('button', { name: REMOVE_PATISSIER })).toHaveLength(1);
@@ -657,7 +695,7 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
 
   it('remet « Chef de Famille », le mémorise et rend tout le catalogue depuis la pastille', async () => {
     storeActiveProfile('patissier');
-    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE));
+    const { view, fixture } = await openCatalog(flushList(PROFILE_CATALOGUE), aSessionBody());
 
     await userEvent.click(view.getByRole('button', { name: REMOVE_PATISSIER }));
     await fixture.whenStable();
@@ -705,7 +743,7 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
 
   it('remet « Chef de Famille » et rend l’accueil depuis le bouton de l’état vide', async () => {
     storeActiveProfile('patissier');
-    const { view, fixture } = await openCatalog(flushList(WITHOUT_DESSERTS));
+    const { view, fixture } = await openCatalog(flushList(WITHOUT_DESSERTS), aSessionBody());
     const fromEmptyState = view.getAllByRole('button', { name: REMOVE_PATISSIER }).at(-1);
     if (fromEmptyState === undefined) throw new Error('Aucun bouton du profil dans l’état vide');
 
@@ -784,11 +822,15 @@ describe('CatalogPage — critères de l’adresse', () => {
   const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
   const RESET = 'Réinitialiser les filtres';
 
-  const openCatalogAt = async (url: string, served: readonly object[] = CRITERIA_CATALOGUE) => {
+  const openCatalogAt = async (
+    url: string,
+    served: readonly object[] = CRITERIA_CATALOGUE,
+    sessionBody: object | null = null,
+  ) => {
     const mounted = await mountCatalog();
     const router = TestBed.inject(Router);
     await router.navigateByUrl(url);
-    await answerSession(mounted.httpMock, null);
+    await answerSession(mounted.httpMock, sessionBody);
     await mounted.answerList(flushList(served));
     return { ...mounted, router };
   };
@@ -832,7 +874,11 @@ describe('CatalogPage — critères de l’adresse', () => {
   });
 
   it('garde l’accueil et tout le catalogue pour une adresse aux critères invalides', async () => {
-    const { view } = await openCatalogAt('/?temps=25&difficulte=zz');
+    const { view } = await openCatalogAt(
+      '/?temps=25&difficulte=zz',
+      CRITERIA_CATALOGUE,
+      aSessionBody(),
+    );
 
     expect(level1Titles(view)).toEqual(['Salade de lentilles']);
     expect(new Set(cardTitles(view))).toEqual(
@@ -867,7 +913,11 @@ describe('CatalogPage — critères de l’adresse', () => {
 
   it('efface critères, onglet et recherche depuis l’état vide, garde le profil et vide l’adresse', async () => {
     storeActiveProfile('kids');
-    const { view, fixture, router } = await openCatalogAt('/?temps=15&difficulte=difficile');
+    const { view, fixture, router } = await openCatalogAt(
+      '/?temps=15&difficulte=difficile',
+      CRITERIA_CATALOGUE,
+      aSessionBody(),
+    );
     const recipes = TestBed.inject(RecipeService);
     recipes.setActiveCategory('Végétarien');
     recipes.setSearchQuery('lentilles');
@@ -885,7 +935,11 @@ describe('CatalogPage — critères de l’adresse', () => {
   });
 
   it('efface aussi les critères depuis « ✕ Réinitialiser les filtres » de l’en-tête', async () => {
-    const { view, fixture, router } = await openCatalogAt('/?vegetarien=1');
+    const { view, fixture, router } = await openCatalogAt(
+      '/?vegetarien=1',
+      CRITERIA_CATALOGUE,
+      aSessionBody(),
+    );
     TestBed.inject(RecipeService).setSearchQuery('gratin');
     await fixture.whenStable();
     const header = view.getByRole('button', { name: `✕ ${RESET}` });
@@ -1238,7 +1292,7 @@ describe('CatalogPage — score « Recommandé » dans la bannière et les carro
   });
 
   it('montre dans la bannière le score servi de la recette à l’affiche, et lui seul', async () => {
-    const { root, view } = await openCatalog(flushList([TATIN, TAJINE]));
+    const { root, view } = await openCatalog(flushList([TATIN, TAJINE]), aSessionBody());
 
     expect(level1Titles(view)).toEqual(['Tarte tatin']);
     expect(scoreIn(heroOf(root))).toEqual({
@@ -1248,7 +1302,7 @@ describe('CatalogPage — score « Recommandé » dans la bannière et les carro
   });
 
   it('montre « Nouveau » sans aucun pourcentage dans la bannière d’une recette sans assez de votes', async () => {
-    const { root, view } = await openCatalog(flushList([TAJINE, TATIN]));
+    const { root, view } = await openCatalog(flushList([TAJINE, TATIN]), aSessionBody());
 
     expect(level1Titles(view)).toEqual(['Tajine aux abricots']);
     expect(scoreIn(heroOf(root))).toEqual({
@@ -1278,7 +1332,7 @@ describe('CatalogPage — score « Recommandé » dans la bannière et les carro
   });
 
   it('ne présente aucune violation axe avec une bannière et des cartes notées et nouvelles', async () => {
-    const { root } = await openCatalog(flushList([TATIN, TAJINE]));
+    const { root } = await openCatalog(flushList([TATIN, TAJINE]), aSessionBody());
 
     const results = await axe.run(root, {
       runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] },
@@ -1320,7 +1374,7 @@ describe('CatalogPage — même score dans le carrousel et dans la fiche', () =>
       ],
     });
     const httpMock = TestBed.inject(HttpTestingController);
-    await answerSession(httpMock, null);
+    await answerSession(httpMock, aSessionBody());
     TestBed.tick();
     httpMock.expectOne(LIST).flush([TATIN]);
     await answerAccountFavorites(httpMock, []);
@@ -1357,6 +1411,262 @@ describe('CatalogPage — même score dans le carrousel et dans la fiche', () =>
     expect({ carrousel: spokenIn(catalog), fiche: spokenIn(fiche) }).toEqual({
       carrousel: ['80% Recommandé', '80% Recommandé', '80% Recommandé'],
       fiche: ['80% Recommandé'],
+    });
+  });
+});
+
+describe('CatalogPage — accueil du visiteur', () => {
+  const HERO_TITLE = 'Les recettes de votre famille méritent mieux qu’un carnet qui jaunit.';
+  const HERO_SUBTITLE =
+    'Importez une recette depuis un lien, partagez-la avec vos proches dans un groupe privé, et ne demandez plus jamais « tu mettais combien de beurre déjà ? ».';
+  const SIGN_UP_ACTION = 'Créer mon carnet de famille — c’est gratuit';
+  const EXPLORE_ACTION = 'Explorer les recettes';
+  const ARGUMENTS = [
+    'Importez en un clic une recette trouvée sur un site.',
+    'Invitez votre famille par un simple lien, dans un groupe privé.',
+    'Vos recettes restent les vôtres : compte supprimable à tout moment.',
+  ];
+  const CATALOGUE_TARGET = 'Recettes du catalogue';
+  const TOP_10_ROW = /^Top 10 des recettes aujourd'hui/;
+  const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+  const spacedText = (element: Element) => element.textContent.replace(/\s+/g, ' ').trim();
+  const precedes = (first: Element, second: Element): boolean =>
+    (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const heroRegions = (view: CatalogView) => view.queryAllByRole('region', { name: HERO_TITLE });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('présente au visiteur une région nommée par son titre, seul titre de niveau 1 de la page', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    const [hero] = heroRegions(view);
+    if (hero === undefined) throw new Error('Aucune région d’accueil du visiteur');
+    expect(hero.tagName).toBe('SECTION');
+    expect(within(hero).getByRole('heading', { level: 1, name: HERO_TITLE })).toBeTruthy();
+    expect(level1Titles(view)).toEqual([HERO_TITLE]);
+  });
+
+  it('dit au visiteur la promesse, les deux actions et les trois arguments, dans cet ordre', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    const hero = within(view.getByRole('region', { name: HERO_TITLE }));
+    const title = hero.getByRole('heading', { level: 1, name: HERO_TITLE });
+    const subtitle = hero.getByText(/^Importez une recette depuis un lien/);
+    const actions = [
+      hero.getByRole('link', { name: SIGN_UP_ACTION }),
+      hero.getByRole('link', { name: EXPLORE_ACTION }),
+    ];
+    const reasons = ARGUMENTS.map((reason) => hero.getByText(reason));
+
+    expect(spacedText(subtitle)).toBe(HERO_SUBTITLE);
+    expect(actions.map(spacedText)).toEqual([SIGN_UP_ACTION, EXPLORE_ACTION]);
+    expect(reasons.map(spacedText)).toEqual(ARGUMENTS);
+    const ordered = [title, subtitle, ...actions, ...reasons];
+    const inDocumentOrder = [...ordered].sort((first, second) =>
+      precedes(first, second) ? -1 : 1,
+    );
+    expect(inDocumentOrder.map((element) => ordered.indexOf(element))).toEqual([
+      0, 1, 2, 3, 4, 5, 6,
+    ]);
+  });
+
+  it('montre au visiteur les rangées du catalogue sous l’accueil', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    const hero = view.getByRole('region', { name: HERO_TITLE });
+    const topRow = view.getByRole('heading', { level: 2, name: TOP_10_ROW });
+
+    expect(precedes(hero, topRow)).toBe(true);
+    expect(
+      view.getAllByRole('heading', { level: 3, name: new RegExp(`^${SERVED_TITLE}`) }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('montre à l’utilisateur connecté la bannière de recette, sans l’accueil du visiteur', async () => {
+    const { view } = await openCatalog(flushList(SERVED), aSessionBody());
+
+    expect(level1Titles(view)).toEqual([SERVED_TITLE]);
+    expect(heroRegions(view)).toEqual([]);
+    expect(view.queryAllByRole('heading', { name: CATALOGUE_TARGET })).toEqual([]);
+  });
+
+  it('reste sur le chargement tant que la session est inconnue, puis montre l’accueil du visiteur', async () => {
+    const { view, httpMock, answerList } = await mountCatalog();
+    TestBed.tick();
+    const whileUnknown = {
+      loading: view.queryAllByText(LOADING_STATUS).length,
+      titles: level1Titles(view),
+      heroes: heroRegions(view).length,
+    };
+
+    await answerSession(httpMock, null);
+    await answerList(flushList(SERVED));
+
+    expect(whileUnknown).toEqual({ loading: 1, titles: [], heroes: 0 });
+    expect(level1Titles(view)).toEqual([HERO_TITLE]);
+  });
+
+  it('ne montre à aucun moment l’accueil du visiteur à l’utilisateur connecté qui arrive', async () => {
+    const { view, root, httpMock, answerList } = await mountCatalog();
+    const added: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) added.push(node.textContent ?? '');
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    TestBed.tick();
+
+    await answerSession(httpMock, aSessionBody());
+    await answerList(flushList(SERVED));
+    for (const record of observer.takeRecords()) {
+      for (const node of record.addedNodes) added.push(node.textContent ?? '');
+    }
+    observer.disconnect();
+
+    expect(added.filter((text) => text.includes(HERO_TITLE))).toEqual([]);
+    expect(level1Titles(view)).toEqual([SERVED_TITLE]);
+  });
+
+  it('montre au visiteur les résultats d’une recherche, sans l’accueil', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+
+    TestBed.inject(RecipeService).setSearchQuery('risotto');
+    await fixture.whenStable();
+
+    expect(view.getAllByRole('heading', { level: 1 }).map(spacedText)).toEqual([
+      'Résultats pour « risotto »',
+    ]);
+    expect(heroRegions(view)).toEqual([]);
+  });
+
+  it('ne présente aucune violation axe sur l’accueil du visiteur', async () => {
+    const { root, view } = await openCatalog(flushList(SERVED));
+
+    const results = await axe.run(root, {
+      runOnly: { type: 'tag', values: WCAG_22_AA },
+      // jsdom ne calcule pas le contraste : règle vérifiée au navigateur.
+      rules: { 'color-contrast': { enabled: false } },
+    });
+
+    expect(heroRegions(view)).toHaveLength(1);
+    expect(
+      results.violations.map(
+        (v) => `${v.id} : ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      ),
+    ).toEqual([]);
+  });
+
+  it('envoie le visiteur s’inscrire avec un retour vers ses groupes', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    const hero = within(view.getByRole('region', { name: HERO_TITLE }));
+
+    expect(hero.getByRole('link', { name: SIGN_UP_ACTION }).getAttribute('href')).toBe(
+      '/inscription?returnUrl=%2Fgroupes',
+    );
+  });
+
+  describe('« Explorer les recettes »', () => {
+    const FIRST_ROW = /^Tendances actuelles sur RecetteFlix/;
+    let startHref = '';
+
+    const describeElement = (element: Element | null) =>
+      element === null ? 'aucun' : `${element.tagName} ${spacedText(element)}`;
+
+    beforeEach(() => {
+      startHref = location.href;
+    });
+
+    afterEach(() => {
+      history.replaceState(null, '', startHref);
+    });
+
+    it.each([
+      {
+        geste: 'au clic',
+        activate: async (link: HTMLElement) => {
+          await userEvent.click(link);
+        },
+      },
+      {
+        geste: 'à la touche Entrée',
+        activate: async (link: HTMLElement) => {
+          link.focus();
+          await userEvent.keyboard('{Enter}');
+        },
+      },
+    ])(
+      'amène le focus sur « Recettes du catalogue » $geste, sans quitter la page',
+      async ({ activate }) => {
+        const { view } = await openCatalog(flushList(SERVED));
+        const router = TestBed.inject(Router);
+        const started: string[] = [];
+        const subscription = router.events.subscribe((event) => {
+          if (event instanceof NavigationStart) started.push(event.url);
+        });
+        const link = within(view.getByRole('region', { name: HERO_TITLE })).getByRole('link', {
+          name: EXPLORE_ACTION,
+        });
+
+        await activate(link);
+        subscription.unsubscribe();
+
+        expect({
+          focused: describeElement(document.activeElement),
+          url: router.url,
+          started,
+          href: location.href,
+          linkText: spacedText(link),
+        }).toEqual({
+          focused: `H2 ${CATALOGUE_TARGET}`,
+          url: '/',
+          started: [],
+          href: startHref,
+          linkText: EXPLORE_ACTION,
+        });
+        expect(document.activeElement).toBe(
+          view.getByRole('heading', { level: 2, name: CATALOGUE_TARGET }),
+        );
+        expect(view.getByRole('link', { name: EXPLORE_ACTION })).toBe(link);
+      },
+    );
+
+    it.each(['ctrlKey', 'metaKey', 'shiftKey', 'altKey'] as const)(
+      'laisse au navigateur le clic avec %s, pour ouvrir le lien ailleurs',
+      async (modifier) => {
+        const { view } = await openCatalog(flushList(SERVED));
+        const link = within(view.getByRole('region', { name: HERO_TITLE })).getByRole('link', {
+          name: EXPLORE_ACTION,
+        });
+        const click = new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          [modifier]: true,
+        });
+
+        const target = view.getByRole('heading', { level: 2, name: CATALOGUE_TARGET });
+
+        link.dispatchEvent(click);
+
+        expect({
+          prevented: click.defaultPrevented,
+          targetFocused: document.activeElement === target,
+        }).toEqual({ prevented: false, targetFocused: false });
+      },
+    );
+
+    it('place « Recettes du catalogue » entre l’accueil et la première rangée', async () => {
+      const { view } = await openCatalog(flushList(SERVED));
+
+      const hero = view.getByRole('region', { name: HERO_TITLE });
+      const target = view.getByRole('heading', { level: 2, name: CATALOGUE_TARGET });
+      const firstRow = view.getByRole('heading', { level: 2, name: FIRST_ROW });
+
+      expect([precedes(hero, target), precedes(target, firstRow)]).toEqual([true, true]);
     });
   });
 });

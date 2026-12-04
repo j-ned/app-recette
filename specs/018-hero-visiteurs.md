@@ -114,7 +114,7 @@ Contraintes de rédaction :
   - axe ne relève aucune violation sur le composant.
 - **CA10 — Métadonnées** : le `<title>` et la meta description de `src/index.html` portent la même
   promesse que le hero et ne citent plus Netflix. Texte proposé :
-  - titre : « RecetteFlix — Les recettes de votre famille, au même endroit » ;
+  - titre : « RecetteFlix | Les recettes de votre famille, au même endroit » ;
   - description : « Rassemblez les recettes de votre famille, importez-les depuis un lien et
     partagez-les avec vos proches dans un groupe privé. Gratuit. »
 - **CA11 — Non-régression** : bannière de recette, rangées, favoris locaux du visiteur

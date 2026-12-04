@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.spec.json && tsc --noEmit -p tsconfig.server.json",
     "test:server": "vitest run --config vitest.server.config.ts",
+    "test:server:durations": "vitest run --config vitest.server.config.ts --reporter=default --reporter=json --outputFile.json=node_modules/.cache/vitest-server-report.json && tsx scripts/record-server-test-durations.mts node_modules/.cache/vitest-server-report.json",
     "test:server:quick": "vitest run --config vitest.server.config.ts --exclude server/db/migrations.spec.ts -t '^(?!.*Postgres).*$'",
     "check": "pnpm icons:check && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm test:server && pnpm build && pnpm check:vercel-function",
     "check:quick": "pnpm icons:check && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm test:server:quick && pnpm build && pnpm check:vercel-function",

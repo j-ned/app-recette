@@ -1,6 +1,7 @@
 import { Component, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { SessionStore } from '../../auth/session.store';
+import { PRIMARY_ACTION_CLASS, SECONDARY_ACTION_CLASS } from './action-classes';
 
 @Component({
   selector: 'app-empty-catalogue',
@@ -45,8 +46,6 @@ export class EmptyCatalogue {
   readonly session = input.required<ReturnType<SessionStore['state']>['status']>();
 
   protected readonly publishReturn = { returnUrl: '/recettes/nouvelle' } as const;
-  protected readonly primaryAction =
-    'inline-flex items-center justify-center bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
-  protected readonly secondaryAction =
-    'inline-flex items-center justify-center border border-zinc-500 hover:border-white text-white font-bold px-5 py-2.5 rounded-lg text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
+  protected readonly primaryAction = PRIMARY_ACTION_CLASS;
+  protected readonly secondaryAction = SECONDARY_ACTION_CLASS;
 }

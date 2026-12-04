@@ -206,7 +206,7 @@ describe('Icônes de l’application — la variante pleine marque l’état act
   });
 
   it('remplit l’icône de lecture des boutons qui lancent le mode cuisine', async () => {
-    const { hero, modal, rowButtons, openHeroDetail } = await openCatalogue(null);
+    const { hero, modal, rowButtons, openHeroDetail } = await openCatalogue([]);
     await openHeroDetail();
     const rowPlayButtons = rowButtons('Cuisiner');
 

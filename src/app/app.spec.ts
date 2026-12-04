@@ -171,7 +171,7 @@ describe('App — shell routé', () => {
   );
 
   it('affiche le catalogue dans la région principale sur /', async () => {
-    const { view } = await startAppAt('/');
+    const { view } = await startAppAt('/', aSessionBody());
 
     const main = view.getByRole('main');
     expect(within(main).getByRole('heading', { level: 1, name: heroTitle })).toBeTruthy();
@@ -658,6 +658,33 @@ describe('App — un visiteur qui veut ajouter une recette', () => {
   });
 });
 
+describe('App — un visiteur qui crée son carnet de famille', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('ouvre l’inscription depuis l’accueil, en gardant le retour vers les groupes jusqu’à la connexion', async () => {
+    const { router, view } = await startAppAt('/');
+
+    await userEvent.click(
+      within(view.getByRole('main')).getByRole('link', {
+        name: 'Créer mon carnet de famille — c’est gratuit',
+      }),
+    );
+    const main = within(view.getByRole('main'));
+    await main.findByRole('heading', { level: 1, name: 'Créer un compte' });
+
+    expect({
+      url: router.url,
+      signIn: main.getByRole('link', { name: 'Se connecter' }).getAttribute('href'),
+    }).toEqual({
+      url: '/inscription?returnUrl=%2Fgroupes',
+      signIn: '/connexion?returnUrl=%2Fgroupes',
+    });
+  });
+});
+
 describe('App — écrans d’authentification pour un utilisateur connecté', () => {
   afterEach(() => {
     localStorage.clear();
@@ -940,7 +967,11 @@ describe('App — critères du catalogue portés par l’adresse', () => {
   });
 
   it('montre le catalogue non filtré pour des critères invalides', async () => {
-    const { root } = await startAppAt('/?temps=25&difficulte=zz', null, CRITERIA_CATALOGUE);
+    const { root } = await startAppAt(
+      '/?temps=25&difficulte=zz',
+      aSessionBody(),
+      CRITERIA_CATALOGUE,
+    );
 
     expect(headingsIn(root, 1)).toEqual(['Salade de lentilles']);
     expect(new Set(headingsIn(root, 3))).toEqual(

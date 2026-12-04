@@ -87,8 +87,11 @@ const withConversations = <T extends Awaited<ReturnType<typeof startAccountApp>>
   const items = () => section().queryAllByRole('listitem');
   const links = () => items().map((item) => within(item).getByRole('link'));
   // Rang de la ligne qui porte chaque nom, -1 si aucune.
-  const rowsOf = (names: readonly string[]) =>
-    names.map((name) => items().findIndex((item) => within(item).queryByText(name) !== null));
+  // Une requête par rôle par appel, pas une par nom : sur 40 lignes, la répéter coûte des secondes.
+  const rowsOf = (names: readonly string[]) => {
+    const rows = items();
+    return names.map((name) => rows.findIndex((item) => within(item).queryByText(name) !== null));
+  };
   const more = () => section().queryByRole('button', { name: MORE });
   const nextRequest = (cursor: string) => app.pending(isConversationsRead(cursor));
   const loadMore = async (cursor: string) => {

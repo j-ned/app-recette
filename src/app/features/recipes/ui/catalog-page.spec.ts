@@ -1419,7 +1419,7 @@ describe('CatalogPage — accueil du visiteur', () => {
   const HERO_TITLE = 'Les recettes de votre famille méritent mieux qu’un carnet qui jaunit.';
   const HERO_SUBTITLE =
     'Importez une recette depuis un lien, partagez-la avec vos proches dans un groupe privé, et ne demandez plus jamais « tu mettais combien de beurre déjà ? ».';
-  const SIGN_UP_ACTION = 'Créer mon carnet de famille — c’est gratuit';
+  const SIGN_UP_ACTION = 'Créer mon carnet de famille';
   const EXPLORE_ACTION = 'Explorer les recettes';
   const ARGUMENTS = [
     'Importez en un clic une recette trouvée sur un site.',

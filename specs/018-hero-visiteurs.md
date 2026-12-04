@@ -65,7 +65,7 @@ Vouvoiement, comme le reste de l'interface.
 > **Sous-titre** : Importez une recette depuis un lien, partagez-la avec vos proches dans un
 > groupe privé, et ne demandez plus jamais « tu mettais combien de beurre déjà ? ».
 >
-> **Action principale** : Créer mon carnet de famille — c'est gratuit
+> **Action principale** : Créer mon carnet de famille
 >
 > **Action secondaire** : Explorer les recettes
 >
@@ -271,7 +271,7 @@ chaînes telles quelles) :
 - sous-titre : « Importez une recette depuis un lien, partagez-la avec vos proches dans un groupe
   privé, et ne demandez plus jamais « tu mettais combien de beurre déjà ? ». » (guillemets
   français avec espaces insécables, comme dans la spec)
-- action principale : « Créer mon carnet de famille — c’est gratuit »
+- action principale : « Créer mon carnet de famille »
 - action secondaire : « Explorer les recettes »
 - arguments : les trois lignes de la Description, apostrophes en `’`.
 - cible du focus : `h2` « Recettes du catalogue ».
@@ -375,10 +375,10 @@ confirme la liste exhaustive par une exécution (les tests rouges après T1 sans
   statut de chargement, ni hero ni bannière, puis réponse `null` → hero ; filtre affiné visiteur →
   résultats sans hero ; axe sans violation sur l'accueil visiteur. Refactor sous vert : extraction
   de `action-classes.ts` et consommation par `EmptyCatalogue`.
-- **Tranche 2 — retour après inscription** : le lien « Créer mon carnet de famille — c’est
-  gratuit » a pour `href` `/inscription?returnUrl=%2Fgroupes` ; dans `app.spec.ts`, le clic mène
-  à la page d'inscription (titre de la page) et son lien « Se connecter » conserve
-  `returnUrl=%2Fgroupes`. Rouge si T1 a rendu un lien sans retour.
+- **Tranche 2 — retour après inscription** : le lien « Créer mon carnet de famille » a pour
+  `href` `/inscription?returnUrl=%2Fgroupes` ; dans `app.spec.ts`, le clic mène à la page
+  d'inscription (titre de la page) et son lien « Se connecter » conserve `returnUrl=%2Fgroupes`.
+  Rouge si T1 a rendu un lien sans retour.
 - **Tranche 3 — « Explorer les recettes » amène au catalogue, le focus suit** : clic souris et
   Entrée au clavier → `document.activeElement` est le `h2` « Recettes du catalogue » ;
   `router.url` reste `/`, aucune navigation (pas de `NavigationStart` observé), le lien a toujours
@@ -520,7 +520,7 @@ vert relancé seul (34 / 34) et vert dans le run complet suivant. Les trois fich
   `h1` de ce nom dedans, `level1Titles` = `[ce titre]` (donc pas de bannière).
 - `dit au visiteur la promesse, les deux actions et les trois arguments, dans cet ordre` —
   sous-titre au texte exact (blancs normalisés : espace simple ou insécable acceptés, la spec et le
-  plan divergeant sur ce point), liens « Créer mon carnet de famille — c’est gratuit » et
+  plan divergeant sur ce point), liens « Créer mon carnet de famille » et
   « Explorer les recettes » (nom et texte visible), les trois arguments exacts, ordre du document
   titre → sous-titre → actions → arguments (§ 6). Les `href` relèvent des tranches 2 et 3.
 - `montre au visiteur les rangées du catalogue sous l’accueil` — la région précède la rangée
@@ -583,7 +583,7 @@ Tous les tests de cette tranche échouent à ce stade (RED confirmé via la comm
 
 - `catalog-page.spec.ts`, bloc « accueil du visiteur » : `envoie le visiteur s’inscrire avec un
 retour vers ses groupes` — visiteur, catalogue servi ; dans la région du hero, le lien « Créer
-  mon carnet de famille — c’est gratuit » a pour `href` exact `/inscription?returnUrl=%2Fgroupes`.
+  mon carnet de famille » a pour `href` exact `/inscription?returnUrl=%2Fgroupes`.
 - `app.spec.ts`, bloc « App — un visiteur qui crée son carnet de famille » : `ouvre l’inscription
 depuis l’accueil, en gardant le retour vers les groupes jusqu’à la connexion` — `startAppAt('/')`
   visiteur, clic sur le lien dans `main`, attente du `h1` « Créer un compte » ; puis `router.url`

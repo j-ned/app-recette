@@ -34,7 +34,7 @@ import { PRIMARY_ACTION_CLASS, SECONDARY_ACTION_CLASS } from './action-classes';
         </p>
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
           <a routerLink="/inscription" [queryParams]="signUpReturn" [class]="primaryAction">
-            Créer mon carnet de famille — c’est gratuit
+            Créer mon carnet de famille
           </a>
           <a href="#catalogue" (click)="exploreCatalogue($event)" [class]="secondaryAction">
             Explorer les recettes

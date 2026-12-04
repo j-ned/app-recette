@@ -669,7 +669,7 @@ describe('App — un visiteur qui crée son carnet de famille', () => {
 
     await userEvent.click(
       within(view.getByRole('main')).getByRole('link', {
-        name: 'Créer mon carnet de famille — c’est gratuit',
+        name: 'Créer mon carnet de famille',
       }),
     );
     const main = within(view.getByRole('main'));

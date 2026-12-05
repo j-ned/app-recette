@@ -55,18 +55,6 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
                 class="flex-shrink-0 group/card relative rounded-md overflow-hidden bg-zinc-900 border border-zinc-800/80 transition-all duration-300 hover:scale-105 hover:z-30 hover:shadow-2xl hover:shadow-black/80 hover:border-zinc-600 flex flex-col cursor-pointer"
                 [class]="isTop10() ? 'w-56 sm:w-64 md:w-72' : 'w-48 sm:w-56 md:w-64'"
               >
-                <!-- Numéro Top 10 géant si activé -->
-                @if (isTop10()) {
-                  <div class="absolute -bottom-2 -left-2 z-20 pointer-events-none select-none">
-                    <span
-                      class="text-7xl sm:text-8xl md:text-9xl font-black text-black leading-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]"
-                      style="-webkit-text-stroke: 3px #595959;"
-                    >
-                      {{ i + 1 }}
-                    </span>
-                  </div>
-                }
-
                 <!-- Image de la recette -->
                 <div class="relative w-full aspect-16/10 overflow-hidden bg-zinc-800">
                   <img
@@ -80,6 +68,16 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
                     class="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent"
                   ></div>
 
+                  <!-- Numéro Top 10 : confiné à l'image pour ne jamais recouvrir le titre -->
+                  @if (isTop10()) {
+                    <span
+                      class="absolute bottom-0 left-2 z-10 pointer-events-none select-none text-6xl sm:text-7xl md:text-8xl font-black text-black leading-[0.8] drop-shadow-[0_4px_8px_rgba(0,0,0,0.9)]"
+                      style="-webkit-text-stroke: 3px #595959;"
+                    >
+                      {{ i + 1 }}
+                    </span>
+                  }
+
                   <!-- Badge Catégorie -->
                   <div class="absolute top-2 left-2 z-10">
                     <span
@@ -90,7 +88,12 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
                   </div>
 
                   @if (recipe.hiddenAt) {
-                    <app-hidden-notice variant="badge" class="absolute bottom-2 left-2 z-10" />
+                    <app-hidden-notice
+                      variant="badge"
+                      class="absolute bottom-2 z-10"
+                      [class.left-2]="!isTop10()"
+                      [class.right-2]="isTop10()"
+                    />
                   }
 
                   <!-- Bouton Favori rapide -->
@@ -109,10 +112,7 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
                 </div>
 
                 <!-- Informations sous l'image -->
-                <div
-                  class="p-3 flex-1 flex flex-col justify-between space-y-2"
-                  [class.pl-12]="isTop10()"
-                >
+                <div class="p-3 flex-1 flex flex-col justify-between space-y-2">
                   <div>
                     <h3
                       class="text-sm font-bold text-white group-hover/card:text-red-400 transition-colors"

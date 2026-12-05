@@ -5,6 +5,7 @@ import { RecipeDetailModalComponent } from './components/recipe-detail-modal/rec
 import { CookingModeComponent } from './components/cooking-mode/cooking-mode';
 import { ConfirmDialog } from './shared/ui/dialog/confirm-dialog';
 import { ToastStack } from './shared/ui/toasts/toast-stack';
+import { SiteFooter } from './components/site-footer/site-footer';
 
 @Component({
   selector: 'app-root',
@@ -15,6 +16,7 @@ import { ToastStack } from './shared/ui/toasts/toast-stack';
     CookingModeComponent,
     ToastStack,
     ConfirmDialog,
+    SiteFooter,
   ],
   templateUrl: './app.html',
 })

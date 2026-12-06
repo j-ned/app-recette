@@ -6,7 +6,7 @@ import { createDatabase } from '../server/db/client.js';
 import { createDrizzleGroupStore } from '../server/db/drizzle-group-store.js';
 import { createDrizzleMessageStore } from '../server/db/drizzle-message-store.js';
 import { groups, users } from '../server/db/schema.js';
-import { neonTransactions } from '../server/db/transactions.js';
+import { poolTransactions } from '../server/db/transactions.js';
 import type { GroupId, GroupMemberIdentity } from '../server/groups/group-store.js';
 import { newInvitationToken } from '../server/groups/invitation-token.js';
 
@@ -29,7 +29,7 @@ const redacted = (error: unknown): string => {
 };
 
 const db = createDatabase(databaseUrl);
-const groupStore = createDrizzleGroupStore(db, neonTransactions(databaseUrl));
+const groupStore = createDrizzleGroupStore(db, poolTransactions(db));
 const messages = createDrizzleMessageStore(db);
 
 const runPrefix = `smoke-messages-${randomUUID()}`;
@@ -148,5 +148,7 @@ try {
   } catch (error) {
     console.error(`Nettoyage incomplet : ${redacted(error)}`);
     process.exitCode = 1;
+  } finally {
+    await db.$client.end();
   }
 }

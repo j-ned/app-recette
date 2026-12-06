@@ -104,7 +104,8 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 }
 
 /**
- * IP client derrière un proxy de confiance (Vercel écrase X-Forwarded-For) ; à n'utiliser
+ * IP client derrière un proxy de confiance qui écrase X-Forwarded-For (Caddy par défaut, nginx avec
+ * `$remote_addr`) ; à n'utiliser
  * que derrière un tel proxy, sinon l'en-tête est falsifiable par le client.
  */
 export function forwardedClientIp(c: Context): string {

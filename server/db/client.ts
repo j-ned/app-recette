@@ -1,9 +1,15 @@
-import { neon } from '@neondatabase/serverless';
-import { drizzle } from 'drizzle-orm/neon-http';
-import type { AppDatabase } from './drizzle-store.js';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
 import * as schema from './schema.js';
 
-/** Driver HTTP Neon : adapté au serverless (pas de pool à maintenir entre invocations). */
-export function createDatabase(databaseUrl: string): AppDatabase {
-  return drizzle({ client: neon(databaseUrl), schema });
+export type PostgresDatabase = NodePgDatabase<typeof schema> & { readonly $client: Pool };
+
+/** Pool partagé par le processus : requêtes simples et transactions interactives sur le même Postgres. */
+export function createDatabase(databaseUrl: string): PostgresDatabase {
+  const pool = new Pool({ connectionString: databaseUrl });
+  // Sans écouteur, un client inactif coupé par le serveur lèverait une erreur qui arrête le processus.
+  pool.on('error', (error: Error) => {
+    console.error('PostgreSQL : connexion inactive perdue', { message: error.message });
+  });
+  return drizzle({ client: pool, schema });
 }

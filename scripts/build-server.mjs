@@ -1,14 +1,20 @@
-// Build de la fonction Vercel : l'API en quelques fichiers ESM au lieu d'un fichier par module.
-// Sans bundle, Node lit à chaque démarrage à froid des centaines de fichiers de `node_modules`
-// (drizzle-orm, better-auth) : environ 1,1 s de chargement mesuré, contre 0,2 s bundlé.
+// Build du serveur de production : l'API, le site et les commandes d'exploitation en quelques
+// fichiers ESM. L'image Docker n'embarque ainsi ni `node_modules` ni TypeScript.
 import { rmSync } from 'node:fs';
 import { build } from 'esbuild';
 
-const outdir = 'api/_bundle';
+const outdir = 'dist/server';
 rmSync(outdir, { recursive: true, force: true });
 
 await build({
-  entryPoints: ['server/vercel/function.ts'],
+  entryPoints: {
+    index: 'server/index.ts',
+    migrate: 'server/db/migrate.ts',
+    seed: 'server/db/seed.ts',
+    'set-role': 'server/db/set-role.ts',
+    'purge-expired-messages': 'scripts/purge-expired-messages.mts',
+    'purge-rate-limits': 'scripts/purge-rate-limits.mts',
+  },
   outdir,
   outExtension: { '.js': '.mjs' },
   bundle: true,
@@ -19,6 +25,8 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
+  // Liaison native optionnelle de `pg`, jamais activée ici : `require` paresseux, non installé.
+  external: ['pg-native'],
   // Les dépendances CommonJS embarquées appellent `require`, absent d'un module ESM.
   banner: {
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",

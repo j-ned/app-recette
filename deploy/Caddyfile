@@ -1,0 +1,5 @@
+# HTTPS automatique (Let's Encrypt) pour APP_DOMAIN ; tout le trafic va à l'application.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

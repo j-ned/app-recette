@@ -48,9 +48,10 @@ describe('parseEnv', () => {
     );
   });
 
-  it('fait confiance au proxy sur Vercel, sauf désactivation explicite', () => {
-    expect(parseEnv({ VERCEL: '1' }).trustProxy).toBe(true);
-    expect(parseEnv({ VERCEL: '1', TRUST_PROXY: 'false' }).trustProxy).toBe(false);
+  it('ne fait confiance au proxy que sur déclaration explicite', () => {
+    expect(parseEnv({}).trustProxy).toBe(false);
+    expect(parseEnv({ VERCEL: '1' }).trustProxy).toBe(false);
+    expect(parseEnv({ TRUST_PROXY: 'false' }).trustProxy).toBe(false);
     expect(parseEnv({ TRUST_PROXY: 'true' }).trustProxy).toBe(true);
   });
 });
@@ -65,18 +66,18 @@ const EMAIL_FROM = 'RecetteFlix <noreply@recette.example>';
 const googleEnv = { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET };
 const resendEnv = { RESEND_API_KEY, EMAIL_FROM };
 
-const R2_ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
-const R2_SECRET_ACCESS_KEY = 'secret-r2-factice-0123456789abcdef';
+const S3_ENDPOINT = 'https://0123456789abcdef0123456789abcdef.eu.r2.cloudflarestorage.com';
+const S3_SECRET_ACCESS_KEY = 'secret-s3-factice-0123456789abcdef';
 
-const r2Env = {
-  R2_ACCOUNT_ID,
-  R2_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
-  R2_SECRET_ACCESS_KEY,
-  R2_BUCKET: 'recetteflix-photos',
-  R2_PUBLIC_BASE_URL: 'https://photos.nedellec-julien.fr',
+const s3Env = {
+  S3_ENDPOINT,
+  S3_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
+  S3_SECRET_ACCESS_KEY,
+  S3_BUCKET: 'recetteflix-photos',
+  S3_PUBLIC_BASE_URL: 'https://photos.nedellec-julien.fr',
 };
 
-const R2_GROUP = Object.keys(r2Env);
+const S3_GROUP = Object.keys(s3Env);
 
 const DATABASE_URL = 'postgresql://u:p@h/db';
 
@@ -89,16 +90,16 @@ const deployedWithoutR2 = {
   ...resendEnv,
 };
 
-const deployed = { ...deployedWithoutR2, ...r2Env };
+const deployed = { ...deployedWithoutR2, ...s3Env };
 
 const PRODUCTION = { NODE_ENV: 'production' };
-const PREVIEW = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
+const PREVIEW = { NODE_ENV: 'production', APP_STAGE: 'preview' };
 
 describe('parseEnv — authentification', () => {
   it.each([
     ['local', {}],
     ['production', { NODE_ENV: 'production', ...deployed }],
-    ['preview', { NODE_ENV: 'production', VERCEL_ENV: 'preview', ...deployed }],
+    ['preview', { NODE_ENV: 'production', APP_STAGE: 'preview', ...deployed }],
   ])('dérive l’étage %s', (stage, raw) => {
     expect(parseEnv(raw).stage).toBe(stage);
   });
@@ -112,7 +113,7 @@ describe('parseEnv — authentification', () => {
 
   describe.each([
     ['production', { NODE_ENV: 'production' }],
-    ['preview', { NODE_ENV: 'production', VERCEL_ENV: 'preview' }],
+    ['preview', { NODE_ENV: 'production', APP_STAGE: 'preview' }],
   ])('en %s', (_stage, stageEnv) => {
     it.each(['BETTER_AUTH_SECRET', 'BETTER_AUTH_URL'])('exige %s', (name) => {
       const raw = { ...deployed, ...stageEnv, [name]: undefined };
@@ -263,13 +264,12 @@ describe('.env.example', () => {
     expect(Object.keys(example)).toContain(name);
   });
 
-  it.each(R2_GROUP)('documente %s sans valeur', (name) => {
+  it.each(S3_GROUP)('documente %s sans valeur', (name) => {
     expect(example[name]).toBe('');
   });
 
-  it('documente R2_JURISDICTION en commentaire, sans la poser', () => {
-    expect(Object.keys(example)).not.toContain('R2_JURISDICTION');
-    expect(readFileSync('.env.example', 'utf8')).toMatch(/^#\s*R2_JURISDICTION=/m);
+  it.each(['R2_ACCOUNT_ID', 'R2_JURISDICTION'])('ne documente plus %s', (name) => {
+    expect(readFileSync('.env.example', 'utf8')).not.toContain(name);
   });
 
   it('démarre tel quel en local, sans Google ni Resend', () => {
@@ -281,59 +281,28 @@ describe('.env.example', () => {
   });
 });
 
-describe('parseEnv — déploiement Vercel', () => {
-  const deployedWithoutOrigins = Object.fromEntries(
-    Object.entries(deployed).filter(
-      ([name]) => name !== 'BETTER_AUTH_URL' && name !== 'ALLOWED_ORIGINS',
-    ),
-  );
-
-  it('reconnaît la production Vercel même sans NODE_ENV', () => {
-    expect(parseEnv({ ...deployed, VERCEL_ENV: 'production' }).stage).toBe('production');
+describe('parseEnv — étage déclaré', () => {
+  it('reconnaît la production déclarée même sans NODE_ENV', () => {
+    expect(parseEnv({ ...deployed, APP_STAGE: 'production' }).stage).toBe('production');
   });
 
-  it('traite `vercel dev` comme un étage local', () => {
-    expect(parseEnv({ VERCEL_ENV: 'development' }).stage).toBe('local');
+  it('garde l’étage local déclaré même avec NODE_ENV=production', () => {
+    expect(parseEnv({ NODE_ENV: 'production', APP_STAGE: 'local' }).stage).toBe('local');
   });
 
-  it('déduit en preview l’origine publique des URL de déploiement fournies par Vercel', () => {
-    const env = parseEnv({
-      ...PREVIEW,
-      ...deployedWithoutOrigins,
-      VERCEL_BRANCH_URL: 'app-recette-git-feat-x.vercel.app',
-      VERCEL_URL: 'app-recette-abc123.vercel.app',
-    });
-
-    expect(env.betterAuthUrl).toBe('https://app-recette-git-feat-x.vercel.app');
-    expect(env.allowedOrigins).toEqual([
-      'https://app-recette-git-feat-x.vercel.app',
-      'https://app-recette-abc123.vercel.app',
-    ]);
+  it('refuse un étage inconnu', () => {
+    expect(() => parseEnv({ APP_STAGE: 'staging' })).toThrow(/APP_STAGE/);
   });
 
-  it('garde en preview les origines déclarées explicitement', () => {
-    const env = parseEnv({
-      ...PREVIEW,
-      ...deployed,
-      VERCEL_BRANCH_URL: 'app-recette-git-feat-x.vercel.app',
-      VERCEL_URL: 'app-recette-abc123.vercel.app',
-    });
+  it('exige en preview les origines publiques, que plus aucun hébergeur ne déduit', () => {
+    const withoutOrigins = Object.fromEntries(
+      Object.entries(deployed).filter(
+        ([name]) => name !== 'BETTER_AUTH_URL' && name !== 'ALLOWED_ORIGINS',
+      ),
+    );
 
-    expect(env.betterAuthUrl).toBe('https://recette.example');
-    expect(env.allowedOrigins).toEqual(['https://recette.example']);
-  });
-
-  it('exige en preview une origine quand Vercel n’en fournit aucune', () => {
-    expect(() => parseEnv({ ...PREVIEW, ...deployedWithoutOrigins })).toThrow(/BETTER_AUTH_URL/);
-  });
-
-  it('ne déduit jamais l’origine de production des URL de déploiement', () => {
     expect(() =>
-      parseEnv({
-        ...PRODUCTION,
-        ...deployedWithoutOrigins,
-        VERCEL_URL: 'app-recette-abc123.vercel.app',
-      }),
+      parseEnv({ ...PREVIEW, ...withoutOrigins, VERCEL_URL: 'app-recette-abc123.vercel.app' }),
     ).toThrow(/BETTER_AUTH_URL/);
   });
 });
@@ -348,38 +317,31 @@ function refusalOf(raw: Record<string, string | undefined>): string {
   return expect.unreachable('configuration acceptée');
 }
 
-describe('parseEnv — photos sur R2', () => {
-  it('transmet le groupe R2 complet avec le point d’accès S3 du compte', () => {
-    expect(parseEnv(r2Env).r2).toEqual({
-      accountId: R2_ACCOUNT_ID,
+describe('parseEnv — photos sur stockage S3', () => {
+  it('transmet le groupe S3 complet avec le point d’accès tel que déclaré', () => {
+    expect(parseEnv(s3Env).r2).toEqual({
       accessKeyId: 'AKIDEXAMPLE0123',
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
+      secretAccessKey: S3_SECRET_ACCESS_KEY,
       bucket: 'recetteflix-photos',
       publicBaseUrl: 'https://photos.nedellec-julien.fr',
-      endpoint: `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+      endpoint: S3_ENDPOINT,
     });
-  });
-
-  it('dirige vers le point d’accès européen pour un bucket de juridiction UE', () => {
-    expect(parseEnv({ ...r2Env, R2_JURISDICTION: 'eu' }).r2?.endpoint).toBe(
-      `https://${R2_ACCOUNT_ID}.eu.r2.cloudflarestorage.com`,
-    );
   });
 
   it.each([
     ['local', {}],
     ['preview', { ...PREVIEW, ...deployedWithoutR2 }],
-  ])('démarre sans R2 en %s, envoi de photo indisponible', (_stage, raw) => {
+  ])('démarre sans stockage S3 en %s, envoi de photo indisponible', (_stage, raw) => {
     expect(parseEnv(raw).r2).toBeUndefined();
   });
 
   describe.each([
     ['NODE_ENV=production', PRODUCTION],
-    ['VERCEL_ENV=production', { VERCEL_ENV: 'production' }],
-  ])('en production (%s), sans R2', (_case, stageEnv) => {
+    ['APP_STAGE=production', { APP_STAGE: 'production' }],
+  ])('en production (%s), sans stockage S3', (_case, stageEnv) => {
     const raw = { ...stageEnv, ...deployedWithoutR2 };
 
-    it.each(R2_GROUP)('refuse de démarrer en citant %s', (name) => {
+    it.each(S3_GROUP)('refuse de démarrer en citant %s', (name) => {
       expect(() => parseEnv(raw)).toThrow(name);
     });
 
@@ -394,15 +356,15 @@ describe('parseEnv — photos sur R2', () => {
     });
   });
 
-  it('refuse en production un groupe R2 déclaré vide, en citant les cinq variables', () => {
-    const empty = Object.fromEntries(R2_GROUP.map((name) => [name, '']));
+  it('refuse en production un groupe S3 déclaré vide, en citant les cinq variables', () => {
+    const empty = Object.fromEntries(S3_GROUP.map((name) => [name, '']));
     const message = refusalOf({ ...PRODUCTION, ...deployedWithoutR2, ...empty });
 
-    expect(R2_GROUP.filter((name) => !message.includes(name))).toEqual([]);
+    expect(S3_GROUP.filter((name) => !message.includes(name))).toEqual([]);
   });
 
-  it('traite un groupe R2 déclaré vide comme absent', () => {
-    const empty = Object.fromEntries(R2_GROUP.map((name) => [name, '']));
+  it('traite un groupe S3 déclaré vide comme absent', () => {
+    const empty = Object.fromEntries(S3_GROUP.map((name) => [name, '']));
 
     expect(parseEnv(empty).r2).toBeUndefined();
   });
@@ -412,18 +374,18 @@ describe('parseEnv — photos sur R2', () => {
     ['preview', { ...PREVIEW, ...deployed }],
     ['production', { ...PRODUCTION, ...deployed }],
   ])('en %s, groupe incomplet', (_stage, stageEnv) => {
-    it.each(R2_GROUP)('lève en citant %s', (name) => {
-      const raw = { ...stageEnv, ...r2Env, [name]: undefined };
+    it.each(S3_GROUP)('lève en citant %s', (name) => {
+      const raw = { ...stageEnv, ...s3Env, [name]: undefined };
 
       expect(() => parseEnv(raw)).toThrow(name);
     });
   });
 
   it('ne cite pas la clé secrète quand le groupe est refusé', () => {
-    const raw = { ...r2Env, R2_BUCKET: undefined };
+    const raw = { ...s3Env, S3_BUCKET: undefined };
 
-    expect(() => parseEnv(raw)).toThrow(/R2_BUCKET/);
-    expect(() => parseEnv(raw)).not.toThrow(R2_SECRET_ACCESS_KEY);
+    expect(() => parseEnv(raw)).toThrow(/S3_BUCKET/);
+    expect(() => parseEnv(raw)).not.toThrow(S3_SECRET_ACCESS_KEY);
   });
 
   it.each([
@@ -434,32 +396,39 @@ describe('parseEnv — photos sur R2', () => {
     ['avec une requête', 'https://photos.nedellec-julien.fr?v=1'],
     ['qui n’est pas une URL', 'photos.nedellec-julien.fr'],
   ])('refuse une base publique %s', (_case, base) => {
-    expect(() => parseEnv({ ...r2Env, R2_PUBLIC_BASE_URL: base })).toThrow(/R2_PUBLIC_BASE_URL/);
+    expect(() => parseEnv({ ...s3Env, S3_PUBLIC_BASE_URL: base })).toThrow(/S3_PUBLIC_BASE_URL/);
   });
 
   it('accepte une base publique sous un chemin de l’application, sans barre finale', () => {
     expect(
-      parseEnv({ ...r2Env, R2_PUBLIC_BASE_URL: 'https://recetteflix.nedellec-julien.fr/photos' }).r2
+      parseEnv({ ...s3Env, S3_PUBLIC_BASE_URL: 'https://recetteflix.nedellec-julien.fr/photos' }).r2
         ?.publicBaseUrl,
     ).toBe('https://recetteflix.nedellec-julien.fr/photos');
   });
 
   it.each([
-    ['trop court', '0123456789abcdef'],
-    ['non hexadécimal', '0123456789abcdef0123456789abcdeg'],
-    ['en majuscules', '0123456789ABCDEF0123456789ABCDEF'],
-  ])('refuse un identifiant de compte %s', (_case, accountId) => {
-    expect(() => parseEnv({ ...r2Env, R2_ACCOUNT_ID: accountId })).toThrow(/R2_ACCOUNT_ID/);
+    ['en http', 'http://s3.nedellec-julien.fr'],
+    ['avec une barre finale', 'https://s3.nedellec-julien.fr/'],
+    ['sous un chemin', 'https://s3.nedellec-julien.fr/bucket'],
+    ['avec une requête', 'https://s3.nedellec-julien.fr?x=1'],
+    ['avec des identifiants', 'https://user:mdp@s3.nedellec-julien.fr'],
+    ['qui n’est pas une URL', 's3.nedellec-julien.fr'],
+  ])('refuse un point d’accès %s', (_case, endpoint) => {
+    expect(() => parseEnv({ ...s3Env, S3_ENDPOINT: endpoint })).toThrow(/S3_ENDPOINT/);
+  });
+
+  it('accepte le point d’accès d’un stockage S3 hors Cloudflare, avec un port', () => {
+    expect(
+      parseEnv({ ...s3Env, S3_ENDPOINT: 'https://minio.nedellec-julien.fr:9000' }).r2,
+    ).toMatchObject({
+      endpoint: 'https://minio.nedellec-julien.fr:9000',
+    });
   });
 
   it.each(['Recetteflix-Photos', 'ab', '-photos', 'photos-', 'photos_famille'])(
     'refuse le nom de bucket %j',
     (bucket) => {
-      expect(() => parseEnv({ ...r2Env, R2_BUCKET: bucket })).toThrow(/R2_BUCKET/);
+      expect(() => parseEnv({ ...s3Env, S3_BUCKET: bucket })).toThrow(/S3_BUCKET/);
     },
   );
-
-  it('refuse une juridiction autre que l’UE', () => {
-    expect(() => parseEnv({ ...r2Env, R2_JURISDICTION: 'fedramp' })).toThrow(/R2_JURISDICTION/);
-  });
 });

@@ -29,7 +29,8 @@ if (args.kind === 'refused') {
 
 // L'hôte seul : l'URL complète porte les identifiants de la base.
 console.info(`Base visée : ${new URL(databaseUrl).host}`);
-const outcome = await assignRole(createDatabase(databaseUrl), args);
+const db = createDatabase(databaseUrl);
+const outcome = await assignRole(db, args).finally(() => db.$client.end());
 switch (outcome.kind) {
   case 'updated':
     console.info(`Rôle ${args.role} attribué.`);

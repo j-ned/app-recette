@@ -25,7 +25,7 @@ CASCADE`), `purpose` (`recipe` | `avatar`), `content_type` (`image/webp` | `imag
 2. **Association = réclamation atomique** : `UPDATE … SET status='attached' WHERE id=$1 AND
 owner_id=$2 AND purpose=$3 AND status='pending' AND expires_at > $now RETURNING …` ; une
    seule requête, donc sûre sans transaction et contre deux associations concurrentes.
-3. **Photo hébergée ⇔ URL commençant par `R2_PUBLIC_BASE_URL/`**, classée par une fonction pure
+3. **Photo hébergée ⇔ URL commençant par `S3_PUBLIC_BASE_URL/`**, classée par une fonction pure
    (`classifyImageUrl`) ; toute autre URL est externe et suit le comportement actuel. Une URL
    hébergée dans `imageUrl` n'est acceptée que si elle est **inchangée** par rapport à la recette
    stockée, ou si elle désigne un envoi `pending` **du membre** pour l'usage `recipe` ; sinon 422.
@@ -56,7 +56,7 @@ owner_id=$2 AND purpose=$3 AND status='pending' AND expires_at > $now RETURNING 
   parcourir recettes ni profil.
 - Contrat `imageUrl` inchangé (`z.url`), aucune migration des recettes, aucun changement front
   pour l'affichage.
-- Changer `R2_PUBLIC_BASE_URL` après coup fait passer les anciennes photos pour externes : elles
+- Changer `S3_PUBLIC_BASE_URL` après coup fait passer les anciennes photos pour externes : elles
   ne seraient plus supprimées avec leur recette (elles le restent avec le compte, via
   l'inventaire). Le domaine public est donc à considérer comme définitif.
 - Résidu accepté : objet définitif dont la suppression a échoué (décision 5), rattrapé à

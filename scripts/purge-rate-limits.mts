@@ -6,10 +6,11 @@ import { redactedFor, requiredDatabaseUrl } from './database-url.mjs';
 
 const databaseUrl = requiredDatabaseUrl('purger les compteurs de débit');
 const redacted = redactedFor(databaseUrl);
+const db = createDatabase(databaseUrl);
 
 try {
   const report = await runRateLimitRetention({
-    limiter: createDrizzleRateLimiter(createDatabase(databaseUrl)),
+    limiter: createDrizzleRateLimiter(db),
     clock: systemClock,
   });
   // Des comptes seulement : ni clé, ni adresse IP, ni empreinte d'email.
@@ -17,4 +18,6 @@ try {
 } catch (error) {
   console.error(redacted(error));
   process.exitCode = 1;
+} finally {
+  await db.$client.end();
 }

@@ -1,32 +1,27 @@
-# Mise en production — RecetteFlix
+# Mise en production — RecetteFlix (VPS, Docker, PostgreSQL)
 
-Un seul projet Vercel sert le front Angular (statique) et l'API Hono (fonction Node `api/index.mjs`, bundle de `server/vercel/function.ts`)
-sur **la même origine** : les cookies de session restent `SameSite=Lax` et le CSRF repose sur
-l'en-tête `Origin` (ADR-0003). Base : Neon, reliée à Vercel par l'intégration officielle.
-Migrations : workflow GitHub manuel `Migrations base de données`.
+Un seul processus Node (`dist/server/index.mjs`, bundle de `server/index.ts`) sert l'API Hono,
+les photos (`/photos/…`) et le front Angular compilé, sur **la même origine** : les cookies de
+session restent `SameSite=Lax` et le CSRF repose sur l'en-tête `Origin` (ADR-0003). Il tourne
+dans une image Docker sans `node_modules`, à côté d'un PostgreSQL 18 (`deploy/compose.yaml`). Un proxy
+HTTPS (Caddy fourni, ou nginx déjà présent sur l'hôte) termine TLS devant l'application.
 
-## 1. Comptes et ressources à créer (une fois)
+**Pas de Redis** : la limitation de débit et les sessions Better Auth sont déjà dans Postgres
+(ADR-0002) ; un seul processus applicatif n'a pas besoin d'état partagé supplémentaire.
 
-| Ressource                 | Où                                                                                   | À noter                                                                                                                                                                     |
-| ------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Projet Neon               | console Neon, **région Francfort** (`aws-eu-central-1`)                              | l'id du projet ; la région doit rester alignée sur `regions: ["fra1"]` de `vercel.json` (sinon : modifier les deux)                                                         |
-| Projet Vercel             | « Import Git Repository » → `j-ned/app-recette`                                      | le préréglage Angular est forcé par `vercel.json` ; rien à changer dans les réglages de build                                                                               |
-| Intégration Neon ↔ Vercel | marketplace Vercel → Neon, lier le projet                                            | crée une branche Neon par preview et pose `DATABASE_URL` (poolée) et `DATABASE_URL_UNPOOLED`                                                                                |
-| Domaine                   | réglages du projet Vercel → Domains                                                  | ci-dessous `<domaine>`                                                                                                                                                      |
-| Resend                    | domaine d'expédition vérifié (SPF/DKIM) sur `<domaine>`                              | une clé API restreinte à l'envoi                                                                                                                                            |
-| Google OAuth              | Google Cloud Console → client « Application Web »                                    | URI de redirection : `https://<domaine>/api/auth/callback/google` (et `http://localhost:4200/api/auth/callback/google` pour le dev) ; Google reste **désactivé en preview** |
-| Cloudflare R2 (photos)    | tableau de bord Cloudflare → R2, bucket `recetteflix-img` (WEUR, juridiction **UE**) | voir § 1 bis : bucket **privé**, jeton limité, CORS, cycle de vie `tmp/`                                                                                                    |
+## 1. Ressources externes (inchangées)
 
-## 1 bis. Cloudflare R2 (photos de recettes et de profil)
+| Ressource              | À vérifier pour le nouveau domaine                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| DNS                    | enregistrement `A`/`AAAA` de `<domaine>` vers l'IP du VPS                                                                       |
+| Resend                 | domaine d'expédition vérifié (SPF/DKIM) ; clé restreinte à l'envoi                                                              |
+| Google OAuth           | URI de redirection `https://<domaine>/api/auth/callback/google`                                                                 |
+| Cloudflare R2 (photos) | bucket **privé** `recetteflix-img` (UE), jeton limité au bucket, CORS `PUT` depuis `https://<domaine>`, cycle de vie `tmp/` 1 j |
 
-Les photos sont servies **par l'application** (`https://<domaine>/photos/…`, cache immuable Vercel) :
-le DNS de `nedellec-julien.fr` est chez Gandi, donc pas de domaine personnalisé R2. Le bucket reste
-**privé** (ni domaine personnalisé, ni URL `r2.dev`).
+### Cloudflare R2
 
-1. **Jeton d'API** : R2 → _Gérer les jetons d'API_ → _Créer_ → autorisation **Object Read & Write**,
-   portée **uniquement** le bucket. Noter l'_Access Key ID_ et le _Secret Access Key_ (affiché une
-   seule fois) directement dans Vercel ; ne les écrire nulle part ailleurs.
-2. **CORS** (bucket → Paramètres → Politique CORS) — le navigateur n'y fait que des `PUT` :
+1. **Jeton d'API** : R2 → _Gérer les jetons d'API_ → **Object Read & Write**, portée le seul bucket.
+2. **CORS** (le navigateur n'y fait que des `PUT`) :
 
    ```json
    [
@@ -39,109 +34,124 @@ le DNS de `nedellec-julien.fr` est chez Gandi, donc pas de domaine personnalisé
    ]
    ```
 
-   Ne pas ajouter `http://localhost:4200` au bucket de production.
+3. **Cycle de vie** : préfixe `tmp/`, suppression après **1 jour**.
+4. `S3_ENDPOINT` doit porter l'hôte exact du bucket : pour `recetteflix-img` (UE),
+   `https://<compte>.eu.r2.cloudflarestorage.com` ; sans `.eu`, R2 répond 403 au pré-vol CORS.
 
-3. **Cycle de vie** (bucket → Paramètres → Règles de cycle de vie) : préfixe `tmp/`, suppression
-   après **1 jour** (envois abandonnés ; l'API ne les supprime pas elle-même).
-4. **Previews** : sans variables R2, l'envoi de photo y est indisponible (saisie d'URL possible). Pour
-   tester l'envoi sur une preview : bucket **distinct** (ex. `recetteflix-img-preview`) avec son
-   propre jeton, le même cycle de vie, en CORS l'origine de la preview de la branche, et les
-   variables R2 posées en _Preview_ **limitées à cette branche**.
+## 2. Préparer le VPS (une fois)
 
-## 2. Variables d'environnement Vercel
+```bash
+sudo mkdir -p /opt/recetteflix && sudo chown "$USER" /opt/recetteflix
+git clone git@github.com:j-ned/app-recette.git /opt/recetteflix
+cd /opt/recetteflix
+cp deploy/env.production.example .env && chmod 600 .env   # puis remplir les valeurs
+```
 
-Marquer les secrets en type **Secret**. Une modification ne s'applique qu'aux **nouveaux** déploiements.
+Variables : voir `deploy/env.production.example`. `deploy/compose.yaml` fixe `NODE_ENV=production`,
+`TRUST_PROXY=true` et construit `DATABASE_URL` vers le service `db`. L'API **refuse de démarrer**
+si une variable requise manque (le message ne cite que les noms). `APP_STAGE=preview` sert une
+instance de recette (Google et R2 facultatifs) ; elle exige ses propres origines.
 
-| Variable                                    | Production                                            | Preview                                                        |
-| ------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------- |
-| `DATABASE_URL`                              | posée par l'intégration Neon                          | posée par l'intégration (branche de la preview)                |
-| `BETTER_AUTH_SECRET`                        | secret ≥ 32 caractères (`openssl rand -base64 48`)    | **un autre** secret ≥ 32                                       |
-| `BETTER_AUTH_URL`                           | `https://<domaine>`                                   | ne pas poser : déduite de `VERCEL_BRANCH_URL`                  |
-| `ALLOWED_ORIGINS`                           | `https://<domaine>`                                   | ne pas poser : déduites de `VERCEL_BRANCH_URL` et `VERCEL_URL` |
-| `RESEND_API_KEY` / `EMAIL_FROM`             | clé de prod ; `RecetteFlix <noreply@<domaine>>`       | clé dédiée (ou la même, quota partagé) ; même `EMAIL_FROM`     |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | requis                                                | ne pas poser (Google indisponible en preview)                  |
-| `R2_ACCOUNT_ID`                             | identifiant du compte Cloudflare (32 hex, non secret) | idem si bucket de preview, sinon ne pas poser                  |
-| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | jeton du bucket de prod (**secrets**)                 | jeton du bucket de preview, sinon ne pas poser                 |
-| `R2_BUCKET`                                 | `recetteflix-img`                                     | bucket de preview, sinon ne pas poser                          |
-| `R2_PUBLIC_BASE_URL`                        | `https://<domaine>/photos` (sans `/` final)           | `https://<hôte de la preview>/photos`, sinon ne pas poser      |
+Postgres de l'hôte au lieu du conteneur `db` : retirer le service `db` et `depends_on`, et poser
+`DATABASE_URL` dans `.env` (le conteneur joint l'hôte par `host.docker.internal` avec
+`extra_hosts: ['host.docker.internal:host-gateway']`, ou par le réseau `host`).
 
-`VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL` sont posées par Vercel : l'étage
-(`production` / `preview` / `local`) et la confiance dans `X-Forwarded-For` en découlent. L'API
-**refuse de démarrer** hors local si une variable requise manque (message ne citant que les noms).
-Les 5 variables `R2_*` vont ensemble (tout ou rien, à tout étage) et sont **requises en production** ;
-`R2_JURISDICTION=eu` pour un bucket en juridiction UE — **requis en production** (`recetteflix-img` est en UE),
-sinon ne pas la poser. Sans elle, l'API signe pour l'hôte standard, où R2 répond au pré-vol
-CORS « CORS not configured for this bucket » (403) comme pour un bucket inexistant.
+## 3. Reprendre les données de Neon (une fois, fenêtre de maintenance)
 
-Activer la **Deployment Protection** (Vercel Authentication) sur les previews.
+Utiliser l'URL **directe** (non poolée) de la branche de prod Neon.
 
-## 3. GitHub (workflow de migration)
+```bash
+cd /opt/recetteflix
+docker compose up -d db
+# Dump au format custom depuis Neon (client 18 via l'image, rien à installer sur l'hôte)
+docker run --rm -v "$PWD":/backup postgres:18-alpine \
+  pg_dump --format=custom --no-owner --no-acl --file=/backup/neon.dump "$NEON_DIRECT_URL"
+# Restauration dans une base vide, migrations comprises (drizzle.__drizzle_migrations).
+# Le schéma neon_auth (auth intégrée de Neon, inutilisée par l'app) est écarté.
+docker compose cp neon.dump db:/tmp/neon.dump
+docker compose exec db sh -c 'pg_restore --list /tmp/neon.dump | grep -v neon_auth > /tmp/objets.list \
+  && pg_restore --no-owner --no-acl --exit-on-error -L /tmp/objets.list \
+       -U "$POSTGRES_USER" -d "$POSTGRES_DB" /tmp/neon.dump \
+  && rm /tmp/neon.dump /tmp/objets.list'
+```
 
-Dans les réglages du dépôt :
+Postgres du VPS en **version 18 au moins** : Neon tourne en 18, et `pg_restore` ne lit pas une
+archive produite par un `pg_dump` plus récent que lui.
 
-- **Variable** `NEON_PROJECT_ID` : l'id du projet Neon.
-- **Secret** `NEON_API_KEY` : clé API Neon (création et suppression de branches).
-- **Environnement** `production` : **secret d'environnement** `DATABASE_URL_UNPOOLED` = l'URL
-  **directe** (non poolée) de la branche de prod. Les _required reviewers_ ne sont pas
-  disponibles pour un dépôt privé sur l'offre gratuite : la saisie `MIGRER LA PROD` en tient lieu.
+Puis, pour vérifier que le schéma est à jour (ne doit rien appliquer) :
 
-## 4. Première mise en production (dans cet ordre)
+```bash
+docker compose run --rm app node dist/server/migrate.mjs
+```
 
-1. **Répétition des migrations** : Actions → _Migrations base de données_ → `repetition`. Le job
-   crée une branche Neon jetable copiée de la prod, applique les migrations deux fois (la seconde
-   ne doit rien changer), puis supprime la branche. Ne pas continuer si ce job échoue.
-2. **Migrations en production** : même workflow → `production`, en saisissant exactement
-   `MIGRER LA PROD` dans le champ `confirmation` (sinon le job échoue avant toute migration).
-3. **Déployer** : fusionner sur `main` (Vercel déploie la production).
-4. **Recette sur la production** (voir § 5). En cas d'échec : _Instant Rollback_ du déploiement
-   précédent dans Vercel (le schéma reste compatible : toutes les migrations sont additives).
-5. **Seed éventuel** des recettes de démonstration : workflow manuel **Catalogue de démonstration**
-   (`db-seed.yml`). D'abord la cible `repetition`, qui crée une branche Neon jetable, y insère le
-   catalogue, vérifie qu'un second passage n'insère rien, puis supprime la branche. Ensuite la
-   cible `production`, en saisissant exactement `SEEDER LA PROD` dans `confirmation`. Le seed
-   n'insère que les recettes sans propriétaire, et un id déjà présent n'est pas modifié.
+Garder `BETTER_AUTH_SECRET` identique à celui de Vercel pour ne pas invalider les sessions ; sinon
+tout le monde est déconnecté (sans perte de données). Supprimer `neon.dump` une fois la reprise validée.
 
-Pour chaque PR qui ajoute une migration : la preview utilise une branche Neon créée **avant** la
-migration ; appliquer `pnpm db:migrate` sur cette branche (URL dans les variables de la preview)
-avant de la tester.
+## 4. Déployer / mettre à jour
 
-## 5. Recette après déploiement (preview puis production)
+```bash
+cd /opt/recetteflix
+git pull
+docker compose build app
+docker compose run --rm app node dist/server/migrate.mjs   # migrations d'abord (additives)
+docker compose up -d                                       # ou : --profile caddy up -d
+```
 
-- [ ] `GET https://<hôte>/api/health` → `{"status":"ok"}` ; `GET /api/recipes` → 200.
-- [ ] `/connexion`, `/inscription` rechargées directement (deep link) → la page s'affiche (fallback SPA).
+Toutes les migrations sont additives (expand → contract) : l'ancienne image tourne pendant la
+migration. **Rollback** : `git checkout <tag précédent> && docker compose up -d --build app` ;
+le schéma reste compatible.
+
+Commandes d'exploitation (dans l'image, sans pnpm) :
+
+```bash
+docker compose run --rm app node dist/server/seed.mjs                       # catalogue de démo (idempotent)
+docker compose run --rm app node dist/server/set-role.mjs <email> <rôle>    # rôle d'un compte
+```
+
+## 5. Tâches planifiées (crontab de l'hôte)
+
+Remplacent l'ancien workflow GitHub « Conservation des données » et la sauvegarde continue de Neon.
+
+```cron
+# Purge : messages > 1 an, conversations vides, compteurs de débit > 2 h
+17 3 * * * cd /opt/recetteflix && docker compose run --rm app node dist/server/purge-expired-messages.mjs && docker compose run --rm app node dist/server/purge-rate-limits.mjs
+# Sauvegarde quotidienne, 14 jours conservés — à copier aussi hors du VPS
+40 3 * * * cd /opt/recetteflix && mkdir -p backups && docker compose exec -T db pg_dump -U recetteflix -Fc recetteflix > backups/recetteflix-$(date +\%F).dump && find backups -name '*.dump' -mtime +14 -delete
+```
+
+**Tester une restauration** au moins une fois : une sauvegarde jamais restaurée n'est pas une sauvegarde.
+
+## 6. Proxy HTTPS
+
+- **Caddy (fourni)** : `APP_DOMAIN=<domaine>` dans `.env`, puis `docker compose --profile caddy up -d`.
+  Certificat Let's Encrypt automatique ; ports 80/443 ouverts sur le pare-feu.
+- **nginx déjà sur l'hôte** : `proxy_pass http://127.0.0.1:3000;` avec
+  `proxy_set_header Host $host;` et `proxy_set_header X-Forwarded-For $remote_addr;` (écraser,
+  pas ajouter : l'IP client sert à la limitation de débit).
+
+Ne jamais exposer le port 3000 ni 5432 publiquement (compose les lie à `127.0.0.1`).
+
+## 7. Recette après déploiement
+
+- [ ] `GET https://<domaine>/api/health` → `{"status":"ok"}` ; `GET /api/recipes` → 200.
+- [ ] `/connexion`, `/inscription` rechargées directement (deep link) → la page s'affiche.
 - [ ] Inscription → email reçu (Resend) → lien → session ouverte (cookie `__Secure-rf.session_token`,
       `HttpOnly`, `Secure`, `SameSite=Lax`).
-- [ ] Créer, modifier, supprimer sa recette ; une recette de démo n'offre pas « Supprimer ».
-- [ ] Favori en visiteur → connexion → « Ma Liste » conservée.
-- [ ] Production seulement : « Continuer avec Google » → consentement → retour connecté.
-- [ ] 11 connexions ratées depuis la même IP en une minute → 429.
-- [ ] En-têtes : `Strict-Transport-Security`, `X-Content-Type-Options`, `Cache-Control: no-store` sur `/api/*`.
-- [ ] Console navigateur : relever les violations `Content-Security-Policy-Report-Only`.
-- [ ] Photos (si R2 configuré) : créer une recette avec une photo envoyée → l'aperçu, la
-      progression puis la photo dans le catalogue (`/photos/recipes/<id>.webp`, `Cache-Control`
-      immuable) ; un fichier non image renommé en `.jpg` est refusé ; supprimer la recette → la photo
-      disparaît du bucket ; ajouter puis retirer sa photo de profil.
-
-## 6. Après une release stable
-
-- **CSP** : `connect-src` autorise exactement `'self'` et l'hôte S3 du compte R2
-  (`https://<R2_ACCOUNT_ID>.eu.r2.cloudflarestorage.com` pour la juridiction UE, à modifier si le compte ou la juridiction
-  change) ; `img-src` inclut `blob:` pour l'aperçu local. Une fois les violations du rapport traitées, passer l'en-tête
-  `Content-Security-Policy-Report-Only` en `Content-Security-Policy` dans `vercel.json`.
-- **T14 (contract)** : `DROP COLUMN recipes.is_favorite`, dans un déploiement séparé, en suivant
-  le même chemin (répétition → production), après la fenêtre de rollback de T1–T13.
-- **Monitoring** : activer Vercel Observability (profil projet).
+- [ ] Créer, modifier, supprimer sa recette ; favoris ; « Continuer avec Google ».
+- [ ] 11 connexions ratées depuis la même IP en une minute → 429 (vérifie `TRUST_PROXY` et l'en-tête du proxy).
+- [ ] En-têtes : `Strict-Transport-Security`, `X-Content-Type-Options`, `Cache-Control: no-store`
+      sur `/api/*`, cache immuable sur les fichiers hachés.
+- [ ] Photos : envoi, affichage `/photos/recipes/<id>.webp`, suppression.
 
 ## Points vérifiés et limites
 
-- La règle `/api/:path*` → `/api?__path=:path*` transmet le chemin demandé en query ;
-  `server/vercel/api-request.ts` reconstruit l'URL d'origine avant Hono (testé, y compris contre
-  `..` et les chemins absolus). Si Vercel conserve déjà le chemin d'origine, la requête passe telle quelle.
-- La fonction est **bundlée au build** par `pnpm build:vercel-function` (esbuild, découpage activé)
-  dans `api/_bundle/`, que `api/index.mjs` réexporte. Sans bundle, Node lisait un fichier par module
-  à chaque démarrage à froid (environ 1,1 s de chargement, contre 0,2 s). `tsconfig.server.json`
-  reste en `NodeNext` (imports relatifs avec extension `.js`) et `pnpm check:vercel-function`
-  construit le bundle puis charge la fonction telle que déployée (inclus dans `pnpm check` et la CI).
-- `server/vercel/function.ts` exporte `{ fetch }` (signature Web documentée pour le runtime Node de
-  Vercel) ; son comportement réel n'est vérifiable que sur un déploiement (§ 5).
-- Pas de SSR : l'app est servie en CSR, les crawlers ne voient pas de contenu rendu.
+- `server/node/site.ts` reprend les règles de l'ancien `vercel.json` (en-têtes de sécurité, CSP en
+  `Report-Only` avec l'hôte S3 de R2 déduit de la configuration, cache, fallback SPA, 404 des
+  fichiers absents) ; testé par `server/node/site.spec.ts`.
+- Une requête d'API est coupée à 30 s (504, `API_REQUEST_TIMEOUT_MS`), mais le travail en cours
+  n'est pas interrompu comme le faisait `maxDuration` sur Vercel.
+- `pnpm check:server-bundle` construit le bundle et le démarre (`/api/health` → 200) ; le job CI
+  `postgres` applique les migrations depuis zéro et éprouve transactions, verrous et purges sur un
+  vrai Postgres 18.
+- Les en-têtes `vercel-cdn-cache-control` / `vercel-cache-tag` des photos sont inertes hors Vercel.
+- Pas de SSR : l'app est servie en CSR.

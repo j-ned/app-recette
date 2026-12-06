@@ -80,6 +80,8 @@
   "server/moderation/moderation-decision.spec.ts": 11,
   "server/moderation/read-scope.spec.ts": 7,
   "server/moderation/recipe-hiding.spec.ts": 72151,
+  "server/node/script-src-build.spec.ts": 3,
+  "server/node/site.spec.ts": 90,
   "server/pagination/keyset-cursor.spec.ts": 13,
   "server/rate-limit-retention.spec.ts": 7,
   "server/rate-limit.spec.ts": 14700,
@@ -100,8 +102,5 @@
   "server/testing/totp.spec.ts": 12,
   "server/unhandled-error-log.spec.ts": 3654,
   "server/upload-store.spec.ts": 20500,
-  "server/vercel/api-request.spec.ts": 85,
-  "server/vercel/script-src-build.spec.ts": 3,
-  "server/vercel/vercel-routing.spec.ts": 87,
   "server/vote-store.spec.ts": 23383
 }

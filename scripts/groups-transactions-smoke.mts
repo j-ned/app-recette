@@ -14,7 +14,7 @@ import {
   recipes as recipes_,
   users,
 } from '../server/db/schema.js';
-import { neonTransactions } from '../server/db/transactions.js';
+import { poolTransactions } from '../server/db/transactions.js';
 import type { GroupId, GroupMemberIdentity } from '../server/groups/group-store.js';
 import { newInvitationToken } from '../server/groups/invitation-token.js';
 import { UNRESTRICTED_SCOPE } from '../server/moderation/read-scope.js';
@@ -39,7 +39,7 @@ const redacted = (error: unknown): string => {
 };
 
 const db = createDatabase(databaseUrl);
-const transact = neonTransactions(databaseUrl);
+const transact = poolTransactions(db);
 const store = createDrizzleGroupStore(db, transact);
 const recipes = createDrizzleStore(db, transact);
 
@@ -244,5 +244,7 @@ try {
   } catch (error) {
     console.error(`Nettoyage incomplet : ${redacted(error)}`);
     process.exitCode = 1;
+  } finally {
+    await db.$client.end();
   }
 }

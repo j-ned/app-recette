@@ -21,7 +21,7 @@ import { groupMembers, groups, recipes, type NewRecipeRow, type RecipeRow } from
 import type { Transact } from './transactions.js';
 import { hiddenAtAfter, recipeVisibleTo } from './visibility.js';
 
-/** Base Drizzle Postgres, quel que soit le driver (Neon HTTP en prod, PGlite en test). */
+/** Base Drizzle Postgres, quel que soit le driver (node-postgres en prod, PGlite en test). */
 export type AppDatabase = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 type RecipeWithGroupRow = RecipeRow & { readonly groupName: string | null };

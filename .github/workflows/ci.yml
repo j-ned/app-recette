@@ -246,11 +246,15 @@ jobs:
             exit 0
           fi
           .github/scripts/trigger-deploy.sh
-      # Prouve que le site répond, pas que la nouvelle version a remplacé l'ancienne.
+      # Prouve que le site répond, pas que la nouvelle version a remplacé l'ancienne. L'adresse est
+      # lue en variable ou en secret du dépôt ; absente, la sonde est sautée.
       - name: Sonde du site
-        if: vars.DEPLOY_HEALTH_URL != ''
         env:
-          DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL }}
+          DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL || secrets.DEPLOY_HEALTH_URL }}
         run: |
+          if [ -z "$DEPLOY_HEALTH_URL" ]; then
+            echo "::notice::DEPLOY_HEALTH_URL absente, aucune sonde"
+            exit 0
+          fi
           curl --fail --silent --show-error --max-time 10 \
             --retry 18 --retry-delay 10 --retry-all-errors "$DEPLOY_HEALTH_URL" -o /dev/null

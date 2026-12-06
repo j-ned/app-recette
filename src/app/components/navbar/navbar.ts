@@ -115,7 +115,10 @@ import { Icon } from '../../shared/ui/icon/icon';
           </div>
         </div>
 
-        <app-catalog-filters />
+        <!-- Sous sm, la recherche dépliée a besoin de cette place pour garder l'avatar à l'écran. -->
+        <app-catalog-filters
+          [class.max-sm:hidden]="isSearchOpen() || recipeService.searchQuery()"
+        />
 
         <a
           routerLink="/recettes/nouvelle"

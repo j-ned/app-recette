@@ -1197,9 +1197,454 @@ elle pointe vers une vraie base Neon.
   enchaînés sans attendre » : rouge avant, vert après.
 - **Point 3** : `focus-visible` sur « ✕ Réinitialiser les filtres » (`catalog-results.ts`).
 
+### Re-revue de PR (`b99ecea`)
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, sans API (502 attendus sur
+`/api`). La mesure passe par `getBoundingClientRect` sur les `a`/`button`/`input` du header,
+hors barre d'onglets. La contre-épreuve masque l'hôte `app-catalog-filters` le temps de la
+mesure.
+
+- **Étapes et résultats** :
+  1. **375 px, `/`, sans critère** : aucun chevauchement, `scrollWidth` 375. Le logo est
+     réduit à la pastille « R », avec un nom accessible inchangé (« R RECETTEFLIX »). PASS.
+  2. **375 px, `/?temps=30&difficulte=facile&vegetarien=1`** (badge « 3 ») : aucun
+     chevauchement. Positions : Rechercher x 159–179, Filtres x 193–247, avatar jusqu'à
+     x 363. PASS.
+  3. **320 px, même URL** : aucun chevauchement. Positions : Rechercher x 104–124, dernier
+     élément à x 308, `scrollWidth` 320. PASS.
+  4. **1280 px** : rangée et logo **identiques** à l'état d'avant le correctif (classes
+     d'origine restaurées pour la mesure, toutes les boîtes égales, `column-gap` 20 px). Le
+     desktop n'a pas changé. PASS.
+  5. **640 px** (bande `sm`, où le logo réapparaît) : FAIL.
+     - **Sans critère** : « Rechercher » (x 175) recouvre la fin de « RECETTEFLIX »
+       (x 193.5), soit 18 px.
+     - **Avec le badge** : 44 px de chevauchement.
+     - **Contre-épreuve** : sans le bouton « Filtres », la recherche est à x 261, sans
+       chevauchement.
+     - **Capture** : `mcp-Claude_Browser-blob-1794385136637-xpio34.png`.
+  6. **768 px** (`md`, tablette portrait), avec le badge : FAIL.
+     - « Rechercher » (x 213) recouvre le logo (x 257), soit 44 px.
+     - La barre d'onglets de catégories tombe à **0 px** de large : les onglets ne sont plus
+       visibles du tout. Sans le bouton, elle fait 42 px et la recherche est à x 333.
+     - **Capture** : `mcp-Claude_Browser-blob-1794385167277-rbqd01.png`.
+  7. **880 px** avec le badge : aucun chevauchement. La barre d'onglets ne garde que 34 px
+     (154 px sans le bouton). **1024 px** : aucun chevauchement, onglets sur 162 px
+     (282 px sans le bouton).
+  8. **Recherche dépliée** (advisory) :
+     - à 375 px, l'avatar dépasse de 3 px à droite (x 346–378) ;
+     - à 320 px, « Se connecter » et l'avatar sortent entièrement de l'écran tant que la
+       recherche est ouverte ;
+     - sans le bouton « Filtres », le dernier élément finit à x 363 (375 px) et x 332
+       (320 px) : le débordement existait déjà à 320 px, mais le diff l'aggrave ;
+     - **Capture** : `mcp-Claude_Browser-blob-1794385055777-70dly3.jpg`.
+- **Console** : aucune erreur JavaScript ni warning applicatif. Seules erreurs, attendues :
+  `Failed to load resource: 502 (Bad Gateway)` sur `/api`, l'API étant absente.
+- **Captures** : dossier `tool-results/` de la session (cf. « Revue de PR »). En plus des
+  trois captures citées, la barre à 375 px avec le badge est dans
+  `mcp-Claude_Browser-blob-1794385016046-5jgmix.jpg`, et à 320 px dans
+  `mcp-Claude_Browser-blob-1794385016046-apw9qb.jpg`.
+- **Non observé** : l'état connecté (sans API, je ne l'ai pas simulé). L'avatar connecté fait
+  4 px de plus que l'icône « Se connecter » : à 375 et 320 px, il reste 60 px de marge.
+- **Serveur** :
+  - groupe `44874` tué (`TERM`, puis `KILL` pour le `ng serve` restant) ;
+  - aucun processus restant ;
+  - `ss -ltnp | grep -E ":(3000|4200|4201)\b"` ne renvoie aucune ligne : 4201 est libre, et
+    3000 et 4200 n'étaient pas en écoute.
+- **Verdict verify** : **FAIL**. Les étapes 1 à 4 et 7 sont en PASS : 375 et 320 px corrigés,
+  desktop inchangé. Les étapes 5 et 6 échouent : le même chevauchement réapparaît entre 640 et
+  environ 810 px.
+
+### Correctif de la re-revue (barre de 320 à 1280 px) — session principale, 2026-11-11
+
+Décision de l'utilisateur : les trois changements visuels suivants sont acceptés.
+
+- « Filtres » s'affiche en icône seule à toutes les largeurs. Le libellé passe en `sr-only`, le
+  badge se pose dans le coin de l'icône, et le bouton fait 28 px avec ou sans badge.
+- « Créer Recette » devient « + Créer » à l'écran. « Recette » passe en `sr-only` : le nom
+  accessible ne change pas (WCAG 2.5.3).
+- Sous `sm`, le logo se réduit à la pastille « R », comme dans `b99ecea`.
+
+Mesures au navigateur (front seul, port 4201), à 320, 375, 480, 640, 700, 768, 810, 900, 1024 et
+1280 px, sans critère et avec badge, anonyme et connecté (simulé) :
+
+- aucun chevauchement ;
+- la barre d'onglets est au moins aussi large que sur `main` : 51.6 contre 42 px à 768 px, 291.6
+  contre 282 px à 1024 px, 541.6 contre 538 px à 1280 px.
+
+Dette, recherche dépliée sous 400 px : le champ recouvre la pastille et, à 320 px, l'avatar sort
+de l'écran. Le défaut existait déjà sur `main` et il est atténué ici. Le corriger demande un choix
+de design (masquer des éléments pendant la recherche).
+
+### Seconde re-revue de PR (`5f9e2b5`)
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, sans API (502 attendus sur
+`/api`).
+
+- **Méthode** :
+  - mesure par `getBoundingClientRect` des `a`/`button` du header, plus la barre d'onglets
+    et le badge ;
+  - **référence `main` reconstruite dans la même page**, en rétablissant le balisage de
+    `main` pour la mesure : hôte `app-catalog-filters` masqué, `gap-2`, libellé du logo et
+    « Recette » visibles ;
+  - « Chevauchement » = intersection de deux boîtes.
+- **Barre fermée, balayage** : aucun chevauchement à toutes les largeurs mesurées, et
+  `scrollWidth` égal au viewport. PASS.
+  - Largeurs : 320, 375, 420, 520, 640, 700, 736, 768, 810, 900, 1024, 1152 et 1280 px.
+  - URLs : `/` et `/?temps=30&difficulte=facile&vegetarien=1` (badge « 3 »).
+  - Le badge déborde de 2 px du bouton, sans toucher de voisin.
+  - À 320 px, `main` chevauchait déjà : le logo recouvrait « Rechercher » et « Créer ». Ce
+    chevauchement disparaît.
+- **Barre d'onglets** : jamais plus étroite que sur `main`. PASS.
+
+  | Largeur | Ce diff | `main` |
+  | ------- | ------- | ------ |
+  | 768     | 51 px   | 42 px  |
+  | 810     | 93 px   | 84 px  |
+  | 900     | 183 px  | 174 px |
+  | 1024    | 291 px  | 282 px |
+  | 1152    | 419 px  | 410 px |
+  | 1280    | 542 px  | 538 px |
+
+  Sous 768 px, la barre est masquée dans les deux cas (`hidden md:flex`).
+
+- **Noms accessibles** : PASS.
+  - « Créer Recette » : le texte visible est « + Créer », ce qui respecte WCAG 2.5.3 (le nom
+    commence par le libellé visible). Les tests `navbar.spec.ts` épinglent ce nom.
+  - Le nom du bouton vaut « Filtres, 3 actifs », et le badge reste `aria-hidden`.
+  - Nom calculé en excluant `aria-hidden`.
+- **Recherche dépliée** : FAIL à 320 px, comparé à `main`.
+
+  | Largeur | Bord droit, ce diff | Bord droit, `main` |
+  | ------- | ------------------- | ------------------ |
+  | 375 px  | x 363               | x 363              |
+  | 320 px  | x 352               | x 332              |
+  - **375 px** : identique à `main`, l'avatar tient dans l'écran.
+  - **320 px** : sur `main`, l'avatar (x 300–332) restait visible sur 20 px, donc cliquable.
+    Ici, il sort **entièrement** de l'écran (x 320–352). Le menu « Qui cuisine ce soir ? »
+    devient inaccessible tant que la recherche est ouverte.
+  - La mention « atténué » de la section précédente est donc exacte à 375 px, mais pas à
+    320 px.
+  - **Captures** : `mcp-Claude_Browser-blob-1794386369104-nwlgoz.png` (375 px) et
+    `mcp-Claude_Browser-blob-1794386369105-uvswcq.png` (320 px), dans le dossier
+    `tool-results/` de la session.
+
+- **Rendu desktop** : 768 px avec badge, `mcp-Claude_Browser-blob-1794386362168-oh57eo.png`.
+  On y voit le logo complet, « Accueil », la loupe, l'icône Filtres avec la pastille « 3 »,
+  « + Créer », « Se connecter » et l'avatar.
+- **Console** :
+  - aucune erreur JavaScript ni warning applicatif ;
+  - seules erreurs : `Failed to load resource: 502 (Bad Gateway)` sur `/api`, attendues ;
+  - un warning Canvas2D vient du script de contraste du reviewer (revue initiale).
+- **Non observé** : l'état connecté, faute d'API.
+- **Serveur** : groupe `66061` tué (`TERM` puis `KILL`), aucun processus restant.
+  `ss -ltnp | grep -E ":(3000|4200|4201)\b"` ne renvoie aucune ligne : 4201 est libre, et
+  3000 et 4200 n'étaient pas en écoute.
+- **Verdict verify** : **FAIL**, limité à la recherche dépliée à 320 px. La barre fermée est
+  en PASS de 320 à 1280 px, la barre d'onglets aussi, et les noms accessibles aussi.
+
+### Correctif de la seconde re-revue (recherche dépliée à 320 px) — session principale, 2026-11-11
+
+- Sous `sm`, `app-catalog-filters` est masqué (`max-sm:hidden`) pendant que la recherche est
+  dépliée ou porte un texte. La place libérée garde l'avatar à l'écran.
+- Mesure au navigateur (front seul, 4201), à 320 px, recherche ouverte, avec badge : bord droit
+  maximal à x 320, avatar en 288–320, entièrement visible. Sur `main`, il était en 300–332. À
+  700 px, « Filtres » reste visible (380–408). Pas de débordement horizontal.
+- Point non bloquant 2 : `title="Filtres"` ajouté sur le bouton icône (info-bulle pour un
+  utilisateur voyant). Le nom accessible ne change pas.
+
+### Troisième re-revue de PR (`6a6f883`)
+
+Vérification exécutée par `code-reviewer` le 2026-11-11, sur le front seul :
+`pnpm exec ng serve --port 4201 --proxy-config proxy.conf.json`, sans API (502 attendus sur
+`/api`). URL : `/?temps=30&difficulte=facile&vegetarien=1` (badge « 3 »).
+
+- **Méthode** :
+  - mesure par `getBoundingClientRect` après **1.3 s** d'attente, car le champ de recherche a
+    une transition de largeur ;
+  - à 500 ms, une mesure prise en pleine animation donne des positions fausses (constat fait
+    pendant cette revue) ;
+  - référence `main` reconstruite dans la même page, comme lors de la seconde re-revue.
+- **Mesures** : la barre d'onglets n'est jamais plus étroite que sur `main`, et `scrollWidth`
+  est toujours égal au viewport. Résultat : PASS.
+
+  | Largeur | Recherche | Filtres | Avatar    | Avatar, `main` | Onglets ce diff / `main` | Chevauchements      |
+  | ------- | --------- | ------- | --------- | -------------- | ------------------------ | ------------------- |
+  | 320     | fermée    | visible | 276–308   | 276–308        | — / —                    | aucun (`main` : 2)  |
+  | 320     | ouverte   | masqué  | 288–320   | 300–332        | — / —                    | identiques à `main` |
+  | 375     | fermée    | visible | 331–363   | 331–363        | — / —                    | aucun               |
+  | 375     | ouverte   | masqué  | 331–363   | 331–363        | — / —                    | aucun (`main` : 2)  |
+  | 640     | fermée    | visible | 572–624   | 572–624        | — / —                    | aucun               |
+  | 640     | ouverte   | visible | 572–624   | 572–624        | — / —                    | identiques à `main` |
+  | 700     | fermée    | visible | 632–684   | 632–684        | — / —                    | aucun               |
+  | 768     | fermée    | visible | 668–720   | 668–720        | 51 / 42                  | aucun               |
+  | 768     | ouverte   | visible | 668–720   | 668–720        | 0 / 0                    | identiques à `main` |
+  | 1024    | fermée    | visible | 924–976   | 924–976        | 291 / 282                | aucun               |
+  | 1024    | ouverte   | visible | 924–976   | 924–976        | 75 / 66                  | aucun               |
+  | 1280    | fermée    | visible | 1180–1232 | 1180–1232      | 542 / 538                | aucun               |
+  | 1280    | ouverte   | visible | 1180–1232 | 1180–1232      | 331 / 322                | aucun               |
+  - À 320 px, recherche ouverte, il reste un seul chevauchement : la pastille « R » sous le
+    champ. Sur `main`, il y en avait deux (logo × loupe et logo × champ).
+  - Aux autres largeurs « ouverte », les chevauchements logo × recherche sont **identiques**
+    à `main` : ils sont préexistants, ni introduits ni aggravés.
+
+- **Capture** : `mcp-Claude_Browser-blob-1794386825418-h6vqxd.png` (320 px, recherche ouverte),
+  dans le dossier `tool-results/` de la session. On y voit le champ, « + », « Se connecter »
+  et l'avatar entièrement visible.
+- **Nom et info-bulle** : le bouton a pour nom « Filtres, 3 actifs » (texte `sr-only`) et
+  pour `title` « Filtres », qui devient la description et n'écrase pas le nom.
+- **Console** : aucune erreur JavaScript ni warning applicatif. Seules erreurs :
+  `Failed to load resource: 502 (Bad Gateway)` sur `/api`, attendues.
+- **Non observé** : l'état connecté, faute d'API.
+- **Serveur** :
+  - groupe `75414` tué (`TERM` puis `KILL`), aucun processus restant ;
+  - `ss -ltnp | grep -E ":(3000|4200|4201)\b"` ne renvoie aucune ligne ;
+  - 4201 est libre, et 3000 et 4200 n'étaient pas en écoute.
+- **Verdict verify** : **PASS**.
+  - 320 et 375 px : recherche ouverte et fermée, sans régression par rapport à `main`.
+  - Aucune régression au-dessus de `sm`.
+
 ## Review code
 
-**Verdict** : REJECTED
+### Troisième re-revue — `git diff 5f9e2b5..6a6f883` (2026-11-11)
+
+**Verdict** : APPROVED
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
+après `pnpm ng cache clean` (exit 0).
+
+| Commande                     | Exit | Résultat                |
+| ---------------------------- | ---- | ----------------------- |
+| `pnpm run icons:check`       | 0    | —                       |
+| `pnpm run format:check`      | 0    | —                       |
+| `pnpm run typecheck`         | 0    | —                       |
+| `pnpm run lint`              | 0    | —                       |
+| `pnpm run test`              | 0    | **1619 passed / 1619**  |
+| `pnpm run test:server:quick` | 0    | 942 passed, 240 skipped |
+| `pnpm run build`             | 0    | —                       |
+
+**Checks mécaniques** : `aak-checks.sh --diff 5f9e2b5..HEAD` (mêmes options). Résumé :
+`1 hit(s) — altitude` (`navbar.ts`, advisory, déjà connu). Aucun hit d'archéologie. Le
+commentaire de template est un WHY d'une ligne.
+
+**Warnings de gate** : aucun (0 occurrence de `warn` sur les huit journaux).
+
+**Rendu compilé** : N/A
+
+**Preuve de verify runtime** : ✅ — PASS. Cf. `## Verify` › « Troisième re-revue de PR ».
+
+**Score de mutation** : N/A (profil sans outil)
+
+**Conventions Angular 20+** : ✅
+
+- `[class.max-sm:hidden]` est une liaison de classe sur l'hôte, sans wrapper, et la classe est
+  bien générée : `display: none` est mesuré sous `sm`.
+- La condition reprend exactement celle qui affiche le champ (`isSearchOpen() ||
+recipeService.searchQuery()`).
+
+**Cross-platform** : ✅
+
+**Tests** : ✅ — aucune assertion modifiée, et les noms accessibles restent épinglés.
+
+**Sécurité** : ✅
+
+**Alignement spec** : ✅
+
+- Le bloquant de la seconde re-revue est levé : à 320 px, recherche ouverte, l'avatar est en
+  x 288–320, entièrement visible (x 300–332 sur `main`).
+- Les changements visuels sont validés par l'utilisateur et consignés.
+
+**Risque résiduel** (advisory, § 8) :
+
+- Réversibilité `continu`, sans migration ni état persistant.
+- **Non couvert au navigateur** faute d'API : l'état connecté, les carrousels, la pastille, la
+  grille filtrée et la région de statut. Ces points ne sont couverts qu'en jsdom, avec la règle
+  axe `color-contrast` coupée.
+- **Compromis assumé sous `sm`** : tant qu'une recherche porte un texte, le bouton « Filtres »
+  et son badge sont masqués. On ne peut donc pas modifier les critères, ni voir leur nombre,
+  sans vider la recherche. Les critères restent appliqués, et l'en-tête des résultats ainsi que
+  la région de statut le reflètent. À tracer si un retour utilisateur le signale.
+- **Dette préexistante, non aggravée** : de 640 à 1023 px, recherche ouverte, le champ
+  recouvre le logo comme sur `main`.
+
+### Seconde re-revue — `git diff b99ecea..5f9e2b5` (2026-11-11)
+
+**Verdict** : REJECTED (remplacé par la troisième re-revue ci-dessus)
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
+après `pnpm ng cache clean` (exit 0), avec une sortie relue.
+
+| Commande                     | Exit | Résultat                |
+| ---------------------------- | ---- | ----------------------- |
+| `pnpm run icons:check`       | 0    | —                       |
+| `pnpm run format:check`      | 0    | —                       |
+| `pnpm run typecheck`         | 0    | —                       |
+| `pnpm run lint`              | 0    | —                       |
+| `pnpm run test`              | 0    | **1619 passed / 1619**  |
+| `pnpm run test:server:quick` | 0    | 942 passed, 240 skipped |
+| `pnpm run build`             | 0    | —                       |
+
+**Checks mécaniques** : `aak-checks.sh --diff b99ecea..5f9e2b5` (mêmes options). Résumé :
+`1 hit(s) — altitude` (`navbar.ts`, advisory, déjà connu). Aucun hit d'archéologie.
+
+**Warnings de gate** : aucun (`grep -ci warn` vaut 0 sur les huit journaux).
+
+**Rendu compilé** : N/A
+
+**Preuve de verify runtime** : ❌ — FAIL limité à la recherche dépliée à 320 px. Le reste est
+en PASS. Cf. `## Verify` › « Seconde re-revue de PR ».
+
+**Score de mutation** : N/A (profil sans outil)
+
+**Conventions Angular 20+** : ✅ — badge `absolute` positionné par l'hôte `relative`, pas de
+wrapper ajouté.
+
+**Cross-platform** : ✅
+
+**Tests** : ✅ — les noms « Créer Recette » et « Filtres, N actifs » restent épinglés par
+`navbar.spec.ts` et `catalog-filters.spec.ts`, verts.
+
+**Sécurité** : ✅
+
+**Alignement spec** : ✅ — les trois changements visuels sont validés par l'utilisateur et
+consignés.
+
+- Le bloquant de la re-revue (chevauchement entre 640 et 810 px) est **levé** : aucun
+  chevauchement de 320 à 1280 px, et une barre d'onglets au moins aussi large que sur `main`.
+
+**Points à corriger** :
+
+_Bloquant_ (critère fixé par la session principale : « bloquant si régression par rapport à
+`main` »)
+
+1. **`src/app/components/navbar/navbar.ts:116`** (`<app-catalog-filters />`). Gravité :
+   **bloquante au sens du critère donné, mineure par l'impact** (état transitoire, 320 px
+   seulement).
+   - **Défaut** : sur `main`, à 320 px avec la recherche dépliée, l'avatar restait visible sur
+     20 px. Ici, il sort entièrement de l'écran (dernier élément à x 352 au lieu de x 332),
+     car le bouton « Filtres » ajoute 28 px et un écart. Le menu de profil n'est plus
+     atteignable tant que la recherche est ouverte. À 375 px, l'état est identique à `main`.
+   - **Correction attendue** :
+     - soit masquer `app-catalog-filters` sous `sm` pendant que la recherche est dépliée
+       (l'état est déjà connu de la navbar) ;
+     - soit réduire la largeur du champ sous `sm`.
+
+     Puis remesurer à 320 et 375 px, recherche dépliée : le bord droit doit rester ≤ 332 px
+     à 320 px (≤ largeur sur `main`), sans nouveau chevauchement.
+
+   - **Alternative** : si l'utilisateur accepte ce cas comme dette en connaissance de cause,
+     consigner dans la spec la mesure exacte. Aujourd'hui, la spec le décrit comme
+     « atténué », ce qui est inexact à 320 px. Cette acceptation lève le blocage : c'est une
+     décision de l'utilisateur, pas du reviewer.
+
+_Non bloquant_
+
+2. Le libellé visible « Filtres » disparaît à toutes les largeurs (icône seule, validée par
+   l'utilisateur). Il n'y a ni `title` ni info-bulle pour l'utilisateur voyant. L'icône
+   `sliders` est conventionnelle, mais un `title="Filtres"` serait un appoint peu coûteux. À
+   tracer si non retenu.
+
+### Re-revue — `git diff 115123e..b99ecea` (2026-11-11)
+
+**Verdict** : REJECTED (remplacé par la seconde re-revue ci-dessus)
+
+**Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Toutes les gates sortent en exit 0,
+après `pnpm ng cache clean` (exit 0), avec une sortie relue en entier.
+
+| Commande                     | Exit | Résultat                            |
+| ---------------------------- | ---- | ----------------------------------- |
+| `pnpm run icons:check`       | 0    | —                                   |
+| `pnpm run format:check`      | 0    | —                                   |
+| `pnpm run typecheck`         | 0    | —                                   |
+| `pnpm run lint`              | 0    | —                                   |
+| `pnpm run test`              | 0    | 64 fichiers, **1619 passed / 1619** |
+| `pnpm run test:server:quick` | 0    | 942 passed, 240 skipped             |
+| `pnpm run build`             | 0    | —                                   |
+
+**Checks mécaniques** : `aak-checks.sh --diff 115123e..b99ecea` (mêmes options). Résumé :
+`2 hit(s) — immutabilite altitude`, les mêmes que lors de la revue initiale.
+
+- `[immutabilite]` sur `catalog.facade.ts:69` : copie locale triée, déjà levé.
+- `[altitude]` sur `navbar.ts` : advisory.
+- `[archeologie]` : aucun hit. Le commentaire de `writeCriteria` est un WHY d'une ligne.
+
+**Warnings de gate** : aucun (`grep -ci warn` vaut 0 sur les huit journaux).
+
+**Rendu compilé** : N/A (aucun sélecteur attribut, aucun `shared/ui/**`).
+
+**Preuve de verify runtime** : ❌ — FAIL à 640 et 768 px. Cf. `## Verify` › « Re-revue de
+PR », étapes 5 et 6.
+
+**Score de mutation** : N/A (profil sans outil, commande à câbler).
+
+**Conventions Angular 20+** : ✅
+
+**Cross-platform** : ✅
+
+**Tests** : ✅
+
+- Le test de régression du point 2
+  (`catalog.facade.spec.ts`, « Retour ramène encore à la page d'origine… ») épingle
+  `['/compte', '/?temps=30&vegetarien=1']`, sans `replace:`, puis le retour à `/compte`.
+- Le rouge avant le correctif est déclaré par qa ; je ne l'ai pas rejoué.
+- Aucune assertion existante n'a bougé.
+
+**Sécurité** : ✅ — pas de `queryParamsHandling`, la base des critères est inchangée.
+
+**Alignement spec** : ✅
+
+- Point 2 corrigé comme prescrit : `replaceUrl` est décidé sur
+  `lastSuccessfulNavigation()?.finalUrl`, et le contenu reste sur `commandBase()`.
+- Point 3 corrigé : `focus-visible` est posé.
+
+**Points à corriger** :
+
+_Bloquant_
+
+1. **`src/app/components/navbar/navbar.ts:46`** (libellé du logo `sr-only sm:not-sr-only`) et
+   **`:116`** (`<app-catalog-filters />`), avec `catalog-filters.ts:23` (libellé « Filtres »
+   en `sm:not-sr-only`). Gravité : **bloquante**.
+   - **Défaut** : la correction du point 1 ne couvre que la bande `< sm`. Dès 640 px, le logo
+     réapparaît et le bouton « Filtres » montre son libellé (74 px, ou 100 px avec le badge).
+     Le chevauchement revient alors :
+     - **640 px** : « Rechercher » recouvre « FLIX » de 18 px sans critère, 44 px avec le
+       badge ;
+     - **768 px** (tablette portrait) : 44 px avec le badge, et la barre d'onglets de
+       catégories est réduite à **0 px**, donc invisible ;
+     - **880 px et 1024 px** : plus de chevauchement.
+
+     La contre-épreuve sans le bouton ne montre aucun chevauchement à ces largeurs. Le défaut
+     est donc bien introduit par le diff. Ma prescription initiale ne demandait de vérifier
+     qu'à 375 et 320 px, et la vérification a donc manqué ces bandes : le balayage doit
+     couvrir **toute** la plage.
+
+   - **Correction attendue** : que la rangée d'actions ne recouvre jamais le logo, quelle que
+     soit la largeur. Pistes possibles :
+     - garder « Filtres » en icône seule jusqu'à `lg` ;
+     - garder le libellé du logo masqué jusqu'à `md` ou `lg` ;
+     - `min-w-0` et troncature sur le bloc logo.
+   - **À vérifier ensuite par balayage**, de 320 à 1280 px par pas de 16 à 32 px :
+     - avec 0 critère et avec le badge « 3 » ;
+     - critère d'acceptation : chevauchement nul, et barre d'onglets ≥ sa largeur sur `main`
+       (ou tout débordement de la barre d'onglets explicitement accepté par l'utilisateur).
+
+_Non bloquants_
+
+2. **`navbar.ts`, recherche dépliée sous `sm`**. Gravité : **mineure**.
+   - **Défaut** : à 320 px, tant que la recherche est ouverte, « Se connecter » et l'avatar
+     (menu « Qui cuisine ce soir ? ») sortent de l'écran. Le dernier élément finit à x 378,
+     contre x 332 sans le bouton. Le débordement existait déjà, mais le diff l'aggrave. À
+     375 px, l'avatar dépasse de 3 px.
+   - **Correction attendue** : masquer « Filtres » pendant que la recherche est dépliée sous
+     `sm`, ou réduire la largeur du champ. Sinon, tracer la dette.
+3. **Choix visuel à faire valider par l'utilisateur** : sous `sm`, le header ne montre plus le
+   nom « RECETTEFLIX », seulement la pastille « R ». Le nom accessible est conservé, et le
+   choix est cohérent avec le rebranding prévu, mais c'est un changement de marque visible.
+
+### Revue initiale — `git diff main...115123e`
+
+**Verdict** : REJECTED (remplacé par la re-revue ci-dessus)
 
 **Gates CI locaux** : tests ✅ / lint ✅ / build ✅. Sortie complète relue pour chaque gate,
 après `pnpm ng cache clean` (exit 0).

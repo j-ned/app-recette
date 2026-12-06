@@ -104,6 +104,14 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 }
 
 /**
+ * IP client lue dans un en-tête que seul un proxy de confiance pose (`cf-connecting-ip` derrière
+ * le tunnel Cloudflare) ; falsifiable si le serveur est joignable sans passer par ce proxy.
+ */
+export function headerClientIp(header: string): (c: Context) => string {
+  return (c) => c.req.header(header)?.trim() || 'inconnue';
+}
+
+/**
  * IP client derrière un proxy de confiance qui écrase X-Forwarded-For (Caddy par défaut, nginx avec
  * `$remote_addr`) ; à n'utiliser
  * que derrière un tel proxy, sinon l'en-tête est falsifiable par le client.

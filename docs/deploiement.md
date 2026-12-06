@@ -2,21 +2,24 @@
 
 Un seul processus Node (`dist/server/index.mjs`, bundle de `server/index.ts`) sert l'API Hono,
 les photos (`/photos/…`) et le front Angular compilé, sur **la même origine** : les cookies de
-session restent `SameSite=Lax` et le CSRF repose sur l'en-tête `Origin` (ADR-0003). Il tourne
-dans une image Docker sans `node_modules`, à côté d'un PostgreSQL 18 (`deploy/compose.yaml`). Un proxy
-HTTPS (Caddy fourni, ou nginx déjà présent sur l'hôte) termine TLS devant l'application.
+session restent `SameSite=Lax` et le CSRF repose sur l'en-tête `Origin` (ADR-0003).
+
+La pile tourne sur le serveur **Dokploy** (`ssh srv-home`), comme les autres applications :
+`deploy/compose.yaml` décrit `app`, `cron` (purges quotidiennes) et `backup` (dump chiffré
+quotidien vers R2). PostgreSQL 18 est un service **Database** de Dokploy, hors de la pile, joint par
+`dokploy-network`. Le trafic arrive par le **tunnel Cloudflare**, puis le Traefik de Dokploy.
 
 **Pas de Redis** : la limitation de débit et les sessions Better Auth sont déjà dans Postgres
 (ADR-0002) ; un seul processus applicatif n'a pas besoin d'état partagé supplémentaire.
 
-## 1. Ressources externes (inchangées)
+## 1. Ressources externes
 
-| Ressource              | À vérifier pour le nouveau domaine                                                                                              |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| DNS                    | enregistrement `A`/`AAAA` de `<domaine>` vers l'IP du VPS                                                                       |
-| Resend                 | domaine d'expédition vérifié (SPF/DKIM) ; clé restreinte à l'envoi                                                              |
-| Google OAuth           | URI de redirection `https://<domaine>/api/auth/callback/google`                                                                 |
-| Cloudflare R2 (photos) | bucket **privé** `recetteflix-img` (UE), jeton limité au bucket, CORS `PUT` depuis `https://<domaine>`, cycle de vie `tmp/` 1 j |
+| Ressource              | À vérifier pour le nouveau domaine                                                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| DNS                    | hôte public du tunnel Cloudflare (pas d'enregistrement `A` vers le serveur)                                                        |
+| Resend                 | domaine d'expédition vérifié (SPF/DKIM) ; clé restreinte à l'envoi                                                                 |
+| Google OAuth           | URI de redirection `https://<domaine>/api/auth/callback/google`                                                                    |
+| Cloudflare R2 (photos) | bucket **privé** `recetteflx-storage` (UE), jeton limité au bucket, CORS `PUT` depuis `https://<domaine>`, cycle de vie `tmp/` 1 j |
 
 ### Cloudflare R2
 
@@ -35,123 +38,103 @@ HTTPS (Caddy fourni, ou nginx déjà présent sur l'hôte) termine TLS devant l'
    ```
 
 3. **Cycle de vie** : préfixe `tmp/`, suppression après **1 jour**.
-4. `S3_ENDPOINT` doit porter l'hôte exact du bucket : pour `recetteflix-img` (UE),
+4. `S3_ENDPOINT` doit porter l'hôte exact du bucket : pour un bucket UE,
    `https://<compte>.eu.r2.cloudflarestorage.com` ; sans `.eu`, R2 répond 403 au pré-vol CORS.
 
-## 2. Préparer le VPS (une fois)
+## 2. Dokploy (une fois)
+
+1. Projet **RecetteFlix** : service **Database** PostgreSQL 18, sans port externe, mot de passe en
+   hexadécimal (`openssl rand -hex 32`).
+2. Service **Compose** : fournisseur GitHub, dépôt `app-recette`, branche `main`, Compose Path
+   `./deploy/compose.yaml`. Dokploy construit les images (`app`, `backup`) sur le serveur.
+3. **Environment** : coller `deploy/env.production.example` rempli. Les `POSTGRES_*` et
+   `DATABASE_URL` viennent des Internal Credentials de la base ; l'hôte est le **nom complet** du
+   service (`recetteflix-database-recetteflix-irwyww`). La valeur est stockée chiffrée par Dokploy :
+   ne la modifier que par l'interface ou l'API, jamais dans sa base.
+4. **Domains** : service `app`, port **3000**, HTTP (le TLS est celui de Cloudflare), hôte
+   `recetteflix.nedellec-julien.fr`.
+5. **Tunnel Cloudflare** (Zero Trust → tunnel du serveur → _Public Hostnames_) : l'hôte vers le
+   Traefik du serveur. Un hôte ajouté avant que l'application réponde fait répondre le 404 de Traefik.
+
+L'API **refuse de démarrer** si une variable requise manque ou si une paire est incomplète (le
+message ne cite que les noms, par exemple `S3_PUBLIC_BASE_URL: paire incomplète`) : le conteneur
+redémarre alors en boucle, à lire dans les journaux du service.
+
+### Adresse du visiteur
+
+Derrière le tunnel, Traefik remplace `X-Forwarded-For` par l'adresse du connecteur, la même pour
+tous les visiteurs : un seul visiteur épuisant la limite de connexion bloquerait tout le monde. Le
+compose pose donc `CLIENT_IP_HEADER=cf-connecting-ip`. Cet en-tête n'est digne de confiance que si
+**rien d'autre que le tunnel ne joint Traefik** (ports 80/443 du serveur fermés côté Internet).
+
+## 3. Reprendre des données existantes (une fois, fenêtre de maintenance)
+
+Depuis un `pg_dump --format=custom --no-owner --no-acl` d'un Postgres 18 (`pg_restore` ne lit pas
+une archive produite par un `pg_dump` plus récent que lui), restaurer dans la base vide, puis
+vérifier que le schéma est à jour (ne doit rien appliquer) :
 
 ```bash
-sudo mkdir -p /opt/recetteflix && sudo chown "$USER" /opt/recetteflix
-git clone git@github.com:j-ned/app-recette.git /opt/recetteflix
-cd /opt/recetteflix
-cp deploy/env.production.example .env && chmod 600 .env   # puis remplir les valeurs
+pg_restore --no-owner --no-acl --exit-on-error --single-transaction -d "$DATABASE_URL" recette.dump
+docker exec <conteneur app> node dist/server/migrate.mjs
 ```
 
-Variables : voir `deploy/env.production.example`. `deploy/compose.yaml` fixe `NODE_ENV=production`,
-`TRUST_PROXY=true` et construit `DATABASE_URL` vers le service `db`. L'API **refuse de démarrer**
-si une variable requise manque (le message ne cite que les noms). `APP_STAGE=preview` sert une
-instance de recette (Google et R2 facultatifs) ; elle exige ses propres origines.
-
-Postgres de l'hôte au lieu du conteneur `db` : retirer le service `db` et `depends_on`, et poser
-`DATABASE_URL` dans `.env` (le conteneur joint l'hôte par `host.docker.internal` avec
-`extra_hosts: ['host.docker.internal:host-gateway']`, ou par le réseau `host`).
-
-## 3. Reprendre les données de Neon (une fois, fenêtre de maintenance)
-
-Utiliser l'URL **directe** (non poolée) de la branche de prod Neon.
-
-```bash
-cd /opt/recetteflix
-docker compose up -d db
-# Dump au format custom depuis Neon (client 18 via l'image, rien à installer sur l'hôte)
-docker run --rm -v "$PWD":/backup postgres:18-alpine \
-  pg_dump --format=custom --no-owner --no-acl --file=/backup/neon.dump "$NEON_DIRECT_URL"
-# Restauration dans une base vide, migrations comprises (drizzle.__drizzle_migrations).
-# Le schéma neon_auth (auth intégrée de Neon, inutilisée par l'app) est écarté.
-docker compose cp neon.dump db:/tmp/neon.dump
-docker compose exec db sh -c 'pg_restore --list /tmp/neon.dump | grep -v neon_auth > /tmp/objets.list \
-  && pg_restore --no-owner --no-acl --exit-on-error -L /tmp/objets.list \
-       -U "$POSTGRES_USER" -d "$POSTGRES_DB" /tmp/neon.dump \
-  && rm /tmp/neon.dump /tmp/objets.list'
-```
-
-Postgres du VPS en **version 18 au moins** : Neon tourne en 18, et `pg_restore` ne lit pas une
-archive produite par un `pg_dump` plus récent que lui.
-
-Puis, pour vérifier que le schéma est à jour (ne doit rien appliquer) :
-
-```bash
-docker compose run --rm app node dist/server/migrate.mjs
-```
-
-Garder `BETTER_AUTH_SECRET` identique à celui de Vercel pour ne pas invalider les sessions ; sinon
-tout le monde est déconnecté (sans perte de données). Supprimer `neon.dump` une fois la reprise validée.
+Comparer ensuite les comptes de lignes table par table avec la source. Garder `BETTER_AUTH_SECRET`
+identique à l'ancien pour ne pas invalider les sessions. Supprimer le dump une fois la reprise validée.
 
 ## 4. Déployer / mettre à jour
 
-```bash
-cd /opt/recetteflix
-git pull
-docker compose build app
-docker compose run --rm app node dist/server/migrate.mjs   # migrations d'abord (additives)
-docker compose up -d                                       # ou : --profile caddy up -d
-```
+Auto Deploy est désactivé : fusionner sur `main`, puis **Deploy** dans Dokploy. Les migrations ne
+sont pas jouées au démarrage : les appliquer **avant** de déployer une version qui en dépend
+(toutes sont additives, expand → contract, l'ancienne image tolère le nouveau schéma) :
 
-Toutes les migrations sont additives (expand → contract) : l'ancienne image tourne pendant la
-migration. **Rollback** : `git checkout <tag précédent> && docker compose up -d --build app` ;
-le schéma reste compatible.
+```bash
+docker exec <conteneur app> node dist/server/migrate.mjs
+```
 
 Commandes d'exploitation (dans l'image, sans pnpm) :
 
 ```bash
-docker compose run --rm app node dist/server/seed.mjs                       # catalogue de démo (idempotent)
-docker compose run --rm app node dist/server/set-role.mjs <email> <rôle>    # rôle d'un compte
+docker exec <conteneur app> node dist/server/seed.mjs                      # catalogue de démo (idempotent)
+docker exec <conteneur app> node dist/server/set-role.mjs <email> <rôle>   # rôle d'un compte
 ```
 
-## 5. Tâches planifiées (crontab de l'hôte)
+Un redéploiement coupe le site quelques secondes (Dokploy recrée le conteneur). **Rollback** :
+redéployer un commit antérieur ; le schéma reste compatible.
 
-Remplacent l'ancien workflow GitHub « Conservation des données » et la sauvegarde continue de Neon.
+## 5. Tâches planifiées et sauvegardes
 
-```cron
-# Purge : messages > 1 an, conversations vides, compteurs de débit > 2 h
-17 3 * * * cd /opt/recetteflix && docker compose run --rm app node dist/server/purge-expired-messages.mjs && docker compose run --rm app node dist/server/purge-rate-limits.mjs
-# Sauvegarde quotidienne, 14 jours conservés — à copier aussi hors du VPS
-40 3 * * * cd /opt/recetteflix && mkdir -p backups && docker compose exec -T db pg_dump -U recetteflix -Fc recetteflix > backups/recetteflix-$(date +\%F).dump && find backups -name '*.dump' -mtime +14 -delete
-```
+- `cron` lance chaque jour `purge-expired-messages` (messages > 1 an, conversations vides) et
+  `purge-rate-limits` (compteurs > 2 h). Un échec s'écrit dans ses journaux, la boucle continue.
+- `backup` envoie chaque nuit (3 h UTC) un dump chiffré (gpg AES-256, `BACKUP_PASSPHRASE`) dans le
+  bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
+  - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
+  - Restauration dans une base **vide** :
+    `docker exec -e PGDATABASE=<base> <conteneur backup> backup.sh restore <objet>`
+  - Conserver `BACKUP_PASSPHRASE` hors du serveur : sans elle, aucune sauvegarde ne se déchiffre.
 
 **Tester une restauration** au moins une fois : une sauvegarde jamais restaurée n'est pas une sauvegarde.
 
-## 6. Proxy HTTPS
-
-- **Caddy (fourni)** : `APP_DOMAIN=<domaine>` dans `.env`, puis `docker compose --profile caddy up -d`.
-  Certificat Let's Encrypt automatique ; ports 80/443 ouverts sur le pare-feu.
-- **nginx déjà sur l'hôte** : `proxy_pass http://127.0.0.1:3000;` avec
-  `proxy_set_header Host $host;` et `proxy_set_header X-Forwarded-For $remote_addr;` (écraser,
-  pas ajouter : l'IP client sert à la limitation de débit).
-
-Ne jamais exposer le port 3000 ni 5432 publiquement (compose les lie à `127.0.0.1`).
-
-## 7. Recette après déploiement
+## 6. Recette après déploiement
 
 - [ ] `GET https://<domaine>/api/health` → `{"status":"ok"}` ; `GET /api/recipes` → 200.
 - [ ] `/connexion`, `/inscription` rechargées directement (deep link) → la page s'affiche.
 - [ ] Inscription → email reçu (Resend) → lien → session ouverte (cookie `__Secure-rf.session_token`,
       `HttpOnly`, `Secure`, `SameSite=Lax`).
 - [ ] Créer, modifier, supprimer sa recette ; favoris ; « Continuer avec Google ».
-- [ ] 11 connexions ratées depuis la même IP en une minute → 429 (vérifie `TRUST_PROXY` et l'en-tête du proxy).
+- [ ] 11 connexions ratées depuis la même IP en une minute → 429 ; une autre IP n'est pas bloquée (vérifie `CLIENT_IP_HEADER`).
 - [ ] En-têtes : `Strict-Transport-Security`, `X-Content-Type-Options`, `Cache-Control: no-store`
       sur `/api/*`, cache immuable sur les fichiers hachés.
 - [ ] Photos : envoi, affichage `/photos/recipes/<id>.webp`, suppression.
 
 ## Points vérifiés et limites
 
-- `server/node/site.ts` reprend les règles de l'ancien `vercel.json` (en-têtes de sécurité, CSP en
+- `server/node/site.ts` porte les règles du site (en-têtes de sécurité, CSP en
   `Report-Only` avec l'hôte S3 de R2 déduit de la configuration, cache, fallback SPA, 404 des
   fichiers absents) ; testé par `server/node/site.spec.ts`.
 - Une requête d'API est coupée à 30 s (504, `API_REQUEST_TIMEOUT_MS`), mais le travail en cours
-  n'est pas interrompu comme le faisait `maxDuration` sur Vercel.
+  n'est pas interrompu.
 - `pnpm check:server-bundle` construit le bundle et le démarre (`/api/health` → 200) ; le job CI
   `postgres` applique les migrations depuis zéro et éprouve transactions, verrous et purges sur un
   vrai Postgres 18.
-- Les en-têtes `vercel-cdn-cache-control` / `vercel-cache-tag` des photos sont inertes hors Vercel.
+- Les photos publiques portent `cdn-cache-control: max-age=3600` (plafond du cache CDN).
 - Pas de SSR : l'app est servie en CSR.

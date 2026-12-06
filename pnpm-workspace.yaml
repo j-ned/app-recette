@@ -6,3 +6,8 @@ allowBuilds:
   esbuild: false
   lmdb: false
   msgpackr-extract: false
+
+# drizzle-kit tire @esbuild-kit/core-utils, abandonné et figé sur esbuild 0.18 (GHSA-67mh-4wv8-2f99,
+# serveur de dev d'esbuild) : on lui impose la 0.25, comme dans j-ned-app.
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.0

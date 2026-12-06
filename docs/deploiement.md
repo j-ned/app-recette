@@ -48,9 +48,9 @@ identifiant.
 
 1. Projet **RecetteFlix** : service **Database** PostgreSQL 18, sans port externe, mot de passe en
    hexadécimal (`openssl rand -hex 32`).
-2. **Paquets GHCR publics** : après le premier push sur `main`, passer `recetteflix-app` et
-   `recetteflix-backup` en _Public_ (GitHub → Packages → Package settings → Change visibility).
-   Tant que le dépôt est privé, un nouveau paquet naît privé et Dokploy ne peut pas le tirer. Les
+2. **Paquets GHCR publics** : le dépôt est public, ses paquets `recetteflix-app` et
+   `recetteflix-backup` le sont aussi. Après le premier push sur `main`, vérifier qu'ils
+   s'affichent _Public_ (GitHub → Packages) : un paquet privé ne se tire pas sans identifiant. Les
    images ne contiennent aucun secret (configuration lue à l'exécution).
 3. Service **Compose** : fournisseur GitHub, dépôt `app-recette`, branche `main`, Compose Path
    `./deploy/compose.yaml`, **Auto Deploy désactivé** (c'est la CI qui déclenche).

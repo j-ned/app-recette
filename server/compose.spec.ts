@@ -1,4 +1,4 @@
-import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { CommentPageSchema } from '../src/app/core/models/recipe-comment.model.js';
@@ -255,7 +255,15 @@ describe('composeApp — IP client derrière le tunnel Cloudflare', () => {
       body: JSON.stringify({ email: 'inconnu@famille.example', password: 'mauvais-mot-de-passe' }),
     });
 
+  // Fenêtre fixe d'une minute : 11 essais qui chevaucheraient un changement de minute repartiraient
+  // de zéro. L'horloge est figée en fin de minute, là où l'ancien test échouait en CI.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T10:00:59.800Z'));
+  });
+
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 

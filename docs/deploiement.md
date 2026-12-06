@@ -1,4 +1,4 @@
-# Mise en production — RecetteFlix (VPS, Docker, PostgreSQL)
+# Mise en production — RecetteFlix (Dokploy, Docker, PostgreSQL)
 
 Un seul processus Node (`dist/server/index.mjs`, bundle de `server/index.ts`) sert l'API Hono,
 les photos (`/photos/…`) et le front Angular compilé, sur **la même origine** : les cookies de
@@ -8,6 +8,9 @@ La pile tourne sur le serveur **Dokploy** (`ssh srv-home`), comme les autres app
 `deploy/compose.yaml` décrit `app`, `cron` (purges quotidiennes) et `backup` (dump chiffré
 quotidien vers R2). PostgreSQL 18 est un service **Database** de Dokploy, hors de la pile, joint par
 `dokploy-network`. Le trafic arrive par le **tunnel Cloudflare**, puis le Traefik de Dokploy.
+Dokploy ne construit rien : il tire les images `recetteflix-app` et `recetteflix-backup` que la CI
+publie sur GHCR, en paquets **publics** comme ceux des autres applications : Dokploy les tire sans
+identifiant.
 
 **Pas de Redis** : la limitation de débit et les sessions Better Auth sont déjà dans Postgres
 (ADR-0002) ; un seul processus applicatif n'a pas besoin d'état partagé supplémentaire.
@@ -45,16 +48,23 @@ quotidien vers R2). PostgreSQL 18 est un service **Database** de Dokploy, hors d
 
 1. Projet **RecetteFlix** : service **Database** PostgreSQL 18, sans port externe, mot de passe en
    hexadécimal (`openssl rand -hex 32`).
-2. Service **Compose** : fournisseur GitHub, dépôt `app-recette`, branche `main`, Compose Path
-   `./deploy/compose.yaml`. Dokploy construit les images (`app`, `backup`) sur le serveur.
-3. **Environment** : coller `deploy/env.production.example` rempli. Les `POSTGRES_*` et
-   `DATABASE_URL` viennent des Internal Credentials de la base ; l'hôte est le **nom complet** du
+2. **Paquets GHCR publics** : après le premier push sur `main`, passer `recetteflix-app` et
+   `recetteflix-backup` en _Public_ (GitHub → Packages → Package settings → Change visibility).
+   Tant que le dépôt est privé, un nouveau paquet naît privé et Dokploy ne peut pas le tirer. Les
+   images ne contiennent aucun secret (configuration lue à l'exécution).
+3. Service **Compose** : fournisseur GitHub, dépôt `app-recette`, branche `main`, Compose Path
+   `./deploy/compose.yaml`, **Auto Deploy désactivé** (c'est la CI qui déclenche).
+4. **Environment** : coller `deploy/env.production.example` rempli. `DATABASE_URL` vient des Internal Credentials de la base ; l'hôte est le **nom complet** du
    service (`recetteflix-database-recetteflix-irwyww`). La valeur est stockée chiffrée par Dokploy :
    ne la modifier que par l'interface ou l'API, jamais dans sa base.
-4. **Domains** : service `app`, port **3000**, HTTP (le TLS est celui de Cloudflare), hôte
+5. **Domains** : service `app`, port **3000**, HTTP (le TLS est celui de Cloudflare), hôte
    `recetteflix.nedellec-julien.fr`.
-5. **Tunnel Cloudflare** (Zero Trust → tunnel du serveur → _Public Hostnames_) : l'hôte vers le
+6. **Tunnel Cloudflare** (Zero Trust → tunnel du serveur → _Public Hostnames_) : l'hôte vers le
    Traefik du serveur. Un hôte ajouté avant que l'application réponde fait répondre le 404 de Traefik.
+7. **Secrets du dépôt** (Settings → Secrets and variables → Actions) : `DOKPLOY_URL`,
+   `DOKPLOY_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` (mêmes valeurs que les autres
+   dépôts) et `DOKPLOY_COMPOSE_ID`, propre à ce service. Variable `DEPLOY_HEALTH_URL` :
+   `https://recetteflix.nedellec-julien.fr/api/health`.
 
 L'API **refuse de démarrer** si une variable requise manque ou si une paire est incomplète (le
 message ne cite que les noms, par exemple `S3_PUBLIC_BASE_URL: paire incomplète`) : le conteneur
@@ -83,13 +93,13 @@ identique à l'ancien pour ne pas invalider les sessions. Supprimer le dump une 
 
 ## 4. Déployer / mettre à jour
 
-Auto Deploy est désactivé : fusionner sur `main`, puis **Deploy** dans Dokploy. Les migrations ne
-sont pas jouées au démarrage : les appliquer **avant** de déployer une version qui en dépend
-(toutes sont additives, expand → contract, l'ancienne image tolère le nouveau schéma) :
+Une fusion sur `main` suffit. La CI construit et vérifie les images sur chaque PR ; sur `main`, elle
+les publie sous `sha-<commit>`, les promeut en `latest` une fois toutes les gates vertes, puis
+déclenche Dokploy (`compose.deploy`) et sonde `DEPLOY_HEALTH_URL`. Sans les secrets Dokploy, les
+images sont publiées et le **Deploy** reste manuel.
 
-```bash
-docker exec <conteneur app> node dist/server/migrate.mjs
-```
+Le conteneur applique les migrations **à son démarrage**, avant d'écouter. Toutes sont additives
+(expand → contract) : l'ancienne image tolère le nouveau schéma pendant le remplacement.
 
 Commandes d'exploitation (dans l'image, sans pnpm) :
 
@@ -99,7 +109,8 @@ docker exec <conteneur app> node dist/server/set-role.mjs <email> <rôle>   # r�
 ```
 
 Un redéploiement coupe le site quelques secondes (Dokploy recrée le conteneur). **Rollback** :
-redéployer un commit antérieur ; le schéma reste compatible.
+`APP_IMAGE=ghcr.io/j-ned/recetteflix-app:sha-<commit>` dans Environment, puis Deploy ; une migration
+déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le schéma.
 
 ## 5. Tâches planifiées et sauvegardes
 
@@ -109,7 +120,7 @@ redéployer un commit antérieur ; le schéma reste compatible.
   bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
   - Restauration dans une base **vide** :
-    `docker exec -e PGDATABASE=<base> <conteneur backup> backup.sh restore <objet>`
+    `docker exec <conteneur backup> backup.sh restore <objet> <url de la base vide>`
   - Conserver `BACKUP_PASSPHRASE` hors du serveur : sans elle, aucune sauvegarde ne se déchiffre.
 
 **Tester une restauration** au moins une fois : une sauvegarde jamais restaurée n'est pas une sauvegarde.
@@ -133,6 +144,9 @@ redéployer un commit antérieur ; le schéma reste compatible.
   fichiers absents) ; testé par `server/node/site.spec.ts`.
 - Une requête d'API est coupée à 30 s (504, `API_REQUEST_TIMEOUT_MS`), mais le travail en cours
   n'est pas interrompu.
+- Le job CI `image` démarre l'image réelle devant un Postgres jetable (`.github/scripts/verify-image.sh` :
+  migrations rejouables, deep links, en-têtes, limitation de débit par visiteur, non root) et
+  éprouve la sauvegarde chiffrée jusqu'à la restauration (`deploy/backup/check.sh`).
 - `pnpm check:server-bundle` construit le bundle et le démarre (`/api/health` → 200) ; le job CI
   `postgres` applique les migrations depuis zéro et éprouve transactions, verrous et purges sur un
   vrai Postgres 18.

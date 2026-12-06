@@ -1,14 +1,14 @@
 #!/bin/sh
 # Sauvegarde de la base de RecetteFlix vers un bucket S3 (Cloudflare R2), hors du serveur.
-#   backup.sh loop             (défaut) une sauvegarde par jour à BACKUP_HOUR_UTC (3 h UTC)
-#   backup.sh once             une sauvegarde tout de suite
-#   backup.sh restore <objet>  télécharge, déchiffre et restaure l'objet dans la base désignée par
-#                              PGHOST/PGUSER/PGPASSWORD/PGDATABASE, qui doit exister et être vide
+#   backup.sh loop                    (défaut) une sauvegarde par jour à BACKUP_HOUR_UTC (3 h UTC)
+#   backup.sh once                    une sauvegarde tout de suite
+#   backup.sh restore <objet> [url]   télécharge, déchiffre et restaure l'objet dans la base désignée
+#                                     par <url> (DATABASE_URL par défaut), qui doit exister et être vide
 # Dump au format personnalisé de pg_dump, chiffré par gpg (AES-256, phrase BACKUP_PASSPHRASE) avant
 # de quitter le conteneur. La durée de conservation se règle sur le bucket (règle de cycle de vie).
 set -eu
 
-: "${PGHOST:?}" "${PGUSER:?}" "${PGPASSWORD:?}" "${PGDATABASE:?}"
+: "${DATABASE_URL:?}"
 : "${BACKUP_S3_ENDPOINT:?}" "${BACKUP_S3_BUCKET:?}"
 : "${BACKUP_S3_ACCESS_KEY:?}" "${BACKUP_S3_SECRET_KEY:?}" "${BACKUP_PASSPHRASE:?}"
 HOUR="${BACKUP_HOUR_UTC:-3}"
@@ -61,7 +61,7 @@ EOF
 
 backup_once() {
   name="recetteflix-$(date -u +%Y%m%dT%H%M%SZ).dump.gpg"
-  pg_dump --format=custom --no-owner --no-privileges --file "$WORK/dump"
+  pg_dump --format=custom --no-owner --no-privileges --file "$WORK/dump" --dbname "$DATABASE_URL"
   encrypt "$WORK/dump" "$WORK/$name"
   s3 "$WORK/upload-response" --upload-file "$WORK/$name" "$BACKUP_S3_ENDPOINT/$BACKUP_S3_BUCKET/$name"
   echo "$(date -u +%FT%TZ) sauvegarde envoyée : $name ($(wc -c <"$WORK/$name") octets)"
@@ -69,11 +69,12 @@ backup_once() {
 }
 
 restore() {
-  object="${1:?usage: backup.sh restore <objet>}"
+  object="${1:?usage: backup.sh restore <objet> [url]}"
+  target="${2:-$DATABASE_URL}"
   s3 "$WORK/restore.gpg" "$BACKUP_S3_ENDPOINT/$BACKUP_S3_BUCKET/$object"
   decrypt "$WORK/restore.gpg" "$WORK/restore.dump"
-  pg_restore --no-owner --no-privileges --exit-on-error --dbname "$PGDATABASE" "$WORK/restore.dump"
-  echo "$(date -u +%FT%TZ) restauration terminée : $object dans $PGDATABASE"
+  pg_restore --no-owner --no-privileges --exit-on-error --dbname "$target" "$WORK/restore.dump"
+  echo "$(date -u +%FT%TZ) restauration terminée : $object"
 }
 
 seconds_until_next_run() {
@@ -85,7 +86,7 @@ seconds_until_next_run() {
 
 case "${1:-loop}" in
   once) backup_once ;;
-  restore) restore "${2:-}" ;;
+  restore) restore "${2:-}" "${3:-}" ;;
   loop)
     while :; do
       sleep "$(seconds_until_next_run)"
@@ -94,7 +95,7 @@ case "${1:-loop}" in
     done
     ;;
   *)
-    echo "usage: $0 loop | once | restore <objet>" >&2
+    echo "usage: $0 loop | once | restore <objet> [url]" >&2
     exit 2
     ;;
 esac

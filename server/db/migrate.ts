@@ -1,8 +1,7 @@
-import { neon } from '@neondatabase/serverless';
 import * as dotenv from 'dotenv';
-import { drizzle } from 'drizzle-orm/neon-http';
-import { migrate } from 'drizzle-orm/neon-http/migrator';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { z } from 'zod';
+import { createDatabase } from './client.js';
 
 dotenv.config({ quiet: true });
 
@@ -10,7 +9,10 @@ const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ }).parse(process.env['DA
   error: () => 'DATABASE_URL (postgresql://…) est requise pour migrer',
 });
 
-await migrate(drizzle({ client: neon(databaseUrl) }), {
-  migrationsFolder: 'server/db/migrations',
-});
-console.info('Migrations appliquées');
+const db = createDatabase(databaseUrl);
+try {
+  await migrate(db, { migrationsFolder: 'server/db/migrations' });
+  console.info('Migrations appliquées');
+} finally {
+  await db.$client.end();
+}

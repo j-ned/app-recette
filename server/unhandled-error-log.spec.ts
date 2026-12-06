@@ -1,5 +1,5 @@
-import { NeonDbError } from '@neondatabase/serverless';
 import { DrizzleQueryError } from 'drizzle-orm';
+import { DatabaseError } from 'pg';
 import { afterEach, assert, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { createInMemoryCommentStore } from './feedback/comment-store.js';
@@ -33,11 +33,11 @@ const internalErrorResponse = {
   body: { type: 'about:blank', title: 'Erreur interne', status: 500 },
 };
 
-function checkViolation(table: string, row: readonly unknown[]): NeonDbError {
+/** Erreur renvoyée par Postgres telle que `pg` la construit : nom de message protocolaire `error`. */
+function checkViolation(table: string, row: readonly unknown[]): DatabaseError {
   const constraint = `${table}_body_check`;
-  const cause = new NeonDbError(
-    `new row for relation "${table}" violates check constraint "${constraint}"`,
-  );
+  const message = `new row for relation "${table}" violates check constraint "${constraint}"`;
+  const cause = new DatabaseError(message, message.length, 'error');
   cause.code = '23514';
   cause.constraint = constraint;
   cause.detail = `Failing row contains (${row.map(String).join(', ')}).`;
@@ -46,10 +46,9 @@ function checkViolation(table: string, row: readonly unknown[]): NeonDbError {
 
 const violatedMessageCheck = (row: readonly unknown[]) => checkViolation('messages', row);
 
-function lostConnection(): NeonDbError {
-  const cause = new NeonDbError('Error connecting to database: TypeError: fetch failed');
-  cause.sourceError = new TypeError('fetch failed');
-  return cause;
+/** Socket coupée en pleine requête : `pg` rejette par une erreur simple, sans code. */
+function lostConnection(): Error {
+  return new Error('Connection terminated unexpectedly');
 }
 
 describe('Journal des erreurs non gérées', () => {
@@ -64,7 +63,7 @@ describe('Journal des erreurs non gérées', () => {
   describe('POST /api/conversations/:id/messages', () => {
     let ana: TestSession;
     let conversation: string;
-    let failure: (row: readonly unknown[]) => NeonDbError;
+    let failure: (row: readonly unknown[]) => Error;
     let thrownFrom: (query: DrizzleQueryError) => Error;
 
     beforeEach(async () => {
@@ -111,7 +110,7 @@ describe('Journal des erreurs non gérées', () => {
 
     it.each([
       { panne: 'une contrainte violée', cause: violatedMessageCheck },
-      { panne: 'une connexion Neon perdue', cause: lostConnection },
+      { panne: 'une connexion Postgres perdue', cause: lostConnection },
     ])(
       'ne journalise pas les paramètres d’une requête SQL en échec sur $panne',
       async ({ cause }) => {
@@ -143,7 +142,7 @@ describe('Journal des erreurs non gérées', () => {
               name: 'DrizzleQueryError',
               query: INSERT_MESSAGE_SQL,
               cause: {
-                name: 'NeonDbError',
+                name: 'error',
                 code: '23514',
                 message:
                   'new row for relation "messages" violates check constraint "messages_body_check"',
@@ -169,8 +168,8 @@ describe('Journal des erreurs non gérées', () => {
               name: 'DrizzleQueryError',
               query: INSERT_MESSAGE_SQL,
               cause: {
-                name: 'NeonDbError',
-                message: 'Error connecting to database: TypeError: fetch failed',
+                name: 'Error',
+                message: 'Connection terminated unexpectedly',
               },
             },
           },
@@ -184,7 +183,7 @@ describe('Journal des erreurs non gérées', () => {
         name: 'DrizzleQueryError',
         query: INSERT_MESSAGE_SQL,
         cause: {
-          name: 'NeonDbError',
+          name: 'error',
           code: '23514',
           message:
             'new row for relation "messages" violates check constraint "messages_body_check"',

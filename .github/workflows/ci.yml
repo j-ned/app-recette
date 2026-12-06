@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 # Les mêmes gates que `pnpm check`, réparties en jobs parallèles pour raccourcir l'attente.
-# Sans DATABASE_URL, l'API tourne sur le store mémoire : aucun accès réseau à Neon.
+# Sans DATABASE_URL, l'API tourne sur le store mémoire ; le job `postgres` éprouve un vrai Postgres.
 jobs:
   static:
     name: Icônes, format, types, lint
@@ -66,7 +66,7 @@ jobs:
       - run: pnpm test:server --shard=${{ matrix.shard }}/3
 
   build:
-    name: Build et fonction Vercel
+    name: Build et bundle serveur
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -78,13 +78,66 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm check:vercel-function
+      - run: pnpm check:server-bundle
+
+  postgres:
+    name: Migrations et transactions (Postgres 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Base jetable du job : identifiants factices, aucune donnée réelle.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Appliquer les migrations depuis zéro
+        run: pnpm db:migrate
+      - name: Vérifier qu'une seconde application ne change rien
+        run: pnpm db:migrate
+      - name: Vérifier que le seed est idempotent
+        run: |
+          set -euo pipefail
+          pnpm db:seed
+          pnpm db:seed | tee "$RUNNER_TEMP/seed.log"
+          grep -Fxq '0 recette(s) de démonstration insérée(s)' "$RUNNER_TEMP/seed.log"
+      # PGlite est mono-connexion : seul un vrai Postgres prouve le pool, les transactions
+      # concurrentes et l'attente du verrou de quota.
+      - name: Éprouver les transactions des groupes
+        run: pnpm exec tsx scripts/groups-transactions-smoke.mts
+      - name: Éprouver la messagerie
+        run: pnpm exec tsx scripts/messages-smoke.mts
+      - name: Éprouver la barrière d'effacement
+        run: pnpm exec tsx scripts/account-erasure-race-smoke.mts
+      - name: Éprouver les purges de conservation
+        run: |
+          set -euo pipefail
+          pnpm exec tsx scripts/purge-expired-messages.mts
+          pnpm exec tsx scripts/purge-rate-limits.mts
 
   check:
     name: check
     # Un seul statut à lire sur la PR : vert seulement si toutes les gates le sont.
     if: always()
-    needs: [static, test-front, test-server, build]
+    needs: [static, test-front, test-server, build, postgres]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

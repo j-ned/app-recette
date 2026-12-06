@@ -13,7 +13,7 @@ import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
 import { createDrizzleStore } from './db/drizzle-store.js';
 import { createDrizzleUploadStore } from './db/drizzle-upload-store.js';
 import { createDrizzleVoteStore } from './db/drizzle-vote-store.js';
-import { neonTransactions } from './db/transactions.js';
+import { poolTransactions } from './db/transactions.js';
 import type { ServerEnv } from './env.js';
 import { createInMemoryFavoriteStore } from './favorites/favorite-store.js';
 import { createInMemoryCommentStore } from './feedback/comment-store.js';
@@ -39,11 +39,11 @@ export interface ComposeOptions {
   readonly clientIp: (c: Context) => string;
 }
 
-/** Assemble l'API à partir de l'environnement validé : partagé par le serveur Node et Vercel. */
+/** Assemble l'API à partir de l'environnement validé : utilisé par le serveur Node. */
 export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
   const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
-  const transact = env.databaseUrl ? neonTransactions(env.databaseUrl) : undefined;
+  const transact = db ? poolTransactions(db) : undefined;
   const { store, groups, messages } =
     db && transact
       ? {

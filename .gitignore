@@ -43,5 +43,13 @@ __screenshots__/
 .DS_Store
 Thumbs.db
 
-# Contrôle local du chargement de la fonction Vercel
-/api/_bundle
+# Secrets locaux (seuls les modèles sans valeur sont versionnés)
+.env
+.env.*
+!.env.example
+secrets*.txt
+/.vercel
+*.dump
+
+.vercel
+.env*

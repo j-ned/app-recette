@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
 import { UserIdSchema } from '../auth/auth-service.js';
+import { API_REQUEST_TIMEOUT_MS } from '../node/site.js';
 import {
   ACCOUNT_ERASURE_BARRIER_MS,
   decideCreation,
@@ -197,14 +196,8 @@ describe('isClosing', () => {
     expect(ACCOUNT_ERASURE_BARRIER_MS).toBe(600_000);
   });
 
-  it('dure plus longtemps que la plus longue requête de la fonction, pour ne pas expirer pendant l’effacement qu’elle protège', () => {
-    const vercel = z
-      .object({ functions: z.record(z.string(), z.object({ maxDuration: z.number() })) })
-      .parse(JSON.parse(readFileSync(new URL('../../vercel.json', import.meta.url), 'utf8')));
-    const longestRequestMs =
-      Math.max(...Object.values(vercel.functions).map(({ maxDuration }) => maxDuration)) * 1000;
-
-    expect(ACCOUNT_ERASURE_BARRIER_MS).toBeGreaterThan(longestRequestMs);
+  it('dure plus longtemps que la plus longue requête de l’API, pour ne pas expirer pendant l’effacement qu’elle protège', () => {
+    expect(ACCOUNT_ERASURE_BARRIER_MS).toBeGreaterThan(API_REQUEST_TIMEOUT_MS);
   });
 });
 

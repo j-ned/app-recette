@@ -1,0 +1,16 @@
+.git
+.angular
+.claude
+.vscode
+node_modules
+dist
+coverage
+specs
+docs
+*.log
+.env
+.env.*
+!.env.example
+secrets*.txt
+*.dump
+backups

@@ -1,9 +1,7 @@
 import { z } from 'zod';
 
 const DEFAULT_ORIGIN = 'http://localhost:4200';
-const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
-const R2_ACCOUNT_ID = /^[0-9a-f]{32}$/;
-const R2_BUCKET = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 /** `adresse` ou `Nom <adresse>` ; aucun caractère de contrôle, qui ouvrirait une injection d'en-tête. */
 const SENDER = /^(?:[^<>\p{Cc}]+<(?<inner>[^<>\s]+)>|(?<bare>[^<>\s]+))$/u;
@@ -24,8 +22,8 @@ const RawEnvSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: optionalString.pipe(z.url({ protocol: /^postgres(ql)?$/ }).optional()).optional(),
-    // Vercel pose VERCEL=1 et écrase X-Forwarded-For : l'en-tête y est fiable.
-    VERCEL: z.string().optional(),
+    // Étage déclaré par l'hébergement ; absent, il se déduit de NODE_ENV.
+    APP_STAGE: z.enum(['local', 'preview', 'production']).optional(),
     TRUST_PROXY: optionalString.pipe(z.enum(['true', 'false']).optional()).optional(),
     ALLOWED_ORIGINS: z
       .string()
@@ -37,10 +35,6 @@ const RawEnvSchema = z
       )
       .pipe(z.array(z.url()))
       .optional(),
-    VERCEL_ENV: z.enum(['production', 'preview', 'development']).optional(),
-    // Hôtes (sans schéma) posés par Vercel : l'URL d'une preview change à chaque déploiement.
-    VERCEL_BRANCH_URL: optionalString.pipe(z.string().regex(HOST).optional()).optional(),
-    VERCEL_URL: optionalString.pipe(z.string().regex(HOST).optional()).optional(),
     BETTER_AUTH_SECRET: optionalString.pipe(z.string().min(32).optional()).optional(),
     BETTER_AUTH_URL: optionalString.pipe(z.url().optional()).optional(),
     GOOGLE_CLIENT_ID: optionalString.optional(),
@@ -49,11 +43,18 @@ const RawEnvSchema = z
     EMAIL_FROM: optionalString
       .pipe(z.string().refine(isSender, 'expéditeur invalide').optional())
       .optional(),
-    R2_ACCOUNT_ID: optionalString.pipe(z.string().regex(R2_ACCOUNT_ID).optional()).optional(),
-    R2_ACCESS_KEY_ID: optionalString.optional(),
-    R2_SECRET_ACCESS_KEY: optionalString.optional(),
-    R2_BUCKET: optionalString.pipe(z.string().regex(R2_BUCKET).optional()).optional(),
-    R2_PUBLIC_BASE_URL: optionalString
+    S3_ENDPOINT: optionalString
+      .pipe(
+        z
+          .url({ protocol: /^https$/ })
+          .refine(isOrigin, 'origine https seule, sans identifiants, chemin ni requête')
+          .optional(),
+      )
+      .optional(),
+    S3_ACCESS_KEY_ID: optionalString.optional(),
+    S3_SECRET_ACCESS_KEY: optionalString.optional(),
+    S3_BUCKET: optionalString.pipe(z.string().regex(BUCKET_NAME).optional()).optional(),
+    S3_PUBLIC_BASE_URL: optionalString
       .pipe(
         z
           .url({ protocol: /^https$/ })
@@ -61,7 +62,6 @@ const RawEnvSchema = z
           .optional(),
       )
       .optional(),
-    R2_JURISDICTION: optionalString.pipe(z.enum(['eu']).optional()).optional(),
   })
   .superRefine((env, ctx) => {
     const stage = stageOf(env);
@@ -88,21 +88,20 @@ const RawEnvSchema = z
     );
     requirePair(
       {
-        R2_ACCOUNT_ID: env.R2_ACCOUNT_ID,
-        R2_ACCESS_KEY_ID: env.R2_ACCESS_KEY_ID,
-        R2_SECRET_ACCESS_KEY: env.R2_SECRET_ACCESS_KEY,
-        R2_BUCKET: env.R2_BUCKET,
-        R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
+        S3_ENDPOINT: env.S3_ENDPOINT,
+        S3_ACCESS_KEY_ID: env.S3_ACCESS_KEY_ID,
+        S3_SECRET_ACCESS_KEY: env.S3_SECRET_ACCESS_KEY,
+        S3_BUCKET: env.S3_BUCKET,
+        S3_PUBLIC_BASE_URL: env.S3_PUBLIC_BASE_URL,
       },
       stage === 'production',
     );
     if (stage === 'local') return;
-    const derived = stage === 'preview' ? previewOrigins(env) : [];
     const required = {
       DATABASE_URL: env.DATABASE_URL,
-      ALLOWED_ORIGINS: env.ALLOWED_ORIGINS?.length || derived.length ? true : undefined,
+      ALLOWED_ORIGINS: env.ALLOWED_ORIGINS?.length ? true : undefined,
       BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: env.BETTER_AUTH_URL ?? derived.at(0),
+      BETTER_AUTH_URL: env.BETTER_AUTH_URL,
     };
     for (const [name, value] of Object.entries(required)) {
       if (value === undefined) missing(name, `requis en ${stage}`);
@@ -130,7 +129,6 @@ export interface ServerEnv {
   /** Absent : l'envoi de photo est indisponible, la saisie d'URL reste possible. */
   readonly r2:
     | {
-        readonly accountId: string;
         readonly accessKeyId: string;
         readonly secretAccessKey: string;
         readonly bucket: string;
@@ -144,29 +142,9 @@ export interface ServerEnv {
 
 function stageOf(env: {
   readonly NODE_ENV: ServerEnv['nodeEnv'];
-  readonly VERCEL_ENV?: string | undefined;
+  readonly APP_STAGE?: Stage | undefined;
 }): Stage {
-  switch (env.VERCEL_ENV) {
-    case 'preview':
-      return 'preview';
-    case 'production':
-      return 'production';
-    case 'development':
-      return 'local';
-    default:
-      return env.NODE_ENV === 'production' ? 'production' : 'local';
-  }
-}
-
-/** Origines d'une preview : l'URL stable de la branche d'abord, puis celle du déploiement. */
-function previewOrigins(env: {
-  readonly VERCEL_BRANCH_URL?: string | undefined;
-  readonly VERCEL_URL?: string | undefined;
-}): readonly string[] {
-  const hosts = [env.VERCEL_BRANCH_URL, env.VERCEL_URL].filter(
-    (host): host is string => host !== undefined,
-  );
-  return [...new Set(hosts)].map((host) => `https://${host}`);
+  return env.APP_STAGE ?? (env.NODE_ENV === 'production' ? 'production' : 'local');
 }
 
 /** Valide l'environnement au démarrage ; le message ne cite que les noms de variables. */
@@ -177,17 +155,15 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
     throw new Error(`Configuration invalide — ${reasons.join(' ; ')}`);
   }
   const env = result.data;
-  const stage = stageOf(env);
-  const derived = stage === 'preview' ? previewOrigins(env) : [];
   return {
     nodeEnv: env.NODE_ENV,
     port: env.PORT,
     databaseUrl: env.DATABASE_URL,
-    allowedOrigins: env.ALLOWED_ORIGINS ?? (derived.length > 0 ? derived : [DEFAULT_ORIGIN]),
-    trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY === 'true' : env.VERCEL === '1',
-    stage,
+    allowedOrigins: env.ALLOWED_ORIGINS ?? [DEFAULT_ORIGIN],
+    trustProxy: env.TRUST_PROXY === 'true',
+    stage: stageOf(env),
     betterAuthSecret: env.BETTER_AUTH_SECRET,
-    betterAuthUrl: env.BETTER_AUTH_URL ?? derived.at(0) ?? DEFAULT_ORIGIN,
+    betterAuthUrl: env.BETTER_AUTH_URL ?? DEFAULT_ORIGIN,
     google:
       env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
         ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
@@ -197,21 +173,26 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
         ? { apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM }
         : undefined,
     r2:
-      env.R2_ACCOUNT_ID &&
-      env.R2_ACCESS_KEY_ID &&
-      env.R2_SECRET_ACCESS_KEY &&
-      env.R2_BUCKET &&
-      env.R2_PUBLIC_BASE_URL
+      env.S3_ENDPOINT &&
+      env.S3_ACCESS_KEY_ID &&
+      env.S3_SECRET_ACCESS_KEY &&
+      env.S3_BUCKET &&
+      env.S3_PUBLIC_BASE_URL
         ? {
-            accountId: env.R2_ACCOUNT_ID,
-            accessKeyId: env.R2_ACCESS_KEY_ID,
-            secretAccessKey: env.R2_SECRET_ACCESS_KEY,
-            bucket: env.R2_BUCKET,
-            publicBaseUrl: env.R2_PUBLIC_BASE_URL,
-            endpoint: `https://${env.R2_ACCOUNT_ID}${env.R2_JURISDICTION === 'eu' ? '.eu' : ''}.r2.cloudflarestorage.com`,
+            accessKeyId: env.S3_ACCESS_KEY_ID,
+            secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+            bucket: env.S3_BUCKET,
+            publicBaseUrl: env.S3_PUBLIC_BASE_URL,
+            endpoint: env.S3_ENDPOINT,
           }
         : undefined,
   };
+}
+
+/** Point d'accès S3 : une origine nue (`https://hôte[:port]`), la clé d'objet étant ajoutée par l'adaptateur. */
+function isOrigin(url: string): boolean {
+  const parsed = URL.parse(url);
+  return parsed !== null && url === parsed.origin;
 }
 
 /** Base des photos : une origine, ou un chemin de l'app (`…/photos`), concaténée telle quelle. */

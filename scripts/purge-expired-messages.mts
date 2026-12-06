@@ -6,10 +6,11 @@ import { redactedFor, requiredDatabaseUrl } from './database-url.mjs';
 
 const databaseUrl = requiredDatabaseUrl('purger les messages expirés');
 const redacted = redactedFor(databaseUrl);
+const db = createDatabase(databaseUrl);
 
 try {
   const report = await runRetention({
-    store: createDrizzleMessageStore(createDatabase(databaseUrl)),
+    store: createDrizzleMessageStore(db),
     clock: systemClock,
   });
   // Des comptes seulement : ni identifiant, ni contenu de message.
@@ -17,4 +18,6 @@ try {
 } catch (error) {
   console.error(redacted(error));
   process.exitCode = 1;
+} finally {
+  await db.$client.end();
 }

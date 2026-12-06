@@ -774,7 +774,6 @@ describe('Lecture de l’en-tête d’une photo liée à l’objet examiné', ()
     const photos = createPhotoLibrary({
       storage: createR2ImageStorage({
         r2: {
-          accountId: '0123456789abcdef0123456789abcdef',
           accessKeyId: 'AKIDEXAMPLE0123',
           secretAccessKey: 'secret-r2-factice-0123456789abcdef',
           bucket: BUCKET,

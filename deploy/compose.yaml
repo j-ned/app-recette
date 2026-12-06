@@ -1,0 +1,23 @@
+name: recetteflix
+# RecetteFlix sur Dokploy : l'application seule (API, photos et front sur un seul port).
+# Postgres est un service Dokploy distinct ; les variables viennent de l'onglet Environment
+# (modèle : `deploy/env.production.example`). Le routage est fait par Traefik (onglet Domains).
+services:
+  app:
+    build:
+      context: ..
+    image: recetteflix:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Derrière Cloudflare puis Traefik : l'IP client vient des en-têtes de proxy.
+      TRUST_PROXY: 'true'
+    networks:
+      - default
+      - dokploy-network
+
+networks:
+  dokploy-network:
+    external: true

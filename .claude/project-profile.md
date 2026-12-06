@@ -44,14 +44,14 @@
   (`RecipeStore`, `RateLimiter`).
 - **Validation aux frontières** : `Zod 4` (réponses HTTP, lectures storage, ponts form→modèle,
   corps/params/query Hono via `@hono/zod-validator`, variables d'env, lignes DB).
-- **Persistance** : backend REST Hono + PostgreSQL Neon via Drizzle ORM (migrations versionnées
+- **Persistance** : backend REST Hono + PostgreSQL 18 (VPS, Docker) via Drizzle ORM et `pg` (migrations versionnées
   `server/db/migrations`, appliquées par `pnpm db:migrate`) ; côté front, `localStorage` (favoris
   invités, profil actif). Backend/auth : `oui — API Hono ; auth Better Auth à venir
   (email + mot de passe, Google OAuth, lien magique ; écriture réservée à l'auteur ; favoris par
   utilisateur)`.
 - **Async / réactivité** : `httpResource()`/`resource()` ou service + `toSignal` d'abord ; pas de
   `subscribe()` manuel sans `takeUntilDestroyed()` ; RxJS réservé aux vrais flux.
-- **Cross-platform** : `aucun` (web ; déploiement Vercel).
+- **Cross-platform** : `aucun` (web ; déploiement Docker sur VPS, cf. `docs/deploiement.md`).
 - **Forme des modèles** : `type` ; dérivation depuis le schéma de validation :
   `z.infer<typeof Schema>` — les schémas de `src/app/core/models/*.model.ts` sont la source unique,
   partagée front/API.
@@ -115,11 +115,11 @@
 
 ## Livraison & réversibilité (blast radius)
 
-- **Réversibilité d'un déploiement** : `continu` pour le code (Vercel, rollback instantané) ;
-  **irréversible** pour les migrations de données Neon appliquées en production.
-- **Monitoring d'erreurs runtime** : `Vercel Observability` (à mettre en place).
-- **État persistant / migrations** : PostgreSQL Neon (migrations Drizzle — à tester sur une branche
-  Neon jetable avant prod, expand → migrate → contract) ; `localStorage` front
+- **Réversibilité d'un déploiement** : `continu` pour le code (image Docker précédente redéployable) ;
+  **irréversible** pour les migrations de données appliquées en production.
+- **Monitoring d'erreurs runtime** : aucun (journaux `docker compose logs` ; à mettre en place).
+- **État persistant / migrations** : PostgreSQL (migrations Drizzle — rejouées depuis zéro par le job CI
+  `postgres`, et sur une restauration de la sauvegarde avant prod, expand → migrate → contract) ; `localStorage` front
   (`recetteflix_favorites_v1`, `recetteflix_custom_recipes_v1`, `recetteflix_active_profile_v1`).
 
 ## Revue de PR indépendante (`pr-reviewer`, via `/aak-pr-review`)

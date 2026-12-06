@@ -10,7 +10,6 @@ const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const SECRET_ACCESS_KEY = 'secret-r2-factice-0123456789abcdef';
 
 const r2 = {
-  accountId: ACCOUNT_ID,
   accessKeyId: 'AKIDEXAMPLE0123',
   secretAccessKey: SECRET_ACCESS_KEY,
   bucket: 'recetteflix-photos',

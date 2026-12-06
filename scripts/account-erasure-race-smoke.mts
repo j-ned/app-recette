@@ -1,4 +1,4 @@
-import { Pool } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -7,7 +7,7 @@ import { UserIdSchema } from '../server/auth/auth-service.js';
 import { createDatabase } from '../server/db/client.js';
 import { createDrizzleGroupStore } from '../server/db/drizzle-group-store.js';
 import { groupMembers, groups, users } from '../server/db/schema.js';
-import { neonTransactions } from '../server/db/transactions.js';
+import { poolTransactions } from '../server/db/transactions.js';
 import type { GroupId, GroupMemberIdentity } from '../server/groups/group-store.js';
 import { newInvitationToken } from '../server/groups/invitation-token.js';
 import { redactedFor, requiredDatabaseUrl } from './database-url.mjs';
@@ -16,7 +16,7 @@ const databaseUrl = requiredDatabaseUrl('éprouver la barrière d’effacement d
 const redacted = redactedFor(databaseUrl);
 
 const db = createDatabase(databaseUrl);
-const store = createDrizzleGroupStore(db, neonTransactions(databaseUrl));
+const store = createDrizzleGroupStore(db, poolTransactions(db));
 
 const ITERATIONS = 20;
 const LOCK_WAIT_PROBES = 50;
@@ -259,5 +259,7 @@ try {
   } catch (error) {
     console.error(`Nettoyage incomplet : ${redacted(error)}`);
     process.exitCode = 1;
+  } finally {
+    await db.$client.end();
   }
 }

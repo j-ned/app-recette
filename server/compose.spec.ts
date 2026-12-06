@@ -245,12 +245,11 @@ describe('composeApp — photos sur R2', () => {
   const LOCAL_ORIGIN = 'http://localhost:4200';
   const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
   const r2Env = {
-    R2_ACCOUNT_ID: ACCOUNT_ID,
-    R2_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
-    R2_SECRET_ACCESS_KEY: 'secret-r2-factice-0123456789abcdef',
-    R2_BUCKET: 'recetteflix-photos',
-    R2_PUBLIC_BASE_URL: 'https://recetteflix.nedellec-julien.fr/photos',
-    R2_JURISDICTION: 'eu',
+    S3_ENDPOINT: `https://${ACCOUNT_ID}.eu.r2.cloudflarestorage.com`,
+    S3_ACCESS_KEY_ID: 'AKIDEXAMPLE0123',
+    S3_SECRET_ACCESS_KEY: 'secret-s3-factice-0123456789abcdef',
+    S3_BUCKET: 'recetteflix-photos',
+    S3_PUBLIC_BASE_URL: 'https://recetteflix.nedellec-julien.fr/photos',
   };
 
   afterEach(() => {

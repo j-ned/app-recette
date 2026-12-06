@@ -9,7 +9,8 @@ La pile tourne sur le serveur **Dokploy** (`ssh srv-home`), comme les autres app
 quotidien vers R2). PostgreSQL 18 est un service **Database** de Dokploy, hors de la pile, joint par
 `dokploy-network`. Le trafic arrive par le **tunnel Cloudflare**, puis le Traefik de Dokploy.
 Dokploy ne construit rien : il tire les images `recetteflix-app` et `recetteflix-backup` que la CI
-publie sur GHCR (privées, comme le dépôt).
+publie sur GHCR, en paquets **publics** comme ceux des autres applications : Dokploy les tire sans
+identifiant.
 
 **Pas de Redis** : la limitation de débit et les sessions Better Auth sont déjà dans Postgres
 (ADR-0002) ; un seul processus applicatif n'a pas besoin d'état partagé supplémentaire.
@@ -47,8 +48,10 @@ publie sur GHCR (privées, comme le dépôt).
 
 1. Projet **RecetteFlix** : service **Database** PostgreSQL 18, sans port externe, mot de passe en
    hexadécimal (`openssl rand -hex 32`).
-2. **Registry** (Settings → Registry) : `ghcr.io`, utilisateur GitHub, jeton classique limité à
-   `read:packages`. Sans lui, le tirage des images privées échoue.
+2. **Paquets GHCR publics** : après le premier push sur `main`, passer `recetteflix-app` et
+   `recetteflix-backup` en _Public_ (GitHub → Packages → Package settings → Change visibility).
+   Tant que le dépôt est privé, un nouveau paquet naît privé et Dokploy ne peut pas le tirer. Les
+   images ne contiennent aucun secret (configuration lue à l'exécution).
 3. Service **Compose** : fournisseur GitHub, dépôt `app-recette`, branche `main`, Compose Path
    `./deploy/compose.yaml`, **Auto Deploy désactivé** (c'est la CI qui déclenche).
 4. **Environment** : coller `deploy/env.production.example` rempli. `DATABASE_URL` vient des Internal Credentials de la base ; l'hôte est le **nom complet** du

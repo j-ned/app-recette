@@ -1,6 +1,6 @@
 name: recetteflix
 # RecetteFlix sur Dokploy. Dokploy ne construit rien : il tire les images publiées sur GHCR par la CI
-# (registre ghcr.io déclaré dans Dokploy). Postgres est un service Database de Dokploy, hors de la pile, joint par
+# (paquets publics, tirés sans identifiant). Postgres est un service Database de Dokploy, hors de la pile, joint par
 # `dokploy-network`. Les variables viennent de l'onglet Environment (modèle :
 # `deploy/env.production.example`) ; chaque service ne reçoit que les siennes. Le trafic arrive par
 # le tunnel Cloudflare puis le Traefik de Dokploy (onglet Domains : service `app`, port 3000).

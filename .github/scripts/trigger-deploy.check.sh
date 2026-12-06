@@ -20,7 +20,7 @@ class Dokploy(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode()
         if self.headers.get('CF-Access-Client-Id') != 'id' or self.headers.get('CF-Access-Client-Secret') != 'secret':
             self.send_response(302)
-            self.send_header('Location', 'https://login.invalid/')
+            self.send_header('Location', 'https://login.invalid/?kid=jeton')
         elif self.path != '/api/compose.deploy':
             self.send_response(404)
         elif self.headers.get('x-api-key') != 'good-key':
@@ -57,8 +57,9 @@ fails_with() {
   test ! -e "$WORK/received" || { echo "Dokploy a reçu une demande malgré l'échec" >&2; exit 1; }
 }
 
-# Sans jeton d'accès : la redirection vers la page de connexion n'est pas un succès.
-fails_with 'redirection (302)' DOKPLOY_API_KEY=good-key
+# Sans jeton d'accès : la redirection vers la page de connexion n'est pas un succès, et le message
+# nomme sa cible (sans requête) pour distinguer Cloudflare Access d'une adresse mal saisie.
+fails_with 'redirection (302) vers https://login.invalid/' DOKPLOY_API_KEY=good-key
 # Jeton d'accès faux : même redirection.
 fails_with 'redirection (302)' DOKPLOY_API_KEY=good-key CF_ACCESS_CLIENT_ID=id CF_ACCESS_CLIENT_SECRET=faux
 # Clé d'API refusée.

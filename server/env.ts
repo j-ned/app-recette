@@ -25,6 +25,16 @@ const RawEnvSchema = z
     // Étage déclaré par l'hébergement ; absent, il se déduit de NODE_ENV.
     APP_STAGE: z.enum(['local', 'preview', 'production']).optional(),
     TRUST_PROXY: optionalString.pipe(z.enum(['true', 'false']).optional()).optional(),
+    // Nom d'en-tête HTTP (token RFC 9110) ; Node présente les en-têtes en minuscules.
+    CLIENT_IP_HEADER: optionalString
+      .pipe(
+        z
+          .string()
+          .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/)
+          .transform((v) => v.toLowerCase())
+          .optional(),
+      )
+      .optional(),
     ALLOWED_ORIGINS: z
       .string()
       .transform((v) =>
@@ -117,6 +127,11 @@ export interface ServerEnv {
   readonly allowedOrigins: readonly string[];
   /** Faire confiance à X-Forwarded-For pour l'IP client (derrière un proxy de confiance). */
   readonly trustProxy: boolean;
+  /**
+   * En-tête posé par le dernier proxy de confiance avec l'IP du visiteur (`cf-connecting-ip`
+   * derrière le tunnel Cloudflare, où X-Forwarded-For ne porte que le connecteur).
+   */
+  readonly clientIpHeader: string | undefined;
   readonly stage: Stage;
   /** Absent en local : le serveur tire alors un secret éphémère par processus. */
   readonly betterAuthSecret: string | undefined;
@@ -161,6 +176,7 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
     databaseUrl: env.DATABASE_URL,
     allowedOrigins: env.ALLOWED_ORIGINS ?? [DEFAULT_ORIGIN],
     trustProxy: env.TRUST_PROXY === 'true',
+    clientIpHeader: env.CLIENT_IP_HEADER,
     stage: stageOf(env),
     betterAuthSecret: env.BETTER_AUTH_SECRET,
     betterAuthUrl: env.BETTER_AUTH_URL ?? DEFAULT_ORIGIN,

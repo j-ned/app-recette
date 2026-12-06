@@ -241,6 +241,42 @@ describe('composeApp', () => {
   });
 });
 
+describe('composeApp — IP client derrière le tunnel Cloudflare', () => {
+  const TUNNEL_CONNECTOR = '172.18.0.5';
+  const signInFrom = (app: ReturnType<typeof composeApp>, visitor: string) =>
+    app.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'http://localhost:4200',
+        'cf-connecting-ip': visitor,
+        'x-forwarded-for': TUNNEL_CONNECTOR,
+      },
+      body: JSON.stringify({ email: 'inconnu@famille.example', password: 'mauvais-mot-de-passe' }),
+    });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('compte les tentatives de connexion par visiteur, pas par connecteur du tunnel', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const app = composeApp({
+      env: parseEnv({ TRUST_PROXY: 'true', CLIENT_IP_HEADER: 'cf-connecting-ip' }),
+      fetch: refusingFetch,
+      clientIp: () => TUNNEL_CONNECTOR,
+    });
+    const attempts = [];
+    for (let n = 0; n < 11; n++) attempts.push((await signInFrom(app, '203.0.113.7')).status);
+
+    const other = await signInFrom(app, '198.51.100.4');
+
+    expect(attempts.at(-1)).toBe(429);
+    expect(other.status).not.toBe(429);
+  });
+});
+
 describe('composeApp — photos sur R2', () => {
   const LOCAL_ORIGIN = 'http://localhost:4200';
   const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';

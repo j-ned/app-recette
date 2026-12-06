@@ -24,7 +24,12 @@ import { createR2ImageStorage } from './images/r2-image-storage.js';
 import { createInMemoryUploadStore } from './images/upload-store.js';
 import { importRecipeFromUrl } from './importer.js';
 import { createInMemoryMessageStore } from './messages/message-store.js';
-import { createInMemoryRateLimiter, forwardedClientIp, systemClock } from './rate-limit.js';
+import {
+  createInMemoryRateLimiter,
+  forwardedClientIp,
+  headerClientIp,
+  systemClock,
+} from './rate-limit.js';
 import { consoleSecurityLog } from './security-log.js';
 
 function inMemoryPersistence() {
@@ -103,7 +108,11 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     importRecipe: (url) => importRecipeFromUrl(url),
     allowedOrigins: env.allowedOrigins,
     clock: systemClock,
-    clientIp: env.trustProxy ? forwardedClientIp : clientIp,
+    clientIp: env.clientIpHeader
+      ? headerClientIp(env.clientIpHeader)
+      : env.trustProxy
+        ? forwardedClientIp
+        : clientIp,
     securityLog: consoleSecurityLog,
     auth,
     photos,

@@ -12,7 +12,6 @@ const ID = anUploadId(42);
 const PUBLIC_PHOTO = {
   cacheControl: 'public, max-age=31536000, immutable',
   cdnCacheControl: 'max-age=3600',
-  cacheTag: `photo-${ID}`,
 };
 /** Une adresse inconnue redemandée en rafale n'atteint R2 qu'une fois par minute. */
 const BRIEFLY = 'public, max-age=0, s-maxage=60';
@@ -29,8 +28,7 @@ const outcomeOf = (res: Response) => ({
   status: res.status,
   contentType: res.headers.get('content-type'),
   cacheControl: res.headers.get('cache-control'),
-  cdnCacheControl: res.headers.get('vercel-cdn-cache-control'),
-  cacheTag: res.headers.get('vercel-cache-tag'),
+  cdnCacheControl: res.headers.get('cdn-cache-control'),
 });
 
 const BRIEFLY_CACHED_NOT_FOUND = {
@@ -38,7 +36,6 @@ const BRIEFLY_CACHED_NOT_FOUND = {
   contentType: 'application/problem+json; charset=utf-8',
   cacheControl: BRIEFLY,
   cdnCacheControl: null,
-  cacheTag: null,
 };
 
 describe('Diffusion des photos hébergées', () => {

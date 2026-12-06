@@ -11,6 +11,7 @@ describe('parseEnv', () => {
       databaseUrl: undefined,
       allowedOrigins: ['http://localhost:4200'],
       trustProxy: false,
+      clientIpHeader: undefined,
       stage: 'local',
       betterAuthSecret: undefined,
       betterAuthUrl: 'http://localhost:4200',
@@ -53,6 +54,16 @@ describe('parseEnv', () => {
     expect(parseEnv({ VERCEL: '1' }).trustProxy).toBe(false);
     expect(parseEnv({ TRUST_PROXY: 'false' }).trustProxy).toBe(false);
     expect(parseEnv({ TRUST_PROXY: 'true' }).trustProxy).toBe(true);
+  });
+
+  it('lit l’en-tête d’IP client déclaré, en minuscules', () => {
+    expect(parseEnv({ CLIENT_IP_HEADER: 'CF-Connecting-IP' }).clientIpHeader).toBe(
+      'cf-connecting-ip',
+    );
+  });
+
+  it('refuse un nom d’en-tête d’IP client invalide', () => {
+    expect(() => parseEnv({ CLIENT_IP_HEADER: 'cf connecting ip' })).toThrow(/CLIENT_IP_HEADER/);
   });
 });
 

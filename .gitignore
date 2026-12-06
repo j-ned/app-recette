@@ -48,8 +48,6 @@ Thumbs.db
 .env.*
 !.env.example
 secrets*.txt
-/.vercel
 *.dump
 
-.vercel
 .env*

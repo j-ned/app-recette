@@ -23,7 +23,8 @@
     "build:server": "node scripts/build-server.mjs",
     "check:server-bundle": "node scripts/check-server-bundle.mjs",
     "icons:build": "node scripts/build-icon-sprite.mjs",
-    "icons:check": "node scripts/build-icon-sprite.mjs --check"
+    "icons:check": "node scripts/build-icon-sprite.mjs --check",
+    "test:front:shard": "tsx scripts/test-front-shard.mts"
   },
   "private": true,
   "packageManager": "pnpm@12.3.4",

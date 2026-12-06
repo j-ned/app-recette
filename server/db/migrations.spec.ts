@@ -119,6 +119,36 @@ async function migrateFrom(client: PGlite, lastTag: string): Promise<void> {
   }
 }
 
+// initdb (~1,4 s) puis les migrations, rejoués à chaque test, faisaient de ce fichier le plus lent de
+// la suite : chaque état migré (jusqu'à un tag, ou entièrement) est calculé une fois par worker, puis
+// rechargé (~0,3 s) dans une base neuve et isolée.
+const FULLY_MIGRATED = '*';
+const snapshots = new Map<string, Promise<File | Blob>>();
+
+async function snapshotOf(state: string): Promise<File | Blob> {
+  const client = new PGlite();
+  try {
+    if (state === FULLY_MIGRATED) {
+      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    } else {
+      await migrateFrom(client, state);
+    }
+    return await client.dumpDataDir('none');
+  } finally {
+    await client.close();
+  }
+}
+
+/** Base neuve et isolée, migrée jusqu'au tag `state`, ou entièrement (`FULLY_MIGRATED`). */
+async function pgliteAt(state: string): Promise<PGlite> {
+  let snapshot = snapshots.get(state);
+  if (!snapshot) {
+    snapshot = snapshotOf(state);
+    snapshots.set(state, snapshot);
+  }
+  return new PGlite({ loadDataDir: await snapshot });
+}
+
 /** DDL exécutée au démarrage par l'ancien serveur, avant les migrations versionnées. */
 const LEGACY_DDL = `
   CREATE TABLE IF NOT EXISTS recipes (
@@ -164,9 +194,7 @@ describe('migrations', () => {
   });
 
   it('créent les tables d’authentification et leurs index depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await publicTables(client)).toEqual(expect.arrayContaining(AUTH_TABLES));
     expect(await publicIndexes(client)).toEqual(expect.arrayContaining(AUTH_INDEXES));
@@ -199,9 +227,7 @@ describe('migrations', () => {
   });
 
   it('relient chaque recette à un auteur facultatif, supprimé avec son compte, depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query(
       `SELECT is_nullable FROM information_schema.columns
@@ -257,9 +283,7 @@ describe('migrations', () => {
   });
 
   it('créent la table des favoris par compte, liée aux comptes et aux recettes, depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await columnsOf(client, 'favorites')).toEqual([
       { column_name: 'created_at', is_nullable: 'NO' },
@@ -285,8 +309,7 @@ describe('migrations', () => {
   });
 
   it('gardent la colonne de favori global et ses valeurs sur le schéma déployé (0000 → 0003)', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0003_recipes_owner');
+    client = await pgliteAt('0003_recipes_owner');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -311,9 +334,7 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM favorites`)).rows).toEqual([]);
   });
   it('ajoutent la double authentification depuis zéro : drapeau du compte et table du second facteur', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(
       (await columnDetailsOf(client, 'users')).filter(
@@ -359,8 +380,7 @@ describe('migrations', () => {
   });
 
   it('refusent un second facteur en double pour le même compte', async () => {
-    client = new PGlite();
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
     expect(await publicTables(client)).toContain('two_factors');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
@@ -377,8 +397,7 @@ describe('migrations', () => {
   });
 
   it('gardent comptes, sessions, recettes et favoris du schéma déployé (0000 → 0004), 2FA inactive', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0004_favorites');
+    client = await pgliteAt('0004_favorites');
     await client.exec(`
       INSERT INTO users (id, name, email, email_verified)
       VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
@@ -421,8 +440,7 @@ describe('migrations', () => {
   });
 
   it('effacent le second facteur et les favoris avec le compte, sur le schéma migré depuis 0004', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0004_favorites');
+    client = await pgliteAt('0004_favorites');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -446,9 +464,7 @@ describe('migrations', () => {
   });
 
   it('créent l’inventaire des envois de photos depuis zéro : colonnes, clé, lien au compte et index', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await columnDetailsOf(client, 'uploads')).toEqual([
       {
@@ -511,8 +527,7 @@ describe('migrations', () => {
       `);
 
     it('acceptent un envoi en attente valide', async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(
         `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
       );
@@ -533,8 +548,7 @@ describe('migrations', () => {
       ['une taille nulle', `'recipe', 'image/webp', 0, 'pending'`],
       ['un statut inconnu', `'recipe', 'image/webp', 1024, 'deleted'`],
     ])('refusent %s', async (_case, columns) => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(
         `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
       );
@@ -549,8 +563,7 @@ describe('migrations', () => {
   });
 
   it('gardent comptes, recettes, favoris et second facteur du schéma déployé (0000 → 0005), inventaire vide, effacé avec le compte', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0005_two_factor');
+    client = await pgliteAt('0005_two_factor');
     await client.exec(`
       INSERT INTO users (id, name, email, two_factor_enabled)
       VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
@@ -591,9 +604,7 @@ describe('migrations', () => {
   });
 
   it('créent les tables des votes et des commentaires depuis zéro : colonnes, clés, liens en cascade et index', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await columnDetailsOf(client, 'recipe_votes')).toEqual([
       { column_name: 'recipe_id', data_type: 'text', is_nullable: 'NO', column_default: null },
@@ -672,9 +683,7 @@ describe('migrations', () => {
   });
 
   it('horodatent les commentaires à la milliseconde, comme une date JavaScript', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query(
       `SELECT column_name, datetime_precision FROM information_schema.columns
@@ -690,8 +699,7 @@ describe('migrations', () => {
 
   describe('contraintes des votes et des commentaires', () => {
     const migratedWithAnaAndRecipe = async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       expect(await publicTables(client)).toEqual(
         expect.arrayContaining(['recipe_comments', 'recipe_votes']),
       );
@@ -762,8 +770,7 @@ describe('migrations', () => {
   });
 
   it('effacent les votes et les commentaires avec leur recette ou avec leur auteur, sans toucher aux autres', async () => {
-    client = new PGlite();
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
     expect(await publicTables(client)).toEqual(
       expect.arrayContaining(['recipe_comments', 'recipe_votes']),
     );
@@ -800,8 +807,7 @@ describe('migrations', () => {
   });
 
   it('gardent comptes, recettes, favoris et envois du schéma déployé (0000 → 0006), votes et commentaires vides', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0006_uploads');
+    client = await pgliteAt('0006_uploads');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -836,9 +842,7 @@ describe('migrations', () => {
   });
 
   it('ajoutent rôle, bannissement et motif aux comptes, et l’usurpation aux sessions, depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const adminColumns = ['ban_expires', 'ban_reason', 'banned', 'role'];
     expect(
@@ -871,8 +875,7 @@ describe('migrations', () => {
   });
 
   it('donnent le rôle user et l’état non banni aux comptes du schéma déployé (0000 → 0007), sessions intactes', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0007_hesitant_puff_adder');
+    client = await pgliteAt('0007_hesitant_puff_adder');
     await client.exec(`
       INSERT INTO users (id, name, email, two_factor_enabled)
       VALUES ('user-ana', 'Ana', 'ana@famille.example', TRUE);
@@ -906,8 +909,7 @@ describe('migrations', () => {
   it.each(['owner', 'Admin', ''])(
     'refusent le rôle « %s », hors de user et admin',
     async (role) => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(
         `INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example')`,
       );
@@ -919,8 +921,7 @@ describe('migrations', () => {
   );
 
   it('acceptent les rôles user et admin', async () => {
-    client = new PGlite();
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
     await client.exec(`
       INSERT INTO users (id, name, email, role) VALUES
         ('user-ana', 'Ana', 'ana@famille.example', 'admin'),
@@ -934,9 +935,7 @@ describe('migrations', () => {
   });
 
   it('ajoutent la date de masquage, nullable, aux recettes et aux commentaires', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query(
       `SELECT table_name, data_type, is_nullable, column_default, datetime_precision
@@ -962,8 +961,7 @@ describe('migrations', () => {
   });
 
   it('laissent visibles les recettes et commentaires du schéma déployé (0000 → 0008)', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0008_curious_the_hood');
+    client = await pgliteAt('0008_curious_the_hood');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -985,9 +983,7 @@ describe('migrations', () => {
   });
 
   it('indexent les seuls contenus masqués, du plus récent au plus ancien', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query<{ indexname: string; indexdef: string }>(
       `SELECT indexname, indexdef FROM pg_indexes
@@ -1003,9 +999,7 @@ describe('migrations', () => {
   });
 
   it('créent les tables des groupes, des adhésions et des invitations depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await columnDetailsOf(client, 'groups')).toEqual([
       {
@@ -1129,8 +1123,7 @@ describe('migrations', () => {
     const TOKEN_HASH = 'a'.repeat(43);
 
     const migratedWithAnaAndBob = async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(`
         INSERT INTO users (id, name, email) VALUES
           ('user-ana', 'Ana', 'ana@famille.example'),
@@ -1269,8 +1262,7 @@ describe('migrations', () => {
   });
 
   it('s’appliquent sur le schéma déployé (0000 → 0009) sans toucher aux données, tables des groupes vides', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0009_complete_micromacro');
+    client = await pgliteAt('0009_complete_micromacro');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -1306,9 +1298,7 @@ describe('migrations', () => {
   });
 
   it('ajoutent aux recettes une visibilité publique par défaut et un groupe facultatif, depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(
       (await columnDetailsOf(client, 'recipes')).filter(({ column_name }) =>
@@ -1326,9 +1316,7 @@ describe('migrations', () => {
   });
 
   it('lient une recette de groupe à l’adhésion de son autrice, sans cascade, et contraignent la visibilité', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query(
       `SELECT c.conname, c.contype, c.confdeltype, c.confmatchtype,
@@ -1363,9 +1351,7 @@ describe('migrations', () => {
   });
 
   it('indexent les recettes de chaque groupe, de la plus récente à la plus ancienne', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const { rows } = await client.query<{ indexdef: string }>(
       `SELECT indexdef FROM pg_indexes
@@ -1379,8 +1365,7 @@ describe('migrations', () => {
 
   describe('contraintes de la visibilité des recettes', () => {
     const migratedWithMartin = async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(`
         INSERT INTO users (id, name, email) VALUES
           ('user-ana', 'Ana', 'ana@famille.example'),
@@ -1490,8 +1475,7 @@ describe('migrations', () => {
   });
 
   it('rendent publiques les recettes du schéma déployé (0000 → 0010), données intactes', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0010_groups');
+    client = await pgliteAt('0010_groups');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO recipes (id, title, synopsis, category, image_url, prep_time_minutes,
@@ -1518,9 +1502,7 @@ describe('migrations', () => {
   });
 
   it('créent les tables des conversations et des messages depuis zéro', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     const timestamp = (column_name: string, is_nullable: 'YES' | 'NO') => ({
       column_name,
@@ -1659,8 +1641,7 @@ describe('migrations', () => {
 
   describe('contraintes de la messagerie', () => {
     const migratedWithPeople = async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(`
         INSERT INTO users (id, name, email) VALUES
           ('user-a', 'Ana', 'ana@famille.example'),
@@ -1757,8 +1738,7 @@ describe('migrations', () => {
   });
 
   it('s’appliquent sur le schéma déployé (0000 → 0011) sans toucher aux données, messagerie vide', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0011_group_recipes');
+    client = await pgliteAt('0011_group_recipes');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
       INSERT INTO groups (id, name, created_at)
@@ -1781,9 +1761,7 @@ describe('migrations', () => {
   });
 
   it('créent la table des effacements de compte en cours depuis zéro : un compte, une date à la milliseconde', async () => {
-    client = new PGlite();
-
-    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+    client = await pgliteAt(FULLY_MIGRATED);
 
     expect(await columnDetailsOf(client, 'account_erasures')).toEqual([
       {
@@ -1817,8 +1795,7 @@ describe('migrations', () => {
 
   describe('contraintes des effacements de compte en cours', () => {
     const migratedWithAccounts = async () => {
-      client = new PGlite();
-      await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+      client = await pgliteAt(FULLY_MIGRATED);
       await client.exec(`
         INSERT INTO users (id, name, email) VALUES
           ('user-eve', 'Ève', 'eve@famille.example'),
@@ -1872,8 +1849,7 @@ describe('migrations', () => {
   });
 
   it('s’appliquent sur le schéma déployé (0000 → 0012) sans toucher aux données, aucun effacement en cours', async () => {
-    client = new PGlite();
-    await migrateFrom(client, '0012_messaging');
+    client = await pgliteAt('0012_messaging');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES
         ('user-ana', 'Ana', 'ana@famille.example'),

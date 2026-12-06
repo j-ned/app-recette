@@ -1,13 +1,14 @@
 name: recetteflix
-# RecetteFlix sur Dokploy. Postgres est un service Database de Dokploy, hors de la pile, joint par
+# RecetteFlix sur Dokploy. Dokploy ne construit rien : il tire les images publiées sur GHCR par la CI
+# (registre ghcr.io déclaré dans Dokploy). Postgres est un service Database de Dokploy, hors de la pile, joint par
 # `dokploy-network`. Les variables viennent de l'onglet Environment (modèle :
 # `deploy/env.production.example`) ; chaque service ne reçoit que les siennes. Le trafic arrive par
 # le tunnel Cloudflare puis le Traefik de Dokploy (onglet Domains : service `app`, port 3000).
 services:
   app:
-    build:
-      context: ..
-    image: recetteflix-app:latest
+    # Retour à une version : APP_IMAGE=ghcr.io/j-ned/recetteflix-app:sha-<commit> dans Environment.
+    image: ${APP_IMAGE:-ghcr.io/j-ned/recetteflix-app:latest}
+    pull_policy: ${PULL_POLICY:-always}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -39,9 +40,8 @@ services:
   # Purges quotidiennes (messages > 1 an, conversations vides, compteurs de débit > 2 h), avec la
   # même image que l'application. Un échec est journalisé et la boucle continue.
   cron:
-    image: recetteflix-app:latest
-    # Image construite par le service `app` : ne jamais la chercher sur un registre.
-    pull_policy: never
+    image: ${APP_IMAGE:-ghcr.io/j-ned/recetteflix-app:latest}
+    pull_policy: ${PULL_POLICY:-always}
     depends_on:
       - app
     restart: unless-stopped
@@ -67,15 +67,11 @@ services:
 
   # Dump chiffré (gpg AES-256) envoyé chaque nuit à 3 h UTC dans un bucket R2 dédié.
   backup:
-    build:
-      context: ./backup
-    image: recetteflix-backup:latest
+    image: ${BACKUP_IMAGE:-ghcr.io/j-ned/recetteflix-backup:latest}
+    pull_policy: ${PULL_POLICY:-always}
     restart: unless-stopped
     environment:
-      PGHOST: ${POSTGRES_HOST:?}
-      PGUSER: ${POSTGRES_USER:?}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?}
-      PGDATABASE: ${POSTGRES_DB:?}
+      DATABASE_URL: ${DATABASE_URL:?}
       BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:?}
       BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:?}
       BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:?}

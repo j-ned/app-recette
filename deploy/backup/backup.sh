@@ -14,7 +14,16 @@ set -eu
 HOUR="${BACKUP_HOUR_UTC:-3}"
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# gpg-agent retire ses sockets en s'arrêtant : il est arrêté avant d'effacer le dossier, sinon `rm`
+# voit disparaître un fichier qu'il allait supprimer, échoue, et fait échouer une sauvegarde réussie.
+# Le code de sortie reste celui du travail, pas celui du nettoyage.
+cleanup() {
+  status=$?
+  gpgconf --kill gpg-agent 2>/dev/null || true
+  rm -rf "$WORK" 2>/dev/null || true
+  exit "$status"
+}
+trap cleanup EXIT
 # État de gpg dans le dossier de travail : rien ne survit au conteneur.
 export GNUPGHOME="$WORK/gnupg"
 mkdir -m 700 "$GNUPGHOME"

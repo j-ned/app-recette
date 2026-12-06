@@ -25,28 +25,22 @@ const CreatedSchema = z.looseObject({ id: z.string().min(1), imageUrl: z.string(
 
 const pathOf = (url: string) => new URL(url).pathname;
 
-const recipePhotoIdOf = (url: string) =>
-  url.slice(`${TEST_PHOTOS_BASE_URL}/recipes/`.length, -'.webp'.length);
-
 const cacheOf = (res: Response) => ({
   status: res.status,
   cacheControl: res.headers.get('cache-control'),
-  cdnCacheControl: res.headers.get('vercel-cdn-cache-control'),
-  cacheTag: res.headers.get('vercel-cache-tag'),
+  cdnCacheControl: res.headers.get('cdn-cache-control'),
 });
 
-const publiclyCached = (photoId: string) => ({
+const publiclyCached = {
   status: 200,
   cacheControl: 'public, max-age=31536000, immutable',
   cdnCacheControl: 'max-age=3600',
-  cacheTag: `photo-${photoId}`,
-});
+};
 
 const privatelyServed = {
   status: 200,
   cacheControl: PRIVATE,
   cdnCacheControl: null,
-  cacheTag: null,
 };
 
 const headersBesidesCache = (res: Response) =>
@@ -63,7 +57,6 @@ describe('Photo d’une recette masquée', () => {
   let bob: TestSession;
   let cleo: TestSession;
   let bytes: Uint8Array;
-  let photoId: string;
   let photoKey: string;
   let photoPath: string;
   let soupe: string;
@@ -125,7 +118,6 @@ describe('Photo d’une recette masquée', () => {
     cleo = await openSession(scene, aTestUser({ name: 'Cléo', email: 'cleo@famille.example' }));
     bytes = photoBytes('webp', 2048);
     const ticket = await uploadPhoto(ana, bytes);
-    photoId = ticket.id;
     photoKey = `recipes/${ticket.id}.webp`;
     photoPath = pathOf(ticket.publicUrl);
     soupe = (await publish(ana, 'Soupe d’Ana', ticket.publicUrl)).id;
@@ -137,10 +129,10 @@ describe('Photo d’une recette masquée', () => {
     await scene.dispose();
   });
 
-  it('sert la photo d’une recette visible en cache public : un an au navigateur, une heure au CDN, étiquetée par photo', async () => {
+  it('sert la photo d’une recette visible en cache public : un an au navigateur, une heure au CDN', async () => {
     const { res, reads } = await storageReadsDuring(() => readAs('le visiteur', photoPath));
 
-    expect(cacheOf(res)).toEqual(publiclyCached(photoId));
+    expect(cacheOf(res)).toEqual(publiclyCached);
     expect(res.headers.get('content-type')).toBe('image/webp');
     expect(await bytesOf(res)).toEqual(bytes);
     expect(reads).toEqual([{ op: 'get', key: photoKey }]);
@@ -162,7 +154,6 @@ describe('Photo d’une recette masquée', () => {
         status: 404,
         cacheControl: PRIVATE,
         cdnCacheControl: null,
-        cacheTag: null,
       });
       expect(reads).toEqual([]);
     },
@@ -191,7 +182,7 @@ describe('Photo d’une recette masquée', () => {
     await restore(soupe);
     const restored = await readAs('le visiteur', photoPath);
 
-    expect(cacheOf(restored)).toEqual(publiclyCached(photoId));
+    expect(cacheOf(restored)).toEqual(publiclyCached);
     expect(await bytesOf(restored)).toEqual(bytes);
 
     await hideRecipe(admin, soupe);
@@ -200,7 +191,6 @@ describe('Photo d’une recette masquée', () => {
       status: 404,
       cacheControl: PRIVATE,
       cdnCacheControl: null,
-      cacheTag: null,
     });
   });
 
@@ -220,7 +210,6 @@ describe('Photo d’une recette masquée', () => {
       status: 404,
       cacheControl: PRIVATE,
       cdnCacheControl: null,
-      cacheTag: null,
     });
     expect(reads).toEqual([]);
   });
@@ -247,7 +236,7 @@ describe('Photo d’une recette masquée', () => {
 
       const res = await readAs('le visiteur', pathOf(duplicate.imageUrl));
 
-      expect(cacheOf(res)).toEqual(publiclyCached(recipePhotoIdOf(duplicate.imageUrl)));
+      expect(cacheOf(res)).toEqual(publiclyCached);
     });
 
     it('sert la photo de l’originale en cache public quand la copie est masquée', async () => {
@@ -255,7 +244,7 @@ describe('Photo d’une recette masquée', () => {
 
       const res = await readAs('le visiteur', pathOf(original.imageUrl));
 
-      expect(cacheOf(res)).toEqual(publiclyCached(recipePhotoIdOf(original.imageUrl)));
+      expect(cacheOf(res)).toEqual(publiclyCached);
     });
   });
 
@@ -274,7 +263,7 @@ describe('Photo d’une recette masquée', () => {
 
     const res = await readAs('le visiteur', `/photos/avatars/${avatarId}.webp`);
 
-    expect(cacheOf(res)).toEqual(publiclyCached(avatarId));
+    expect(cacheOf(res)).toEqual(publiclyCached);
     expect(await bytesOf(res)).toEqual(avatarBytes);
   });
 });

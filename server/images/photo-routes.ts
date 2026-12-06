@@ -55,8 +55,7 @@ export function photoRoutes({ photos, store, auth }: PhotoRoutesDeps) {
         access === 'public'
           ? {
               'cache-control': PUBLIC_PHOTO_CACHE_CONTROL,
-              'vercel-cdn-cache-control': PUBLIC_PHOTO_CDN_CACHE_CONTROL,
-              'vercel-cache-tag': `photo-${parts.id}`,
+              'cdn-cache-control': PUBLIC_PHOTO_CDN_CACHE_CONTROL,
             }
           : { 'cache-control': PER_READER_CACHE_CONTROL };
       return c.body(photo.body, 200, {

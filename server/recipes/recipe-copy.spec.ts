@@ -18,12 +18,19 @@ const MARTIN = {
 const ANA_ID = UserIdSchema.parse('user-ana');
 const HIDDEN_AT = '2026-11-12T09:30:00.000Z';
 
-const ana = { kind: 'user', id: ANA_ID, name: 'Ana', role: 'user' } as const satisfies Viewer;
+const ana = {
+  kind: 'user',
+  id: ANA_ID,
+  name: 'Ana',
+  role: 'user',
+  twoFactorEnabled: false,
+} as const satisfies Viewer;
 const cleo = {
   kind: 'user',
   id: UserIdSchema.parse('user-cleo'),
   name: 'Cléo',
   role: 'user',
+  twoFactorEnabled: false,
 } as const satisfies Viewer;
 const admin = anAdminActor();
 const visitor = { kind: 'anonymous' } as const satisfies Viewer;

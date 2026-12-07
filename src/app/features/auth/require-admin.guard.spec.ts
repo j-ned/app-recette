@@ -16,6 +16,7 @@ const startRouter = () => {
       provideRouter([
         { path: '', children: [] },
         { path: 'connexion', children: [] },
+        { path: 'compte/securite', children: [] },
         { path: 'admin', canMatch: [requireAdmin], children: [] },
       ]),
       provideHttpClient(),
@@ -37,12 +38,22 @@ const startRouter = () => {
 describe('requireAdmin', () => {
   it('laisse entrer un admin', async () => {
     const { router, httpMock, visit, arrivals } = startRouter();
-    await answerSession(httpMock, aSessionBody({ role: 'admin' }));
+    await answerSession(httpMock, aSessionBody({ role: 'admin', twoFactorEnabled: true }));
 
     await visit('/admin');
 
     expect(router.url).toBe('/admin');
     expect(arrivals).toEqual(['/admin']);
+  });
+
+  it('renvoie un admin sans double authentification vers la rubrique Sécurité', async () => {
+    const { router, httpMock, visit, arrivals } = startRouter();
+    await answerSession(httpMock, aSessionBody({ role: 'admin', twoFactorEnabled: false }));
+
+    await visit('/admin');
+
+    expect(router.url).toBe('/compte/securite');
+    expect(arrivals).toEqual(['/compte/securite']);
   });
 
   it('renvoie un compte user vers l’accueil sans message', async () => {
@@ -75,7 +86,7 @@ describe('requireAdmin', () => {
       expect(whenKnown).toHaveBeenCalledTimes(1);
     });
     expect(arrivals).toEqual([]);
-    await answerSession(httpMock, aSessionBody({ role: 'admin' }));
+    await answerSession(httpMock, aSessionBody({ role: 'admin', twoFactorEnabled: true }));
     await navigation;
 
     expect(arrivals).toEqual(['/admin']);

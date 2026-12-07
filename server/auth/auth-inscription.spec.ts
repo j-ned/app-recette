@@ -355,6 +355,7 @@ describe.each(Object.entries(harnesses))('Inscription et session — %s', (_name
       id: session.user.id,
       name: session.user.name,
       role: 'user',
+      twoFactorEnabled: false,
     });
   });
 

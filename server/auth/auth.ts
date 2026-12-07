@@ -156,8 +156,27 @@ export function createAuth(options: CreateAuthOptions): AuthService {
   const eraseAccountData = async (id: string) => {
     await options.eraseAccountData?.(UserIdSchema.parse(id));
   };
+  /** Requêtes en cours qui changent un facteur du compte : adresse email ou double authentification. */
+  const factorChanges = new WeakSet();
   const auth = betterAuth({
     database: adapterFor(options.database),
+    databaseHooks: {
+      user: {
+        update: {
+          before: (changes, ctx) => {
+            if (ctx && ('email' in changes || 'twoFactorEnabled' in changes))
+              factorChanges.add(ctx);
+            return Promise.resolve();
+          },
+          // Qui change un facteur chasse les sessions ouvertes avec l'ancien, sauf celle qui agit.
+          after: async (user, ctx) => {
+            if (!ctx || !factorChanges.delete(ctx)) return;
+            const acting = ctx.context.newSession ?? ctx.context.session;
+            await closeOtherSessionsOf(user.id, acting?.session.token ?? null);
+          },
+        },
+      },
+    },
     secret: options.secret,
     baseURL: options.baseURL,
     trustedOrigins: [...options.trustedOrigins],
@@ -262,6 +281,13 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     });
   }
 
+  /** `keptToken` nul : aucune session n'agit (lien ouvert hors session), toutes sont fermées. */
+  async function closeOtherSessionsOf(userId: string, keptToken: string | null): Promise<void> {
+    const { internalAdapter } = await auth.$context;
+    const others = (await activeSessionsOf(userId)).filter(({ token }) => token !== keptToken);
+    await Promise.all(others.map(({ token }) => internalAdapter.deleteSession(token)));
+  }
+
   // `list-sessions` exige une session fraîche et `revoke-session` le jeton visé : lecture directe.
   async function activeSessionsOf(userId: string) {
     const context = await auth.$context;
@@ -279,6 +305,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
             id: UserIdSchema.parse(session.user.id),
             name: session.user.name,
             role: UserRoleSchema.parse(session.user.role),
+            twoFactorEnabled: session.user.twoFactorEnabled === true,
           }
         : { kind: 'anonymous' };
     },
@@ -289,6 +316,8 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       if (ageMs >= FRESH_SESSION_SECONDS * 1000) return 'reauth-required';
       try {
         await auth.api.setPassword({ headers, body: { newPassword } });
+        // Le premier mot de passe est un nouveau facteur : les sessions ouvertes sans lui se ferment.
+        if (session) await closeOtherSessionsOf(session.user.id, session.session.token);
         return 'set';
       } catch (error) {
         if (isAPIError(error) && error.body?.code === 'PASSWORD_ALREADY_SET') return 'already-set';

@@ -33,7 +33,12 @@ import { RecipeGateway } from '../../recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from '../../recipes/infra/http-recipe.gateway';
 import { LIST } from '../../recipes/testing/write-failures';
 
-export const ADMIN = aSessionBody({ id: 'user-admin', name: 'Admin', role: 'admin' });
+export const ADMIN = aSessionBody({
+  id: 'user-admin',
+  name: 'Admin',
+  role: 'admin',
+  twoFactorEnabled: true,
+});
 
 type Match = Parameters<HttpTestingController['expectOne']>[0];
 

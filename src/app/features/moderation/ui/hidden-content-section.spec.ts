@@ -27,7 +27,12 @@ const AXE_OPTIONS = {
   rules: { 'color-contrast': { enabled: false } },
 } as const;
 
-const ADMIN_SESSION = aSessionBody({ id: 'user-admin', name: 'Admin', role: 'admin' });
+const ADMIN_SESSION = aSessionBody({
+  id: 'user-admin',
+  name: 'Admin',
+  role: 'admin',
+  twoFactorEnabled: true,
+});
 
 const AVIS_BOB = aHiddenComment({
   id: 'commentaire-bob',

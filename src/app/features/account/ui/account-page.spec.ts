@@ -201,7 +201,10 @@ describe('AccountPage — /compte', () => {
   });
 
   it('affiche le lien Administration aux admins, vers /admin, avec son icône décorative', async () => {
-    const { main } = await openAccountApp('/compte/informations', aSessionBody({ role: 'admin' }));
+    const { main } = await openAccountApp(
+      '/compte/informations',
+      aSessionBody({ role: 'admin', twoFactorEnabled: true }),
+    );
     const nav = within(main().getByRole('navigation', { name: 'Rubriques du compte' }));
 
     const admin = nav.getByRole('link', { name: 'Administration' });

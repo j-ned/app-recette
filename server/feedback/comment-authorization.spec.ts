@@ -7,9 +7,27 @@ const anaId = UserIdSchema.parse('user-ana');
 const cleoId = UserIdSchema.parse('user-cleo');
 
 const viewers = {
-  'Ana, autrice du commentaire': { kind: 'user', id: anaId, name: 'Ana', role: 'user' },
-  'Bob, sans lien': { kind: 'user', id: UserIdSchema.parse('user-bob'), name: 'Bob', role: 'user' },
-  'Cléo, propriétaire de la recette': { kind: 'user', id: cleoId, name: 'Cléo', role: 'user' },
+  'Ana, autrice du commentaire': {
+    kind: 'user',
+    id: anaId,
+    name: 'Ana',
+    role: 'user',
+    twoFactorEnabled: false,
+  },
+  'Bob, sans lien': {
+    kind: 'user',
+    id: UserIdSchema.parse('user-bob'),
+    name: 'Bob',
+    role: 'user',
+    twoFactorEnabled: false,
+  },
+  'Cléo, propriétaire de la recette': {
+    kind: 'user',
+    id: cleoId,
+    name: 'Cléo',
+    role: 'user',
+    twoFactorEnabled: false,
+  },
 } as const satisfies Record<string, Viewer>;
 
 const owners = {

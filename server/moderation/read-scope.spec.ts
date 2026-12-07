@@ -17,7 +17,13 @@ import {
 
 const anaId = UserIdSchema.parse('user-ana');
 const bobId = UserIdSchema.parse('user-bob');
-const ana = { kind: 'user', id: anaId, name: 'Ana', role: 'user' } as const satisfies Viewer;
+const ana = {
+  kind: 'user',
+  id: anaId,
+  name: 'Ana',
+  role: 'user',
+  twoFactorEnabled: false,
+} as const satisfies Viewer;
 
 const HIDDEN_AT = '2026-11-12T09:30:00.000Z';
 
@@ -39,6 +45,13 @@ describe('readScopeOf', () => {
 
   it('rend la portée sans restriction à un admin', () => {
     expect(readScopeOf(anAdminActor())).toEqual({ kind: 'unrestricted' });
+  });
+
+  it('rend la portée membre à un admin sans double authentification', () => {
+    const admin = { ...anAdminActor(), twoFactorEnabled: false };
+
+    expect(readScopeOf(admin)).toEqual({ kind: 'member', userId: admin.id });
+    expect(listScopeOf(admin)).toEqual({ kind: 'member', userId: admin.id });
   });
 });
 

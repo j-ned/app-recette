@@ -247,6 +247,21 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     });
   });
 
+  describe('countOwnedBy', () => {
+    it('compte les recettes de l’auteur, masquées comprises, sans celles des autres ni les démonstrations', async () => {
+      await store.create(aCreateRecipeInput({ title: 'Tarte aux pommes' }), owner);
+      const hidden = await store.create(aCreateRecipeInput({ title: 'Soupe au pistou' }), owner);
+      await store.setHidden(hidden.id, { at: new Date('2026-11-12T09:30:00.000Z') });
+      await store.create(aCreateRecipeInput({ title: 'Gratin de Bob' }), otherAuthor);
+
+      expect(await store.countOwnedBy(owner)).toBe(2);
+    });
+
+    it('rend 0 pour un compte sans recette', async () => {
+      expect(await store.countOwnedBy(owner)).toBe(0);
+    });
+  });
+
   describe('listOwnedBy', () => {
     const createAt = async (
       iso: string,

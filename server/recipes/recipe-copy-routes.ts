@@ -11,6 +11,7 @@ import { problem } from '../problem.js';
 import type { RecipeStore, StoredRecipe } from '../store.js';
 import { IdParamSchema, validate } from '../validate.js';
 import { groupUnavailable } from './group-unavailable.js';
+import { recipeQuotaReached, recipeQuotaRefused } from './recipe-quota.js';
 import { copyDecision } from './recipe-copy.js';
 import { recipeView, type VoteCounter } from './recipe-view.js';
 import { authorOnly, recipeNotFound } from './write-as-author.js';
@@ -99,6 +100,7 @@ export function recipeCopyRoutes({
         case 'hidden':
           return hidden(c);
         case 'copyable':
+          if (await recipeQuotaReached(store, viewer.id)) return recipeQuotaRefused(c);
           return createdIn(c, viewer, groupId, decision.content);
       }
     },

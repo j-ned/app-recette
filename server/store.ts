@@ -60,6 +60,8 @@ export interface RecipeStore {
   /** Identifiants des recettes masquées dont la photo est exactement `imageUrl`, au plus `HIDDEN_WITH_PHOTO_LIMIT`. */
   hiddenWithPhoto(imageUrl: string): Promise<readonly string[]>;
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]>;
+  /** Toutes audiences, masquées comprises : ce que le compte occupe réellement. */
+  countOwnedBy(ownerId: UserId): Promise<number>;
   /** Toujours publique : une recette de groupe passe par `createInGroup`. */
   create(data: CreateRecipeInput, ownerId: UserId): Promise<StoredRecipe>;
   /** `null` : groupe inconnu ou dont l'auteur n'est pas membre — rien n'est créé. */
@@ -160,6 +162,10 @@ class InMemoryStore implements RecipeStore {
         .slice(0, HIDDEN_WITH_PHOTO_LIMIT)
         .map((r) => r.id),
     );
+  }
+
+  countOwnedBy(ownerId: UserId): Promise<number> {
+    return Promise.resolve(this.recipes.filter((r) => r.ownerId === ownerId).length);
   }
 
   listOwnedBy(ownerId: UserId, limit: number): Promise<StoredRecipe[]> {

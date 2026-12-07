@@ -197,6 +197,14 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
       return rows.map(({ id }) => id);
     },
 
+    async countOwnedBy(ownerId) {
+      const [row] = await db
+        .select({ owned: count() })
+        .from(recipes)
+        .where(eq(recipes.ownerId, ownerId));
+      return row?.owned ?? 0;
+    },
+
     async listOwnedBy(ownerId, limit) {
       const rows = await selectRecipes(db)
         .where(eq(recipes.ownerId, ownerId))

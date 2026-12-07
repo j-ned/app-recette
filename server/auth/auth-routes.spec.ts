@@ -706,30 +706,52 @@ async function observed(
 }
 
 describe('Limite d’envois d’emails par adresse cible', () => {
-  it('n’envoie pas de 4ᵉ lien magique dans l’heure à une adresse, même depuis 4 IP, et répond pareil', async () => {
+  it('n’envoie pas de 4ᵉ lien magique dans l’heure à une adresse pour un même demandeur, et répond pareil', async () => {
     const { app, emails } = buildTestApp({ clock: fixedClock });
 
     const responses = [];
-    for (const n of times(4))
-      responses.push(await observed(await magicLinkFrom(app, ipNumber(n), VICTIM)));
+    for (let attempt = 0; attempt < 4; attempt++)
+      responses.push(await observed(await magicLinkFrom(app, ATTACKER_IP, VICTIM)));
 
     expect(emails.sent.map((email) => email.to)).toEqual([VICTIM, VICTIM, VICTIM]);
     expect(responses[3]).toEqual(responses[0]);
     expect(responses[0]).toMatchObject({ status: 200, body: '{"status":true}' });
   });
 
+  it('envoie encore son lien à la victime quand un tiers a épuisé son propre budget pour cette adresse', async () => {
+    const { app, emails } = buildTestApp({ clock: fixedClock });
+    for (let attempt = 0; attempt < 5; attempt++) await magicLinkFrom(app, ATTACKER_IP, VICTIM);
+    const sentToAttackerRequests = emails.sent.length;
+
+    await magicLinkFrom(app, OTHER_IP, VICTIM);
+
+    expect(sentToAttackerRequests).toBe(3);
+    expect(emails.sent).toHaveLength(4);
+  });
+
+  it('n’envoie pas plus de 10 emails par heure à une adresse, quel que soit le nombre de demandeurs, et répond pareil', async () => {
+    const { app, emails } = buildTestApp({ clock: fixedClock });
+
+    const responses = [];
+    for (const n of times(12))
+      responses.push(await observed(await magicLinkFrom(app, ipNumber(n), VICTIM)));
+
+    expect(emails.sent).toHaveLength(10);
+    expect(responses[11]).toEqual(responses[0]);
+  });
+
   it('partage le budget de l’adresse entre vérification, réinitialisation et lien magique', async () => {
     const { app, emails } = buildTestApp({ clock: fixedClock });
-    await postFrom(app, '/api/auth/sign-up/email', ipNumber(0), {
+    await postFrom(app, '/api/auth/sign-up/email', ATTACKER_IP, {
       name: 'Victime',
       email: VICTIM,
       password: 'correct-horse-battery',
       callbackURL: '/',
     });
-    await passwordResetRequestFrom(app, ipNumber(1), VICTIM);
-    await magicLinkFrom(app, ipNumber(2), VICTIM);
+    await passwordResetRequestFrom(app, ATTACKER_IP, VICTIM);
+    await magicLinkFrom(app, ATTACKER_IP, VICTIM);
 
-    const fourth = await postFrom(app, '/api/auth/send-verification-email', ipNumber(3), {
+    const fourth = await postFrom(app, '/api/auth/send-verification-email', ATTACKER_IP, {
       email: VICTIM,
       callbackURL: '/',
     });
@@ -747,8 +769,7 @@ describe('Limite d’envois d’emails par adresse cible', () => {
       'victime@FAMILLE.example',
     ];
 
-    for (const [n, spelling] of spellings.entries())
-      await magicLinkFrom(app, ipNumber(n), spelling);
+    for (const spelling of spellings) await magicLinkFrom(app, ATTACKER_IP, spelling);
 
     expect(emails.sent).toHaveLength(3);
   });
@@ -762,7 +783,7 @@ describe('Limite d’envois d’emails par adresse cible', () => {
 
     const responses = [];
     for (const n of times(4))
-      responses.push(await observed(await changeEmailFrom(ana, ipNumber(n), memberEmail(n))));
+      responses.push(await observed(await changeEmailFrom(ana, ATTACKER_IP, memberEmail(n))));
 
     expect(testApp.emails.sent.slice(before).map((email) => email.to)).toEqual([
       ana.email,
@@ -776,13 +797,13 @@ describe('Limite d’envois d’emails par adresse cible', () => {
   it('rouvre le budget de l’adresse à l’heure suivante, pas avant', async () => {
     let now = Date.UTC(2026, 10, 6, 12, 0, 30);
     const { app, emails } = buildTestApp({ clock: { now: () => now } });
-    for (const n of times(3)) await magicLinkFrom(app, ipNumber(n), VICTIM);
+    for (let attempt = 0; attempt < 3; attempt++) await magicLinkFrom(app, ATTACKER_IP, VICTIM);
 
     now += 59 * 60_000;
-    await magicLinkFrom(app, ipNumber(3), VICTIM);
+    await magicLinkFrom(app, ATTACKER_IP, VICTIM);
     const sentBeforeTheHour = emails.sent.length;
     now += 60_000;
-    await magicLinkFrom(app, ipNumber(4), VICTIM);
+    await magicLinkFrom(app, ATTACKER_IP, VICTIM);
 
     expect(sentBeforeTheHour).toBe(3);
     expect(emails.sent).toHaveLength(4);
@@ -802,17 +823,21 @@ describe('Limite d’envois par adresse — compteur Postgres', () => {
     await client.close();
   });
 
-  it('compte l’adresse normalisée sous une empreinte, jamais en clair', async () => {
+  it('compte l’adresse normalisée, seule et par demandeur, sous des empreintes, jamais en clair', async () => {
     const { app } = buildTestApp({ clock: fixedClock, rateLimiter: createDrizzleRateLimiter(db) });
     await magicLinkFrom(app, ATTACKER_IP, 'Victime@Famille.example');
     await magicLinkFrom(app, ATTACKER_IP, 'victime@famille.example');
 
     const rows = await db.select().from(schema.rateLimits);
 
-    const addressRows = rows.filter((row) => row.key !== `auth-email:${ATTACKER_IP}`);
-    expect(addressRows).toHaveLength(1);
-    expect(addressRows[0]?.key).toMatch(/^auth-email:(?:[0-9a-f]{64}|[A-Za-z0-9_-]{43})$/);
-    expect(addressRows[0]?.count).toBe(2);
-    expect(JSON.stringify(rows).toLowerCase()).not.toContain('victime');
+    const budgetRows = rows.filter((row) => row.key !== `auth-email:${ATTACKER_IP}`);
+    expect(budgetRows.map((row) => row.key.replace(/:[0-9a-f]{64}$/, '')).sort()).toEqual([
+      'auth-email',
+      'auth-email-from',
+    ]);
+    expect(budgetRows.map((row) => row.count)).toEqual([2, 2]);
+    const budgetKeys = JSON.stringify(budgetRows.map((row) => row.key));
+    expect(budgetKeys.toLowerCase()).not.toContain('victime');
+    expect(budgetKeys).not.toContain(ATTACKER_IP);
   });
 });

@@ -115,7 +115,8 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
 ## 5. Tâches planifiées et sauvegardes
 
 - `cron` lance chaque jour `purge-expired-messages` (messages > 1 an, conversations vides) et
-  `purge-rate-limits` (compteurs > 2 h). Un échec s'écrit dans ses journaux, la boucle continue.
+  `purge-rate-limits` (compteurs > 2 h) et `purge-expired-rows` (sessions, liens à usage unique et
+  invitations expirés depuis plus d'un jour). Un échec s'écrit dans ses journaux, la boucle continue.
 - `backup` envoie chaque nuit (3 h UTC) un dump chiffré (gpg AES-256, `BACKUP_PASSPHRASE`) dans le
   bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`

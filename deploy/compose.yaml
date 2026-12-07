@@ -37,8 +37,9 @@ services:
       - default
       - dokploy-network
 
-  # Purges quotidiennes (messages > 1 an, conversations vides, compteurs de débit > 2 h), avec la
-  # même image que l'application. Un échec est journalisé et la boucle continue.
+  # Purges quotidiennes (messages > 1 an, conversations vides, compteurs de débit > 2 h, sessions,
+  # liens et invitations expirés depuis plus d'un jour), avec la même image que l'application. Un
+  # échec est journalisé et la boucle continue.
   cron:
     image: ${APP_IMAGE:-ghcr.io/j-ned/recetteflix-app:latest}
     pull_policy: ${PULL_POLICY:-always}
@@ -55,6 +56,7 @@ services:
         while :; do
           node dist/server/purge-expired-messages.mjs || echo "purge des messages en échec" >&2
           node dist/server/purge-rate-limits.mjs || echo "purge des compteurs en échec" >&2
+          node dist/server/purge-expired-rows.mjs || echo "purge des lignes expirées en échec" >&2
           sleep 86400
         done
     healthcheck:

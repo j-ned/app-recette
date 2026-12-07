@@ -185,7 +185,10 @@ export function createApp(deps: AppDeps) {
 
   app.route('/photos', photoRoutes({ photos, store, auth: deps.auth }));
 
-  app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));
+  app.route(
+    '/api/auth',
+    authRoutes(deps.auth, { clientIp: deps.clientIp, limit, authLimit, writeLimit }, audit),
+  );
 
   app.post(
     '/api/recipes/import-url',

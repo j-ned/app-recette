@@ -14,6 +14,7 @@ await build({
     'set-role': 'server/db/set-role.ts',
     'purge-expired-messages': 'scripts/purge-expired-messages.mts',
     'purge-rate-limits': 'scripts/purge-rate-limits.mts',
+    'purge-expired-rows': 'scripts/purge-expired-rows.mts',
   },
   outdir,
   outExtension: { '.js': '.mjs' },

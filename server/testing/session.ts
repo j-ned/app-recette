@@ -1,8 +1,10 @@
 import { assert } from 'vitest';
+import { z } from 'zod';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
 import { CookieJar, setCookies } from './cookies.js';
 import type { RecordingEmailSender } from './recording-email-sender.js';
 import { TEST_ORIGIN, type TestApp } from './test-app.js';
+import { totpCodeFor } from './totp.js';
 
 export interface TestUser {
   readonly name: string;
@@ -102,6 +104,10 @@ async function sessionFromLink(
     setCookies(opened).some(({ name }) => name.endsWith('.session_token')),
     'aucune session ouverte par le lien',
   );
+  return sessionOf(app, cookie);
+}
+
+async function sessionOf(app: TestApp['app'], cookie: string): Promise<TestSession> {
   const current = GetSessionResponseSchema.parse(
     await (await app.request('/api/auth/get-session', { headers: { cookie } })).json(),
   );
@@ -123,4 +129,36 @@ async function sessionFromLink(
       assert(res.status === 200, `déconnexion refusée (${String(res.status)})`);
     },
   };
+}
+
+const TotpUriSchema = z.object({ totpURI: z.string() });
+
+/** Active la 2FA depuis la session donnée ; Better Auth la remplace alors par une neuve, rendue ici. */
+export async function enableTwoFactorIn(
+  { app }: TestApp,
+  user: TestUser,
+  session: TestSession,
+): Promise<TestSession> {
+  const jar = new CookieJar();
+  const post = async (path: string, body: unknown) => {
+    const res = await app.request(
+      path,
+      browserRequest(
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        { cookie: [session.cookie, jar.header()].filter((part) => part !== '').join('; ') },
+      ),
+    );
+    jar.store(res);
+    return res;
+  };
+  const enable = await post('/api/auth/two-factor/enable', { password: user.password });
+  assert(enable.status === 200, `activation de la 2FA refusée (${String(enable.status)})`);
+  const { totpURI } = TotpUriSchema.parse(await enable.json());
+  const confirm = await post('/api/auth/two-factor/verify-totp', { code: totpCodeFor(totpURI) });
+  assert(confirm.status === 200, `confirmation de la 2FA refusée (${String(confirm.status)})`);
+  return sessionOf(app, jar.header());
 }

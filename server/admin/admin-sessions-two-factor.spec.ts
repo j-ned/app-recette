@@ -90,7 +90,7 @@ const fromJar = (scene: AdminScene, jar: CookieJar, path: string, body: unknown)
   scene.app.request(path, browserRequest(jsonRequest('POST', body), { cookie: jar.header() }));
 
 /** Activation comme depuis l’espace personnel : mot de passe, puis premier code. */
-async function enableTwoFactor(scene: AdminScene, user: TestUser, jar: CookieJar) {
+async function enableTwoFactor(scene: AdminScene, user: TestUser, jar: CookieJar): Promise<string> {
   const enable = await fromJar(scene, jar, '/api/auth/two-factor/enable', {
     password: user.password,
   });
@@ -102,14 +102,24 @@ async function enableTwoFactor(scene: AdminScene, user: TestUser, jar: CookieJar
   });
   assert(confirm.status === 200, `confirmation de la 2FA refusée (${String(confirm.status)})`);
   jar.store(confirm);
+  return totpURI;
 }
 
-/** Un compte à double authentification active, avec deux sessions ouvertes. */
+/**
+ * Un compte à double authentification active, avec deux sessions ouvertes : l’activation ferme
+ * les sessions antérieures, la seconde passe donc le défi.
+ */
 async function withTwoFactor(scene: AdminScene, user: TestUser) {
-  const first = await openSession(scene, user);
+  const { userId } = await openSession(scene, user);
   const { jar } = await signInWithPassword(scene, user);
-  await enableTwoFactor(scene, user, jar);
-  return { first, second: jar };
+  const totpURI = await enableTwoFactor(scene, user, jar);
+  const second = await signInWithPassword(scene, user);
+  const passed = await fromJar(scene, second.jar, '/api/auth/two-factor/verify-totp', {
+    code: totpCodeFor(totpURI),
+  });
+  assert(passed.status === 200, `second facteur refusé (${String(passed.status)})`);
+  second.jar.store(passed);
+  return { first: { userId, cookie: jar.header() }, second: second.jar };
 }
 
 const twoFactorRowsOf = (scene: AdminScene, userId: string) =>

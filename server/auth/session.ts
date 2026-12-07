@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono';
 import { problem } from '../problem.js';
-import type { AdminViewer, AuthService, Viewer } from './auth-service.js';
+import { actsAsAdmin, type AdminViewer, type AuthService, type Viewer } from './auth-service.js';
 
 interface ViewerEnv {
   readonly Variables: { readonly viewer: Viewer };
@@ -33,9 +33,6 @@ interface AdminEnv {
   readonly Variables: { readonly admin: AdminViewer };
 }
 
-const isAdmin = (viewer: Viewer): viewer is AdminViewer =>
-  viewer.kind === 'user' && viewer.role === 'admin';
-
 /** Le rôle est relu en base à chaque requête : une rétrogradation vaut dès la suivante. */
 export function requireAdmin(auth: AuthService): MiddlewareHandler<AdminEnv> {
   return async (c, next) => {
@@ -43,8 +40,14 @@ export function requireAdmin(auth: AuthService): MiddlewareHandler<AdminEnv> {
     if (viewer.kind === 'anonymous') {
       return problem(c, { title: 'Authentification requise', status: 401 });
     }
-    if (!isAdmin(viewer)) {
-      return problem(c, { title: 'Action réservée à l’administration', status: 403 });
+    if (!actsAsAdmin(viewer)) {
+      return viewer.role === 'admin'
+        ? problem(c, {
+            title: 'Double authentification requise pour administrer',
+            status: 403,
+            code: 'ADMIN_TWO_FACTOR_REQUIRED',
+          })
+        : problem(c, { title: 'Action réservée à l’administration', status: 403 });
     }
     c.set('admin', viewer);
     await next();

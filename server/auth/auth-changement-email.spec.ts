@@ -128,12 +128,15 @@ describe.each(Object.entries(harnesses))(
       expect(res.status).toBe(302);
       expect(redirectedTo(res, authApp.origin)).toBe(SECURITY_PAGE);
       expect(sessionCookie(res)).toBeUndefined();
-      const user = await sessionUser(authApp, jar);
+      const signedIn = new CookieJar();
+      const signIn = await signInWith(authApp, NEW_EMAIL);
+      signedIn.store(signIn);
+      expect(signIn.status).toBe(200);
+      const user = await sessionUser(authApp, signedIn);
       expect({ email: user.email, emailVerified: user.emailVerified }).toEqual({
         email: NEW_EMAIL,
         emailVerified: true,
       });
-      expect((await signInWith(authApp, NEW_EMAIL)).status).toBe(200);
       expect((await signInWith(authApp, ana.email)).status).toBe(401);
     });
 

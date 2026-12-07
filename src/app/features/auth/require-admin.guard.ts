@@ -8,6 +8,7 @@ export const requireAdmin: CanMatchFn = async () => {
   const router = inject(Router);
   await session.whenKnown();
   if (session.isAdmin()) return true;
+  if (session.adminNeedsTwoFactor()) return router.createUrlTree(['/compte/securite']);
   return session.isAuthenticated()
     ? router.createUrlTree(['/'])
     : router.createUrlTree(['/connexion'], { queryParams: { returnUrl: '/admin' } });

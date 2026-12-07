@@ -218,7 +218,22 @@ async function setAvatar(scene: ErasureScene, member: TestSession) {
   return ticket;
 }
 
-async function enableTwoFactor(scene: ErasureScene, user: TestUser): Promise<void> {
+/** Active la 2FA depuis une session neuve, ce qui ferme les sessions antérieures du compte. */
+async function enableTwoFactor(scene: ErasureScene, user: TestUser): Promise<string> {
+  const jar = await passwordSignIn(scene, user);
+  const enable = await postFrom(scene, jar, '/api/auth/two-factor/enable', {
+    password: user.password,
+  });
+  assert(enable.status === 200, `activation refusée (${String(enable.status)})`);
+  const { totpURI } = TotpUriSchema.parse(await enable.json());
+  const confirm = await postFrom(scene, jar, '/api/auth/two-factor/verify-totp', {
+    code: totpCodeFor(totpURI),
+  });
+  assert(confirm.status === 200, `confirmation refusée (${String(confirm.status)})`);
+  return totpURI;
+}
+
+async function passwordSignIn(scene: ErasureScene, user: TestUser): Promise<CookieJar> {
   const jar = new CookieJar();
   jar.store(
     await scene.app.request(
@@ -226,19 +241,25 @@ async function enableTwoFactor(scene: ErasureScene, user: TestUser): Promise<voi
       json('POST', { email: user.email, password: user.password }),
     ),
   );
-  const post = async (path: string, body: unknown) => {
-    const res = await scene.app.request(
-      path,
-      browserRequest(json('POST', body), { cookie: jar.header() }),
-    );
-    jar.store(res);
-    return res;
-  };
-  const enable = await post('/api/auth/two-factor/enable', { password: user.password });
-  assert(enable.status === 200, `activation refusée (${String(enable.status)})`);
-  const { totpURI } = TotpUriSchema.parse(await enable.json());
-  const confirm = await post('/api/auth/two-factor/verify-totp', { code: totpCodeFor(totpURI) });
-  assert(confirm.status === 200, `confirmation refusée (${String(confirm.status)})`);
+  return jar;
+}
+
+async function postFrom(scene: ErasureScene, jar: CookieJar, path: string, body: unknown) {
+  const res = await scene.app.request(
+    path,
+    browserRequest(json('POST', body), { cookie: jar.header() }),
+  );
+  jar.store(res);
+  return res;
+}
+
+/** Une seconde session, ouverte en passant le défi du second facteur. */
+async function openSecondSession(scene: ErasureScene, user: TestUser, totpURI: string) {
+  const jar = await passwordSignIn(scene, user);
+  const passed = await postFrom(scene, jar, '/api/auth/two-factor/verify-totp', {
+    code: totpCodeFor(totpURI),
+  });
+  assert(passed.status === 200, `second facteur refusé (${String(passed.status)})`);
 }
 
 /** Bob et Carl publient, commentent, votent et mettent en favori chez eux et l’un chez l’autre. */
@@ -263,7 +284,7 @@ async function twoActiveMembers(scene: ErasureScene) {
   await vote(bob, demo, 1);
   await vote(bob, gratin, -1);
   await vote(carl, demo, 1);
-  await enableTwoFactor(scene, BOB);
+  await openSecondSession(scene, BOB, await enableTwoFactor(scene, BOB));
   return {
     bob,
     carl,

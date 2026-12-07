@@ -35,7 +35,10 @@ export class SessionStore {
     return state.status === 'authenticated' ? state.user : null;
   });
   readonly isAuthenticated = computed(() => this.user() !== null);
-  readonly isAdmin = computed(() => this.user()?.role === 'admin');
+  private readonly hasAdminRole = computed(() => this.user()?.role === 'admin');
+  /** Comme côté serveur : le rôle admin n'ouvre rien sans double authentification. */
+  readonly isAdmin = computed(() => this.hasAdminRole() && this.user()?.twoFactorEnabled === true);
+  readonly adminNeedsTwoFactor = computed(() => this.hasAdminRole() && !this.isAdmin());
   readonly viewerKey = computed(() => this.user()?.id ?? 'anon');
   private readonly firstRead = this.refresh();
 

@@ -10,10 +10,23 @@ export type UserId = z.infer<typeof UserIdSchema>;
 
 export type Viewer =
   | { readonly kind: 'anonymous' }
-  | { readonly kind: 'user'; readonly id: UserId; readonly name: string; readonly role: UserRole };
+  | {
+      readonly kind: 'user';
+      readonly id: UserId;
+      readonly name: string;
+      readonly role: UserRole;
+      readonly twoFactorEnabled: boolean;
+    };
 
-/** Acteur d'une route admin : son rôle a été relu en base à cette requête. */
-export type AdminViewer = Extract<Viewer, { kind: 'user' }> & { readonly role: 'admin' };
+/** Acteur d'une route admin : son rôle et son second facteur ont été relus en base à cette requête. */
+export type AdminViewer = Extract<Viewer, { kind: 'user' }> & {
+  readonly role: 'admin';
+  readonly twoFactorEnabled: true;
+};
+
+/** Le rôle admin n'ouvre aucun privilège sans second facteur : un mot de passe volé n'administre pas. */
+export const actsAsAdmin = (viewer: Viewer): viewer is AdminViewer =>
+  viewer.kind === 'user' && viewer.role === 'admin' && viewer.twoFactorEnabled;
 
 export type SetPasswordOutcome = 'set' | 'already-set' | 'reauth-required';
 

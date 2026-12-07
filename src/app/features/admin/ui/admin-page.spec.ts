@@ -32,7 +32,12 @@ const AXE_OPTIONS = {
   rules: { 'color-contrast': { enabled: false } },
 } as const;
 
-const ADMIN_SESSION = aSessionBody({ id: 'user-ana', name: 'Ana Lefèvre', role: 'admin' });
+const ADMIN_SESSION = aSessionBody({
+  id: 'user-ana',
+  name: 'Ana Lefèvre',
+  role: 'admin',
+  twoFactorEnabled: true,
+});
 
 const ANA = anAdminAccount({
   id: 'user-ana',

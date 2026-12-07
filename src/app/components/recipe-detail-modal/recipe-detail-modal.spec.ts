@@ -399,7 +399,12 @@ describe('RecipeDetailModalComponent — recette masquée', () => {
       canEdit,
       hiddenAt: '2026-11-13T09:30:00.000Z',
     });
-  const ADMIN = aSessionBody({ id: 'user-admin', name: 'Admin', role: 'admin' });
+  const ADMIN = aSessionBody({
+    id: 'user-admin',
+    name: 'Admin',
+    role: 'admin',
+    twoFactorEnabled: true,
+  });
 
   afterEach(() => {
     localStorage.clear();

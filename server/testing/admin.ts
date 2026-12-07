@@ -8,7 +8,13 @@ import type { AppDatabase } from '../db/drizzle-store.js';
 import { sessions, users } from '../db/schema.js';
 import type { Clock } from '../rate-limit.js';
 import { pgliteHarness } from './auth-spec-harness.js';
-import { aTestUser, openSession, type TestSession, type TestUser } from './session.js';
+import {
+  aTestUser,
+  enableTwoFactorIn,
+  openSession,
+  type TestSession,
+  type TestUser,
+} from './session.js';
 import { buildTestApp, type TestApp } from './test-app.js';
 
 export interface AdminScene extends TestApp {
@@ -40,7 +46,8 @@ export async function openAdminSession(
 ): Promise<TestSession> {
   const session = await openSession(scene, user);
   await promoteToAdmin(scene.db, session.email);
-  return session;
+  // Sans second facteur, le rôle admin n'ouvre aucun privilège.
+  return enableTwoFactorIn(scene, user, session);
 }
 
 export async function roleOf(db: AppDatabase, email: string): Promise<UserRole | undefined> {
@@ -85,6 +92,7 @@ export const anAdminActor = ({ id = 'admin-1', name = 'Admin' } = {}): AdminView
   id: UserIdSchema.parse(id),
   name,
   role: 'admin',
+  twoFactorEnabled: true,
 });
 
 /** Comptes posés en base sans passer par l'inscription : dates d'inscription maîtrisées. */

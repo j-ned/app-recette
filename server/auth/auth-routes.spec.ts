@@ -650,6 +650,52 @@ describe('Limitation de débit des routes d’authentification', () => {
   });
 });
 
+const UNUSED_BETTER_AUTH_PATHS = [
+  '/verify-password',
+  '/account-info',
+  '/get-access-token',
+  '/refresh-token',
+  '/update-session',
+  '/delete-user/callback',
+  '/ok',
+  '/chemin-ajoute-par-une-montee-de-version',
+];
+
+describe('Endpoints Better Auth que l’application n’utilise pas', () => {
+  it.each(UNUSED_BETTER_AUTH_PATHS)('ferme %s, session ouverte ou non', async (path) => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const session = await openSession(testApp);
+
+    const responses = [
+      await session.request(`/api/auth${path}`, jsonFrom(OTHER_IP, { password: 'peu-importe' })),
+      await session.request(`/api/auth${path}`),
+      await testApp.app.request(`/api/auth${path}`),
+    ];
+
+    for (const res of responses) {
+      expect(res.status).toBe(404);
+      expect(res.headers.get('content-type')).toContain('application/problem+json');
+    }
+  });
+
+  it('ne laisse pas tester un mot de passe hors du budget de connexion', async () => {
+    const testApp = buildTestApp({ clock: fixedClock });
+    const session = await openSession(testApp);
+
+    const statuses = await statusesOf(
+      times(12).map(
+        () => () =>
+          session.request(
+            '/api/auth/verify-password',
+            jsonFrom(ATTACKER_IP, { password: 'pas-le-bon-mot-de-passe' }),
+          ),
+      ),
+    );
+
+    expect(statuses).toEqual(times(12).map(() => 404));
+  });
+});
+
 const VICTIM = 'victime@famille.example';
 
 /** Ce qu’un attaquant observe d’une réponse : statut, type et corps bruts. */

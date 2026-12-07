@@ -5,6 +5,7 @@ import {
   inferCategory,
   parseIngredientLine,
   parseIsoDurationToMinutes,
+  parseRecipeHtml,
 } from './importer.js';
 
 describe('Recipe Importer Utils', () => {
@@ -77,5 +78,49 @@ describe('importRecipeFromUrl', () => {
     await expect(
       importRecipeFromUrl('http://169.254.169.254/latest/meta-data/'),
     ).rejects.toBeInstanceOf(UnsafeUrlError);
+  });
+});
+
+describe('parseRecipeHtml face à une page hostile', () => {
+  const pageNamed = (name: string) =>
+    `<script type="application/ld+json">${JSON.stringify({ '@type': 'Recipe', name })}</script>`;
+
+  // Seule une borne de temps observe un blocage de la boucle d'événements ; la marge sépare
+  // largement le linéaire (quelques ms) du quadratique d'origine (plusieurs secondes).
+  const elapsedMs = (run: () => void): number => {
+    const start = performance.now();
+    run();
+    return performance.now() - start;
+  };
+
+  it('ne se fige pas sur un titre fait de dizaines de milliers d’espaces', () => {
+    const page = pageNamed(`${' '.repeat(40_000)}x`);
+
+    expect(elapsedMs(() => parseRecipeHtml(page))).toBeLessThan(500);
+  });
+
+  it('ne se fige pas sur des balises ld+json jamais refermées', () => {
+    const page = '<script type="application/ld+json">'.repeat(25_000);
+
+    expect(elapsedMs(() => parseRecipeHtml(page))).toBeLessThan(500);
+  });
+
+  it('borne le titre importé à 300 caractères', () => {
+    const { title } = parseRecipeHtml(pageNamed('a'.repeat(5_000)));
+
+    expect(title).toHaveLength(300);
+  });
+
+  it('retire encore le suffixe commercial du titre', () => {
+    expect(parseRecipeHtml(pageNamed('Tarte tatin - Marmiton')).title).toBe('Tarte tatin');
+    expect(parseRecipeHtml(pageNamed('Tarte tatin : la meilleure recette')).title).toBe(
+      'Tarte tatin',
+    );
+  });
+
+  it('lit le bloc ld+json valide qui suit un bloc invalide', () => {
+    const page = `<script type="application/ld+json">{pas du json</script>${pageNamed('Gratin')}`;
+
+    expect(parseRecipeHtml(page).title).toBe('Gratin');
   });
 });

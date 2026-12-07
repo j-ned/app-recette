@@ -68,8 +68,49 @@ const requiresPasswordWhenSet =
     return undefined;
   };
 
-/** Monté en joker : un endpoint ajouté au plugin admin par une montée de version reste fermé. */
+/** Monté en joker : un endpoint ajouté par une montée de version de Better Auth reste fermé. */
 const closedEndpoint = (c: Context) => problem(c, { title: 'Ressource introuvable', status: 404 });
+
+/**
+ * Seuls chemins confiés à Better Auth : ceux qu'appellent le front et les liens envoyés par email.
+ * Tout autre endpoint de la bibliothèque (`/verify-password`, `/update-session`, `/admin/*`…)
+ * répond 404, faute de quoi il serait servi sans limite de débit ni audit.
+ */
+const SERVED_PATHS = [
+  '/get-session',
+  '/sign-out',
+  '/list-accounts',
+  '/list-sessions',
+  '/error',
+  '/sign-in/email',
+  '/sign-in/social',
+  '/sign-in/magic-link',
+  '/magic-link/verify',
+  '/verify-email',
+  '/callback/:id',
+  '/sign-up/email',
+  '/update-user',
+  '/change-password',
+  '/change-email',
+  '/link-social',
+  '/unlink-account',
+  '/delete-user',
+  '/revoke-other-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/request-password-reset',
+  '/reset-password',
+  '/reset-password/:token',
+  '/send-verification-email',
+  '/two-factor/enable',
+  '/two-factor/disable',
+  '/two-factor/generate-backup-codes',
+  '/two-factor/get-totp-uri',
+  '/two-factor/verify-totp',
+  '/two-factor/verify-backup-code',
+  '/two-factor/verify-otp',
+  '/two-factor/send-otp',
+];
 
 export function authRoutes(
   auth: AuthService,
@@ -131,7 +172,6 @@ export function authRoutes(
     )
     .post('/two-factor/verify-otp', secondFactorLimit)
     .post('/two-factor/send-otp', secondFactorLimit)
-    .all('/admin', closedEndpoint)
-    .all('/admin/*', closedEndpoint)
-    .on(['GET', 'POST'], '*', (c) => auth.handler(c.req.raw));
+    .on(['GET', 'POST'], SERVED_PATHS, (c) => auth.handler(c.req.raw))
+    .all('*', closedEndpoint);
 }

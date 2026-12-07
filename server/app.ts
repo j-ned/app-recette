@@ -15,6 +15,7 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import type { VisibleTo } from '../src/app/core/models/recipe-visibility.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
+import { redactAccessLogLine } from './access-log.js';
 import { accountRoutes } from './account/account-routes.js';
 import { adminRoutes } from './admin/admin-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
@@ -44,7 +45,13 @@ import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.j
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
 import { problem } from './problem.js';
-import { RATE_LIMIT_WINDOWS, rateLimit, type Clock, type RateLimiter } from './rate-limit.js';
+import {
+  RATE_LIMIT_WINDOWS,
+  rateLimit,
+  type ClientIpResolver,
+  type Clock,
+  type RateLimiter,
+} from './rate-limit.js';
 import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
 import { IdParamSchema, validate } from './validate.js';
 
@@ -54,7 +61,7 @@ export interface AppDeps {
   readonly allowedOrigins: readonly string[];
   readonly rateLimiter: RateLimiter;
   readonly clock: Clock;
-  readonly clientIp: (c: Context) => string;
+  readonly clientIp: ClientIpResolver;
   readonly auth: AuthService;
   readonly favorites: FavoriteStore;
   readonly votes: VoteStore;
@@ -160,7 +167,7 @@ export function createApp(deps: AppDeps) {
     '*',
     logger((line) => {
       // eslint-disable-next-line no-console -- guardrail-allow: même sortie que le `logger()` par défaut ; `info` est réservé au journal de sécurité JSON.
-      console.log(line);
+      console.log(redactAccessLogLine(line));
     }),
   );
   app.use('*', secureHeaders());

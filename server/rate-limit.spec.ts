@@ -1,11 +1,14 @@
 import { drizzle } from 'drizzle-orm/pglite';
+import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDrizzleRateLimiter } from './db/drizzle-rate-limiter.js';
 import type { AppDatabase } from './db/drizzle-store.js';
 import * as schema from './db/schema.js';
 import {
   createInMemoryRateLimiter,
+  headerClientIp,
   RATE_LIMIT_WINDOWS,
+  rateLimit,
   rateLimitCutoff,
   type RateLimiter,
   type RateLimitRetention,
@@ -191,5 +194,73 @@ describe('RateLimitRetention — Postgres (Drizzle)', () => {
     expect(await db.select().from(schema.rateLimits)).toEqual([
       { key: 'write:203.0.113.9', windowStart: T0 + WINDOW_MS, count: 1 },
     ]);
+  });
+});
+
+describe('IP cliente lue dans l’en-tête du proxy de confiance', () => {
+  const appBehindProxy = () => {
+    const seen: string[] = [];
+    const limiter = createInMemoryRateLimiter();
+    const app = new Hono()
+      .use(
+        rateLimit({
+          limiter: {
+            hit: (request) => {
+              seen.push(request.key);
+              return limiter.hit(request);
+            },
+          },
+          clock: { now: () => T0 },
+          clientIp: headerClientIp('cf-connecting-ip'),
+          bucket: 'auth',
+          limit: 2,
+          windowMs: RATE_LIMIT_WINDOWS.minute,
+        }),
+      )
+      .post('/connexion', (c) => c.json({ ok: true }));
+    const attempt = (ip?: string) =>
+      app.request('/connexion', {
+        method: 'POST',
+        headers: ip === undefined ? {} : { 'cf-connecting-ip': ip },
+      });
+    return { attempt, seen };
+  };
+
+  it.each([
+    ['IPv4', '203.0.113.7', 'auth:203.0.113.7'],
+    ['IPv6', '2001:db8::1', 'auth:2001:db8::1'],
+    ['IPv6 en majuscules, ramenée à une seule écriture', '2001:DB8::1', 'auth:2001:db8::1'],
+    ['entourée d’espaces', ' 203.0.113.7 ', 'auth:203.0.113.7'],
+  ])('compte sous l’adresse du visiteur : %s', async (_cas, ip, key) => {
+    const { attempt, seen } = appBehindProxy();
+
+    const res = await attempt(ip);
+
+    expect(res.status).toBe(200);
+    expect(seen).toEqual([key]);
+  });
+
+  it.each([
+    ['sans l’en-tête', undefined],
+    ['avec un en-tête vide', ''],
+    ['avec une valeur qui n’est pas une adresse', 'pas-une-adresse'],
+    ['avec une liste d’adresses', '203.0.113.7, 198.51.100.4'],
+    ['avec une adresse suivie d’un port', '203.0.113.7:443'],
+    ['avec une valeur démesurée', 'a'.repeat(5000)],
+  ])('refuse 400 une requête %s, sans ouvrir de compteur', async (_cas, ip) => {
+    const { attempt, seen } = appBehindProxy();
+
+    const res = await attempt(ip);
+
+    expect(res.status).toBe(400);
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(seen).toEqual([]);
+  });
+
+  it('ne laisse pas des requêtes sans en-tête épuiser un budget commun', async () => {
+    const { attempt } = appBehindProxy();
+    for (let n = 0; n < 5; n++) await attempt();
+
+    expect((await attempt('203.0.113.7')).status).toBe(200);
   });
 });

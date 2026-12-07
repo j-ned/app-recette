@@ -1,5 +1,6 @@
 import { afterEach, assert, beforeEach, describe, expect, it } from 'vitest';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
+import { CookieJar } from '../testing/cookies.js';
 import {
   ana,
   type AuthApp,
@@ -10,6 +11,7 @@ import {
   LOCAL,
   memoryHarness,
   objectKeys,
+  openLinkIn,
   pgliteHarness,
   postJson,
   PRODUCTION,
@@ -19,6 +21,7 @@ import {
   signUp,
   signUpAndOpenSession,
   signUpAndVerify,
+  signUpIn,
   tokenField,
   verificationLink,
 } from '../testing/auth-spec-harness.js';
@@ -180,14 +183,14 @@ describe.each(Object.entries(harnesses))('Inscription et session — %s', (_name
   });
 
   it('ne remplace pas le mot de passe du compte existant lors d’une inscription en double', async () => {
-    await signUp(authApp.app);
+    const ownerBrowser = new CookieJar();
+    await signUpIn(authApp.app, ownerBrowser);
     await signUp(authApp.app, {
       name: 'Usurpateur',
       email: ana.email,
       password: 'un-autre-mot-de-passe',
     });
-    const link = verificationLink(authApp.emails);
-    await authApp.app.request(link.pathname + link.search);
+    await openLinkIn(authApp.app, verificationLink(authApp.emails), ownerBrowser);
 
     const intruder = await signIn(authApp.app, 'un-autre-mot-de-passe');
     const owner = await signIn(authApp.app, ana.password);
@@ -388,6 +391,28 @@ describe('Inscription en double — Postgres (adaptateur de production)', () => 
       return body.user;
     };
     expect(objectKeys(user(duplicate))).toEqual(objectKeys(user(first)));
+  });
+
+  it('ne distingue une adresse déjà inscrite par aucune valeur de la réponse', async () => {
+    const { app } = buildAuthApp(harness.database);
+    await signUp(app);
+    const bobSignUp = { ...ana, email: 'bob@famille.example', callbackURL: '/' };
+
+    const taken: unknown = await (await signUp(app)).json();
+    const fresh: unknown = await (await signUp(app, bobSignUp)).json();
+
+    // Seuls varient l'identité demandée et ce que la base tire au sort ou horodate.
+    const comparable = (body: unknown): unknown => {
+      assert(typeof body === 'object' && body !== null && 'user' in body);
+      assert(typeof body.user === 'object' && body.user !== null);
+      const user: Readonly<Record<string, unknown>> = { ...body.user };
+      const volatile = ['id', 'email', 'createdAt', 'updatedAt'];
+      return {
+        ...body,
+        user: Object.fromEntries(Object.entries(user).filter(([key]) => !volatile.includes(key))),
+      };
+    };
+    expect(comparable(taken)).toEqual(comparable(fresh));
   });
 });
 

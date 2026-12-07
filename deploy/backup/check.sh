@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Juge l'image de sauvegarde de bout en bout, devant un Postgres et un stockage S3 (MinIO) jetables :
 # une base témoin est sauvegardée, l'objet envoyé est chiffré, puis restauré dans une base vide dont
-# le contenu doit être identique. Une mauvaise phrase ne restaure rien. Même script en CI et en local,
-# après `docker build -t recetteflix-backup:ci deploy/backup`.
+# le contenu doit être identique. Une mauvaise phrase ne restaure rien, une restauration sans base
+# désignée non plus, et un dump en échec n'est jamais envoyé. Même script en CI et en local, après
+# `docker build -t recetteflix-backup:ci deploy/backup`.
 #   deploy/backup/check.sh [image]
 set -euo pipefail
 
@@ -12,12 +13,65 @@ DB=recetteflix-backup-db
 S3=recetteflix-backup-s3
 BUCKET=backups
 
+STUBS="$(mktemp -d)"
+
 cleanup() {
   docker rm -f "$DB" "$S3" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
+  rm -rf "$STUBS"
 }
 trap cleanup EXIT
 cleanup
+mkdir -p "$STUBS/bin" "$STUBS/tmp"
+
+# La boucle nocturne, jouée sans Docker devant des outils factices : `pg_dump` échoue, le chiffrement
+# et l'envoi réussiraient. Un dump en échec ne doit ni partir vers le stockage ni être annoncé envoyé.
+stub() {
+  cat >"$STUBS/bin/$1"
+  chmod +x "$STUBS/bin/$1"
+}
+# Premier tour sans attente ; au second, la boucle est arrêtée.
+stub sleep <<'SH'
+#!/bin/sh
+if [ -e "$STUBS/slept" ]; then kill "$PPID"; exit 0; fi
+: >"$STUBS/slept"
+SH
+stub pg_dump <<'SH'
+#!/bin/sh
+echo 'pg_dump: connexion refusée' >&2
+exit 1
+SH
+stub gpgconf <<'SH'
+#!/bin/sh
+exit 0
+SH
+# Écrivent le fichier demandé par `--output`, comme un outil qui aurait réussi.
+for tool in gpg curl; do
+  stub "$tool" <<'SH'
+#!/bin/sh
+echo "$(basename "$0")" >>"$STUBS/calls"
+while [ $# -gt 0 ]; do
+  if [ "$1" = --output ]; then : >"$2"; fi
+  shift
+done
+[ "$(basename "$0")" != curl ] || printf 200
+SH
+done
+loop_output="$(
+  STUBS="$STUBS" PATH="$STUBS/bin:$PATH" TMPDIR="$STUBS/tmp" DATABASE_URL=postgresql://injoignable/base \
+    BACKUP_S3_ENDPOINT=http://stockage.invalid BACKUP_S3_BUCKET=backups BACKUP_S3_ACCESS_KEY=cle \
+    BACKUP_S3_SECRET_KEY=secret BACKUP_PASSPHRASE='phrase de test' \
+    sh "$(dirname "$0")/backup.sh" loop 2>&1 || true
+)"
+grep -q 'sauvegarde en échec' <<<"$loop_output" || {
+  echo "échec du dump non journalisé par la boucle : $loop_output" >&2
+  exit 1
+}
+! grep -q 'sauvegarde envoyée' <<<"$loop_output" || {
+  echo "dump en échec annoncé comme envoyé : $loop_output" >&2
+  exit 1
+}
+! grep -q curl "$STUBS/calls" 2>/dev/null || { echo "dump en échec envoyé au stockage" >&2; exit 1; }
 
 docker network create "$NETWORK" >/dev/null
 docker run -d --name "$DB" --network "$NETWORK" \
@@ -48,8 +102,18 @@ psql_db -d source <<'SQL' >/dev/null
 create table article (id int primary key, title text not null);
 insert into article select n, 'Article témoin ' || n from generate_series(1, 500) as n;
 create index article_title on article (title);
+-- Tables éphémères de l'application : leur contenu ne doit pas quitter le serveur.
+create table sessions (token text primary key);
+create table verifications (value text primary key);
+create table rate_limits (key text primary key);
+insert into sessions values ('jeton-de-session-témoin');
+insert into verifications values ('lien-de-connexion-témoin');
+insert into rate_limits values ('compteur-témoin');
 SQL
-psql_db -d postgres -c 'create database restored' -c 'create database refused' >/dev/null
+psql_db -d postgres -c 'create database restored' -c 'create database refused' \
+  -c 'create database undesignated' -c 'create database conflicting' >/dev/null
+# Une relation déjà présente sous le nom de l'index fait échouer la restauration en cours de route.
+psql_db -d conflicting -c 'create table article_title (id int)' >/dev/null
 
 url_of() { echo "postgresql://postgres:it@$DB:5432/$1"; }
 
@@ -103,6 +167,35 @@ test "$(psql_db -d restored -c "select count(*) from pg_indexes where indexname 
   exit 1
 }
 
+# Sessions, liens à usage unique et compteurs : la structure revient, pas le contenu. Une sauvegarde
+# qui fuit ne rejoue aucune session, et une restauration déconnecte tout le monde.
+for ephemeral in sessions verifications rate_limits; do
+  test "$(psql_db -d restored -c "select count(*) from $ephemeral")" = "0" || {
+    echo "contenu de $ephemeral présent dans la sauvegarde" >&2
+    exit 1
+  }
+done
+
+# Sans base désignée, rien n'est restauré : `DATABASE_URL` est la base de production du conteneur.
+if run undesignated 'phrase de test' restore "$object" >/dev/null 2>&1; then
+  echo "restauration acceptée sans base désignée" >&2
+  exit 1
+fi
+test "$(psql_db -d undesignated -c "select count(*) from pg_tables where tablename = 'article'")" = "0" || {
+  echo "base par défaut modifiée par une restauration sans base désignée" >&2
+  exit 1
+}
+
+# Une restauration qui échoue en route ne laisse pas une base à moitié remplie.
+if run source 'phrase de test' restore "$object" "$(url_of conflicting)" >/dev/null 2>&1; then
+  echo "restauration acceptée dans une base en conflit" >&2
+  exit 1
+fi
+test "$(psql_db -d conflicting -c "select count(*) from pg_tables where tablename = 'article'")" = "0" || {
+  echo "base laissée à moitié restaurée après un échec" >&2
+  exit 1
+}
+
 if run source 'mauvaise phrase' restore "$object" "$(url_of refused)" >/dev/null 2>&1; then
   echo "restauration acceptée avec une mauvaise phrase" >&2
   exit 1
@@ -112,4 +205,4 @@ test "$(psql_db -d refused -c "select count(*) from pg_tables where tablename = 
   exit 1
 }
 
-echo "Image $IMAGE : sauvegarde chiffrée, restauration identique et refus d'une mauvaise phrase vérifiés."
+echo "Image $IMAGE : dump en échec non envoyé, sauvegarde chiffrée sans données éphémères, restauration identique et atomique, refus d'une mauvaise phrase ou d'une base non désignée vérifiés."

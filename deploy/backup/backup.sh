@@ -2,10 +2,13 @@
 # Sauvegarde de la base de RecetteFlix vers un bucket S3 (Cloudflare R2), hors du serveur.
 #   backup.sh loop                    (défaut) une sauvegarde par jour à BACKUP_HOUR_UTC (3 h UTC)
 #   backup.sh once                    une sauvegarde tout de suite
-#   backup.sh restore <objet> [url]   télécharge, déchiffre et restaure l'objet dans la base désignée
-#                                     par <url> (DATABASE_URL par défaut), qui doit exister et être vide
+#   backup.sh restore <objet> <url>   télécharge, déchiffre et restaure l'objet dans la base désignée
+#                                     par <url>, qui doit exister et être vide ; sans <url>, rien n'est
+#                                     restauré : DATABASE_URL est la base en service
 # Dump au format personnalisé de pg_dump, chiffré par gpg (AES-256, phrase BACKUP_PASSPHRASE) avant
 # de quitter le conteneur. La durée de conservation se règle sur le bucket (règle de cycle de vie).
+# Sessions, liens à usage unique et compteurs de débit sont sauvegardés vides : un dump qui fuit ne
+# rejoue aucune session, et une restauration déconnecte tous les comptes.
 set -eu
 
 : "${DATABASE_URL:?}"
@@ -68,21 +71,30 @@ EOF
   return 1
 }
 
+# Étapes enchaînées par `&&` : appelée à gauche d'un `||` (mode loop), la fonction s'exécute sans
+# `set -e`, et un dump en échec serait sinon chiffré, envoyé et annoncé comme réussi.
 backup_once() {
   name="recetteflix-$(date -u +%Y%m%dT%H%M%SZ).dump.gpg"
-  pg_dump --format=custom --no-owner --no-privileges --file "$WORK/dump" --dbname "$DATABASE_URL"
-  encrypt "$WORK/dump" "$WORK/$name"
-  s3 "$WORK/upload-response" --upload-file "$WORK/$name" "$BACKUP_S3_ENDPOINT/$BACKUP_S3_BUCKET/$name"
-  echo "$(date -u +%FT%TZ) sauvegarde envoyée : $name ($(wc -c <"$WORK/$name") octets)"
+  outcome=0
+  pg_dump --format=custom --no-owner --no-privileges \
+    --exclude-table-data=sessions --exclude-table-data=verifications \
+    --exclude-table-data=rate_limits --file "$WORK/dump" --dbname "$DATABASE_URL" &&
+    encrypt "$WORK/dump" "$WORK/$name" &&
+    s3 "$WORK/upload-response" --upload-file "$WORK/$name" "$BACKUP_S3_ENDPOINT/$BACKUP_S3_BUCKET/$name" &&
+    echo "$(date -u +%FT%TZ) sauvegarde envoyée : $name ($(wc -c <"$WORK/$name") octets)" ||
+    outcome=$?
   rm -f "$WORK/dump" "$WORK/$name" "$WORK/upload-response"
+  return "$outcome"
 }
 
 restore() {
-  object="${1:?usage: backup.sh restore <objet> [url]}"
-  target="${2:-$DATABASE_URL}"
+  object="${1:?usage: backup.sh restore <objet> <url de la base vide>}"
+  target="${2:?usage: backup.sh restore <objet> <url de la base vide>}"
   s3 "$WORK/restore.gpg" "$BACKUP_S3_ENDPOINT/$BACKUP_S3_BUCKET/$object"
   decrypt "$WORK/restore.gpg" "$WORK/restore.dump"
-  pg_restore --no-owner --no-privileges --exit-on-error --dbname "$target" "$WORK/restore.dump"
+  # Une seule transaction : un échec en route laisse la base cible telle qu'elle était.
+  pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
+    --dbname "$target" "$WORK/restore.dump"
   echo "$(date -u +%FT%TZ) restauration terminée : $object"
 }
 
@@ -104,7 +116,7 @@ case "${1:-loop}" in
     done
     ;;
   *)
-    echo "usage: $0 loop | once | restore <objet> [url]" >&2
+    echo "usage: $0 loop | once | restore <objet> <url de la base vide>" >&2
     exit 2
     ;;
 esac

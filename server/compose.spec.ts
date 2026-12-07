@@ -77,19 +77,25 @@ describe('composeApp', () => {
         fetch: refusingFetch,
         clientIp: () => '127.0.0.1',
       });
-      await postJson(app, '/api/auth/sign-up/email', {
-        name: 'Ana',
-        email: 'ana@famille.example',
-        password,
-        callbackURL: '/',
-      });
+      const jar = new CookieJar();
+      jar.store(
+        await postJson(app, '/api/auth/sign-up/email', {
+          name: 'Ana',
+          email: 'ana@famille.example',
+          password,
+          callbackURL: '/',
+        }),
+      );
       const link = /https?:\/\/\S+\/api\/auth\/verify-email\?\S+/.exec(
         logged.mock.calls.map((call) => String(call[0])).join('\n'),
       );
       assert(link, 'aucun lien de vérification journalisé');
       const verified = new URL(link[0]);
-      const jar = new CookieJar();
-      jar.store(await app.request(verified.pathname + verified.search));
+      jar.store(
+        await app.request(verified.pathname + verified.search, {
+          headers: { cookie: jar.header() },
+        }),
+      );
       const created = await postJson(
         app,
         '/api/recipes',
@@ -136,19 +142,25 @@ describe('composeApp', () => {
         fetch: refusingFetch,
         clientIp: () => '127.0.0.1',
       });
-      await postJson(app, '/api/auth/sign-up/email', {
-        name: 'Ana',
-        email: 'ana@famille.example',
-        password,
-        callbackURL: '/',
-      });
+      const jar = new CookieJar();
+      jar.store(
+        await postJson(app, '/api/auth/sign-up/email', {
+          name: 'Ana',
+          email: 'ana@famille.example',
+          password,
+          callbackURL: '/',
+        }),
+      );
       const link = /https?:\/\/\S+\/api\/auth\/verify-email\?\S+/.exec(
         logged.mock.calls.map((call) => String(call[0])).join('\n'),
       );
       assert(link, 'aucun lien de vérification journalisé');
       const verified = new URL(link[0]);
-      const jar = new CookieJar();
-      jar.store(await app.request(verified.pathname + verified.search));
+      jar.store(
+        await app.request(verified.pathname + verified.search, {
+          headers: { cookie: jar.header() },
+        }),
+      );
       const session = z
         .object({ user: z.object({ id: z.string() }) })
         .parse(
@@ -192,14 +204,16 @@ describe('composeApp', () => {
         const url = new URL(match[0]);
         return url.pathname + url.search;
       };
-      await postJson(app, '/api/auth/sign-up/email', {
-        name: 'Ana',
-        email: 'ana@famille.example',
-        password,
-        callbackURL: '/',
-      });
       const jar = new CookieJar();
-      jar.store(await app.request(linkFor('verify-email')));
+      jar.store(
+        await postJson(app, '/api/auth/sign-up/email', {
+          name: 'Ana',
+          email: 'ana@famille.example',
+          password,
+          callbackURL: '/',
+        }),
+      );
+      jar.store(await app.request(linkFor('verify-email'), { headers: { cookie: jar.header() } }));
       const session = z
         .object({ user: z.object({ id: z.string() }) })
         .parse(
@@ -283,6 +297,24 @@ describe('composeApp — IP client derrière le tunnel Cloudflare', () => {
     expect(attempts.at(-1)).toBe(429);
     expect(other.status).not.toBe(429);
   });
+
+  it('refuse 400 une connexion arrivée sans passer par le tunnel, et garde la sonde de santé ouverte', async () => {
+    const app = composeApp({
+      env: parseEnv({ TRUST_PROXY: 'true', CLIENT_IP_HEADER: 'cf-connecting-ip' }),
+      fetch: refusingFetch,
+      clientIp: () => TUNNEL_CONNECTOR,
+    });
+
+    const direct = await app.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:4200' },
+      body: JSON.stringify({ email: 'inconnu@famille.example', password: 'mauvais-mot-de-passe' }),
+    });
+    const health = await app.request('/api/health');
+
+    expect(direct.status).toBe(400);
+    expect(health.status).toBe(200);
+  });
 });
 
 describe('composeApp — photos sur R2', () => {
@@ -305,23 +337,27 @@ describe('composeApp — photos sur R2', () => {
     const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const fetch = vi.fn(r2);
     const app = composeApp({ env: parseEnv(raw), fetch, clientIp: () => '127.0.0.1' });
-    await app.request('/api/auth/sign-up/email', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', origin: LOCAL_ORIGIN },
-      body: JSON.stringify({
-        name: 'Ana',
-        email: 'ana@famille.example',
-        password: 'correct-horse-battery',
-        callbackURL: '/',
+    const jar = new CookieJar();
+    jar.store(
+      await app.request('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: LOCAL_ORIGIN },
+        body: JSON.stringify({
+          name: 'Ana',
+          email: 'ana@famille.example',
+          password: 'correct-horse-battery',
+          callbackURL: '/',
+        }),
       }),
-    });
+    );
     const link = /https?:\/\/\S+\/api\/auth\/verify-email\?\S+/.exec(
       logged.mock.calls.map((call) => String(call[0])).join('\n'),
     );
     assert(link, 'aucun lien de vérification journalisé');
     const verified = new URL(link[0]);
-    const jar = new CookieJar();
-    jar.store(await app.request(verified.pathname + verified.search));
+    jar.store(
+      await app.request(verified.pathname + verified.search, { headers: { cookie: jar.header() } }),
+    );
     const request = (path: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers);
       headers.set('origin', LOCAL_ORIGIN);

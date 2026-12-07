@@ -2,7 +2,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterEach, assert, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import * as schema from '../db/schema.js';
-import { CookieJar } from '../testing/cookies.js';
+import { CookieJar, setCookies } from '../testing/cookies.js';
 import { GOOGLE } from '../testing/google.js';
 import { createResendEmailSender } from './email.js';
 import { migratedPglite } from '../testing/pglite.js';
@@ -25,7 +25,10 @@ import {
   signIn,
   signUp,
   signUpAndVerify,
+  verificationLink,
 } from '../testing/auth-spec-harness.js';
+
+const linkPath = (link: URL) => link.pathname + link.search;
 
 const requestPasswordReset = (app: AuthApp['app'], email: string = ana.email) =>
   postJson(app, '/api/auth/request-password-reset', {
@@ -241,6 +244,32 @@ describe.each(Object.entries(harnesses))('Mot de passe oublié — %s', (_name, 
     expect((await signIn(authApp.app, 'mot-de-passe-du-rejeu')).status).toBe(401);
     expect((await signIn(authApp.app, 'nouveau-mot-de-passe-solide')).status).toBe(200);
   });
+
+  it('ferme les sessions ouvertes avant la réinitialisation', async () => {
+    const jar = await signUpAndVerify(authApp);
+    await requestPasswordReset(authApp.app);
+    const token = await resetTokenFrom(authApp);
+
+    await resetPassword(authApp.app, token, 'nouveau-mot-de-passe-solide');
+
+    expect(await sessionEmail(authApp.app, jar.header())).toBeUndefined();
+  });
+
+  it('refuse un autre lien de réinitialisation émis avant celui qui a servi', async () => {
+    await signUpAndVerify(authApp);
+    await requestPasswordReset(authApp.app);
+    const earlier = await resetTokenFrom(authApp);
+    await requestPasswordReset(authApp.app);
+    const used = await resetTokenFrom(authApp);
+    await resetPassword(authApp.app, used, 'nouveau-mot-de-passe-solide');
+
+    const sibling = await resetPassword(authApp.app, earlier, 'mot-de-passe-du-lien-frere');
+
+    expect(sibling.status).toBe(400);
+    expect(await sibling.json()).toMatchObject({ code: 'INVALID_TOKEN' });
+    expect((await signIn(authApp.app, 'mot-de-passe-du-lien-frere')).status).toBe(401);
+    expect((await signIn(authApp.app, 'nouveau-mot-de-passe-solide')).status).toBe(200);
+  });
 });
 
 describe.each(Object.entries(harnesses))(
@@ -276,6 +305,93 @@ describe.each(Object.entries(harnesses))(
       expect(intruder.status).toBe(401);
       expect(sessionCookie(intruder)).toBeUndefined();
       expect(await sessionEmail(authApp.app, jar.header())).toBe(ana.email);
+    });
+
+    it('retire le mot de passe posé par un tiers quand la victime ouvre le lien de vérification reçu', async () => {
+      const intruderPassword = 'mot-de-passe-du-tiers';
+      await signUp(authApp.app, {
+        name: 'Usurpateur',
+        email: ana.email,
+        password: intruderPassword,
+        callbackURL: '/',
+      });
+      const victim = await openLink(authApp.app, verificationLink(authApp.emails));
+      const jar = new CookieJar();
+      jar.store(victim);
+
+      const intruder = await signIn(authApp.app, intruderPassword);
+
+      expect(intruder.status).toBe(401);
+      expect(sessionCookie(intruder)).toBeUndefined();
+      expect(await sessionEmail(authApp.app, jar.header())).toBe(ana.email);
+    });
+
+    it('garde le mot de passe de qui ouvre le lien dans le navigateur de son inscription', async () => {
+      const browser = new CookieJar();
+      browser.store(await signUp(authApp.app));
+      const verified = await authApp.app.request(linkPath(verificationLink(authApp.emails)), {
+        headers: { cookie: browser.header() },
+      });
+      browser.store(verified);
+
+      const res = await signIn(authApp.app, ana.password);
+
+      expect(res.status).toBe(200);
+      expect(await sessionEmail(authApp.app, browser.header())).toBe(ana.email);
+    });
+
+    it('ne prend pas pour preuve l’inscription du même navigateur sous une autre adresse', async () => {
+      const intruderPassword = 'mot-de-passe-du-tiers';
+      const browser = new CookieJar();
+      browser.store(
+        await signUp(authApp.app, {
+          name: 'Bob',
+          email: 'bob@famille.example',
+          password: 'mot-de-passe-de-bob',
+          callbackURL: '/',
+        }),
+      );
+      await signUp(authApp.app, {
+        name: 'Usurpateur',
+        email: ana.email,
+        password: intruderPassword,
+        callbackURL: '/',
+      });
+      await authApp.app.request(
+        linkPath(linkSentTo(authApp.emails, ana.email, '/api/auth/verify-email')),
+        { headers: { cookie: browser.header() } },
+      );
+
+      expect((await signIn(authApp.app, intruderPassword)).status).toBe(401);
+    });
+
+    it('ne prend pas pour preuve une seconde inscription de la victime sous sa propre adresse', async () => {
+      const intruderPassword = 'mot-de-passe-du-tiers';
+      await signUp(authApp.app, {
+        name: 'Usurpateur',
+        email: ana.email,
+        password: intruderPassword,
+        callbackURL: '/',
+      });
+      const victimBrowser = new CookieJar();
+      victimBrowser.store(await signUp(authApp.app));
+      await authApp.app.request(
+        linkPath(linkSentTo(authApp.emails, ana.email, '/api/auth/verify-email')),
+        { headers: { cookie: victimBrowser.header() } },
+      );
+
+      expect((await signIn(authApp.app, intruderPassword)).status).toBe(401);
+    });
+
+    it('pose la preuve d’inscription dans un cookie HttpOnly limité aux routes d’authentification', async () => {
+      const res = await signUp(authApp.app);
+
+      const proof = setCookies(res).find(({ name }) => name === 'rf.sign_up_browser');
+      assert(proof, 'aucun cookie de preuve d’inscription');
+      expect(proof.value).not.toContain(ana.email);
+      expect([...proof.attributes]).toEqual(
+        expect.arrayContaining(['httponly', 'samesite=lax', 'path=/api/auth']),
+      );
     });
   },
 );

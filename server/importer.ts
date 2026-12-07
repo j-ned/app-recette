@@ -178,16 +178,32 @@ export async function importRecipeFromUrl(
   return parseRecipeHtml(await fetchHtml(url));
 }
 
+const MAX_IMPORTED_TITLE_LENGTH = 300;
+
+/**
+ * Contenus des blocs JSON-LD, en un seul passage : une balise jamais refermée arrête la recherche
+ * au lieu de la relancer depuis chaque balise ouvrante (quadratique sur une page hostile).
+ */
+function* jsonLdBlocks(html: string): Generator<string> {
+  const opening = /<script\s+type=["']application\/ld\+json["']>/gi;
+  const closing = /<\/script>/gi;
+  while (opening.exec(html) !== null) {
+    closing.lastIndex = opening.lastIndex;
+    const end = closing.exec(html);
+    if (end === null) return;
+    yield html.slice(opening.lastIndex, end.index);
+    opening.lastIndex = closing.lastIndex;
+  }
+}
+
 /** Extraction pure : Schema.org JSON-LD d'abord, OpenGraph en repli. */
 export function parseRecipeHtml(html: string): CreateRecipeInput {
   // 1. Chercher les blocs Schema.org JSON-LD
   let recipeLd: JsonLdRecipe | null = null;
-  const scriptRegex = /<script\s+type=["']application\/ld\+json["']>([\s\S]*?)<\/script>/gi;
-  let match: RegExpExecArray | null;
 
-  while ((match = scriptRegex.exec(html)) !== null) {
+  for (const block of jsonLdBlocks(html)) {
     try {
-      const parsed: unknown = JSON.parse(match[1] ?? '');
+      const parsed: unknown = JSON.parse(block);
       const items: unknown[] = Array.isArray(parsed)
         ? parsed
         : typeof parsed === 'object' &&
@@ -216,10 +232,13 @@ export function parseRecipeHtml(html: string): CreateRecipeInput {
   if (recipeLd) {
     const rawTitle = recipeLd.name || 'Recette importée';
     // Nettoyer les suffixes commerciaux comme " : la meilleure recette", " - Marmiton"
+    // Sans `\s*` en tête et sur un titre borné : le motif d'origine était quadratique en espaces.
     const title = rawTitle
-      .replace(/\s*:\s*la meilleure recette.*$/i, '')
-      .replace(/\s*-\s*Marmiton.*$/i, '')
-      .replace(/\s*-\s*750g.*$/i, '')
+      .trim()
+      .slice(0, MAX_IMPORTED_TITLE_LENGTH)
+      .replace(/:\s*la meilleure recette.*$/i, '')
+      .replace(/-\s*Marmiton.*$/i, '')
+      .replace(/-\s*750g.*$/i, '')
       .trim();
 
     const synopsis =

@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import type { Context, MiddlewareHandler } from 'hono';
 import { problem } from './problem.js';
 
@@ -73,10 +74,13 @@ export function createInMemoryRateLimiter(): RateLimiter & RateLimitRetention {
   };
 }
 
+/** `null` : l'origine de la requête n'est pas établie, elle ne doit entrer dans aucun budget. */
+export type ClientIpResolver = (c: Context) => string | null;
+
 export interface RateLimitOptions {
   readonly limiter: RateLimiter;
   readonly clock: Clock;
-  readonly clientIp: (c: Context) => string;
+  readonly clientIp: ClientIpResolver;
   /** Préfixe de clé : sépare les budgets (import, écritures…). */
   readonly bucket: string;
   readonly limit: number;
@@ -85,9 +89,12 @@ export interface RateLimitOptions {
 
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
   return async (c, next) => {
+    const ip = options.clientIp(c);
+    // Sans origine établie, compter sous une clé commune laisserait un seul client épuiser le budget de tous.
+    if (ip === null) return problem(c, { title: 'Requête refusée', status: 400 });
     const now = options.clock.now();
     const result = await options.limiter.hit({
-      key: `${options.bucket}:${options.clientIp(c)}`,
+      key: `${options.bucket}:${ip}`,
       limit: options.limit,
       windowMs: options.windowMs,
       now,
@@ -106,9 +113,13 @@ export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 /**
  * IP client lue dans un en-tête que seul un proxy de confiance pose (`cf-connecting-ip` derrière
  * le tunnel Cloudflare) ; falsifiable si le serveur est joignable sans passer par ce proxy.
+ * Une valeur absente ou qui n'est pas une adresse signale une requête arrivée hors du proxy.
  */
-export function headerClientIp(header: string): (c: Context) => string {
-  return (c) => c.req.header(header)?.trim() || 'inconnue';
+export function headerClientIp(header: string): ClientIpResolver {
+  return (c) => {
+    const value = c.req.header(header)?.trim().toLowerCase();
+    return value !== undefined && isIP(value) !== 0 ? value : null;
+  };
 }
 
 /**

@@ -120,7 +120,11 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
   bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
   - Restauration dans une base **vide** :
-    `docker exec <conteneur backup> backup.sh restore <objet> <url de la base vide>`
+    `docker exec <conteneur backup> backup.sh restore <objet> <url de la base vide>`.
+    L'URL est obligatoire (sans elle rien n'est restauré, la base en service n'est jamais la cible
+    par défaut) et la restauration tient en une transaction : un échec laisse la base cible intacte.
+  - Sessions, liens à usage unique et compteurs de débit sont sauvegardés vides : après une
+    restauration, chacun se reconnecte.
   - Conserver `BACKUP_PASSPHRASE` hors du serveur : sans elle, aucune sauvegarde ne se déchiffre.
 
 **Tester une restauration** au moins une fois : une sauvegarde jamais restaurée n'est pas une sauvegarde.

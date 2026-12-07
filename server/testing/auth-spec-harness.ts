@@ -156,19 +156,16 @@ export function sessionTokenOf(cookie: SetCookie | undefined): string {
 }
 
 export async function signUpAndOpenSession(authApp: AuthApp) {
-  await signUp(authApp.app);
-  const link = verificationLink(authApp.emails);
-  const res = await authApp.app.request(link.pathname + link.search);
   const jar = new CookieJar();
-  jar.store(res);
+  await signUpIn(authApp.app, jar);
+  const res = await openLinkIn(authApp.app, verificationLink(authApp.emails), jar);
   return { jar, token: sessionTokenOf(sessionCookie(res)) };
 }
 
 export async function signUpAndVerify(authApp: AuthApp): Promise<CookieJar> {
-  await signUp(authApp.app);
-  const link = verificationLink(authApp.emails);
   const jar = new CookieJar();
-  jar.store(await authApp.app.request(link.pathname + link.search));
+  await signUpIn(authApp.app, jar);
+  await openLinkIn(authApp.app, verificationLink(authApp.emails), jar);
   return jar;
 }
 
@@ -201,6 +198,20 @@ export const magicLinkOf = (emails: RecordingEmailSender) =>
 
 export const openLink = (app: AuthApp['app'], link: URL) =>
   app.request(link.pathname + link.search);
+
+/** Ouvre le lien dans le navigateur `jar`, qui garde les cookies reçus en retour. */
+export async function openLinkIn(app: AuthApp['app'], link: URL, jar: CookieJar) {
+  const res = await app.request(link.pathname + link.search, { headers: { cookie: jar.header() } });
+  jar.store(res);
+  return res;
+}
+
+/** Inscription suivie comme le fait un navigateur : il garde la preuve qui conserve le mot de passe. */
+export async function signUpIn(app: AuthApp['app'], jar: CookieJar, body?: unknown) {
+  const res = await signUp(app, body);
+  jar.store(res);
+  return res;
+}
 
 export async function sessionEmail(
   app: AuthApp['app'],
@@ -286,12 +297,14 @@ export const LinkedAccountsBodySchema = z.array(
 );
 
 export async function signUpAndVerifyAs(authApp: AuthApp, user: typeof bob): Promise<CookieJar> {
-  await signUp(authApp.app, { ...user, callbackURL: '/' });
   const jar = new CookieJar();
-  jar.store(
-    await openLink(authApp.app, linkSentTo(authApp.emails, user.email, '/api/auth/verify-email')),
+  await signUpIn(authApp.app, jar, { ...user, callbackURL: '/' });
+  const res = await openLinkIn(
+    authApp.app,
+    linkSentTo(authApp.emails, user.email, '/api/auth/verify-email'),
+    jar,
   );
-  assert(jar.header() !== '', `aucune session ouverte pour ${user.email}`);
+  assert(sessionCookie(res), `aucune session ouverte pour ${user.email}`);
   return jar;
 }
 

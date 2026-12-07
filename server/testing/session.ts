@@ -1,6 +1,6 @@
 import { assert } from 'vitest';
 import { GetSessionResponseSchema } from '../../src/app/core/models/session.model.js';
-import { CookieJar } from './cookies.js';
+import { CookieJar, setCookies } from './cookies.js';
 import type { RecordingEmailSender } from './recording-email-sender.js';
 import { TEST_ORIGIN, type TestApp } from './test-app.js';
 
@@ -68,7 +68,10 @@ export async function openSession(
     body: JSON.stringify({ ...user, callbackURL: '/' }),
   });
   assert(signUp.status === 200, `inscription refusée (${String(signUp.status)})`);
-  return sessionFromLink(testApp, verificationLinkTo(emails, user.email));
+  // Le lien s'ouvre dans le navigateur de l'inscription : sans sa preuve, le mot de passe serait retiré.
+  const browser = new CookieJar();
+  browser.store(signUp);
+  return sessionFromLink(testApp, verificationLinkTo(emails, user.email), browser);
 }
 
 /** Compte créé par lien magique : aucun mot de passe, aucune ligne `account`. */
@@ -85,11 +88,20 @@ export async function openMagicLinkSession(
   return sessionFromLink(testApp, magicLinkTo(testApp.emails, email));
 }
 
-async function sessionFromLink({ app }: TestApp, link: URL): Promise<TestSession> {
-  const jar = new CookieJar();
-  jar.store(await app.request(link.pathname + link.search));
+async function sessionFromLink(
+  { app }: TestApp,
+  link: URL,
+  jar = new CookieJar(),
+): Promise<TestSession> {
+  const opened = await app.request(link.pathname + link.search, {
+    headers: { cookie: jar.header() },
+  });
+  jar.store(opened);
   const cookie = jar.header();
-  assert(cookie !== '', 'aucune session ouverte par le lien');
+  assert(
+    setCookies(opened).some(({ name }) => name.endsWith('.session_token')),
+    'aucune session ouverte par le lien',
+  );
   const current = GetSessionResponseSchema.parse(
     await (await app.request('/api/auth/get-session', { headers: { cookie } })).json(),
   );

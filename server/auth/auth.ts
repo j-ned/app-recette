@@ -32,6 +32,7 @@ import {
   verificationEmail,
 } from './email-templates.js';
 import { refusePasswordlessSecondFactor } from './second-factor-policy.js';
+import { rememberSignUpBrowser, signedUpInThisBrowser } from './sign-up-browser-proof.js';
 
 export interface CreateAuthOptions {
   readonly database:
@@ -159,14 +160,34 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
+      // Mêmes champs que ceux qu'ajoute le plugin admin à un compte créé : sans eux, `role: null`
+      // dans la réponse d'inscription désigne une adresse déjà inscrite.
+      customSyntheticUser: ({ coreFields, additionalFields, id }) => ({
+        ...coreFields,
+        ...additionalFields,
+        id,
+        role: 'user',
+        banned: false,
+        banReason: null,
+        banExpires: null,
+        twoFactorEnabled: false,
+      }),
       minPasswordLength: PASSWORD_LENGTH.min,
       maxPasswordLength: PASSWORD_LENGTH.max,
       sendResetPassword: ({ user, url }) =>
         emailSender.send({ to: user.email, ...passwordResetEmail({ url }) }),
+      // Qui récupère son compte par email en chasse quiconque tenait une session ou un autre lien.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: ({ user }) => discardPasswordResetLinksOf(user.id),
     },
     emailVerification: {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
+      // Le lien prouve l'adresse, pas le mot de passe : un tiers a pu inscrire l'adresse d'autrui.
+      beforeEmailVerification: async (user, request) => {
+        if (signedUpInThisBrowser(request, user.id, options.secret)) return;
+        await revokeUnprovenAccessOf(user.id);
+      },
       sendVerificationEmail: ({ user, url }) =>
         emailSender.send({ to: user.email, ...verificationEmail({ url }) }),
     },
@@ -187,6 +208,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         const bannedRedirect = redirectBannedLinkSignIn(ctx);
         if (bannedRedirect) return bannedRedirect;
         await refusePasswordlessSecondFactor(ctx);
+        rememberSignUpBrowser(ctx, { secret: options.secret, secure: options.stage !== 'local' });
         return undefined;
       }),
     },
@@ -197,6 +219,25 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       disableOriginCheck: false,
     },
   });
+
+  /** Le propriétaire de l'adresse n'hérite d'aucun accès créé avant qu'il la prouve. */
+  async function revokeUnprovenAccessOf(userId: string): Promise<void> {
+    const { internalAdapter } = await auth.$context;
+    const linked = await internalAdapter.findAccounts(userId);
+    await Promise.all(linked.map(({ id }) => internalAdapter.deleteAccount(id)));
+    await internalAdapter.deleteUserSessions(userId);
+  }
+
+  async function discardPasswordResetLinksOf(userId: string): Promise<void> {
+    const context = await auth.$context;
+    await context.adapter.deleteMany({
+      model: 'verification',
+      where: [
+        { field: 'value', value: userId },
+        { field: 'identifier', operator: 'starts_with', value: 'reset-password:' },
+      ],
+    });
+  }
 
   // `list-sessions` exige une session fraîche et `revoke-session` le jeton visé : lecture directe.
   async function activeSessionsOf(userId: string) {

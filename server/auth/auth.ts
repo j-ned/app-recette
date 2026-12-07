@@ -98,14 +98,38 @@ const TOTP_ISSUER = 'RecetteFlix';
 /** Au-delà, une action sensible sans mot de passe exige de se reconnecter. */
 const FRESH_SESSION_SECONDS = 600;
 
-const EMAILS_PER_ADDRESS_PER_HOUR = 3;
+/** Budget serré d'un demandeur pour une adresse : un tiers n'épuise que le sien, pas celui du titulaire. */
+const EMAILS_PER_ADDRESS_PER_REQUESTER_PER_HOUR = 3;
+/** Plafond tous demandeurs confondus : une boîte ne reçoit jamais plus, d'où que viennent les demandes. */
+const EMAILS_PER_ADDRESS_PER_HOUR = 10;
 const HOUR_MS = RATE_LIMIT_WINDOWS.hour;
 
-/** Empreinte de l'adresse normalisée : le compteur ne garde jamais l'email en clair. */
-function addressKey(email: string): string {
-  const digest = createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
-  return `auth-email:${digest}`;
+/** Posé par le serveur sur la requête confiée à Better Auth ; une valeur envoyée par le client est écrasée. */
+const REQUESTER_HEADER = 'x-rf-requester';
+const UNKNOWN_REQUESTER = 'inconnu';
+
+function stampedWithRequester(request: Request, requester: string | null): Request {
+  const headers = new Headers(request.headers);
+  headers.set(REQUESTER_HEADER, requester ?? UNKNOWN_REQUESTER);
+  return new Request(request, { headers });
 }
+
+const requesterOf = (request: Request | undefined): string =>
+  request?.headers.get(REQUESTER_HEADER) ?? UNKNOWN_REQUESTER;
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** Empreintes de l'adresse normalisée : le compteur ne garde ni l'email ni l'adresse IP en clair. */
+function budgetKeys(email: string, requester: string) {
+  const address = email.trim().toLowerCase();
+  return {
+    address: `auth-email:${sha256(address)}`,
+    fromRequester: `auth-email-from:${sha256(`${address}\n${requester}`)}`,
+  };
+}
+
+type EmailMessage = Parameters<EmailSender['send']>[0];
+type LimitedSend = (message: EmailMessage, request: Request | undefined) => Promise<void>;
 
 /**
  * Au-delà du budget, l'email ne part pas mais la réponse HTTP reste celle du cas nominal :
@@ -114,22 +138,21 @@ function addressKey(email: string): string {
 function limitedPerAddress(
   sender: EmailSender,
   { rateLimiter, clock }: Pick<CreateAuthOptions, 'rateLimiter' | 'clock'>,
-): EmailSender {
-  return {
-    async send(message) {
-      const { allowed } = await rateLimiter.hit({
-        key: addressKey(message.to),
-        limit: EMAILS_PER_ADDRESS_PER_HOUR,
-        windowMs: HOUR_MS,
-        now: clock.now(),
-      });
-      if (allowed) await sender.send(message);
-    },
+): LimitedSend {
+  return async (message, request) => {
+    const now = clock.now();
+    const within = async (key: string, limit: number) =>
+      (await rateLimiter.hit({ key, limit, windowMs: HOUR_MS, now })).allowed;
+    const keys = budgetKeys(message.to, requesterOf(request));
+    // Le plafond de l'adresse n'est entamé que par un demandeur encore dans son propre budget.
+    if (!(await within(keys.fromRequester, EMAILS_PER_ADDRESS_PER_REQUESTER_PER_HOUR))) return;
+    if (!(await within(keys.address, EMAILS_PER_ADDRESS_PER_HOUR))) return;
+    await sender.send(message);
   };
 }
 
 export function createAuth(options: CreateAuthOptions): AuthService {
-  const emailSender = limitedPerAddress(options.emailSender, options);
+  const sendLimited = limitedPerAddress(options.emailSender, options);
   const eraseAccountData = async (id: string) => {
     await options.eraseAccountData?.(UserIdSchema.parse(id));
   };
@@ -148,8 +171,8 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       changeEmail: {
         enabled: true,
         // Sans ce rappel, la nouvelle adresse est vérifiée seule et l'ancienne n'est jamais prévenue.
-        sendChangeEmailConfirmation: ({ user, url }) =>
-          emailSender.send({ to: user.email, ...emailChangeConfirmationEmail({ url }) }),
+        sendChangeEmailConfirmation: ({ user, url }, request) =>
+          sendLimited({ to: user.email, ...emailChangeConfirmationEmail({ url }) }, request),
       },
       // Sans `sendDeleteAccountVerification` : la preuve est le mot de passe ou une session fraîche.
       deleteUser: {
@@ -174,8 +197,8 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       }),
       minPasswordLength: PASSWORD_LENGTH.min,
       maxPasswordLength: PASSWORD_LENGTH.max,
-      sendResetPassword: ({ user, url }) =>
-        emailSender.send({ to: user.email, ...passwordResetEmail({ url }) }),
+      sendResetPassword: ({ user, url }, request) =>
+        sendLimited({ to: user.email, ...passwordResetEmail({ url }) }, request),
       // Qui récupère son compte par email en chasse quiconque tenait une session ou un autre lien.
       revokeSessionsOnPasswordReset: true,
       onPasswordReset: ({ user }) => discardPasswordResetLinksOf(user.id),
@@ -188,16 +211,16 @@ export function createAuth(options: CreateAuthOptions): AuthService {
         if (signedUpInThisBrowser(request, user.id, options.secret)) return;
         await revokeUnprovenAccessOf(user.id);
       },
-      sendVerificationEmail: ({ user, url }) =>
-        emailSender.send({ to: user.email, ...verificationEmail({ url }) }),
+      sendVerificationEmail: ({ user, url }, request) =>
+        sendLimited({ to: user.email, ...verificationEmail({ url }) }, request),
     },
     socialProviders: options.google ? { google: options.google } : {},
     plugins: [
       magicLink({
         storeToken: 'hashed',
         expiresIn: 600,
-        sendMagicLink: ({ email, url }) =>
-          emailSender.send({ to: email, ...magicLinkEmail({ url }) }),
+        sendMagicLink: ({ email, url }, ctx) =>
+          sendLimited({ to: email, ...magicLinkEmail({ url }) }, ctx?.request),
       }),
       twoFactor({ issuer: TOTP_ISSUER, allowPasswordless: false }),
       // Pour son schéma et son refus de session des comptes bannis : ses routes sont fermées.
@@ -246,7 +269,8 @@ export function createAuth(options: CreateAuthOptions): AuthService {
   }
 
   return {
-    handler: async (request) => stripSessionToken(await auth.handler(request)),
+    handler: async (request, requester) =>
+      stripSessionToken(await auth.handler(stampedWithRequester(request, requester))),
     async getViewer(headers): Promise<Viewer> {
       const session = await auth.api.getSession({ headers });
       return session

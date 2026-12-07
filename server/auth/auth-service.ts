@@ -25,7 +25,8 @@ export interface CredentialGuard {
 }
 
 export interface AuthService {
-  readonly handler: (request: Request) => Promise<Response>;
+  /** `requester` : adresse du client établie par le serveur, `null` si elle ne l'est pas. */
+  readonly handler: (request: Request, requester: string | null) => Promise<Response>;
   readonly getViewer: (headers: Headers) => Promise<Viewer>;
   readonly setPassword: (headers: Headers, newPassword: string) => Promise<SetPasswordOutcome>;
   readonly listSessions: (headers: Headers) => Promise<readonly DeviceSession[]>;

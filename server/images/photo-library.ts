@@ -174,8 +174,17 @@ export function createPhotoLibrary({
       await uploads.remove(id);
       return rejected('not-found');
     }
+    // L'effacement du compte a pu retirer la ligne pendant la copie : l'objet écrit ensuite
+    // survivrait hors inventaire, servi publiquement.
+    if (!(await isInventoried(ownerId, id))) {
+      await storage.delete(key);
+      return rejected('not-found');
+    }
     return { kind: 'attached', id, key, publicUrl: `${publicBaseUrl}/${key}` };
   };
+
+  const isInventoried = async (ownerId: UserId, id: UploadId) =>
+    (await uploads.listOwnedBy(ownerId)).some((upload) => upload.id === id);
 
   /** Ligne définitive du membre pour cette photo ; `undefined` s'il ne la possède pas. */
   const ownedUpload = async (ownerId: UserId, photo: HostedPhoto) =>
@@ -280,7 +289,9 @@ export function createPhotoLibrary({
           }
           throw error;
         });
-      if (outcome === 'copied') return { kind: 'attached', ...photo };
+      if (outcome === 'copied' && (await isInventoried(ownerId, id))) {
+        return { kind: 'attached', ...photo };
+      }
       await release(photo);
       return unavailable();
     },

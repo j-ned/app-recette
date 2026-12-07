@@ -21,7 +21,9 @@ interface ErasurePorts {
 
 /**
  * Sans transaction : chaque étape est idempotente, une demande relancée termine l'effacement.
- * Les photos partent en premier : une panne de stockage laisse le compte entier.
+ * Les photos partent en premier : une panne de stockage laisse le compte entier. Elles sont
+ * balayées une seconde fois à la fin : la session reste valide pendant l'effacement et a pu envoyer
+ * une photo après le premier passage.
  */
 export function eraseAccountData({
   recipes,
@@ -42,5 +44,6 @@ export function eraseAccountData({
     await votes.clear(userId);
     await comments.clearAuthoredBy(userId);
     await recipes.deleteAllOwnedBy(userId);
+    await photos?.eraseAllOf(userId);
   };
 }

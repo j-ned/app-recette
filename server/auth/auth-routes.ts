@@ -4,12 +4,14 @@ import { UpdateUserSchema } from '../../src/app/core/models/account.model.js';
 import { UserNameSchema } from '../../src/app/core/models/user-name.model.js';
 import { jsonBodyMatching } from '../json-body.js';
 import { problem } from '../problem.js';
+import type { ClientIpResolver } from '../rate-limit.js';
 import type { SecurityAudit } from '../security-log.js';
 import type { AuthService } from './auth-service.js';
 
 type PerMinuteLimit = (bucket: string, perMinute: number) => MiddlewareHandler;
 
 interface AuthLimits {
+  readonly clientIp: ClientIpResolver;
   readonly limit: PerMinuteLimit;
   /** Budget partagé par la connexion et les essais de mot de passe. */
   readonly authLimit: MiddlewareHandler;
@@ -114,7 +116,7 @@ const SERVED_PATHS = [
 
 export function authRoutes(
   auth: AuthService,
-  { limit, authLimit, writeLimit }: AuthLimits,
+  { clientIp, limit, authLimit, writeLimit }: AuthLimits,
   { audit, passwordlessSignIn }: SecurityAudit,
 ) {
   const secondFactorLimit = limit('second-factor', SECOND_FACTOR_CHECKS_PER_MINUTE);
@@ -172,6 +174,6 @@ export function authRoutes(
     )
     .post('/two-factor/verify-otp', secondFactorLimit)
     .post('/two-factor/send-otp', secondFactorLimit)
-    .on(['GET', 'POST'], SERVED_PATHS, (c) => auth.handler(c.req.raw))
+    .on(['GET', 'POST'], SERVED_PATHS, (c) => auth.handler(c.req.raw, clientIp(c)))
     .all('*', closedEndpoint);
 }

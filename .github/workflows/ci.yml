@@ -124,6 +124,7 @@ jobs:
           set -euo pipefail
           pnpm exec tsx scripts/purge-expired-messages.mts
           pnpm exec tsx scripts/purge-rate-limits.mts
+          pnpm exec tsx scripts/purge-expired-rows.mts
 
   image:
     name: Images · build · vérification

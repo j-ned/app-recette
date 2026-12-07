@@ -78,10 +78,15 @@ const MINUTE_MS = RATE_LIMIT_WINDOWS.minute;
 /** L'import déclenche une requête sortante : budget serré. */
 const IMPORT_PER_MINUTE = 10;
 const WRITES_PER_MINUTE = 60;
+/** Tous budgets confondus : changer d'adresse IP ne multiplie pas ce qu'un compte peut écrire. */
+const ACCOUNT_WRITES_PER_MINUTE = 120;
+const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 /** Un changement de visibilité est rare : budget propre, qui borne aussi le sondage d'identifiants de groupe. */
 const VISIBILITY_CHANGES_PER_MINUTE = 10;
 const AUTH_ATTEMPTS_PER_MINUTE = 10;
 const UPLOADS_PER_MINUTE = 20;
+/** Un catalogue affiche des dizaines de photos ; le CDN sert les suivantes. Au-delà, c'est un balayage. */
+const PHOTOS_PER_MINUTE = 600;
 const VOTES_PER_MINUTE = 30;
 const COMMENTS_PER_MINUTE = 5;
 const ADMIN_REQUESTS_PER_MINUTE = 60;
@@ -182,8 +187,36 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  const accountWriteLimit: MiddlewareHandler = async (c, next) => {
+    if (READ_METHODS.has(c.req.method)) return next();
+    const viewer = await deps.auth.getViewer(c.req.raw.headers);
+    if (viewer.kind !== 'user') return next();
+    return rateLimit({
+      limiter: deps.rateLimiter,
+      clock: deps.clock,
+      clientIp: () => viewer.id,
+      bucket: 'account-write',
+      limit: ACCOUNT_WRITES_PER_MINUTE,
+      windowMs: MINUTE_MS,
+    })(c, next);
+  };
+  app.use('/api/*', accountWriteLimit);
+
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
+  // Chaque photo demandée lit la base et R2, sans session : le CDN absorbe l'usage normal.
+  const photoLimit = limit('photo', PHOTOS_PER_MINUTE);
+  const uncachedPhotoLimit: MiddlewareHandler = async (c, next) => {
+    const refused = await photoLimit(c, next);
+    // Un refus mis en cache par le CDN priverait de la photo tous les autres lecteurs.
+    refused?.headers.set('cache-control', 'private, no-store');
+    // Le compteur d'un lecteur n'a rien à faire dans une réponse que le CDN ressert aux autres.
+    const served = refused ?? c.res;
+    served.headers.delete('RateLimit-Limit');
+    served.headers.delete('RateLimit-Remaining');
+    return refused;
+  };
+  app.use('/photos/*', uncachedPhotoLimit);
   app.route('/photos', photoRoutes({ photos, store, auth: deps.auth }));
 
   app.route('/api/auth', authRoutes(deps.auth, { limit, authLimit, writeLimit }, audit));

@@ -46,7 +46,7 @@ export interface ComposeOptions {
 
 /** Assemble l'API à partir de l'environnement validé : utilisé par le serveur Node. */
 export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
-  const db = env.databaseUrl ? createDatabase(env.databaseUrl) : undefined;
+  const db = env.databaseUrl ? createDatabase(env.databaseUrl, 'request') : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
   const transact = db ? poolTransactions(db) : undefined;
   const { store, groups, messages } =

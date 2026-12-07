@@ -367,3 +367,38 @@ describe('createR2ImageStorage — lecture, copie et suppression d’objets', ()
     );
   });
 });
+
+describe('createR2ImageStorage — R2 qui ne répond pas', () => {
+  const FINAL_KEY = 'recipes/6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d.webp';
+
+  /** Ne répond jamais : seule l'annulation portée par la requête y met fin. */
+  const silentFetch: typeof fetch = (input, init) => {
+    // Le signal de la requête reçue, pas celui d'une copie : une copie ne le suit que faiblement.
+    const signal = input instanceof Request ? input.signal : init?.signal;
+    assert(signal, 'requête envoyée sans signal d’annulation');
+    const cancelled = () =>
+      signal.reason instanceof Error ? signal.reason : new Error('requête annulée');
+    return new Promise((_resolve, reject) => {
+      if (signal.aborted) reject(cancelled());
+      else
+        signal.addEventListener('abort', () => {
+          reject(cancelled());
+        });
+    });
+  };
+  const storage = () => createR2ImageStorage({ r2, fetch: silentFetch, timeoutMs: 20 });
+
+  it.each([
+    ['head', () => storage().head(FINAL_KEY)],
+    ['readPrefix', () => storage().readPrefix(FINAL_KEY, 16)],
+    ['copy', () => storage().copy({ from: KEY, to: FINAL_KEY, ifMatch: '"etag"' })],
+    ['delete', () => storage().delete(FINAL_KEY)],
+    ['get', () => storage().get(FINAL_KEY)],
+  ])(
+    '%s abandonne par une R2Failure au lieu d’attendre sans fin',
+    async (_operation, call) => {
+      await expect(call()).rejects.toBeInstanceOf(R2Failure);
+    },
+    1000,
+  );
+});

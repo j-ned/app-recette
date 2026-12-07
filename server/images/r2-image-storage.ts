@@ -4,9 +4,15 @@ import { type CopyOutcome, type ImageStorage, R2Failure } from './image-storage.
 
 const PRESIGNED_PUT_TTL_SECONDS = 300;
 
+/** Sans borne, un R2 muet retient la requête HTTP et sa connexion Postgres jusqu'à l'épuisement du pool. */
+const R2_TIMEOUT_MS = 10_000;
+/** Le délai d'une lecture couvre aussi le transfert du contenu vers un client lent. */
+const CONTENT_TIMEOUT_FACTOR = 6;
+
 interface R2ImageStorageOptions {
   readonly r2: NonNullable<ServerEnv['r2']>;
   readonly fetch: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
 }
 
 const COPY_OUTCOME_OF_STATUS: Readonly<Partial<Record<number, CopyOutcome>>> = {
@@ -14,7 +20,11 @@ const COPY_OUTCOME_OF_STATUS: Readonly<Partial<Record<number, CopyOutcome>>> = {
   404: 'source-missing',
 };
 
-export function createR2ImageStorage({ r2, fetch }: R2ImageStorageOptions): ImageStorage {
+export function createR2ImageStorage({
+  r2,
+  fetch,
+  timeoutMs = R2_TIMEOUT_MS,
+}: R2ImageStorageOptions): ImageStorage {
   const client = new AwsClient({
     accessKeyId: r2.accessKeyId,
     secretAccessKey: r2.secretAccessKey,
@@ -24,7 +34,11 @@ export function createR2ImageStorage({ r2, fetch }: R2ImageStorageOptions): Imag
   const objectUrl = (key: string) => `${r2.endpoint}/${r2.bucket}/${key}`;
 
   const send = async (operation: string, key: string, init: RequestInit): Promise<Response> => {
-    const signed = await client.sign(objectUrl(key), init);
+    const budget = operation === 'get' ? timeoutMs * CONTENT_TIMEOUT_FACTOR : timeoutMs;
+    const signed = await client.sign(objectUrl(key), {
+      ...init,
+      signal: AbortSignal.timeout(budget),
+    });
     try {
       return await fetch(signed);
     } catch (error) {

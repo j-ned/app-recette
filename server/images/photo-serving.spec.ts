@@ -126,6 +126,37 @@ describe('Diffusion des photos hébergées', () => {
   });
 });
 
+describe('Débit des demandes de photos', () => {
+  const clock = { now: () => Date.UTC(2026, 10, 9, 12, 0, 30) };
+  const photoFrom = (testApp: TestApp, ip: string) =>
+    testApp.app.request(`/photos/recipes/${ID}.webp`, { headers: { 'x-forwarded-for': ip } });
+
+  it('répond 429 avec Retry-After, sans cache partagé, au-delà de 600 demandes par minute et par IP', async () => {
+    const testApp = buildTestApp({ photos: withPhotos().photos, clock });
+    const statuses = new Set<number>();
+    for (let n = 0; n < 600; n++) statuses.add((await photoFrom(testApp, '203.0.113.7')).status);
+
+    const refused = await photoFrom(testApp, '203.0.113.7');
+    const other = await photoFrom(testApp, '198.51.100.4');
+
+    expect([...statuses]).toEqual([404]);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('30');
+    expect(refused.headers.get('cache-control')).toBe('private, no-store');
+    expect(other.status).toBe(404);
+  });
+
+  it('ne publie pas le compteur du lecteur dans une réponse que le CDN ressert', async () => {
+    const res = await photoFrom(
+      buildTestApp({ photos: withPhotos().photos, clock }),
+      '203.0.113.7',
+    );
+
+    expect(res.headers.get('ratelimit-limit')).toBeNull();
+    expect(res.headers.get('ratelimit-remaining')).toBeNull();
+  });
+});
+
 describe('Diffusion des photos sans R2 configuré', () => {
   it('404 en cache court partagé : aucune photo n’existe dans cet environnement', async () => {
     const res = await buildTestApp().app.request(`/photos/recipes/${ID}.webp`);

@@ -32,6 +32,7 @@ import type { VoteStore } from './feedback/vote-store.js';
 import { moderationRoutes } from './moderation/moderation-routes.js';
 import { listScopeOf, readScopeOf } from './moderation/read-scope.js';
 import { groupUnavailable } from './recipes/group-unavailable.js';
+import { recipeQuotaReached, recipeQuotaRefused } from './recipes/recipe-quota.js';
 import { recipeCopyRoutes } from './recipes/recipe-copy-routes.js';
 import { removeRecipe } from './recipes/recipe-removal.js';
 import { recipeView, recipeViews } from './recipes/recipe-view.js';
@@ -230,6 +231,7 @@ export function createApp(deps: AppDeps) {
     async (c) => {
       const { viewer } = c.var;
       const { visibleTo, ...input } = c.req.valid('json');
+      if (await recipeQuotaReached(store, viewer.id)) return recipeQuotaRefused(c);
       const record = (content: CreateRecipeInput) =>
         createVisibleTo(store, content, viewer.id, visibleTo);
       const created = async (recipe: StoredRecipe | null) =>

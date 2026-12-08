@@ -222,6 +222,13 @@ chiffrés par clé publique restent lisibles avec la clé privée.
 
 ## Points vérifiés et limites
 
+- Ce qu'une copie de la base ne livre pas : mots de passe, liens magiques et liens de
+  réinitialisation (empreintes seulement), secrets TOTP et codes de secours (chiffrés), jetons
+  d'invitation (empreintes), jetons Google (jamais écrits). Ce qu'elle livre encore : les jetons de
+  session, que Better Auth 1.7 ne sait pas stocker hachés ; ils sont exclus des sauvegardes et
+  purgés à expiration. Les secrets TOTP sont chiffrés avec `BETTER_AUTH_SECRET` : le changer
+  oblige chacun à réactiver sa double authentification.
+
 - L'import d'une recette par URL tourne dans un processus à part du conteneur `app`
   (`dist/server/import-worker.mjs`, lancé par `server/import/isolated-import.ts`) : aucune variable
   d'environnement (ni base, ni secrets), lecture limitée à `dist/server`, ni écriture ni lancement

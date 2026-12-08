@@ -1885,6 +1885,56 @@ describe('migrations', () => {
     expect((await client.query(`SELECT * FROM account_erasures`)).rows).toEqual([]);
   });
 
+  it('effacent les jetons Google gardés par le schéma déployé (0000 → 0013), comptes et mots de passe intacts', async () => {
+    client = await pgliteAt('0013_account_erasures');
+    await client.exec(`
+      INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
+      INSERT INTO accounts (id, account_id, provider_id, user_id, access_token, refresh_token,
+        id_token, access_token_expires_at, scope)
+      VALUES ('acc-google', 'google-sub-ana', 'google', 'user-ana', 'jeton-acces',
+        'jeton-rafraichissement', 'jeton-identite', '2026-12-01T10:00:00.000Z', 'openid email');
+      INSERT INTO accounts (id, account_id, provider_id, user_id, password)
+      VALUES ('acc-mdp', 'user-ana', 'credential', 'user-ana', 'empreinte-du-mot-de-passe');
+    `);
+
+    await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
+
+    expect(
+      (
+        await client.query(
+          `SELECT id, account_id, provider_id, user_id, access_token, refresh_token, id_token,
+             access_token_expires_at, refresh_token_expires_at, password
+           FROM accounts ORDER BY id`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        id: 'acc-google',
+        account_id: 'google-sub-ana',
+        provider_id: 'google',
+        user_id: 'user-ana',
+        access_token: null,
+        refresh_token: null,
+        id_token: null,
+        access_token_expires_at: null,
+        refresh_token_expires_at: null,
+        password: null,
+      },
+      {
+        id: 'acc-mdp',
+        account_id: 'user-ana',
+        provider_id: 'credential',
+        user_id: 'user-ana',
+        access_token: null,
+        refresh_token: null,
+        id_token: null,
+        access_token_expires_at: null,
+        refresh_token_expires_at: null,
+        password: 'empreinte-du-mot-de-passe',
+      },
+    ]);
+  });
+
   it('ne changent rien à une seconde application', async () => {
     client = new PGlite();
     const db = drizzle({ client, schema });

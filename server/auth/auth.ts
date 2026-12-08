@@ -119,6 +119,22 @@ const requesterOf = (request: Request | undefined): string =>
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
+/** Préfixe que Better Auth donne aux liens de réinitialisation dans `verifications.identifier`. */
+const RESET_LINK_PREFIX = 'reset-password:';
+
+/** Le préfixe reste lisible : les liens d'un compte se retrouvent sans connaître leurs jetons. */
+const resetLinkFingerprint = (identifier: string): Promise<string> =>
+  Promise.resolve(RESET_LINK_PREFIX + sha256(identifier.slice(RESET_LINK_PREFIX.length)));
+
+/** Les jetons remis par le fournisseur ne sont écrits nulle part, à la création comme au rafraîchissement. */
+function withoutProviderTokens<T extends object>(account: T): T {
+  const kept = { ...account };
+  for (const field of ['accessToken', 'refreshToken', 'idToken'] as const) {
+    if (field in kept) Object.assign(kept, { [field]: null });
+  }
+  return kept;
+}
+
 /** Empreintes de l'adresse normalisée : le compteur ne garde ni l'email ni l'adresse IP en clair. */
 function budgetKeys(email: string, requester: string) {
   const address = email.trim().toLowerCase();
@@ -161,6 +177,11 @@ export function createAuth(options: CreateAuthOptions): AuthService {
   const auth = betterAuth({
     database: adapterFor(options.database),
     databaseHooks: {
+      // L'application ne rappelle jamais Google au nom d'un compte : ses jetons ne sont pas gardés.
+      account: {
+        create: { before: (account) => Promise.resolve({ data: withoutProviderTokens(account) }) },
+        update: { before: (changes) => Promise.resolve({ data: withoutProviderTokens(changes) }) },
+      },
       user: {
         update: {
           before: (changes, ctx) => {
@@ -186,6 +207,14 @@ export function createAuth(options: CreateAuthOptions): AuthService {
     onAPIError: { throw: true },
     rateLimit: { enabled: false },
     session: { freshAge: FRESH_SESSION_SECONDS },
+    // Une copie de la base ne livre pas de lien de réinitialisation utilisable : seule l'empreinte
+    // du jeton est stockée. Les liens émis avant ce réglage restent acceptés par la bibliothèque.
+    verification: {
+      storeIdentifier: {
+        default: 'plain',
+        overrides: { [RESET_LINK_PREFIX]: { hash: resetLinkFingerprint } },
+      },
+    },
     user: {
       changeEmail: {
         enabled: true,
@@ -276,7 +305,7 @@ export function createAuth(options: CreateAuthOptions): AuthService {
       model: 'verification',
       where: [
         { field: 'value', value: userId },
-        { field: 'identifier', operator: 'starts_with', value: 'reset-password:' },
+        { field: 'identifier', operator: 'starts_with', value: RESET_LINK_PREFIX },
       ],
     });
   }

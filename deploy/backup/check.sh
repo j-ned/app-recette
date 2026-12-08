@@ -207,4 +207,72 @@ test "$(psql_db -d refused -c "select count(*) from pg_tables where tablename = 
   exit 1
 }
 
-echo "Image $IMAGE : dump en échec non envoyé, sauvegarde chiffrée sans données éphémères, restauration identique et atomique, refus d'une mauvaise phrase ou d'une base non désignée vérifiés."
+# --- Chiffrement par clé publique : le conteneur chiffre, il ne peut pas déchiffrer -------------
+# Paire jetable créée par le gpg de l'image ; la clé privée reste dans un fichier hors du conteneur
+# de sauvegarde, monté seulement pour la restauration.
+ASYM_BUCKET=backups-asym
+s3 -X PUT "http://$S3:9000/$ASYM_BUCKET" >/dev/null
+psql_db -d postgres -c 'create database asym_restored' -c 'create database asym_refused' >/dev/null
+docker run --rm --entrypoint sh "$IMAGE" -c '
+  export GNUPGHOME="$(mktemp -d)"
+  gpg --batch --quiet --pinentry-mode loopback --passphrase "phrase de la clé" \
+    --quick-generate-key "Sauvegardes RecetteFlix (essai)" default default never
+  gpg --batch --export | base64 | tr -d "\n"
+  echo
+  gpg --batch --pinentry-mode loopback --passphrase "phrase de la clé" --armor --export-secret-keys
+' >"$STUBS/keys"
+public_key="$(head -n 1 "$STUBS/keys")"
+tail -n +2 "$STUBS/keys" >"$STUBS/private.asc"
+chmod 644 "$STUBS/private.asc"
+test -n "$public_key" || { echo "clé publique d'essai vide" >&2; exit 1; }
+
+# Ni phrase ni clé publique : le conteneur refuse de démarrer plutôt que d'envoyer un dump en clair.
+if run source '' once >/dev/null 2>&1; then
+  echo "sauvegarde acceptée sans phrase ni clé publique" >&2
+  exit 1
+fi
+
+# Avec la seule clé publique : sauvegarde envoyée, chiffrée.
+RUN_ENV=(-e "BACKUP_PUBLIC_KEY=$public_key" -e "BACKUP_S3_BUCKET=$ASYM_BUCKET")
+run source '' once
+asym_object="$(s3 "http://$S3:9000/$ASYM_BUCKET?list-type=2" | sed -n 's/.*<Key>\([^<]*\)<\/Key>.*/\1/p')"
+test -n "$asym_object" || { echo "aucun objet chiffré par clé publique dans le bucket" >&2; exit 1; }
+s3 "http://$S3:9000/$ASYM_BUCKET/$asym_object" >/tmp/recetteflix-backup-object
+! grep -q 'PGDMP\|Article témoin' /tmp/recetteflix-backup-object || { echo "dump stocké en clair" >&2; exit 1; }
+rm -f /tmp/recetteflix-backup-object
+
+# Ce que détient le conteneur de sauvegarde (clé publique, voire l'ancienne phrase) ne déchiffre rien.
+for passphrase in '' 'phrase de test'; do
+  if run source "$passphrase" restore "$asym_object" "$(url_of asym_refused)" >/dev/null 2>&1; then
+    echo "objet chiffré par clé publique déchiffré sans la clé privée" >&2
+    exit 1
+  fi
+done
+test "$(psql_db -d asym_refused -c "select count(*) from pg_tables where tablename = 'article'")" = "0" || {
+  echo "base modifiée sans la clé privée" >&2
+  exit 1
+}
+
+# La clé privée est protégée par sa propre phrase : le fichier seul, volé, ne déchiffre rien.
+RUN_ENV=(-e "BACKUP_S3_BUCKET=$ASYM_BUCKET" -e BACKUP_PRIVATE_KEY_FILE=/cle/private.asc
+  -v "$STUBS/private.asc:/cle/private.asc:ro")
+for passphrase in '' 'mauvaise phrase'; do
+  if run source "$passphrase" restore "$asym_object" "$(url_of asym_refused)" >/dev/null 2>&1; then
+    echo "clé privée utilisée sans sa phrase" >&2
+    exit 1
+  fi
+done
+test "$(psql_db -d asym_refused -c "select count(*) from pg_tables where tablename = 'article'")" = "0" || {
+  echo "base modifiée sans la phrase de la clé privée" >&2
+  exit 1
+}
+
+# Avec la clé privée, apportée pour l'occasion, et sa phrase : restauration identique.
+run source 'phrase de la clé' restore "$asym_object" "$(url_of asym_restored)"
+RUN_ENV=()
+test "$(fingerprint source)" = "$(fingerprint asym_restored)" || {
+  echo "contenu restauré par clé privée différent de la source" >&2
+  exit 1
+}
+
+echo "Image $IMAGE : dump en échec non envoyé, sauvegarde chiffrée sans données éphémères, restauration identique et atomique, refus d'une mauvaise phrase ou d'une base non désignée, chiffrement par clé publique indéchiffrable sans la clé privée vérifiés."

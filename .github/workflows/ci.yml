@@ -167,6 +167,10 @@ jobs:
       # par visiteur derrière le tunnel, utilisateur non root.
       - name: Vérification de l'image application
         run: .github/scripts/verify-image.sh "$APP_IMAGE"
+      # Le service cron tel que le compose le décrit : sonde et signal de vie après un cycle réussi,
+      # sonde rouge quand une purge échoue ou que le dernier succès est trop ancien.
+      - name: Vérification du service cron
+        run: .github/scripts/cron.check.sh "$APP_IMAGE"
       # Sauvegarde chiffrée puis restauration identique, devant un Postgres et un S3 jetables.
       - name: Vérification de l'image de sauvegarde
         run: deploy/backup/check.sh "$BACKUP_IMAGE"

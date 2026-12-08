@@ -53,7 +53,14 @@ import {
   type Clock,
   type RateLimiter,
 } from './rate-limit.js';
-import { adminAudit, moderationAudit, securityAudit, type SecurityLog } from './security-log.js';
+import {
+  adminAudit,
+  moderationAudit,
+  recordOrReport,
+  securityAudit,
+  type SecurityLog,
+} from './security-log.js';
+import { CSP_REPORT_PATH, cspViolationOf } from './csp-reports.js';
 import { IdParamSchema, validate } from './validate.js';
 
 export interface AppDeps {
@@ -99,6 +106,8 @@ const MESSAGES_PER_MINUTE = 30;
 
 /** Une recette complète tient largement sous 64 Ko ; au-delà, c'est un abus. */
 const MAX_BODY_BYTES = 64 * 1024;
+/** Une page fautive émet quelques rapports ; au-delà, c'est du bruit ou un abus. */
+const CSP_REPORTS_PER_MINUTE = 30;
 
 const ImportUrlSchema = z.object({
   url: z.url({ protocol: /^https?$/, message: 'URL http(s) attendue' }),
@@ -203,6 +212,21 @@ export function createApp(deps: AppDeps) {
   app.use('/api/*', accountWriteLimit);
 
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  // Sans session ni origine vérifiable : le débit par visiteur borne ce qu'un tiers écrit au journal.
+  app.post(CSP_REPORT_PATH, limit('csp-report', CSP_REPORTS_PER_MINUTE), async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return problem(c, { title: 'Requête invalide', status: 400 });
+    }
+    const violation = cspViolationOf(body);
+    if (violation === null) return problem(c, { title: 'Requête invalide', status: 400 });
+    recordOrReport(deps.securityLog, violation);
+    return c.body(null, 204);
+  });
 
   // Chaque photo demandée lit la base et R2, sans session : le CDN absorbe l'usage normal.
   const photoLimit = limit('photo', PHOTOS_PER_MINUTE);

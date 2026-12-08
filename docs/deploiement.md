@@ -93,10 +93,24 @@ identique à l'ancien pour ne pas invalider les sessions. Supprimer le dump une 
 
 ## 4. Déployer / mettre à jour
 
-Une fusion sur `main` suffit. La CI construit et vérifie les images sur chaque PR ; sur `main`, elle
-les publie sous `sha-<commit>`, les promeut en `latest` une fois toutes les gates vertes, puis
-déclenche Dokploy (`compose.deploy`) et sonde `DEPLOY_HEALTH_URL`. Sans les secrets Dokploy, les
-images sont publiées et le **Deploy** reste manuel.
+Une fusion sur `main` suffit. La CI construit et vérifie les images sur chaque PR, sans droit
+d'écriture sur le registre. Sur `main`, une fois toutes les gates vertes, le job `publish` pousse
+ces mêmes images sous `sha-<commit>`, relève leur digest et leur attache une attestation de
+provenance signée ; `deploy` promeut ce digest en `latest`, déclenche Dokploy (`compose.deploy`) et
+sonde `DEPLOY_HEALTH_URL`. Sans les secrets Dokploy, les images sont publiées et le **Deploy** reste
+manuel.
+
+Les digests publiés figurent dans le résumé du run (job « Publication · provenance »). Contrôler
+qu'une image sort bien de ce dépôt, depuis n'importe quel poste :
+
+```bash
+gh attestation verify oci://ghcr.io/j-ned/recetteflix-app@sha256:<digest> --repo j-ned/app-recette
+```
+
+Limite connue : Dokploy tire l'étiquette `latest`, que la CI ne déplace que vers un digest attesté,
+mais qu'un autre détenteur d'un droit d'écriture sur les paquets pourrait déplacer. Pour figer une
+version, désigner l'image par son digest dans Environment
+(`APP_IMAGE=ghcr.io/j-ned/recetteflix-app@sha256:<digest>`).
 
 Le service `migrate` applique les migrations puis s'arrête ; `app` ne démarre qu'après son succès.
 Toutes sont additives (expand → contract) : l'ancienne image tolère le nouveau schéma pendant le
@@ -131,7 +145,8 @@ docker exec <conteneur app> node dist/server/set-role.mjs <email> <rôle>   # r�
 ```
 
 Un redéploiement coupe le site quelques secondes (Dokploy recrée le conteneur). **Rollback** :
-`APP_IMAGE=ghcr.io/j-ned/recetteflix-app:sha-<commit>` dans Environment, puis Deploy ; une migration
+`APP_IMAGE=ghcr.io/j-ned/recetteflix-app:sha-<commit>` (ou `@sha256:<digest>`, relevé dans le
+résumé du run) dans Environment, puis Deploy ; une migration
 déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le schéma.
 
 ## 5. Tâches planifiées et sauvegardes

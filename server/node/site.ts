@@ -1,6 +1,7 @@
 import { serveStatic } from '@hono/node-server/serve-static';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { timeout } from 'hono/timeout';
+import { CSP_REPORT_PATH } from '../csp-reports.js';
 
 /**
  * Durée maximale d'une requête d'API. La réponse 504 libère le client, mais le travail en cours
@@ -40,6 +41,7 @@ function contentSecurityPolicy(connectSources: readonly string[]): string {
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
+    `report-uri ${CSP_REPORT_PATH}`,
   ].join('; ');
 }
 
@@ -77,7 +79,7 @@ export function withStaticSite(api: FetchHandler, { root, connectSources }: Stat
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'strict-origin-when-cross-origin',
       'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-      'content-security-policy-report-only': contentSecurityPolicy(connectSources),
+      'content-security-policy': contentSecurityPolicy(connectSources),
     }),
   );
   app.use('/api/*', timeout(API_REQUEST_TIMEOUT_MS));

@@ -149,9 +149,9 @@ describe('site — en-têtes de sécurité', () => {
 
   const cspDirectives = async (): Promise<ReadonlyMap<string, readonly string[]>> => {
     const { headers } = await get('/');
-    expect(headers.get('content-security-policy')).toBeNull();
-    const policy = headers.get('content-security-policy-report-only');
-    assert(policy !== null, 'politique en mode rapport attendue sur /');
+    expect(headers.get('content-security-policy-report-only')).toBeNull();
+    const policy = headers.get('content-security-policy');
+    assert(policy !== null, 'politique appliquée attendue sur /');
     const entries = policy
       .split(';')
       .map((directive) => directive.trim().split(/\s+/))
@@ -180,6 +180,7 @@ describe('site — en-têtes de sécurité', () => {
       'frame-ancestors': ["'none'"],
       'base-uri': ["'self'"],
       'form-action': ["'self'"],
+      'report-uri': ['/api/csp-reports'],
     });
   });
 });

@@ -44,7 +44,9 @@ if timeout 60 docker run --rm --network "$id" -e NODE_ENV=production -e "DATABAS
 fi
 
 start() {
+  # Mêmes restrictions que `deploy/compose.yaml` : l'image doit servir sans capacité ni privilège.
   docker run -d --name "$app" --network "$id" --read-only --tmpfs /tmp -p 127.0.0.1::3000 \
+    --cap-drop ALL --security-opt no-new-privileges:true --memory 1g --pids-limit 256 \
     "${ENV[@]}" "$image" >/dev/null
   base="http://127.0.0.1:$(docker port "$app" 3000/tcp | head -1 | sed 's/.*://')"
   for _ in $(seq 1 60); do curl -fsS -o /dev/null "$base/api/health" 2>/dev/null && return 0; sleep 1; done
@@ -61,7 +63,7 @@ expected=$(docker run --rm --entrypoint sh "$image" -c 'ls server/db/migrations/
 test "$applied" = "$expected" || fail "$applied migration(s) appliquée(s) sur $expected"
 
 status() { curl -s -o /dev/null -w '%{http_code}' "$base$1"; }
-header() { curl -s -o /dev/null -D - "$base$1" | tr -d '\r' | awk -F': ' -v h="$2" 'tolower($1) == tolower(h) { print $2 }'; }
+header() { curl -s -o /dev/null -D - "$base$1" | tr -d '\r' | awk -F': ' -v h="$2" 'tolower($1) == tolower(h) { sub(/^[^:]*: /, ""); print }'; }
 expect() { test "$2" = "$3" || fail "$1 : « $2 », attendu « $3 »"; }
 
 # Deep link servi par la coquille ; fichier absent : 404, jamais la coquille.
@@ -78,6 +80,10 @@ for path in / /api/health; do
   test -n "$(header "$path" Strict-Transport-Security)" || fail "HSTS absent sur $path"
 done
 expect "cache de /api/recipes" "$(header /api/recipes Cache-Control)" no-store
+# Politique de contenu appliquée, pas seulement observée, avec l'hôte R2 et la collecte des rapports.
+csp="$(header / Content-Security-Policy)"
+case "$csp" in *"script-src 'self'"*"frame-ancestors 'none'"*"report-uri /api/csp-reports"*) ;; *) fail "CSP appliquée absente ou incomplète sur / : « $csp »" ;; esac
+test -z "$(header / Content-Security-Policy-Report-Only)" || fail "la CSP de / est encore en mode rapport"
 
 # Limitation de débit de la connexion (10 essais / min) comptée par visiteur (CF-Connecting-IP),
 # alors que le tunnel est le même dernier saut de X-Forwarded-For pour tout le monde.

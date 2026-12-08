@@ -68,7 +68,16 @@ export interface ModerationAuditEvent {
   readonly at: string;
 }
 
-export type SecurityEvent = AccountSecurityEvent | AdminAuditEvent | ModerationAuditEvent;
+/** Ressource refusée par un navigateur : une directive et une origine, aucun texte libre. */
+export interface CspViolationEvent {
+  readonly action: 'csp-violation';
+  readonly outcome: 'refused';
+  readonly directive: string;
+  readonly blocked: string;
+}
+
+export type SecurityEvent =
+  AccountSecurityEvent | AdminAuditEvent | ModerationAuditEvent | CspViolationEvent;
 
 export interface SecurityLog {
   record(event: SecurityEvent): void;
@@ -88,7 +97,7 @@ function outcomeOf(status: number): SecurityOutcome | undefined {
 }
 
 /** Un journal en panne ne doit pas empêcher un utilisateur de se protéger. */
-function recordOrReport(log: SecurityLog, event: SecurityEvent): void {
+export function recordOrReport(log: SecurityLog, event: SecurityEvent): void {
   try {
     log.record(event);
   } catch (error) {

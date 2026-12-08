@@ -9,6 +9,7 @@ import { createInMemoryRateLimiter, systemClock } from './rate-limit.js';
 import {
   securityAudit,
   type AdminAuditEvent,
+  type CspViolationEvent,
   type ModerationAuditEvent,
   type SecurityEvent,
   type SecurityLog,
@@ -52,7 +53,7 @@ const SECURITY_ACTIONS = [
 ] as const;
 
 expectTypeOf<
-  Exclude<SecurityEvent, AdminAuditEvent | ModerationAuditEvent>['action']
+  Exclude<SecurityEvent, AdminAuditEvent | ModerationAuditEvent | CspViolationEvent>['action']
 >().toEqualTypeOf<(typeof SECURITY_ACTIONS)[number]>();
 expectTypeOf<ModerationAuditEvent['action']>().toEqualTypeOf<
   | 'admin-recipe-hide'

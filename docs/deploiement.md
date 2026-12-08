@@ -117,6 +117,9 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
 - `cron` lance chaque jour `purge-expired-messages` (messages > 1 an, conversations vides) et
   `purge-rate-limits` (compteurs > 2 h) et `purge-expired-rows` (sessions, liens à usage unique et
   invitations expirés depuis plus d'un jour). Un échec s'écrit dans ses journaux, la boucle continue.
+  Sa sonde passe à `unhealthy` sans cycle entièrement réussi depuis plus d'un jour et une heure ;
+  avec `CRON_HEARTBEAT_URL`, chaque cycle réussi remet un signal de vie à un service de surveillance
+  externe, qui alerte quand il n'en reçoit plus (`.github/scripts/cron.check.sh` l'éprouve en CI).
 - `backup` envoie chaque nuit (3 h UTC) un dump chiffré (gpg AES-256, `BACKUP_PASSPHRASE`) dans le
   bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
@@ -144,9 +147,14 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
 
 ## Points vérifiés et limites
 
-- `server/node/site.ts` porte les règles du site (en-têtes de sécurité, CSP en
-  `Report-Only` avec l'hôte S3 de R2 déduit de la configuration, cache, fallback SPA, 404 des
-  fichiers absents) ; testé par `server/node/site.spec.ts`.
+- `server/node/site.ts` porte les règles du site (en-têtes de sécurité, CSP appliquée avec l'hôte
+  S3 de R2 déduit de la configuration, cache, fallback SPA, 404 des fichiers absents) ; testé par
+  `server/node/site.spec.ts`. Les navigateurs remontent les ressources refusées à
+  `POST /api/csp-reports`, journalisées en `csp-violation` (directive et origine seulement).
+- Les trois services tournent sans capacité Linux (`cap_drop: ALL`), sans élévation de privilèges
+  et sous plafonds de mémoire, de CPU et de processus (`.github/scripts/compose.check.sh` le
+  contrôle). Un conteneur tué pour mémoire (`OOMKilled`) se relance : relever alors `mem_limit`.
+  Postgres restant un service Dokploy joint par `dokploy-network`, la pile n'a pas de réseau isolé.
 - Une requête d'API est coupée à 30 s (504, `API_REQUEST_TIMEOUT_MS`), mais le travail en cours
   n'est pas interrompu.
 - Le job CI `image` démarre l'image réelle devant un Postgres jetable (`.github/scripts/verify-image.sh` :

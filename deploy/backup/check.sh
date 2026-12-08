@@ -122,7 +122,9 @@ RUN_ENV=()
 run() {
   local database="$1" passphrase="$2"
   shift 2
+  # Mêmes restrictions que le service `backup` de `deploy/compose.yaml`.
   docker run --rm --network "$NETWORK" \
+    --cap-drop ALL --security-opt no-new-privileges:true --memory 512m --pids-limit 64 \
     -e DATABASE_URL="$(url_of "$database")" \
     -e BACKUP_S3_ENDPOINT="http://$S3:9000" -e BACKUP_S3_BUCKET="$BUCKET" \
     -e BACKUP_S3_ACCESS_KEY=backup-check -e BACKUP_S3_SECRET_KEY=backup-check-secret \

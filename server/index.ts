@@ -1,6 +1,8 @@
 import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import * as dotenv from 'dotenv';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { composeApp } from './compose.js';
 import { parseEnv } from './env.js';
 import { withStaticSite } from './node/site.js';
@@ -15,9 +17,18 @@ console.info(
   env.databaseUrl ? 'Store : PostgreSQL (Drizzle)' : 'Store : mémoire (aucune DATABASE_URL)',
 );
 
+// Le serveur construit a son processus d'import à côté de lui ; lancé depuis les sources
+// (`pnpm server`), il n'en a pas et importe dans son propre processus.
+const importWorkerPath = fileURLToPath(new URL('./import-worker.mjs', import.meta.url));
+const hasImportWorker = existsSync(importWorkerPath);
+if (env.nodeEnv === 'production' && !hasImportWorker) {
+  throw new Error(`Processus d'import introuvable : ${importWorkerPath}`);
+}
+
 const api = composeApp({
   env,
   fetch,
+  ...(hasImportWorker ? { importWorkerPath } : {}),
   clientIp: (c) => getConnInfo(c).remote.address ?? 'inconnue',
 });
 const site = withStaticSite(api, {

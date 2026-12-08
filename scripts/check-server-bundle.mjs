@@ -43,3 +43,18 @@ if (status !== 200) {
   process.exit(1);
 }
 console.info('Serveur : bundle chargé en ESM, /api/health → 200');
+
+// Le processus d'import construit, lancé comme le fait `server/import/isolated-import.ts` (sans
+// environnement, lecture limitée à son dossier) : il se charge, résout un nom et applique le garde
+// anti-SSRF, sans réseau externe (`localhost` est une adresse interne, donc refusée).
+const reply = execFileSync(
+  'node',
+  ['--permission', '--allow-fs-read=dist/server', 'dist/server/import-worker.mjs'],
+  { env: {}, input: JSON.stringify({ url: 'http://localhost/recette' }), encoding: 'utf8' },
+);
+const expected = '{"outcome":"refused","message":"Adresse de destination non autorisée"}';
+if (reply !== expected) {
+  console.error(`Processus d'import : réponse inattendue ${reply}`);
+  process.exit(1);
+}
+console.info("Processus d'import : chargé sous permissions, adresse interne refusée");

@@ -85,7 +85,7 @@ vérifier que le schéma est à jour (ne doit rien appliquer) :
 
 ```bash
 pg_restore --no-owner --no-acl --exit-on-error --single-transaction -d "$DATABASE_URL" recette.dump
-docker exec <conteneur app> node dist/server/migrate.mjs
+docker compose run --rm migrate   # ou Deploy dans Dokploy : le service `migrate` rejoue les migrations
 ```
 
 Comparer ensuite les comptes de lignes table par table avec la source. Garder `BETTER_AUTH_SECRET`
@@ -98,8 +98,30 @@ les publie sous `sha-<commit>`, les promeut en `latest` une fois toutes les gate
 déclenche Dokploy (`compose.deploy`) et sonde `DEPLOY_HEALTH_URL`. Sans les secrets Dokploy, les
 images sont publiées et le **Deploy** reste manuel.
 
-Le conteneur applique les migrations **à son démarrage**, avant d'écouter. Toutes sont additives
-(expand → contract) : l'ancienne image tolère le nouveau schéma pendant le remplacement.
+Le service `migrate` applique les migrations puis s'arrête ; `app` ne démarre qu'après son succès.
+Toutes sont additives (expand → contract) : l'ancienne image tolère le nouveau schéma pendant le
+remplacement.
+
+### Rôles Postgres séparés
+
+Par défaut, les quatre services partagent le rôle de `DATABASE_URL`, propriétaire des tables. Pour
+qu'une compromission de l'application ne donne ni le schéma ni la base entière, créer trois rôles
+restreints avec `deploy/postgres/roles.sql` (commande en tête du fichier, à jouer une fois avec le
+rôle de `DATABASE_URL`), puis renseigner dans Environment, sur le modèle de `DATABASE_URL` :
+
+| Variable              | Rôle                 | Droits                                                     |
+| --------------------- | -------------------- | ---------------------------------------------------------- |
+| `DATABASE_URL`        | propriétaire         | service `migrate` seulement : migrations                   |
+| `APP_DATABASE_URL`    | `recetteflix_app`    | lecture et écriture des données, aucun droit sur le schéma |
+| `CRON_DATABASE_URL`   | `recetteflix_cron`   | lecture et effacement dans les seules tables des purges    |
+| `BACKUP_DATABASE_URL` | `recetteflix_backup` | lecture seule de toute la base                             |
+
+Puis **Deploy**. Une variable absente retombe sur `DATABASE_URL` : la bascule peut se faire service
+par service, et le **retour arrière** consiste à retirer la variable puis redéployer. Les commandes
+d'administration qui écrivent (`set-role.mjs`) fonctionnent sous `recetteflix_app` ; une
+restauration (`backup.sh restore`) demande l'URL du rôle propriétaire. Une nouvelle purge planifiée
+demande d'ajouter sa table aux droits du cron dans `roles.sql` et de rejouer le script.
+`.github/scripts/roles.check.sh` et le job CI `postgres` éprouvent ces droits à chaque PR.
 
 Commandes d'exploitation (dans l'image, sans pnpm) :
 

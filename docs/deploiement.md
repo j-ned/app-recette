@@ -142,16 +142,54 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
   Sa sonde passe à `unhealthy` sans cycle entièrement réussi depuis plus d'un jour et une heure ;
   avec `CRON_HEARTBEAT_URL`, chaque cycle réussi remet un signal de vie à un service de surveillance
   externe, qui alerte quand il n'en reçoit plus (`.github/scripts/cron.check.sh` l'éprouve en CI).
-- `backup` envoie chaque nuit (3 h UTC) un dump chiffré (gpg AES-256, `BACKUP_PASSPHRASE`) dans le
-  bucket `BACKUP_S3_BUCKET`. La conservation se règle par une règle de cycle de vie du bucket.
+- `backup` envoie chaque nuit (3 h UTC) un dump chiffré par gpg dans le bucket `BACKUP_S3_BUCKET`.
+  La conservation se règle par une règle de cycle de vie du bucket. Avec `BACKUP_PUBLIC_KEY`, le
+  dump est chiffré pour une clé publique : le serveur ne détient rien qui le déchiffre (voir
+  « Clé de chiffrement des sauvegardes » plus bas). Sans elle, `BACKUP_PASSPHRASE` chiffre et
+  déchiffre (AES-256) ; le conteneur refuse de démarrer sans l'une des deux.
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
   - Restauration dans une base **vide** :
     `docker exec <conteneur backup> backup.sh restore <objet> <url de la base vide>`.
     L'URL est obligatoire (sans elle rien n'est restauré, la base en service n'est jamais la cible
     par défaut) et la restauration tient en une transaction : un échec laisse la base cible intacte.
+    Un objet chiffré par clé publique demande en plus la clé privée, voir ci-dessous.
   - Sessions, liens à usage unique et compteurs de débit sont sauvegardés vides : après une
     restauration, chacun se reconnecte.
-  - Conserver `BACKUP_PASSPHRASE` hors du serveur : sans elle, aucune sauvegarde ne se déchiffre.
+
+### Clé de chiffrement des sauvegardes
+
+Le serveur ne reçoit que la clé publique : qui lit ses variables d'environnement et son bucket ne
+déchiffre aucune sauvegarde. `deploy/backup/check.sh` l'éprouve en CI.
+
+1. Sur un poste de confiance, **pas sur le serveur** (gpg demande une phrase qui protège la clé privée) :
+
+   ```bash
+   gpg --quick-generate-key "Sauvegardes RecetteFlix" default default never
+   gpg --export "Sauvegardes RecetteFlix" | base64 -w0          # valeur de BACKUP_PUBLIC_KEY
+   gpg --armor --export-secret-keys "Sauvegardes RecetteFlix" > recetteflix-sauvegardes-privee.asc
+   ```
+
+2. Ranger `recetteflix-sauvegardes-privee.asc` et sa phrase hors du serveur, en deux exemplaires
+   (gestionnaire de mots de passe, support hors ligne). **Perdre l'un des deux rend toutes les
+   sauvegardes illisibles.**
+3. Dans Dokploy : renseigner `BACKUP_PUBLIC_KEY`, redéployer, lancer `backup.sh once`, puis
+   **restaurer cet objet dans une base vide** avant de retirer `BACKUP_PASSPHRASE` du serveur.
+   L'ancienne phrase reste à conserver hors du serveur tant que le bucket contient des objets
+   chiffrés par elle (le temps du cycle de vie).
+
+Restaurer un objet chiffré par clé publique : la clé privée est apportée le temps de l'opération,
+dans un conteneur à part, lisible par l'utilisateur du conteneur (`chmod 644` sur un dossier
+temporaire, effacé ensuite) ; `BACKUP_PASSPHRASE` porte alors la phrase de la clé privée.
+
+```bash
+docker run --rm --network <réseau de la base> --env-file <variables BACKUP_S3_* et DATABASE_URL> \
+  -e BACKUP_PASSPHRASE -e BACKUP_PRIVATE_KEY_FILE=/cle/privee.asc \
+  -v "$PWD/recetteflix-sauvegardes-privee.asc:/cle/privee.asc:ro" \
+  ghcr.io/j-ned/recetteflix-backup:latest restore <objet> <url de la base vide>
+```
+
+Retour en arrière : vider `BACKUP_PUBLIC_KEY` et remettre `BACKUP_PASSPHRASE` ; les objets déjà
+chiffrés par clé publique restent lisibles avec la clé privée.
 
 **Tester une restauration** au moins une fois : une sauvegarde jamais restaurée n'est pas une sauvegarde.
 

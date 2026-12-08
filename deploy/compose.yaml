@@ -141,7 +141,10 @@ services:
       BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:?}
       BACKUP_S3_ACCESS_KEY: ${BACKUP_S3_ACCESS_KEY:?}
       BACKUP_S3_SECRET_KEY: ${BACKUP_S3_SECRET_KEY:?}
-      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?}
+      # Clé publique : le serveur chiffre sans pouvoir déchiffrer. La phrase ne sert que tant que la
+      # clé n'est pas renseignée ; `backup.sh` refuse de démarrer sans l'une des deux.
+      BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
     cap_drop:
       - ALL
     security_opt:

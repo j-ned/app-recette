@@ -5,16 +5,31 @@
 #   backup.sh restore <objet> <url>   télécharge, déchiffre et restaure l'objet dans la base désignée
 #                                     par <url>, qui doit exister et être vide ; sans <url>, rien n'est
 #                                     restauré : DATABASE_URL est la base en service
-# Dump au format personnalisé de pg_dump, chiffré par gpg (AES-256, phrase BACKUP_PASSPHRASE) avant
-# de quitter le conteneur. La durée de conservation se règle sur le bucket (règle de cycle de vie).
+# Dump au format personnalisé de pg_dump, chiffré par gpg avant de quitter le conteneur :
+#   - pour la clé publique BACKUP_PUBLIC_KEY (export gpg en base64, une ligne) quand elle est fournie :
+#     le serveur chiffre sans pouvoir déchiffrer, la clé privée n'y est jamais ;
+#   - sinon par la phrase BACKUP_PASSPHRASE (AES-256), qui déchiffre aussi.
+# La restauration lit la clé privée dans le fichier BACKUP_PRIVATE_KEY_FILE, monté pour l'occasion
+# (BACKUP_PASSPHRASE la déverrouille si elle est protégée) ; sans ce fichier, BACKUP_PASSPHRASE
+# déchiffre les objets chiffrés par phrase.
+# La durée de conservation se règle sur le bucket (règle de cycle de vie).
 # Sessions, liens à usage unique et compteurs de débit sont sauvegardés vides : un dump qui fuit ne
 # rejoue aucune session, et une restauration déconnecte tous les comptes.
 set -eu
 
 : "${DATABASE_URL:?}"
 : "${BACKUP_S3_ENDPOINT:?}" "${BACKUP_S3_BUCKET:?}"
-: "${BACKUP_S3_ACCESS_KEY:?}" "${BACKUP_S3_SECRET_KEY:?}" "${BACKUP_PASSPHRASE:?}"
+: "${BACKUP_S3_ACCESS_KEY:?}" "${BACKUP_S3_SECRET_KEY:?}"
 HOUR="${BACKUP_HOUR_UTC:-3}"
+MODE="${1:-loop}"
+# Sans de quoi chiffrer (ou déchiffrer), rien ne démarre : aucun dump ne part en clair.
+if [ "$MODE" = restore ]; then
+  [ -n "${BACKUP_PRIVATE_KEY_FILE:-}" ] ||
+    : "${BACKUP_PASSPHRASE:?BACKUP_PRIVATE_KEY_FILE ou BACKUP_PASSPHRASE requis}"
+else
+  [ -n "${BACKUP_PUBLIC_KEY:-}" ] ||
+    : "${BACKUP_PASSPHRASE:?BACKUP_PUBLIC_KEY ou BACKUP_PASSPHRASE requis}"
+fi
 
 WORK="$(mktemp -d)"
 # gpg-agent retire ses sockets en s'arrêtant : il est arrêté avant d'effacer le dossier, sinon `rm`
@@ -31,8 +46,21 @@ trap cleanup EXIT
 export GNUPGHOME="$WORK/gnupg"
 mkdir -m 700 "$GNUPGHOME"
 
+# Clé publique décodée et lue dès le démarrage : une valeur illisible arrête le conteneur tout de
+# suite, pas chaque nuit à l'heure de la sauvegarde.
+if [ "$MODE" != restore ] && [ -n "${BACKUP_PUBLIC_KEY:-}" ]; then
+  printf '%s' "$BACKUP_PUBLIC_KEY" | base64 -d >"$WORK/public.key"
+  gpg --batch --quiet --show-keys "$WORK/public.key" >/dev/null
+fi
+
 # Phrase lue sur un descripteur : elle n'apparaît ni dans la ligne de commande ni dans un fichier.
 encrypt() {
+  if [ -n "${BACKUP_PUBLIC_KEY:-}" ]; then
+    # `--trust-model always` : la clé vient de la configuration, pas d'un trousseau à certifier.
+    gpg --batch --quiet --encrypt --trust-model always --recipient-file "$WORK/public.key" \
+      --output "$2" "$1"
+    return
+  fi
   gpg --batch --quiet --symmetric --cipher-algo AES256 --pinentry-mode loopback \
     --passphrase-fd 3 --output "$2" "$1" 3<<EOF
 $BACKUP_PASSPHRASE
@@ -40,9 +68,15 @@ EOF
 }
 
 decrypt() {
+  if [ -n "${BACKUP_PRIVATE_KEY_FILE:-}" ]; then
+    gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+      --import "$BACKUP_PRIVATE_KEY_FILE" 3<<EOF
+${BACKUP_PASSPHRASE:-}
+EOF
+  fi
   gpg --batch --quiet --decrypt --pinentry-mode loopback \
     --passphrase-fd 3 --output "$2" "$1" 3<<EOF
-$BACKUP_PASSPHRASE
+${BACKUP_PASSPHRASE:-}
 EOF
 }
 
@@ -105,7 +139,7 @@ seconds_until_next_run() {
   echo "$wait"
 }
 
-case "${1:-loop}" in
+case "$MODE" in
   once) backup_once ;;
   restore) restore "${2:-}" "${3:-}" ;;
   loop)

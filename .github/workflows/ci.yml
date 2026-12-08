@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Les gates de `pnpm check`, réparties en jobs parallèles. Les images de production sont construites
-# et vérifiées sur chaque PR ; depuis main, elles sont publiées sur GHCR puis déployées par Dokploy
-# une fois toutes les gates vertes (docs/deploiement.md).
+# et vérifiées sur chaque PR ; depuis main, elles sont publiées sur GHCR avec leur provenance, puis
+# déployées par Dokploy une fois toutes les gates vertes (docs/deploiement.md).
 jobs:
   static:
     name: Icônes, format, types, lint
@@ -141,9 +141,10 @@ jobs:
     name: Images · build · vérification
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Aucun droit d'écriture sur le registre ici : ce job tourne aussi sur les PR. La publication a
+    # son propre job, réservé à main.
     permissions:
       contents: read
-      packages: write
     env:
       APP_IMAGE: ghcr.io/${{ github.repository_owner }}/recetteflix-app:sha-${{ github.sha }}
       BACKUP_IMAGE: ghcr.io/${{ github.repository_owner }}/recetteflix-backup:sha-${{ github.sha }}
@@ -195,15 +196,22 @@ jobs:
       # un déploiement.
       - name: Vérification du déclencheur Dokploy
         run: .github/scripts/trigger-deploy.check.sh
-      # Publiées sous leur seul `sha-…` : `latest`, que tire Dokploy, ne bouge qu'après toutes les gates.
-      - name: Publication sur GHCR
+      # Le digest attesté et promu doit être celui de l'image poussée : éprouvé devant un registre jetable.
+      - name: Vérification de la publication par digest
+        run: .github/scripts/publish-image.check.sh
+      # Les images vérifiées ici sont remises telles quelles au job de publication : il pousse ces
+      # octets-là, pas une reconstruction.
+      - name: Remise des images vérifiées
         if: env.PUBLISH == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$APP_IMAGE"
-          docker push "$BACKUP_IMAGE"
+        run: docker save "$APP_IMAGE" "$BACKUP_IMAGE" | gzip >"$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH == 'true'
+        with:
+          name: images
+          path: ${{ runner.temp }}/images.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
 
   check:
     name: check
@@ -225,9 +233,64 @@ jobs:
             fi
           done
 
+  # Seul job, avec `deploy`, à pouvoir écrire sur le registre, et seulement depuis main, toutes les
+  # gates vertes. Chaque image reçoit une attestation de provenance signée (identité du workflow,
+  # commit), rangée à côté d'elle dans le registre : `gh attestation verify` la contrôle.
+  publish:
+    name: Publication · provenance
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+    outputs:
+      app-digest: ${{ steps.push.outputs.app }}
+      backup-digest: ${{ steps.push.outputs.backup }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: ${{ runner.temp }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publication sur GHCR
+        id: push
+        run: |
+          set -euo pipefail
+          gunzip -c "$RUNNER_TEMP/images.tar.gz" | docker load
+          for image in app backup; do
+            digest="$(.github/scripts/publish-image.sh "$REGISTRY/recetteflix-$image:sha-$GITHUB_SHA")"
+            echo "$image=$digest" >>"$GITHUB_OUTPUT"
+            echo "- \`$REGISTRY/recetteflix-$image@$digest\`" >>"$GITHUB_STEP_SUMMARY"
+          done
+      - name: Provenance de l'image application
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/recetteflix-app
+          subject-digest: ${{ steps.push.outputs.app }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Provenance de l'image de sauvegarde
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/recetteflix-backup
+          subject-digest: ${{ steps.push.outputs.backup }}
+          push-to-registry: true
+          create-storage-record: false
+
   deploy:
     name: Déploiement (Dokploy)
-    needs: check
+    needs: publish
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -236,6 +299,8 @@ jobs:
       packages: write
     env:
       REGISTRY: ghcr.io/${{ github.repository_owner }}
+      APP_DIGEST: ${{ needs.publish.outputs.app-digest }}
+      BACKUP_DIGEST: ${{ needs.publish.outputs.backup-digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -244,12 +309,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Re-étiquetage côté registre, sans retélécharger les images.
+      # Re-étiquetage côté registre, sans retélécharger les images. `latest` reçoit le digest publié
+      # et attesté par ce run, pas ce que désigne `sha-…` au moment de la promotion.
       - name: Promotion en latest
         run: |
-          for image in recetteflix-app recetteflix-backup; do
-            docker buildx imagetools create -t "$REGISTRY/$image:latest" "$REGISTRY/$image:sha-$GITHUB_SHA"
-          done
+          set -euo pipefail
+          : "${APP_DIGEST:?}" "${BACKUP_DIGEST:?}"
+          docker buildx imagetools create -t "$REGISTRY/recetteflix-app:latest" "$REGISTRY/recetteflix-app@$APP_DIGEST"
+          docker buildx imagetools create -t "$REGISTRY/recetteflix-backup:latest" "$REGISTRY/recetteflix-backup@$BACKUP_DIGEST"
       # API Dokploy (`compose.deploy`). Sans les secrets, les images sont publiées et le déploiement
       # reste manuel. Le panneau étant derrière Cloudflare Access, le jeton de service passe par CF_ACCESS_*.
       - name: Déclenchement Dokploy

@@ -371,8 +371,15 @@ describe('createR2ImageStorage — lecture, copie et suppression d’objets', ()
 describe('createR2ImageStorage — R2 qui ne répond pas', () => {
   const FINAL_KEY = 'recipes/6f1c2b9e-3d4a-4f5b-8c7d-0e1f2a3b4c5d.webp';
 
+  /**
+   * Un vrai fetch retient sa requête tant que la connexion vit. Sans cette référence, le
+   * ramasse-miettes collecte la requête avec son relais d'annulation, et le délai ne tombe jamais.
+   */
+  const inFlight = new Set<unknown>();
+
   /** Ne répond jamais : seule l'annulation portée par la requête y met fin. */
   const silentFetch: typeof fetch = (input, init) => {
+    inFlight.add(input);
     // Le signal de la requête reçue, pas celui d'une copie : une copie ne le suit que faiblement.
     const signal = input instanceof Request ? input.signal : init?.signal;
     assert(signal, 'requête envoyée sans signal d’annulation');

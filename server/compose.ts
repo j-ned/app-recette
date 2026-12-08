@@ -22,6 +22,7 @@ import { createInMemoryRecipesAndGroups } from './groups/in-memory-recipes-and-g
 import { createPhotoLibrary } from './images/photo-library.js';
 import { createR2ImageStorage } from './images/r2-image-storage.js';
 import { createInMemoryUploadStore } from './images/upload-store.js';
+import { isolatedImporter } from './import/isolated-import.js';
 import { importRecipeFromUrl } from './importer.js';
 import { createInMemoryMessageStore } from './messages/message-store.js';
 import {
@@ -42,10 +43,15 @@ export interface ComposeOptions {
   readonly fetch: typeof globalThis.fetch;
   /** IP lue sur la socket quand aucun proxy de confiance ne pose X-Forwarded-For. */
   readonly clientIp: (c: Context) => string;
+  /**
+   * Script du processus d'import (serveur construit) : l'import d'URL y est isolé, sans base ni
+   * secrets. Absent, l'import tourne dans le processus du serveur (développement, tests).
+   */
+  readonly importWorkerPath?: string;
 }
 
 /** Assemble l'API à partir de l'environnement validé : utilisé par le serveur Node. */
-export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
+export function composeApp({ env, fetch, clientIp, importWorkerPath }: ComposeOptions) {
   const db = env.databaseUrl ? createDatabase(env.databaseUrl, 'request') : undefined;
   const rateLimiter = db ? createDrizzleRateLimiter(db) : createInMemoryRateLimiter();
   const transact = db ? poolTransactions(db) : undefined;
@@ -105,7 +111,9 @@ export function composeApp({ env, fetch, clientIp }: ComposeOptions) {
     groups,
     messages,
     rateLimiter,
-    importRecipe: (url) => importRecipeFromUrl(url),
+    importRecipe: importWorkerPath
+      ? isolatedImporter({ workerPath: importWorkerPath })
+      : (url) => importRecipeFromUrl(url),
     allowedOrigins: env.allowedOrigins,
     clock: systemClock,
     clientIp: env.clientIpHeader

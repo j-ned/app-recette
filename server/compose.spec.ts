@@ -1,9 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { CommentPageSchema } from '../src/app/core/models/recipe-comment.model.js';
 import { VoteTallySchema } from '../src/app/core/models/recipe-vote.model.js';
-import { composeApp } from './compose.js';
+import { composeApp, type ComposeOptions } from './compose.js';
 import { parseEnv } from './env.js';
 import { CookieJar } from './testing/cookies.js';
 import { aCommentInput } from './testing/comment-builder.js';
@@ -332,11 +333,20 @@ describe('composeApp — photos sur R2', () => {
     vi.restoreAllMocks();
   });
 
-  async function signedIn(raw: Record<string, string>, r2: typeof fetch = refusingFetch) {
+  async function signedIn(
+    raw: Record<string, string>,
+    r2: typeof fetch = refusingFetch,
+    importWorker: Pick<ComposeOptions, 'importWorkerPath'> = {},
+  ) {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const logged = vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const fetch = vi.fn(r2);
-    const app = composeApp({ env: parseEnv(raw), fetch, clientIp: () => '127.0.0.1' });
+    const app = composeApp({
+      env: parseEnv(raw),
+      fetch,
+      clientIp: () => '127.0.0.1',
+      ...importWorker,
+    });
     const jar = new CookieJar();
     jar.store(
       await app.request('/api/auth/sign-up/email', {
@@ -366,6 +376,29 @@ describe('composeApp — photos sur R2', () => {
     };
     return { request, fetch };
   }
+
+  it("confie l'import d'URL au processus d'import quand le serveur en a un", async () => {
+    const importWorkerPath = fileURLToPath(
+      new URL('./testing/import-workers/fake-worker.mjs', import.meta.url),
+    );
+    const { request } = await signedIn({}, refusingFetch, { importWorkerPath });
+
+    const imported = await request('/api/recipes/import-url', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://essai.invalid/recette' }),
+    });
+    const refused = await request('/api/recipes/import-url', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://essai.invalid/refus' }),
+    });
+
+    expect(imported.status).toBe(200);
+    expect(await imported.json()).toMatchObject({ title: 'Tarte aux pommes' });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ detail: 'Adresse de destination non autorisée' });
+  });
 
   it('signe en local, sans réseau, une autorisation d’envoi vers le bucket R2 configuré', async () => {
     const { request, fetch } = await signedIn(r2Env);

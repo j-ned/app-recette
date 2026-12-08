@@ -9,6 +9,7 @@ rmSync(outdir, { recursive: true, force: true });
 await build({
   entryPoints: {
     index: 'server/index.ts',
+    'import-worker': 'server/import-worker.ts',
     migrate: 'server/db/migrate.ts',
     seed: 'server/db/seed.ts',
     'set-role': 'server/db/set-role.ts',

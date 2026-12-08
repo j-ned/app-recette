@@ -8,6 +8,7 @@ import { createDrizzleStore } from './db/drizzle-store.js';
 import * as schema from './db/schema.js';
 import { seedRecipes } from './db/seed-data.js';
 import type { ListScope, ReadScope } from './moderation/read-scope.js';
+import { type KeysetCursor, type KeysetPage, newestFirst } from './pagination/keyset-cursor.js';
 import { createInMemoryStore, type RecipeStore, type StoredRecipe } from './store.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { TEST_PHOTOS_BASE_URL } from './testing/test-photos.js';
@@ -193,6 +194,62 @@ describe.each(Object.entries(harnesses))('RecipeStore — %s', (_name, makeHarne
     expect(await store.delete(created.id)).toBe(true);
     expect(await store.getById(created.id, unrestrictedScope)).toBeNull();
     expect(await store.delete(created.id)).toBe(false);
+  });
+
+  describe('page', () => {
+    const everyPage = async (limit: number, scope: ListScope) => {
+      const pages: StoredRecipe[][] = [];
+      let after: KeysetCursor | null = null;
+      do {
+        const page: KeysetPage<StoredRecipe> = await store.page({ after, limit }, scope);
+        pages.push([...page.items]);
+        after = page.next;
+      } while (after !== null);
+      return pages;
+    };
+
+    it('parcourt tout le catalogue lisible, sans doublon ni manque, par pages bornées', async () => {
+      await store.create(pizza, owner);
+      const catalogue = (await store.getAll(publicScope)).map(({ id }) => id).sort();
+
+      const pages = await everyPage(4, publicScope);
+
+      expect(pages.map((page) => page.length).filter((length) => length > 4)).toEqual([]);
+      expect(pages.length).toBe(Math.ceil(catalogue.length / 4));
+      expect(
+        pages
+          .flat()
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual(catalogue);
+    });
+
+    it('sert les recettes de la plus récente à la plus ancienne', async () => {
+      const created = await store.create(pizza, owner);
+
+      const served = (await everyPage(4, publicScope)).flat();
+
+      expect(served[0]?.id).toBe(created.id);
+      expect(served).toEqual([...served].sort(newestFirst));
+    });
+
+    it('ne sert pas au visiteur une recette masquée, que son autrice retrouve', async () => {
+      const created = await store.create(pizza, owner);
+      await store.setHidden(created.id, { at: new Date(MATRIX_HIDDEN_AT) });
+
+      const publicIds = (await everyPage(50, publicScope)).flat().map(({ id }) => id);
+      const ownIds = (await everyPage(50, memberScope(owner))).flat().map(({ id }) => id);
+
+      expect(publicIds).not.toContain(created.id);
+      expect(ownIds).toContain(created.id);
+    });
+
+    it('n’annonce aucune suite quand la page contient la fin du catalogue', async () => {
+      const page = await store.page({ after: null, limit: 500 }, publicScope);
+
+      expect(page.items).toHaveLength(INITIAL_RECIPES.length);
+      expect(page.next).toBeNull();
+    });
   });
 
   describe('deleteAllOwnedBy', () => {

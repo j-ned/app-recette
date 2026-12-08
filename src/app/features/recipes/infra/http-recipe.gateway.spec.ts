@@ -64,6 +64,36 @@ describe('HttpRecipeGateway', () => {
       await expect(result).resolves.toEqual(served);
     });
 
+    it('suit X-Next-Cursor jusqu’à la dernière page et rend le catalogue entier, dans l’ordre', async () => {
+      const [first, second, third] = [
+        aRecipe({ id: 'r-1' }),
+        aRecipe({ id: 'r-2' }),
+        aRecipe({ id: 'r-3' }),
+      ];
+      const result = firstValueFrom(gateway.getAll());
+
+      httpMock.expectOne(LIST).flush([first], { headers: { 'X-Next-Cursor': 'page-2' } });
+      httpMock
+        .expectOne({ method: 'GET', url: '/api/recipes?cursor=page-2' })
+        .flush([second], { headers: { 'X-Next-Cursor': 'page 3&x' } });
+      httpMock.expectOne({ method: 'GET', url: '/api/recipes?cursor=page%203%26x' }).flush([third]);
+
+      await expect(result).resolves.toEqual([first, second, third]);
+    });
+
+    it('échoue sans catalogue partiel quand une page suivante est en panne', async () => {
+      const result = firstValueFrom(gateway.getAll());
+
+      httpMock
+        .expectOne(LIST)
+        .flush([aRecipe({ id: 'r-1' })], { headers: { 'X-Next-Cursor': 'page-2' } });
+      httpMock
+        .expectOne({ method: 'GET', url: '/api/recipes?cursor=page-2' })
+        .flush(null, { status: 500, statusText: 'Erreur' });
+
+      await expect(result).rejects.toMatchObject({ status: 500 });
+    });
+
     it('rejette un catalogue dont une recette ne respecte pas le schéma', async () => {
       const result = firstValueFrom(gateway.getAll());
 

@@ -138,6 +138,21 @@ export function createDrizzleStore(db: AppDatabase, transact: Transact): RecipeS
       return row ? toStoredRecipe(row) : null;
     },
 
+    async page({ after, limit }, scope) {
+      const rows = await selectRecipes(db)
+        .where(
+          and(
+            recipeVisibleTo(scope),
+            after === null
+              ? undefined
+              : sql`(${recipes.createdAt}, ${recipes.id}) < (${after.createdAt}::timestamptz, ${after.id})`,
+          ),
+        )
+        .orderBy(desc(recipes.createdAt), desc(recipes.id))
+        .limit(limit + 1);
+      return toKeysetPage(rows.map(toStoredRecipe), limit);
+    },
+
     // Ordre et filtre calqués sur `recipes_group_page_idx` : lecture par clé, sans tri.
     async pageInGroup(groupId, { after, limit }, scope) {
       const rows = await selectRecipes(db)

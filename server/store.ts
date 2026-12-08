@@ -45,6 +45,8 @@ export const HIDDEN_WITH_PHOTO_LIMIT = 10;
 export interface RecipeStore {
   getAll(scope: ListScope): Promise<StoredRecipe[]>;
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null>;
+  /** Catalogue lisible dans `scope`, du plus récent au plus ancien, une page bornée à la fois. */
+  page(request: KeysetPageRequest, scope: ListScope): Promise<KeysetPage<StoredRecipe>>;
   /** Recettes du groupe lisibles dans `scope`, du plus récent au plus ancien ; page vide pour un groupe inconnu. */
   pageInGroup(
     groupId: GroupId,
@@ -112,6 +114,15 @@ class InMemoryStore implements RecipeStore {
   getById(id: string, scope: ReadScope): Promise<StoredRecipe | null> {
     const found = this.recipes.find((r) => r.id === id);
     return Promise.resolve(found && this.canRead(scope, found) ? this.withGroupName(found) : null);
+  }
+
+  page({ after, limit }: KeysetPageRequest, scope: ListScope): Promise<KeysetPage<StoredRecipe>> {
+    const rows = this.recipes
+      .filter((r) => this.canRead(scope, r) && (after === null || isPast(r, after)))
+      .sort(newestFirst)
+      .slice(0, limit + 1)
+      .map((r) => this.withGroupName(r));
+    return Promise.resolve(toKeysetPage(rows, limit));
   }
 
   pageInGroup(

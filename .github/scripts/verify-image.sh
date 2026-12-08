@@ -22,7 +22,11 @@ fail() { echo "ÉCHEC : $1" >&2; exit 1; }
 docker network create "$id" >/dev/null
 docker run -d --name "$db" --network "$id" -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=recetteflix \
   postgres:18-alpine >/dev/null
-for _ in $(seq 1 60); do docker exec "$db" pg_isready -U postgres -d recetteflix >/dev/null 2>&1 && break; sleep 1; done
+# Sondé en TCP : pendant son initialisation, Postgres répond déjà sur son socket local, puis
+# redémarre avant d'accepter les connexions des autres conteneurs.
+ready=0
+for _ in $(seq 1 60); do docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d recetteflix >/dev/null 2>&1 && { ready=1; break; }; sleep 1; done
+test "$ready" = 1 || fail "Postgres ne répond pas en TCP"
 
 database_url="postgresql://postgres:$password@$db:5432/recetteflix"
 # Configuration de production factice : rien n'est envoyé (ni mail, ni photo, ni Google).

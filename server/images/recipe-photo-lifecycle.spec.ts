@@ -60,6 +60,7 @@ function storeWithFailingWrite() {
   const fails = (write: FailingWrite) => failing?.write === write;
   const store: RecipeStore = {
     getAll: (scope) => healthy.getAll(scope),
+    page: (request, scope) => healthy.page(request, scope),
     countOwnedBy: (ownerId) => healthy.countOwnedBy(ownerId),
     getById: (id, scope) => healthy.getById(id, scope),
     setHidden: (id, hidden) => healthy.setHidden(id, hidden),

@@ -45,6 +45,8 @@ import { photoRoutes } from './images/photo-routes.js';
 import { photoRefused, withPhotoReleasedOnFailure } from './images/photo-usage.js';
 import { uploadRoutes } from './images/upload-routes.js';
 import { ImportFailure } from './importer.js';
+import { invalidCursor } from './pagination/invalid-cursor.js';
+import { decodeCursor, encodeCursor } from './pagination/keyset-cursor.js';
 import { problem } from './problem.js';
 import {
   RATE_LIMIT_WINDOWS,
@@ -113,14 +115,24 @@ const ImportUrlSchema = z.object({
   url: z.url({ protocol: /^https?$/, message: 'URL http(s) attendue' }),
 });
 
+/** Recettes lues et rendues par requête : le catalogue entier se suit de curseur en curseur. */
+const CATALOGUE_PAGE_MAX = 100;
+/** Position de la page suivante ; absent de la réponse quand le catalogue est épuisé. */
+const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
+
 const ListQuerySchema = z.object({
   q: z.string().trim().toLowerCase().max(100).optional(),
   category: RecipeCategorySchema.optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(CATALOGUE_PAGE_MAX).default(CATALOGUE_PAGE_MAX),
 });
 
 type ListQuery = z.infer<typeof ListQuerySchema>;
 
-function matchesQuery(recipe: RecipeContent, { q, category }: ListQuery): boolean {
+function matchesQuery(
+  recipe: RecipeContent,
+  { q, category }: Pick<ListQuery, 'q' | 'category'>,
+): boolean {
   if (category && recipe.category !== category) return false;
   if (!q) return true;
   return (
@@ -270,9 +282,12 @@ export function createApp(deps: AppDeps) {
     const { viewer } = c.var;
     // La réponse dépend du rôle et de l'auteur : aucun cache partagé ne doit la servir.
     c.header('cache-control', 'no-store');
-    const matching = (await store.getAll(listScopeOf(viewer))).filter((r) =>
-      matchesQuery(r, query),
-    );
+    const after = query.cursor === undefined ? null : decodeCursor(query.cursor);
+    if (query.cursor !== undefined && after === null) return invalidCursor(c);
+    const page = await store.page({ after, limit: query.limit }, listScopeOf(viewer));
+    if (page.next !== null) c.header(NEXT_CURSOR_HEADER, encodeCursor(page.next));
+    // Le filtre s'applique à la page lue : elle peut être plus courte que `limit`, suite annoncée.
+    const matching = page.items.filter((r) => matchesQuery(r, query));
     return c.json(await recipeViews(matching, viewer, votes));
   });
 

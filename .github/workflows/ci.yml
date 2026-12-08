@@ -93,6 +93,9 @@ jobs:
     env:
       # Base jetable du job : identifiants factices, aucune donnée réelle.
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci # guardrail-allow: base jetable du job CI, identifiants factices
+      # Rôles restreints de deploy/postgres/roles.sql, créés plus bas sur la même base jetable.
+      APP_ROLE_URL: postgresql://recetteflix_app:ci-app@localhost:5432/ci # guardrail-allow: base jetable du job CI, identifiants factices
+      CRON_ROLE_URL: postgresql://recetteflix_cron:ci-cron@localhost:5432/ci # guardrail-allow: base jetable du job CI, identifiants factices
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
@@ -111,17 +114,25 @@ jobs:
           pnpm db:seed
           pnpm db:seed | tee "$RUNNER_TEMP/seed.log"
           grep -Fxq '0 recette(s) de démonstration insérée(s)' "$RUNNER_TEMP/seed.log"
+      # La suite s'exécute sous les rôles restreints de production : un droit manquant à
+      # l'application ou au cron échoue ici, pas au déploiement.
+      - name: Créer les rôles restreints
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
+            -v app_password=ci-app -v cron_password=ci-cron -v backup_password=ci-backup \
+            -f deploy/postgres/roles.sql
       # PGlite est mono-connexion : seul un vrai Postgres prouve le pool, les transactions
       # concurrentes et l'attente du verrou de quota.
       - name: Éprouver les transactions des groupes
-        run: pnpm exec tsx scripts/groups-transactions-smoke.mts
+        run: DATABASE_URL="$APP_ROLE_URL" pnpm exec tsx scripts/groups-transactions-smoke.mts
       - name: Éprouver la messagerie
-        run: pnpm exec tsx scripts/messages-smoke.mts
+        run: DATABASE_URL="$APP_ROLE_URL" pnpm exec tsx scripts/messages-smoke.mts
       - name: Éprouver la barrière d'effacement
-        run: pnpm exec tsx scripts/account-erasure-race-smoke.mts
+        run: DATABASE_URL="$APP_ROLE_URL" pnpm exec tsx scripts/account-erasure-race-smoke.mts
       - name: Éprouver les purges de conservation
         run: |
           set -euo pipefail
+          export DATABASE_URL="$CRON_ROLE_URL"
           pnpm exec tsx scripts/purge-expired-messages.mts
           pnpm exec tsx scripts/purge-rate-limits.mts
           pnpm exec tsx scripts/purge-expired-rows.mts
@@ -171,6 +182,9 @@ jobs:
       # sonde rouge quand une purge échoue ou que le dernier succès est trop ancien.
       - name: Vérification du service cron
         run: .github/scripts/cron.check.sh "$APP_IMAGE"
+      # Rôles Postgres séparés : application sans DDL, cron borné à ses purges, sauvegarde en lecture.
+      - name: Vérification des rôles Postgres
+        run: .github/scripts/roles.check.sh "$APP_IMAGE" "$BACKUP_IMAGE"
       # Sauvegarde chiffrée puis restauration identique, devant un Postgres et un S3 jetables.
       - name: Vérification de l'image de sauvegarde
         run: deploy/backup/check.sh "$BACKUP_IMAGE"

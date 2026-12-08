@@ -14,7 +14,7 @@ trap 'rm -f "$ENV_FILE"' EXIT
 sed -E 's/^([A-Z0-9_]+)=$/\1=valeur/' "$DEPLOY/env.production.example" > "$ENV_FILE"
 
 services="$(docker compose --env-file "$ENV_FILE" -f "$DEPLOY/compose.yaml" config --services | sort | paste -sd' ')"
-test "$services" = "app backup cron" || { echo "services inattendus : $services" >&2; exit 1; }
+test "$services" = "app backup cron migrate" || { echo "services inattendus : $services" >&2; exit 1; }
 
 # Chaque service tourne sans capacité Linux, sans élévation de privilèges et sous plafonds de
 # mémoire, de CPU et de processus : un conteneur compromis ou emballé ne prend pas l'hôte avec lui.

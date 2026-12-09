@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Build : front Angular + bundle du serveur -------------------------------------------------
-FROM node:24-bookworm-slim AS build
+FROM node:25-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -10,7 +10,7 @@ COPY . .
 RUN pnpm build && pnpm build:server
 
 # --- Exécution : Node seul, sans node_modules ni sources ---------------------------------------
-FROM node:24-bookworm-slim AS runtime
+FROM node:25-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app

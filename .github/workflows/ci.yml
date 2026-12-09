@@ -199,6 +199,12 @@ jobs:
       # Le digest attesté et promu doit être celui de l'image poussée : éprouvé devant un registre jetable.
       - name: Vérification de la publication par digest
         run: .github/scripts/publish-image.check.sh
+      # Le scanner est d'abord jugé sur une image vulnérable connue, puis les deux images sont
+      # scannées : une vulnérabilité critique qui a un correctif bloque la publication.
+      - name: Vérification du scan des images
+        run: .github/scripts/scan-image.check.sh
+      - name: Scan des images
+        run: .github/scripts/scan-image.sh "$APP_IMAGE" "$BACKUP_IMAGE"
       # Les images vérifiées ici sont remises telles quelles au job de publication : il pousse ces
       # octets-là, pas une reconstruction.
       - name: Remise des images vérifiées

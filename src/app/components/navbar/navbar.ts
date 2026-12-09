@@ -53,6 +53,7 @@ import { Icon } from '../../shared/ui/icon/icon';
 
         <!-- Navigation Menu -->
         <nav
+          aria-label="Principale"
           class="hidden md:flex min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-4 text-sm font-medium"
         >
           @for (tab of navTabs; track tab.name) {
@@ -77,7 +78,7 @@ import { Icon } from '../../shared/ui/icon/icon';
         <!-- Barre de recherche dépliable -->
         <div class="relative flex items-center">
           <div
-            class="flex items-center transition-all duration-300 rounded-full border"
+            class="flex items-center transition-all duration-300 rounded-full border has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-white has-[input:focus-visible]:outline-offset-2"
             [class]="
               isSearchOpen() || recipeService.searchQuery()
                 ? 'w-48 sm:w-64 bg-zinc-900/90 border-zinc-700 px-3 py-1.5'
@@ -97,6 +98,7 @@ import { Icon } from '../../shared/ui/icon/icon';
               <input
                 #searchInput
                 type="text"
+                aria-label="Rechercher une recette"
                 placeholder="Titres, ingrédients, saveurs..."
                 [value]="recipeService.searchQuery()"
                 (input)="onSearchInput($event)"
@@ -106,6 +108,7 @@ import { Icon } from '../../shared/ui/icon/icon';
                 <button
                   type="button"
                   (click)="clearSearch()"
+                  aria-label="Effacer la recherche"
                   class="text-zinc-400 hover:text-white text-xs ml-1"
                 >
                   ✕
@@ -172,7 +175,9 @@ import { Icon } from '../../shared/ui/icon/icon';
           <button
             type="button"
             (click)="toggleProfileMenu()"
-            class="flex items-center gap-2 cursor-pointer focus:outline-none"
+            [attr.aria-label]="'Profil de cuisine : ' + profileService.activeProfile().name"
+            [attr.aria-expanded]="isProfileMenuOpen()"
+            class="flex items-center gap-2 cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
           >
             <div
               class="w-8 h-8 rounded bg-gradient-to-tr border border-white/20 flex items-center justify-center text-white font-bold text-sm shadow transition-transform group-hover:scale-105"

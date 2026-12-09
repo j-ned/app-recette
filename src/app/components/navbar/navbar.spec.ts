@@ -374,3 +374,51 @@ describe('NavbarComponent — panneau « Filtres »', () => {
     expect(router.url).toBe('/?difficulte=facile');
   });
 });
+
+describe('NavbarComponent — noms et états annoncés', () => {
+  const opened = async () => {
+    const harness = await renderNavbar();
+    await harness.answerSession(null);
+    return harness;
+  };
+
+  it('nomme la navigation « Principale » pour la distinguer des autres', async () => {
+    const { view } = await opened();
+
+    expect(view.getByRole('navigation', { name: 'Principale' })).toBeTruthy();
+  });
+
+  it('nomme le champ de recherche sans dépendre de son texte d’exemple', async () => {
+    const { view, fixture } = await opened();
+
+    await userEvent.click(view.getByRole('button', { name: 'Rechercher' }));
+    await fixture.whenStable();
+
+    expect(view.getByRole('textbox', { name: 'Rechercher une recette' })).toBeTruthy();
+  });
+
+  it('nomme le bouton qui efface la recherche et vide le champ', async () => {
+    const { view, fixture } = await opened();
+    await userEvent.click(view.getByRole('button', { name: 'Rechercher' }));
+    await fixture.whenStable();
+    await userEvent.type(view.getByRole('textbox', { name: 'Rechercher une recette' }), 'tarte');
+    await fixture.whenStable();
+
+    await userEvent.click(view.getByRole('button', { name: 'Effacer la recherche' }));
+    await fixture.whenStable();
+
+    expect(view.queryByRole('textbox', { name: 'Rechercher une recette' })).toBeNull();
+  });
+
+  it('nomme le menu des profils par le profil actif et annonce s’il est ouvert', async () => {
+    const { view, fixture } = await opened();
+    const menu = view.getByRole('button', { name: 'Profil de cuisine : Chef de Famille' });
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+
+    await userEvent.click(menu);
+    await fixture.whenStable();
+
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByText('Qui cuisine ce soir ?')).toBeTruthy();
+  });
+});

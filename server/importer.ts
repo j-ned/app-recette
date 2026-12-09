@@ -1,27 +1,48 @@
+import { z } from 'zod';
 import {
   CreateRecipeInput,
   RecipeCategory,
   RecipeDifficulty,
+  RecipeIngredient,
+  RecipeStep,
 } from '../src/app/core/models/recipe.model.js';
 import { fetchPublicHtml } from './safe-fetch.js';
 
 export { ImportFailure } from './errors.js';
 
-interface JsonLdRecipe {
-  '@type'?: string | string[];
-  name?: string;
-  description?: string;
-  image?: string | string[] | { url?: string } | { url?: string }[];
-  recipeIngredient?: string[];
+const isString = (value: unknown): value is string => typeof value === 'string';
+
+const text = z.string().optional().catch(undefined);
+const textList = z
+  .array(z.unknown())
+  .transform((items) => items.filter(isString))
+  .catch([]);
+const imageRef = z.union([z.string(), z.object({ url: z.string().optional() })]);
+
+/**
+ * Nœud `Recipe` d'une page tierce. Un champ d'une autre forme que celle attendue est tenu pour
+ * absent : une page mal balisée donne une recette incomplète à corriger, pas un import en échec.
+ */
+const JsonLdRecipeSchema = z.object({
+  name: text,
+  description: text,
+  image: z
+    .union([imageRef, z.array(imageRef)])
+    .optional()
+    .catch(undefined),
+  recipeIngredient: textList,
   /** Forme libre côté sites : chaque entrée est narrowée à l'usage. */
-  recipeInstructions?: unknown[];
-  prepTime?: string;
-  cookTime?: string;
-  totalTime?: string;
-  recipeYield?: string | number | string[];
-  recipeCategory?: string | string[];
-  keywords?: string | string[];
-}
+  recipeInstructions: z.array(z.unknown()).catch([]),
+  prepTime: text,
+  cookTime: text,
+  recipeYield: z
+    .union([z.string(), z.number(), z.array(z.unknown())])
+    .optional()
+    .catch(undefined),
+  keywords: z.union([z.string(), textList]).optional().catch(undefined),
+});
+
+type JsonLdRecipe = z.infer<typeof JsonLdRecipeSchema>;
 
 /**
  * Convertit une durée ISO 8601 (ex: PT25M, PT1H30M) en minutes
@@ -66,6 +87,44 @@ export function parseIngredientLine(line: string): { amount: string; name: strin
   };
 }
 
+/** Règles lues dans l'ordre : la première dont un mot figure dans le titre ou les mots-clés gagne. */
+const CATEGORY_BEFORE_EXPRESS: readonly (readonly [RecipeCategory, readonly string[]])[] = [
+  [
+    'Desserts & Douceurs',
+    [
+      'chocolat',
+      'gâteau',
+      'tarte aux pommes',
+      'dessert',
+      'crêpe',
+      'mousse',
+      'tiramisu',
+      'biscuit',
+      'muffin',
+      'financier',
+    ],
+  ],
+  [
+    'Saveurs du Monde',
+    ['curry', 'ramen', 'wok', 'taco', 'fajita', 'sushi', 'asiatique', 'mexicain', 'indien'],
+  ],
+  ['Végétarien', ['végétarien', 'vegan', 'tofu', 'salade composée']],
+];
+
+const TERROIR_WORDS: readonly string[] = [
+  'tarte',
+  'quiche',
+  'poireaux',
+  'bourguignon',
+  'blanquette',
+  'gratin',
+  'ragoût',
+  'mijoté',
+  'terroir',
+];
+
+const EXPRESS_MAX_MINUTES = 20;
+
 /**
  * Déduit une catégorie RecetteFlix à partir du titre et des mots-clés
  */
@@ -74,100 +133,36 @@ export function inferCategory(
   keywords: string[] = [],
   totalTime = 30,
 ): RecipeCategory {
-  const text = `${title} ${keywords.join(' ')}`.toLowerCase();
+  const searched = `${title} ${keywords.join(' ')}`.toLowerCase();
+  const mentions = (words: readonly string[]) => words.some((word) => searched.includes(word));
 
-  if (
-    text.includes('chocolat') ||
-    text.includes('gâteau') ||
-    text.includes('tarte aux pommes') ||
-    text.includes('dessert') ||
-    text.includes('crêpe') ||
-    text.includes('mousse') ||
-    text.includes('tiramisu') ||
-    text.includes('biscuit') ||
-    text.includes('muffin') ||
-    text.includes('financier')
-  ) {
-    return 'Desserts & Douceurs';
-  }
-
-  if (
-    text.includes('curry') ||
-    text.includes('ramen') ||
-    text.includes('wok') ||
-    text.includes('taco') ||
-    text.includes('fajita') ||
-    text.includes('sushi') ||
-    text.includes('asiatique') ||
-    text.includes('mexicain') ||
-    text.includes('indien')
-  ) {
-    return 'Saveurs du Monde';
-  }
-
-  if (
-    text.includes('végétarien') ||
-    text.includes('vegan') ||
-    text.includes('tofu') ||
-    text.includes('salade composée')
-  ) {
-    return 'Végétarien';
-  }
-
-  if (totalTime <= 20) {
-    return 'Express (<20m)';
-  }
-
-  if (
-    text.includes('tarte') ||
-    text.includes('quiche') ||
-    text.includes('poireaux') ||
-    text.includes('bourguignon') ||
-    text.includes('blanquette') ||
-    text.includes('gratin') ||
-    text.includes('ragoût') ||
-    text.includes('mijoté') ||
-    text.includes('terroir')
-  ) {
-    return 'Classiques & Terroir';
-  }
-
-  return 'Tendances';
+  const themed = CATEGORY_BEFORE_EXPRESS.find(([, words]) => mentions(words));
+  if (themed) return themed[0];
+  if (totalTime <= EXPRESS_MAX_MINUTES) return 'Express (<20m)';
+  return mentions(TERROIR_WORDS) ? 'Classiques & Terroir' : 'Tendances';
 }
+
+const DEFAULT_IMAGE =
+  'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
+const DEFAULT_INGREDIENT: RecipeIngredient = {
+  name: 'Ingrédients selon la recette originale',
+  amount: '1',
+};
+const DEFAULT_SERVINGS = 4;
+
+const isVideo = (url: string): boolean =>
+  url.endsWith('.mp4') ||
+  url.endsWith('.webm') ||
+  url.includes('youtube.com') ||
+  url.includes('vimeo.com');
 
 /**
  * Extrait une image valide en éliminant toute vidéo
  */
 function extractCleanImage(imageField: JsonLdRecipe['image']): string {
-  if (!imageField) {
-    return 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
-  }
-
-  let candidateUrl = '';
-
-  if (typeof imageField === 'string') {
-    candidateUrl = imageField;
-  } else if (Array.isArray(imageField) && imageField.length > 0) {
-    const first = imageField[0];
-    candidateUrl = typeof first === 'string' ? first : first?.url || '';
-  } else if (typeof imageField === 'object' && 'url' in imageField && imageField.url) {
-    candidateUrl = imageField.url;
-  }
-
-  // Filtrer si c'est un format vidéo (.mp4, .webm, youtube, etc.)
-  if (
-    candidateUrl.endsWith('.mp4') ||
-    candidateUrl.endsWith('.webm') ||
-    candidateUrl.includes('youtube.com') ||
-    candidateUrl.includes('vimeo.com')
-  ) {
-    return 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
-  }
-
-  return (
-    candidateUrl ||
-    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80'
-  );
+  const first = Array.isArray(imageField) ? imageField[0] : imageField;
+  const candidateUrl = (typeof first === 'string' ? first : first?.url) ?? '';
+  return candidateUrl === '' || isVideo(candidateUrl) ? DEFAULT_IMAGE : candidateUrl;
 }
 
 /** Récupère une page publique (anti-SSRF) et en extrait la recette. */
@@ -196,170 +191,151 @@ function* jsonLdBlocks(html: string): Generator<string> {
   }
 }
 
-/** Extraction pure : Schema.org JSON-LD d'abord, OpenGraph en repli. */
-export function parseRecipeHtml(html: string): CreateRecipeInput {
-  // 1. Chercher les blocs Schema.org JSON-LD
-  let recipeLd: JsonLdRecipe | null = null;
+/** Un bloc porte un nœud, une liste de nœuds, ou un `@graph` qui les regroupe. */
+function jsonLdNodes(parsed: unknown): unknown[] {
+  if (Array.isArray(parsed)) return parsed;
+  if (typeof parsed === 'object' && parsed !== null && '@graph' in parsed) {
+    const graph = parsed['@graph'];
+    if (Array.isArray(graph)) return graph;
+  }
+  return [parsed];
+}
 
+function isRecipeNode(node: unknown): boolean {
+  if (typeof node !== 'object' || node === null || !('@type' in node)) return false;
+  const type = node['@type'];
+  return type === 'Recipe' || (Array.isArray(type) && type.includes('Recipe'));
+}
+
+/** Premier nœud `Recipe` de la page ; un bloc JSON-LD illisible est sauté, le suivant est lu. */
+function findRecipeNode(html: string): unknown {
   for (const block of jsonLdBlocks(html)) {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(block);
-      const items: unknown[] = Array.isArray(parsed)
-        ? parsed
-        : typeof parsed === 'object' &&
-            parsed !== null &&
-            '@graph' in parsed &&
-            Array.isArray((parsed as Record<string, unknown>)['@graph'])
-          ? ((parsed as Record<string, unknown>)['@graph'] as unknown[])
-          : [parsed];
-
-      for (const item of items) {
-        if (typeof item === 'object' && item !== null && '@type' in item) {
-          const typeVal = (item as Record<string, unknown>)['@type'];
-          if (typeVal === 'Recipe' || (Array.isArray(typeVal) && typeVal.includes('Recipe'))) {
-            recipeLd = item as JsonLdRecipe;
-            break;
-          }
-        }
-      }
-      if (recipeLd) break;
+      parsed = JSON.parse(block);
     } catch {
-      // Ignorer les blocs JSON-LD invalides
+      continue;
     }
+    const recipe = jsonLdNodes(parsed).find(isRecipeNode);
+    if (recipe !== undefined) return recipe;
   }
+  return undefined;
+}
 
-  // 2. Extraire les champs
-  if (recipeLd) {
-    const rawTitle = recipeLd.name || 'Recette importée';
-    // Nettoyer les suffixes commerciaux comme " : la meilleure recette", " - Marmiton"
-    // Sans `\s*` en tête et sur un titre borné : le motif d'origine était quadratique en espaces.
-    const title = rawTitle
-      .trim()
-      .slice(0, MAX_IMPORTED_TITLE_LENGTH)
-      .replace(/:\s*la meilleure recette.*$/i, '')
-      .replace(/-\s*Marmiton.*$/i, '')
-      .replace(/-\s*750g.*$/i, '')
-      .trim();
+/**
+ * Retire les suffixes commerciaux comme " : la meilleure recette", " - Marmiton".
+ * Sans `\s*` en tête et sur un titre borné : le motif d'origine était quadratique en espaces.
+ */
+function cleanTitle(name: string | undefined): string {
+  return (name || 'Recette importée')
+    .trim()
+    .slice(0, MAX_IMPORTED_TITLE_LENGTH)
+    .replace(/:\s*la meilleure recette.*$/i, '')
+    .replace(/-\s*Marmiton.*$/i, '')
+    .replace(/-\s*750g.*$/i, '')
+    .trim();
+}
 
-    const synopsis =
-      recipeLd.description || `Délicieuse recette de ${title} importée avec soin sur RecetteFlix.`;
-
-    const imageUrl = extractCleanImage(recipeLd.image);
-
-    const prepTimeMinutes = parseIsoDurationToMinutes(recipeLd.prepTime) || 20;
-    const cookTimeMinutes = parseIsoDurationToMinutes(recipeLd.cookTime) || 25;
-    const totalTime = prepTimeMinutes + cookTimeMinutes;
-
-    // Portions
-    let servings = 4;
-    if (recipeLd.recipeYield) {
-      const yieldStr = Array.isArray(recipeLd.recipeYield)
-        ? (recipeLd.recipeYield[0] ?? '')
-        : String(recipeLd.recipeYield);
-      const numMatch = /\d+/.exec(yieldStr);
-      if (numMatch) {
-        servings = parseInt(numMatch[0], 10);
-      }
-    }
-
-    // Ingrédients
-    const ingredients = (recipeLd.recipeIngredient ?? []).map((line) => parseIngredientLine(line));
-    if (ingredients.length === 0) {
-      ingredients.push({ name: 'Ingrédients selon la recette originale', amount: '1' });
-    }
-
-    // Étapes
-    const steps: { order: number; title?: string; instruction: string; tip?: string }[] = [];
-    if (Array.isArray(recipeLd.recipeInstructions)) {
-      let order = 1;
-      for (const inst of recipeLd.recipeInstructions) {
-        let text = '';
-        let stepTitle: string | undefined;
-
-        if (typeof inst === 'string') {
-          text = inst.trim();
-        } else if (typeof inst === 'object' && inst !== null) {
-          const rawText = 'text' in inst && typeof inst.text === 'string' ? inst.text : '';
-          const rawName = 'name' in inst && typeof inst.name === 'string' ? inst.name : '';
-          text = rawText.trim() || rawName.trim();
-          if (rawName && rawText && rawName !== rawText) {
-            stepTitle = rawName.trim();
-          }
-        }
-
-        if (text.length > 0) {
-          steps.push({
-            order,
-            title: stepTitle || `Étape ${order}`,
-            instruction: text,
-          });
-          order++;
-        }
-      }
-    }
-
-    if (steps.length === 0) {
-      steps.push({
-        order: 1,
-        title: 'Préparation',
-        instruction: 'Suivez la préparation selon vos préférences et enfournez au moment voulu.',
-      });
-    }
-
-    // Tags & Catégorie
-    const rawKeywords =
-      typeof recipeLd.keywords === 'string'
-        ? recipeLd.keywords.split(',')
-        : (recipeLd.keywords ?? []);
-    const tags = rawKeywords
-      .map((k) => k.trim())
-      .filter((k) => k.length > 0 && k.length < 30)
-      .slice(0, 5);
-
-    if (!tags.includes('Importé')) {
-      tags.unshift('Importé');
-    }
-
-    const category = inferCategory(title, tags, totalTime);
-    const difficulty: RecipeDifficulty = totalTime > 60 ? 'Moyen' : 'Facile';
-
-    return {
-      title,
-      synopsis,
-      category,
-      imageUrl,
-      prepTimeMinutes,
-      cookTimeMinutes,
-      servings,
-      difficulty,
-      tags,
-      ingredients,
-      steps,
-    };
+function servingsFrom(recipeYield: JsonLdRecipe['recipeYield']): number {
+  const first: unknown = Array.isArray(recipeYield) ? recipeYield[0] : recipeYield;
+  if ((typeof first !== 'string' && typeof first !== 'number') || first === 0) {
+    return DEFAULT_SERVINGS;
   }
+  const count = /\d+/.exec(String(first));
+  return count ? parseInt(count[0], 10) : DEFAULT_SERVINGS;
+}
 
-  // Fallback si pas de Schema.org JSON-LD : extraction basique OpenGraph
-  const ogTitleMatch = /<meta\s+property=["']og:title["']\s+content=["'](.*?)["']/i.exec(html);
-  const ogDescMatch = /<meta\s+property=["']og:description["']\s+content=["'](.*?)["']/i.exec(html);
-  const ogImageMatch = /<meta\s+property=["']og:image["']\s+content=["'](.*?)["']/i.exec(html);
+function ingredientsFrom(lines: readonly string[]): RecipeIngredient[] {
+  const ingredients = lines.map((line) => parseIngredientLine(line));
+  return ingredients.length > 0 ? ingredients : [DEFAULT_INGREDIENT];
+}
 
-  const fallbackTitle = ogTitleMatch?.[1]?.trim() ?? 'Recette importée';
-  const fallbackDesc = ogDescMatch?.[1]?.trim() ?? 'Recette ajoutée depuis le web.';
-  const fallbackImage =
-    ogImageMatch?.[1]?.trim() ??
-    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
+/** Texte et titre d'une instruction : un texte seul, ou un `HowToStep` (`text`, `name`). */
+function instructionOf(entry: unknown): { text: string; title?: string } {
+  if (typeof entry === 'string') return { text: entry.trim() };
+  if (typeof entry !== 'object' || entry === null) return { text: '' };
+  const rawText = 'text' in entry && typeof entry.text === 'string' ? entry.text : '';
+  const rawName = 'name' in entry && typeof entry.name === 'string' ? entry.name : '';
+  const text = rawText.trim() || rawName.trim();
+  return rawName && rawText && rawName !== rawText ? { text, title: rawName.trim() } : { text };
+}
+
+function stepsFrom(instructions: readonly unknown[]): RecipeStep[] {
+  const steps = instructions
+    .map(instructionOf)
+    .filter(({ text }) => text.length > 0)
+    .map(({ text, title }, index) => ({
+      order: index + 1,
+      title: title || `Étape ${index + 1}`,
+      instruction: text,
+    }));
+  if (steps.length > 0) return steps;
+  return [
+    {
+      order: 1,
+      title: 'Préparation',
+      instruction: 'Suivez la préparation selon vos préférences et enfournez au moment voulu.',
+    },
+  ];
+}
+
+function tagsFrom(keywords: JsonLdRecipe['keywords']): string[] {
+  const raw = typeof keywords === 'string' ? keywords.split(',') : (keywords ?? []);
+  const tags = raw
+    .map((keyword) => keyword.trim())
+    .filter((keyword) => keyword.length > 0 && keyword.length < 30)
+    .slice(0, 5);
+  return tags.includes('Importé') ? tags : ['Importé', ...tags];
+}
+
+function recipeFromJsonLd(node: JsonLdRecipe): CreateRecipeInput {
+  const title = cleanTitle(node.name);
+  const prepTimeMinutes = parseIsoDurationToMinutes(node.prepTime) || 20;
+  const cookTimeMinutes = parseIsoDurationToMinutes(node.cookTime) || 25;
+  const totalTime = prepTimeMinutes + cookTimeMinutes;
+  const tags = tagsFrom(node.keywords);
+  const difficulty: RecipeDifficulty = totalTime > 60 ? 'Moyen' : 'Facile';
 
   return {
-    title: fallbackTitle,
-    synopsis: fallbackDesc,
+    title,
+    synopsis:
+      node.description || `Délicieuse recette de ${title} importée avec soin sur RecetteFlix.`,
+    category: inferCategory(title, tags, totalTime),
+    imageUrl: extractCleanImage(node.image),
+    prepTimeMinutes,
+    cookTimeMinutes,
+    servings: servingsFrom(node.recipeYield),
+    difficulty,
+    tags,
+    ingredients: ingredientsFrom(node.recipeIngredient),
+    steps: stepsFrom(node.recipeInstructions),
+  };
+}
+
+const openGraph = (html: string, property: string): string | undefined =>
+  new RegExp(`<meta\\s+property=["']og:${property}["']\\s+content=["'](.*?)["']`, 'i')
+    .exec(html)?.[1]
+    ?.trim();
+
+/** Repli sans Schema.org : titre, description et image OpenGraph. */
+function recipeFromOpenGraph(html: string): CreateRecipeInput {
+  return {
+    title: openGraph(html, 'title') ?? 'Recette importée',
+    synopsis: openGraph(html, 'description') ?? 'Recette ajoutée depuis le web.',
     category: 'Tendances',
-    imageUrl: fallbackImage,
+    imageUrl: openGraph(html, 'image') ?? DEFAULT_IMAGE,
     prepTimeMinutes: 20,
     cookTimeMinutes: 30,
     servings: 4,
     difficulty: 'Facile',
     tags: ['Importé', 'Web'],
-    ingredients: [{ name: 'Ingrédients selon la recette originale', amount: '1' }],
+    ingredients: [DEFAULT_INGREDIENT],
     steps: [{ order: 1, title: 'Préparation', instruction: 'Consultez la recette source.' }],
   };
+}
+
+/** Extraction pure : Schema.org JSON-LD d'abord, OpenGraph en repli. */
+export function parseRecipeHtml(html: string): CreateRecipeInput {
+  const node = JsonLdRecipeSchema.safeParse(findRecipeNode(html));
+  return node.success ? recipeFromJsonLd(node.data) : recipeFromOpenGraph(html);
 }

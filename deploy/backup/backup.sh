@@ -13,6 +13,9 @@
 # (BACKUP_PASSPHRASE la déverrouille si elle est protégée) ; sans ce fichier, BACKUP_PASSPHRASE
 # déchiffre les objets chiffrés par phrase.
 # La durée de conservation se règle sur le bucket (règle de cycle de vie).
+# En boucle, seule une sauvegarde envoyée date BACKUP_STATE_DIR/backup-last-success (lu par la sonde
+# du conteneur) et, si BACKUP_HEARTBEAT_URL est renseignée, remet un signal de vie au service de
+# surveillance externe, qui alerte quand il n'en reçoit plus.
 # Sessions, liens à usage unique et compteurs de débit sont sauvegardés vides : un dump qui fuit ne
 # rejoue aucune session, et une restauration déconnecte tous les comptes.
 set -eu
@@ -21,6 +24,7 @@ set -eu
 : "${BACKUP_S3_ENDPOINT:?}" "${BACKUP_S3_BUCKET:?}"
 : "${BACKUP_S3_ACCESS_KEY:?}" "${BACKUP_S3_SECRET_KEY:?}"
 HOUR="${BACKUP_HOUR_UTC:-3}"
+STATE="${BACKUP_STATE_DIR:-/tmp}"
 MODE="${1:-loop}"
 # Sans de quoi chiffrer (ou déchiffrer), rien ne démarre : aucun dump ne part en clair.
 if [ "$MODE" = restore ]; then
@@ -139,14 +143,30 @@ seconds_until_next_run() {
   echo "$wait"
 }
 
+# Un signal de vie non remis ne fait pas échouer une sauvegarde envoyée : il est journalisé, et son
+# absence alerte côté surveillance.
+record_success() {
+  date -u +%s >"$STATE/backup-last-success"
+  [ -n "${BACKUP_HEARTBEAT_URL:-}" ] || return 0
+  curl --silent --show-error --fail --max-time 10 --retry 2 --output /dev/null \
+    "$BACKUP_HEARTBEAT_URL" >/dev/null ||
+    echo "$(date -u +%FT%TZ) signal de vie non remis" >&2
+}
+
 case "$MODE" in
   once) backup_once ;;
   restore) restore "${2:-}" "${3:-}" ;;
   loop)
+    # Avant la première sauvegarde due, la sonde compte depuis le démarrage.
+    date -u +%s >"$STATE/backup-started"
     while :; do
       sleep "$(seconds_until_next_run)"
       # Un échec est journalisé et la boucle continue : la sauvegarde du lendemain reste due.
-      backup_once || echo "$(date -u +%FT%TZ) sauvegarde en échec" >&2
+      if backup_once; then
+        record_success
+      else
+        echo "$(date -u +%FT%TZ) sauvegarde en échec" >&2
+      fi
     done
     ;;
   *)

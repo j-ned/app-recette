@@ -28,8 +28,7 @@ import { CommentForm } from './comment-form';
   },
   template: `
     <p [id]="headingId()" class="flex flex-wrap items-center gap-2 text-sm">
-      <span class="font-semibold text-white">{{ comment().authorName }}</span
-      >&ngsp;
+      <span class="font-semibold text-white">{{ comment().authorName }}</span>&ngsp;
       <span
         class="rounded-full px-2 py-0.5 text-xs font-semibold"
         [class]="
@@ -37,8 +36,7 @@ import { CommentForm } from './comment-form';
             ? 'bg-amber-950 text-amber-300'
             : 'bg-sky-950 text-sky-300'
         "
-        >{{ comment().kindLabel }}</span
-      >&ngsp;
+        >{{ comment().kindLabel }}</span>&ngsp;
       <time
         [attr.datetime]="comment().createdAt"
         [title]="comment().publishedAt"

@@ -124,3 +124,98 @@ describe('parseRecipeHtml face à une page hostile', () => {
     expect(parseRecipeHtml(page).title).toBe('Gratin');
   });
 });
+
+describe('parseRecipeHtml face à un JSON-LD mal typé', () => {
+  const DEFAULT_INGREDIENT = { name: 'Ingrédients selon la recette originale', amount: '1' };
+  const pageWith = (fields: Record<string, unknown>) =>
+    `<script type="application/ld+json">${JSON.stringify({
+      '@type': 'Recipe',
+      name: 'Gratin',
+      ...fields,
+    })}</script>`;
+
+  it('garde le titre par défaut quand le nom n’est pas un texte', () => {
+    expect(parseRecipeHtml(pageWith({ name: { '@value': 'Gratin' } })).title).toBe(
+      'Recette importée',
+    );
+  });
+
+  it('garde le synopsis par défaut quand la description n’est pas un texte', () => {
+    expect(parseRecipeHtml(pageWith({ description: { '@value': 'Fondant' } })).synopsis).toBe(
+      'Délicieuse recette de Gratin importée avec soin sur RecetteFlix.',
+    );
+  });
+
+  it('ne retient que les mots-clés textuels', () => {
+    expect(parseRecipeHtml(pageWith({ keywords: [42, ' Rapide ', null, 'Four'] })).tags).toEqual([
+      'Importé',
+      'Rapide',
+      'Four',
+    ]);
+  });
+
+  it('ignore des mots-clés qui ne sont ni un texte ni une liste', () => {
+    expect(parseRecipeHtml(pageWith({ keywords: { a: 1 } })).tags).toEqual(['Importé']);
+  });
+
+  it('ne retient que les lignes d’ingrédients textuelles', () => {
+    const { ingredients } = parseRecipeHtml(
+      pageWith({ recipeIngredient: ['3 poireaux', 12, { name: 'sel' }, '250 g de farine'] }),
+    );
+
+    expect(ingredients).toEqual([
+      { amount: '3', name: 'Poireaux' },
+      { amount: '250 g', name: 'Farine' },
+    ]);
+  });
+
+  it('garde l’ingrédient par défaut quand la liste d’ingrédients est un texte seul', () => {
+    expect(parseRecipeHtml(pageWith({ recipeIngredient: '3 poireaux' })).ingredients).toEqual([
+      DEFAULT_INGREDIENT,
+    ]);
+  });
+
+  it.each([
+    ['un objet', { '@type': 'QuantitativeValue', value: 6 }, 4],
+    ['une liste sans texte ni nombre', [{ value: 6 }], 4],
+    ['une liste commençant par un nombre', [8, '8 parts'], 8],
+    ['un nombre', 6, 6],
+    ['zéro', 0, 4],
+  ])('lit les portions données par %s', (_shape, recipeYield, servings) => {
+    expect(parseRecipeHtml(pageWith({ recipeYield })).servings).toBe(servings);
+  });
+
+  it('garde l’image par défaut quand l’image n’a aucune adresse lisible', () => {
+    expect(parseRecipeHtml(pageWith({ image: [{ width: 800 }] })).imageUrl).toContain(
+      'images.unsplash.com',
+    );
+  });
+
+  it('garde les autres champs quand un seul est mal typé', () => {
+    const recipe = parseRecipeHtml(
+      pageWith({ name: 12, description: 'Fondant.', prepTime: 'PT10M', cookTime: 45 }),
+    );
+
+    expect(recipe).toMatchObject({
+      title: 'Recette importée',
+      synopsis: 'Fondant.',
+      prepTimeMinutes: 10,
+      cookTimeMinutes: 25,
+    });
+  });
+});
+
+describe('inferCategory — ordre des règles', () => {
+  it.each([
+    ['Tofu sauté aux légumes', [], 30, 'Végétarien'],
+    ['Poulet rôti', [], 60, 'Tendances'],
+    ['Tarte au chocolat', [], 60, 'Desserts & Douceurs'],
+    ['Curry express', [], 15, 'Saveurs du Monde'],
+    ['Salade composée', [], 10, 'Végétarien'],
+    ['Quiche lorraine', [], 20, 'Express (<20m)'],
+    ['Quiche lorraine', [], 21, 'Classiques & Terroir'],
+    ['Poulet', ['Mijoté'], 90, 'Classiques & Terroir'],
+  ] as const)('classe « %s » %j en %i min dans %s', (title, keywords, totalTime, category) => {
+    expect(inferCategory(title, [...keywords], totalTime)).toBe(category);
+  });
+});

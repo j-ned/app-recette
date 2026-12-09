@@ -4,7 +4,9 @@
 # vers le bucket, gpg pour le chiffrement. Contexte de build : ce dossier.
 FROM postgres:18-alpine
 
-RUN apk add --no-cache curl gnupg
+# `gosu` sert au point d'entrée de l'image postgres pour quitter root : ici le conteneur démarre
+# déjà sans privilège et ne l'appelle jamais. Retiré, il n'est plus un binaire à tenir à jour.
+RUN apk add --no-cache curl gnupg && rm /usr/local/bin/gosu
 
 COPY --chmod=0555 backup.sh /usr/local/bin/backup.sh
 

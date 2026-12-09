@@ -249,6 +249,11 @@ chiffrés par clé publique restent lisibles avec la clé privée.
 - Le job CI `image` démarre l'image réelle devant un Postgres jetable (`.github/scripts/verify-image.sh` :
   migrations rejouables, deep links, en-têtes, limitation de débit par visiteur, non root) et
   éprouve la sauvegarde chiffrée jusqu'à la restauration (`deploy/backup/check.sh`).
+- Les deux images sont scannées avant publication (`.github/scripts/scan-image.sh`) : une
+  vulnérabilité critique qui a un correctif bloque la publication, donc le déploiement. Le remède
+  est une PR qui met à jour l'image de base ou la dépendance. Les images en production sont
+  rescannées chaque lundi (workflow « Scan des images publiées », lançable à la main) : un échec
+  est notifié par GitHub.
 - `pnpm check:server-bundle` construit le bundle et le démarre (`/api/health` → 200) ; le job CI
   `postgres` applique les migrations depuis zéro et éprouve transactions, verrous et purges sur un
   vrai Postgres 18.

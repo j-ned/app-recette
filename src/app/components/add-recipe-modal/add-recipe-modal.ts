@@ -21,6 +21,19 @@ import {
   RecipeDifficulty,
 } from '../../core/models/recipe.model';
 
+interface IngredientLine {
+  readonly id: number;
+  name: string;
+  amount: string;
+}
+
+interface StepLine {
+  readonly id: number;
+  title: string;
+  instruction: string;
+  tip: string;
+}
+
 @Component({
   selector: 'app-add-recipe-modal',
   imports: [FormsModule, PhotoUploadField, VisibleToField],
@@ -353,19 +366,19 @@ import {
             </div>
 
             <div class="space-y-2">
-              @for (ing of ingredients; track $index; let i = $index) {
+              @for (ing of ingredients; track ing.id; let i = $index) {
                 <div class="flex items-center gap-2">
                   <input
                     type="text"
                     [(ngModel)]="ing.name"
-                    [name]="'ing_name_' + i"
+                    [name]="'ing_name_' + ing.id"
                     placeholder="Nom (ex: Poireaux)"
                     class="flex-2 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-red-500"
                   />
                   <input
                     type="text"
                     [(ngModel)]="ing.amount"
-                    [name]="'ing_amount_' + i"
+                    [name]="'ing_amount_' + ing.id"
                     placeholder="Quantité (ex: 3 pièces)"
                     class="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-red-500"
                   />
@@ -400,7 +413,7 @@ import {
             </div>
 
             <div class="space-y-4">
-              @for (step of steps; track $index; let i = $index) {
+              @for (step of steps; track step.id; let i = $index) {
                 <div class="p-3 bg-zinc-950/70 border border-zinc-800 rounded-xl space-y-2">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-zinc-400">Étape {{ i + 1 }}</span>
@@ -418,14 +431,14 @@ import {
                   <input
                     type="text"
                     [(ngModel)]="step.title"
-                    [name]="'step_title_' + i"
+                    [name]="'step_title_' + step.id"
                     placeholder="Titre de l'étape"
                     class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-red-500"
                   />
 
                   <textarea
                     [(ngModel)]="step.instruction"
-                    [name]="'step_inst_' + i"
+                    [name]="'step_inst_' + step.id"
                     rows="2"
                     placeholder="Instructions précises..."
                     class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-red-500"
@@ -435,7 +448,7 @@ import {
                   <input
                     type="text"
                     [(ngModel)]="step.tip"
-                    [name]="'step_tip_' + i"
+                    [name]="'step_tip_' + step.id"
                     placeholder="Astuce du Chef (optionnel)"
                     class="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg px-3 py-1 text-amber-300/90 text-xs focus:outline-none focus:border-amber-500 placeholder-zinc-600"
                   />
@@ -511,14 +524,15 @@ export class AddRecipeModalComponent {
   protected servings: number | null = 4;
   protected tagsString = 'Maison, Gourmand';
 
-  protected ingredients: { name: string; amount: string }[] = [
-    { name: '', amount: '' },
-    { name: '', amount: '' },
+  // Chaque ligne garde son identifiant : sans lui, supprimer une ligne du milieu recycle les champs des suivantes.
+  private nextLineId = 0;
+
+  protected ingredients: IngredientLine[] = [
+    this.ingredientLine('', ''),
+    this.ingredientLine('', ''),
   ];
 
-  protected steps: { title: string; instruction: string; tip: string }[] = [
-    { title: 'Préparation', instruction: '', tip: '' },
-  ];
+  protected steps: StepLine[] = [this.stepLine('Préparation', '', '')];
 
   protected readonly visibleTo = signal<VisibleTo>({ kind: 'public' });
 
@@ -585,20 +599,23 @@ export class AddRecipeModalComponent {
     this.difficulty = imported.difficulty;
     this.tagsString = imported.tags.join(', ');
 
-    this.ingredients = imported.ingredients.map((i) => ({
-      name: i.name,
-      amount: i.amount,
-    }));
+    this.ingredients = imported.ingredients.map((i) => this.ingredientLine(i.name, i.amount));
 
-    this.steps = imported.steps.map((s) => ({
-      title: s.title || `Étape ${s.order}`,
-      instruction: s.instruction,
-      tip: s.tip || '',
-    }));
+    this.steps = imported.steps.map((s) =>
+      this.stepLine(s.title || `Étape ${s.order}`, s.instruction, s.tip || ''),
+    );
+  }
+
+  private ingredientLine(name: string, amount: string): IngredientLine {
+    return { id: this.nextLineId++, name, amount };
+  }
+
+  private stepLine(title: string, instruction: string, tip: string): StepLine {
+    return { id: this.nextLineId++, title, instruction, tip };
   }
 
   protected addIngredient(): void {
-    this.ingredients.push({ name: '', amount: '' });
+    this.ingredients.push(this.ingredientLine('', ''));
   }
 
   protected removeIngredient(index: number): void {
@@ -608,11 +625,7 @@ export class AddRecipeModalComponent {
   }
 
   protected addStep(): void {
-    this.steps.push({
-      title: `Étape ${this.steps.length + 1}`,
-      instruction: '',
-      tip: '',
-    });
+    this.steps.push(this.stepLine(`Étape ${this.steps.length + 1}`, '', ''));
   }
 
   protected removeStep(index: number): void {

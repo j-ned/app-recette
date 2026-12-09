@@ -800,3 +800,64 @@ describe('Fenêtre d’ajout — visible par', () => {
     });
   });
 });
+
+describe('Fenêtre d’ajout — lignes d’ingrédients et d’étapes', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  const openStudio = async () => {
+    const app = await openAccountApp('/recettes/nouvelle', aSessionBody(), [availability(false)]);
+    const dialog = within(app.view.getByRole('dialog', { name: STUDIO }));
+    const values = (placeholder: string) =>
+      dialog.getAllByPlaceholderText<HTMLInputElement>(placeholder).map((field) => field.value);
+    const fill = async (placeholder: string, texts: readonly string[]) => {
+      const fields = dialog.getAllByPlaceholderText(placeholder);
+      for (const [index, text] of texts.entries()) {
+        const field = fields[index];
+        if (!field) throw new Error(`Champ « ${placeholder} » n°${String(index + 1)} absent`);
+        await userEvent.clear(field);
+        await userEvent.type(field, text);
+      }
+      await app.settle();
+    };
+    const second = (elements: readonly HTMLElement[]): HTMLElement => {
+      const element = elements[1];
+      if (!element) throw new Error('Deuxième élément absent');
+      return element;
+    };
+    return { app, dialog, values, fill, second };
+  };
+
+  it('garde la saisie des autres lignes quand on supprime un ingrédient du milieu', async () => {
+    const { app, dialog, values, fill, second } = await openStudio();
+    await userEvent.click(dialog.getByRole('button', { name: '+ Ajouter ingrédient' }));
+    await app.settle();
+    await fill('Nom (ex: Poireaux)', ['Poireaux', 'Lardons', 'Crème']);
+    await fill('Quantité (ex: 3 pièces)', ['3', '200 g', '20 cl']);
+    const kept = dialog.getAllByPlaceholderText('Nom (ex: Poireaux)')[2];
+
+    await userEvent.click(second(dialog.getAllByTitle('Supprimer')));
+    await app.settle();
+
+    expect(values('Nom (ex: Poireaux)')).toEqual(['Poireaux', 'Crème']);
+    expect(values('Quantité (ex: 3 pièces)')).toEqual(['3', '20 cl']);
+    expect(dialog.getAllByPlaceholderText('Nom (ex: Poireaux)')[1]).toBe(kept);
+  });
+
+  it('garde la saisie des autres étapes quand on supprime une étape du milieu', async () => {
+    const { app, dialog, values, fill, second } = await openStudio();
+    await userEvent.click(dialog.getByRole('button', { name: '+ Ajouter une étape' }));
+    await userEvent.click(dialog.getByRole('button', { name: '+ Ajouter une étape' }));
+    await app.settle();
+    await fill('Instructions précises...', ['Émincer', 'Revenir', 'Enfourner']);
+    const kept = dialog.getAllByPlaceholderText('Instructions précises...')[2];
+
+    await userEvent.click(second(dialog.getAllByRole('button', { name: 'Supprimer' })));
+    await app.settle();
+
+    expect(values('Instructions précises...')).toEqual(['Émincer', 'Enfourner']);
+    expect(dialog.getAllByPlaceholderText('Instructions précises...')[1]).toBe(kept);
+  });
+});

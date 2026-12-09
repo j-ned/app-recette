@@ -41,6 +41,15 @@ const recipe = aRecipe({
   ],
 });
 
+const shorterRecipe = aRecipe({
+  id: 'r-2',
+  title: 'Vinaigrette',
+  steps: [
+    { order: 1, title: 'Mélanger', instruction: 'Fouettez l’huile et le vinaigre.' },
+    { order: 2, title: 'Assaisonner', instruction: 'Salez, poivrez.' },
+  ],
+});
+
 const openCookingMode = async () => {
   const { fixture } = await render(CookingModeComponent, {
     providers: [
@@ -88,8 +97,13 @@ const openCookingMode = async () => {
     return { dialog, inside: within(dialog) };
   };
 
-  const reopen = async () => {
-    recipes.startCookingMode(recipe);
+  const reopen = async (reopened = recipe) => {
+    recipes.startCookingMode(reopened);
+    await fixture.whenStable();
+  };
+
+  const quitPlayer = async () => {
+    await userEvent.click(view.getByRole('button', { name: '✕ Quitter le lecteur' }));
     await fixture.whenStable();
   };
 
@@ -104,6 +118,7 @@ const openCookingMode = async () => {
     reachLastStep,
     finishLastStep,
     reopen,
+    quitPlayer,
   };
 };
 
@@ -259,5 +274,39 @@ describe('CookingModeComponent — écran de fin', () => {
     const results = await axe.run(dialog, AXE_OPTIONS);
 
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe('CookingModeComponent — « Quitter le lecteur »', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('reprend à l’étape 1 quand une recette plus courte est ouverte après avoir quitté à la dernière étape', async () => {
+    const { recipes, episode, reachLastStep, quitPlayer, reopen } = await openCookingMode();
+    await reachLastStep();
+
+    await quitPlayer();
+    expect(recipes.cookingModeRecipe()).toBeNull();
+    await reopen(shorterRecipe);
+
+    expect(episode()).toBe('ÉPISODE 1 SUR 2');
+  });
+
+  it('arrête le minuteur et le remet à zéro quand on quitte le lecteur', async () => {
+    const { fixture, view, quitPlayer, reopen } = await openCookingMode();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await userEvent.click(view.getByRole('button', { name: 'Start' }));
+    await vi.advanceTimersByTimeAsync(3000);
+    await fixture.whenStable();
+    expect(view.getByText('00:03')).toBeTruthy();
+
+    await quitPlayer();
+
+    expect(vi.getTimerCount()).toBe(0);
+    await reopen();
+    expect(view.getByText('00:00')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 });

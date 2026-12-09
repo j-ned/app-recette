@@ -297,15 +297,23 @@ describe('CookingModeComponent — « Quitter le lecteur »', () => {
   it('arrête le minuteur et le remet à zéro quand on quitte le lecteur', async () => {
     const { fixture, view, quitPlayer, reopen } = await openCookingMode();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
     await userEvent.click(view.getByRole('button', { name: 'Start' }));
+    const timerIndex = setIntervalSpy.mock.calls.findIndex(([, delay]) => delay === 1000);
+    expect(timerIndex).toBeGreaterThanOrEqual(0);
+    const timer: unknown = setIntervalSpy.mock.results[timerIndex]?.value;
+    expect(timer).toBeDefined();
     await vi.advanceTimersByTimeAsync(3000);
     await fixture.whenStable();
     expect(view.getByText('00:03')).toBeTruthy();
 
     await quitPlayer();
 
-    expect(vi.getTimerCount()).toBe(0);
+    expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
     await reopen();
+    await vi.advanceTimersByTimeAsync(5000);
+    await fixture.whenStable();
     expect(view.getByText('00:00')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Start' })).toBeTruthy();
   });

@@ -2,7 +2,9 @@
 # Juge l'image de sauvegarde de bout en bout, devant un Postgres et un stockage S3 (MinIO) jetables :
 # une base témoin est sauvegardée, l'objet envoyé est chiffré, puis restauré dans une base vide dont
 # le contenu doit être identique. Une mauvaise phrase ne restaure rien, une restauration sans base
-# désignée non plus, et un dump en échec n'est jamais envoyé. Même script en CI et en local, après
+# désignée non plus, et un dump en échec n'est jamais envoyé. Seule une sauvegarde envoyée date le
+# dernier succès et remet le signal de vie ; la sonde du service `backup` de `deploy/compose.yaml`
+# rougit sans succès depuis plus d'un jour et une heure. Même script en CI et en local, après
 # `docker build -t recetteflix-backup:ci deploy/backup`.
 #   deploy/backup/check.sh [image]
 set -euo pipefail
@@ -11,18 +13,20 @@ IMAGE="${1:-recetteflix-backup:ci}"
 NETWORK=recetteflix-backup-ci
 DB=recetteflix-backup-db
 S3=recetteflix-backup-s3
+LOOP=recetteflix-backup-loop
 BUCKET=backups
+DEPLOY="$(cd "$(dirname "$0")/.." && pwd)"
 
 STUBS="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$DB" "$S3" >/dev/null 2>&1 || true
+  docker rm -f "$DB" "$S3" "$LOOP" >/dev/null 2>&1 || true
   docker network rm "$NETWORK" >/dev/null 2>&1 || true
   rm -rf "$STUBS"
 }
 trap cleanup EXIT
 cleanup
-mkdir -p "$STUBS/bin" "$STUBS/tmp"
+mkdir -p "$STUBS/bin" "$STUBS/tmp" "$STUBS/state"
 
 # La boucle nocturne, jouée sans Docker devant des outils factices : `pg_dump` échoue, le chiffrement
 # et l'envoi réussiraient. Un dump en échec ne doit ni partir vers le stockage ni être annoncé envoyé.
@@ -49,7 +53,7 @@ SH
 for tool in gpg curl; do
   stub "$tool" <<'SH'
 #!/bin/sh
-echo "$(basename "$0")" >>"$STUBS/calls"
+echo "$(basename "$0") $*" >>"$STUBS/calls"
 while [ $# -gt 0 ]; do
   if [ "$1" = --output ]; then : >"$2"; fi
   shift
@@ -57,12 +61,17 @@ done
 [ "$(basename "$0")" != curl ] || printf 200
 SH
 done
-loop_output="$(
+HEARTBEAT=http://surveillance.invalid/vie
+# Un tour de boucle devant les outils factices du moment.
+one_loop() {
+  rm -f "$STUBS/slept"
   STUBS="$STUBS" PATH="$STUBS/bin:$PATH" TMPDIR="$STUBS/tmp" DATABASE_URL=postgresql://injoignable/base \
     BACKUP_S3_ENDPOINT=http://stockage.invalid BACKUP_S3_BUCKET=backups BACKUP_S3_ACCESS_KEY=cle \
     BACKUP_S3_SECRET_KEY=secret BACKUP_PASSPHRASE='phrase de test' \
+    BACKUP_STATE_DIR="$STUBS/state" BACKUP_HEARTBEAT_URL="$HEARTBEAT" \
     sh "$(dirname "$0")/backup.sh" loop 2>&1 || true
-)"
+}
+loop_output="$(one_loop)"
 grep -q 'sauvegarde en échec' <<<"$loop_output" || {
   echo "échec du dump non journalisé par la boucle : $loop_output" >&2
   exit 1
@@ -71,7 +80,31 @@ grep -q 'sauvegarde en échec' <<<"$loop_output" || {
   echo "dump en échec annoncé comme envoyé : $loop_output" >&2
   exit 1
 }
-! grep -q curl "$STUBS/calls" 2>/dev/null || { echo "dump en échec envoyé au stockage" >&2; exit 1; }
+! grep -q curl "$STUBS/calls" 2>/dev/null || {
+  echo "dump en échec envoyé au stockage ou signalé vivant" >&2
+  exit 1
+}
+test ! -e "$STUBS/state/backup-last-success" || { echo "dump en échec daté comme un succès" >&2; exit 1; }
+test -s "$STUBS/state/backup-started" || { echo "démarrage de la boucle non daté" >&2; exit 1; }
+
+# Même boucle, dump réussi : la sauvegarde part, le succès est daté, le signal de vie est remis.
+stub pg_dump <<'SH'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = --file ]; then echo dump >"$2"; fi
+  shift
+done
+SH
+loop_output="$(one_loop)"
+grep -q 'sauvegarde envoyée' <<<"$loop_output" || {
+  echo "sauvegarde réussie non annoncée : $loop_output" >&2
+  exit 1
+}
+test -s "$STUBS/state/backup-last-success" || { echo "sauvegarde réussie non datée" >&2; exit 1; }
+grep -q "^curl .*$HEARTBEAT\$" "$STUBS/calls" || {
+  echo "signal de vie non remis après une sauvegarde réussie" >&2
+  exit 1
+}
 
 docker network create "$NETWORK" >/dev/null
 docker run -d --name "$DB" --network "$NETWORK" \
@@ -275,4 +308,36 @@ test "$(fingerprint source)" = "$(fingerprint asym_restored)" || {
   exit 1
 }
 
-echo "Image $IMAGE : dump en échec non envoyé, sauvegarde chiffrée sans données éphémères, restauration identique et atomique, refus d'une mauvaise phrase ou d'une base non désignée, chiffrement par clé publique indéchiffrable sans la clé privée vérifiés."
+# --- Sonde du service `backup`, telle que le compose la décrit, dans la boucle réelle ------------
+ENV_FILE="$STUBS/env"
+sed -E 's/^([A-Z0-9_]+)=$/\1=valeur/' "$DEPLOY/env.production.example" >"$ENV_FILE"
+# `config` garde l'échappement `$$` du compose : Docker le réduit à `$` au lancement, ici aussi.
+probe="$(docker compose --env-file "$ENV_FILE" -f "$DEPLOY/compose.yaml" config --format json |
+  jq -er '.services.backup.healthcheck.test | select(.[0] == "CMD-SHELL") | .[1] | gsub("\\$\\$"; "$")')" || {
+  echo "le service backup n'a pas de sonde CMD-SHELL" >&2
+  exit 1
+}
+docker run -d --name "$LOOP" --network "$NETWORK" \
+  --cap-drop ALL --security-opt no-new-privileges:true --memory 512m --pids-limit 64 \
+  -e DATABASE_URL="$(url_of source)" \
+  -e BACKUP_S3_ENDPOINT="http://$S3:9000" -e BACKUP_S3_BUCKET="$BUCKET" \
+  -e BACKUP_S3_ACCESS_KEY=backup-check -e BACKUP_S3_SECRET_KEY=backup-check-secret \
+  -e BACKUP_PASSPHRASE='phrase de test' "$IMAGE" loop >/dev/null
+healthy() { docker exec "$LOOP" sh -c "$probe" >/dev/null 2>&1; }
+stamp() { docker exec "$LOOP" sh -c "echo \$(( \$(date +%s) - $2 )) > /tmp/$1"; }
+started=0
+for _ in $(seq 1 30); do
+  if docker exec "$LOOP" test -s /tmp/backup-started; then started=1; break; fi
+  sleep 1
+done
+test "$started" = 1 || { docker logs "$LOOP" >&2; echo "la boucle de sauvegarde ne démarre pas" >&2; exit 1; }
+healthy || { echo "sonde rouge juste après le démarrage, avant la première sauvegarde due" >&2; exit 1; }
+stamp backup-started 90001
+! healthy || { echo "sonde verte sans aucune sauvegarde plus de 25 h après le démarrage" >&2; exit 1; }
+stamp backup-last-success 60
+healthy || { echo "sonde rouge après une sauvegarde réussie" >&2; exit 1; }
+stamp backup-started 0
+stamp backup-last-success 90001
+! healthy || { echo "sonde verte alors que le dernier succès date de plus de 25 h" >&2; exit 1; }
+
+echo "Image $IMAGE : dump en échec non envoyé, succès daté et signalé, sonde rouge sans succès depuis 25 h, sauvegarde chiffrée sans données éphémères, restauration identique et atomique, refus d'une mauvaise phrase ou d'une base non désignée, chiffrement par clé publique indéchiffrable sans la clé privée vérifiés."

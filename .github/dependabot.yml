@@ -1,0 +1,31 @@
+# Mises à jour proposées chaque semaine, regroupées pour ne pas noyer la revue : une PR pour les
+# correctifs et mineures de chaque écosystème, une PR par majeure. Les actions épinglées par SHA et
+# les images de base ne bougent que par ces PR.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      mineures-et-correctifs:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /deploy/backup
+    schedule:
+      interval: weekly
+      day: monday

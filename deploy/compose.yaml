@@ -130,7 +130,10 @@ services:
     networks:
       - dokploy-network
 
-  # Dump chiffré (gpg AES-256) envoyé chaque nuit à 3 h UTC dans un bucket R2 dédié.
+  # Dump chiffré (gpg) envoyé chaque nuit à BACKUP_HOUR_UTC (3 h UTC) dans un bucket R2 dédié. Un
+  # échec est journalisé et la boucle continue. Seule une sauvegarde envoyée date
+  # /tmp/backup-last-success et, si BACKUP_HEARTBEAT_URL est renseignée, remet un signal de vie au
+  # service de surveillance externe, qui alerte quand il n'en reçoit plus.
   backup:
     image: ${BACKUP_IMAGE:-ghcr.io/j-ned/recetteflix-backup:latest}
     pull_policy: ${PULL_POLICY:-always}
@@ -145,6 +148,19 @@ services:
       # clé n'est pas renseignée ; `backup.sh` refuse de démarrer sans l'une des deux.
       BACKUP_PUBLIC_KEY: ${BACKUP_PUBLIC_KEY:-}
       BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-3}
+      BACKUP_HEARTBEAT_URL: ${BACKUP_HEARTBEAT_URL:-}
+    # Rouge sans sauvegarde envoyée depuis plus d'un jour et une heure (90 000 s), compté depuis le
+    # démarrage tant qu'aucune n'a eu lieu. Un redéploiement remet ce compte à zéro : le signal de
+    # vie externe est la seule alerte qui survive aux redéploiements.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - '[ $$(( $$(date +%s) - $$(cat /tmp/backup-last-success 2>/dev/null || cat /tmp/backup-started 2>/dev/null || echo 0) )) -lt 90000 ]'
+      interval: 5m
+      timeout: 5s
+      retries: 1
+      start_period: 1m
     cap_drop:
       - ALL
     security_opt:

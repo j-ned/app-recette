@@ -162,6 +162,11 @@ déjà appliquée ne se défait pas ainsi, mais l'ancienne image tolère le sch�
   dump est chiffré pour une clé publique : le serveur ne détient rien qui le déchiffre (voir
   « Clé de chiffrement des sauvegardes » plus bas). Sans elle, `BACKUP_PASSPHRASE` chiffre et
   déchiffre (AES-256) ; le conteneur refuse de démarrer sans l'une des deux.
+  Un échec s'écrit dans ses journaux, la boucle continue. Sa sonde passe à `unhealthy` sans
+  sauvegarde envoyée depuis plus d'un jour et une heure, mais un redéploiement remet ce compte à
+  zéro : seule `BACKUP_HEARTBEAT_URL` (signal de vie remis après chaque sauvegarde envoyée, alerte
+  réglée à un jour + 1 h côté surveillance) prévient à coup sûr d'une sauvegarde manquée
+  (`deploy/backup/check.sh` l'éprouve en CI).
   - Sauvegarde immédiate : `docker exec <conteneur backup> backup.sh once`
   - Restauration dans une base **vide** :
     `docker exec <conteneur backup> backup.sh restore <objet> <url de la base vide>`.

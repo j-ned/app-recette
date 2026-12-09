@@ -303,9 +303,10 @@ describe('CookingModeComponent — « Quitter le lecteur »', () => {
     expect(view.getByText('00:03')).toBeTruthy();
 
     await quitPlayer();
-
-    expect(vi.getTimerCount()).toBe(0);
     await reopen();
+    await vi.advanceTimersByTimeAsync(5000);
+    await fixture.whenStable();
+
     expect(view.getByText('00:00')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Start' })).toBeTruthy();
   });

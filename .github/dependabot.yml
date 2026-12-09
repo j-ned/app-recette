@@ -29,3 +29,7 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # Node change de version majeure à la main, vers une LTS, avec la CI et `package.json` alignés.
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

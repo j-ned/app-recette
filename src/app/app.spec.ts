@@ -691,7 +691,7 @@ describe('App — écrans d’authentification pour un utilisateur connecté', (
     sessionStorage.clear();
   });
 
-  it.each(['/connexion', '/inscription', '/mot-de-passe-oublie'])(
+  it.each(['/connexion', '/connexion/second-facteur', '/inscription', '/mot-de-passe-oublie'])(
     'ramène un utilisateur connecté de %s au catalogue',
     async (url: string) => {
       const { router, view } = await startAppAt(url, aSessionBody());

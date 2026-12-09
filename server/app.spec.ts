@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { AppDeps } from './app.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
@@ -110,13 +110,15 @@ describe('API recettes', () => {
 
   it('masque le détail d’une erreur inattendue derrière un 500 générique', async () => {
     const store = createInMemoryStore();
-    const failingStore = {
-      ...store,
-      getAll: () => Promise.reject(new Error('connexion postgres://user:secret@host refusée')),
-    };
+    const failingRead = vi
+      .spyOn(store, 'page')
+      .mockImplementation(() =>
+        Promise.reject(new Error('connexion postgres://user:secret@host refusée')),
+      );
 
-    const res = await buildApp({ store: failingStore }).request('/api/recipes');
+    const res = await buildApp({ store }).request('/api/recipes');
 
+    expect(failingRead).toHaveBeenCalledOnce();
     expect(res.status).toBe(500);
     const text = await res.text();
     expect(text).not.toContain('secret');

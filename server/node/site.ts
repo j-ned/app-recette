@@ -1,7 +1,9 @@
 import { serveStatic } from '@hono/node-server/serve-static';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { timeout } from 'hono/timeout';
 import { CSP_REPORT_PATH } from '../csp-reports.js';
+import { problem } from '../problem.js';
 
 /**
  * Durée maximale d'une requête d'API. La réponse 504 libère le client, mais le travail en cours
@@ -62,6 +64,14 @@ const buildCache: MiddlewareHandler<SiteEnv> = async (c, next) => {
   c.res.headers.set('cache-control', HASHED_ASSET.test(c.req.path) ? IMMUTABLE : 'no-cache');
 };
 
+/** Même format d'erreur que le reste de l'API, et une trace : sans elle un délai dépassé reste invisible. */
+function apiTimedOut(c: Context<SiteEnv>): HTTPException {
+  console.error('Délai de requête d’API dépassé', { method: c.req.method, path: c.req.path });
+  return new HTTPException(504, {
+    res: problem(c, { title: 'Délai de réponse dépassé', status: 504 }),
+  });
+}
+
 const notFound = (c: Context<SiteEnv>) =>
   c.text('Introuvable', 404, { 'cache-control': 'no-cache' });
 
@@ -82,7 +92,7 @@ export function withStaticSite(api: FetchHandler, { root, connectSources }: Stat
       'content-security-policy': contentSecurityPolicy(connectSources),
     }),
   );
-  app.use('/api/*', timeout(API_REQUEST_TIMEOUT_MS));
+  app.use('/api/*', timeout(API_REQUEST_TIMEOUT_MS, apiTimedOut));
   app.all('/api', forward);
   app.all('/api/*', async (c) => {
     const res = await forward(c);

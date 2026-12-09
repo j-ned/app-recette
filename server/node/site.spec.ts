@@ -74,6 +74,7 @@ describe('site — API et photos', () => {
 describe('site — délai des requêtes d’API', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('répond 504 à une requête d’API qui dépasse le délai', async () => {
@@ -84,6 +85,29 @@ describe('site — délai des requêtes d’API', () => {
     await vi.advanceTimersByTimeAsync(API_REQUEST_TIMEOUT_MS);
 
     expect((await pending).status).toBe(504);
+  });
+
+  it('rend le 504 au format problem+json et journalise la route concernée', async () => {
+    vi.useFakeTimers();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stuck = new Hono().post('/api/lente', () => new Promise<Response>(() => undefined));
+    const pending = withStaticSite(stuck, { root, connectSources: [] }).request('/api/lente', {
+      method: 'POST',
+    });
+
+    await vi.advanceTimersByTimeAsync(API_REQUEST_TIMEOUT_MS);
+    const res = await pending;
+
+    expect(res.headers.get('content-type')).toContain('application/problem+json');
+    expect(await res.json()).toEqual({
+      type: 'about:blank',
+      title: 'Délai de réponse dépassé',
+      status: 504,
+    });
+    expect(logged).toHaveBeenCalledWith('Délai de requête d’API dépassé', {
+      method: 'POST',
+      path: '/api/lente',
+    });
   });
 
   it('borne le délai à trente secondes', () => {

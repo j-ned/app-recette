@@ -20,13 +20,13 @@ describe('ImportRecipeUseCase', () => {
   };
 
   const importFromUrl = vi.fn().mockReturnValue(of(mockRecipe));
-  const mockGateway: RecipeGateway = {
-    getAll: vi.fn(),
-    getById: vi.fn(),
-    create: vi.fn(),
-    delete: vi.fn(),
-    importFromUrl,
-  };
+  const mockGateway = new (class extends RecipeGateway {
+    override getAll = vi.fn();
+    override getById = vi.fn();
+    override create = vi.fn();
+    override delete = vi.fn();
+    override importFromUrl = importFromUrl;
+  })();
 
   const useCase = new ImportRecipeUseCase(mockGateway);
 

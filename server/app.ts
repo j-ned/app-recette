@@ -112,7 +112,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const CSP_REPORTS_PER_MINUTE = 30;
 
 const ImportUrlSchema = z.object({
-  url: z.url({ protocol: /^https?$/, message: 'URL http(s) attendue' }),
+  url: z.url({ protocol: /^https?$/, error: 'URL http(s) attendue' }),
 });
 
 /** Recettes lues et rendues par requête : le catalogue entier se suit de curseur en curseur. */

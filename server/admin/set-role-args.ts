@@ -11,7 +11,7 @@ const normalizedEmail = z.string().trim().toLowerCase().pipe(z.email());
 const SetRoleArgsSchema = z
   .object({ email: normalizedEmail, role: UserRoleSchema, confirm: normalizedEmail })
   .refine(({ email, confirm }) => email === confirm, {
-    message: 'doit reprendre exactement l’email de --email',
+    error: 'doit reprendre exactement l’email de --email',
     path: ['confirm'],
   });
 

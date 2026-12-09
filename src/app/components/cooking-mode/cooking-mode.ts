@@ -35,7 +35,7 @@ import { CookingCelebration } from '../../features/recipes/ui/cooking-celebratio
 
           <button
             type="button"
-            (click)="recipeService.exitCookingMode()"
+            (click)="finish()"
             class="flex items-center gap-2 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white px-4 py-2 rounded-lg border border-zinc-700 text-sm font-semibold transition-colors cursor-pointer"
           >
             <span>✕ Quitter le lecteur</span>

@@ -1,0 +1,35 @@
+name: Scan des images publiées
+
+# Une image saine le jour de sa publication cesse de l'être quand une faille est publiée sur sa
+# base : les images en production sont rescannées chaque semaine, sans attendre une fusion. Un échec
+# est notifié au propriétaire du dépôt ; le remède est une PR qui met à jour l'image de base ou la
+# dépendance, puis un déploiement.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scan-images
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Vulnérabilités critiques corrigibles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_IMAGE: ghcr.io/${{ github.repository_owner }}/recetteflix-app:latest
+      BACKUP_IMAGE: ghcr.io/${{ github.repository_owner }}/recetteflix-backup:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Paquets publics : tirés sans identifiant.
+      - name: Images en production
+        run: |
+          docker pull --quiet "$APP_IMAGE"
+          docker pull --quiet "$BACKUP_IMAGE"
+      - name: Scan
+        run: .github/scripts/scan-image.sh "$APP_IMAGE" "$BACKUP_IMAGE"

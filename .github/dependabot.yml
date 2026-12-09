@@ -26,6 +26,7 @@ updates:
     directories:
       - /
       - /deploy/backup
+      - /.github/scan
     schedule:
       interval: weekly
       day: monday

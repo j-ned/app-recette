@@ -830,6 +830,24 @@ describe('Fenêtre d’ajout — lignes d’ingrédients et d’étapes', () => 
     return { app, dialog, values, fill, second };
   };
 
+  it('garde Tab et Maj+Tab dans le Studio, en bouclant d’un bout à l’autre', async () => {
+    const { app } = await openStudio();
+    const studio = app.view.getByRole('dialog', { name: STUDIO });
+    const first = within(studio).getByRole('button', { name: 'Fermer' });
+    const last = within(studio)
+      .getAllByRole<HTMLButtonElement>('button')
+      .filter((button) => !button.disabled)
+      .at(-1);
+    if (!last || last === first) throw new Error('Un dernier bouton distinct attendu');
+
+    last.focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(first);
+
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(last);
+  });
+
   it('garde la saisie des autres lignes quand on supprime un ingrédient du milieu', async () => {
     const { app, dialog, values, fill, second } = await openStudio();
     await userEvent.click(dialog.getByRole('button', { name: '+ Ajouter ingrédient' }));

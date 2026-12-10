@@ -30,7 +30,7 @@ export class ModalSurface {
 
   constructor() {
     afterNextRender(() => {
-      this.initialFocus().focus();
+      this.initialFocus().focus({ preventScroll: true });
     });
     inject(DestroyRef).onDestroy(() => {
       if (this.opener instanceof HTMLElement && this.opener.isConnected) this.opener.focus();

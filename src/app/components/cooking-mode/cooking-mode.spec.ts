@@ -76,7 +76,7 @@ const openCookingMode = async () => {
   const cookingTitle = () => view.queryByRole('heading', { level: 2, name: recipe.title });
   const stepHeading = (name: string) => view.getByRole('heading', { level: 3, name });
   const episode = () => view.getByText(/ÉPISODE \d+ SUR \d+/).textContent.trim();
-  const celebrations = () => view.queryAllByRole('dialog');
+  const celebrations = () => view.queryAllByRole('dialog', { name: CELEBRATION });
 
   const nextStep = async () => {
     await userEvent.click(view.getByRole('button', { name: 'Étape suivante →' }));
@@ -317,5 +317,47 @@ describe('CookingModeComponent — « Quitter le lecteur »', () => {
     await fixture.whenStable();
     expect(view.getByText('00:00')).toBeTruthy();
     expect(view.getByRole('button', { name: 'Start' })).toBeTruthy();
+  });
+});
+
+describe('CookingModeComponent — lecteur modal au clavier et au lecteur d’écran', () => {
+  it('s’annonce comme une boîte de dialogue modale nommée par la recette', async () => {
+    const { view } = await openCookingMode();
+
+    const player = view.getByRole('dialog', { name: recipe.title });
+
+    expect(player.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('place le focus sur le titre de l’étape à l’ouverture', async () => {
+    const { stepHeading } = await openCookingMode();
+
+    expect(document.activeElement).toBe(stepHeading(FIRST_STEP));
+  });
+
+  it('garde Tab et Maj+Tab dans le lecteur, en bouclant d’un bout à l’autre', async () => {
+    const { view } = await openCookingMode();
+    const controls = within(view.getByRole('dialog', { name: recipe.title }))
+      .getAllByRole<HTMLButtonElement>('button')
+      .filter((button) => !button.disabled);
+    const first = controls.at(0);
+    const last = controls.at(-1);
+    if (!first || !last || first === last) throw new Error('Au moins deux boutons attendus');
+
+    last.focus();
+    await userEvent.tab();
+    expect(document.activeElement).toBe(first);
+
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('quitte le lecteur sur Échap', async () => {
+    const { fixture, cookingTitle } = await openCookingMode();
+
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+
+    expect(cookingTitle()).toBeNull();
   });
 });

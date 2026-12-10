@@ -4,7 +4,7 @@ import { eraseAccountData } from './account/account-erasure.js';
 import { createApp } from './app.js';
 import { createAuth } from './auth/auth.js';
 import { emailSenderFor } from './auth/email.js';
-import { createDatabase } from './db/client.js';
+import { createDatabase, pingDatabase } from './db/client.js';
 import { createDrizzleCommentStore } from './db/drizzle-comment-store.js';
 import { createDrizzleFavoriteStore } from './db/drizzle-favorite-store.js';
 import { createDrizzleGroupStore } from './db/drizzle-group-store.js';
@@ -122,6 +122,7 @@ export function composeApp({ env, fetch, clientIp, importWorkerPath }: ComposeOp
         ? forwardedClientIp
         : clientIp,
     securityLog: consoleSecurityLog,
+    ready: db ? () => pingDatabase(db) : () => Promise.resolve(),
     auth,
     photos,
   });

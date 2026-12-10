@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
 import * as schema from './schema.js';
@@ -39,4 +40,9 @@ export function createDatabase(
     console.error('PostgreSQL : connexion inactive perdue', { message: error.message });
   });
   return drizzle({ client: pool, schema });
+}
+
+/** Aller-retour minimal : rejette si aucune connexion n'aboutit. */
+export async function pingDatabase(db: PostgresDatabase): Promise<void> {
+  await db.execute(sql`select 1`);
 }

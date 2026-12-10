@@ -216,6 +216,8 @@ chiffrés par clé publique restent lisibles avec la clé privée.
 ## 6. Recette après déploiement
 
 - [ ] `GET https://<domaine>/api/health` → `{"status":"ok"}` ; `GET /api/recipes` → 200.
+- [ ] `GET https://<domaine>/api/health/ready` → 200 (la base répond) ; c'est l'adresse à donner à
+      la surveillance externe, `/api/health` restant la sonde de vie du conteneur.
 - [ ] `/connexion`, `/inscription` rechargées directement (deep link) → la page s'affiche.
 - [ ] Inscription → email reçu (Resend) → lien → session ouverte (cookie `__Secure-rf.session_token`,
       `HttpOnly`, `Secure`, `SameSite=Lax`).
@@ -262,5 +264,9 @@ chiffrés par clé publique restent lisibles avec la clé privée.
 - `pnpm check:server-bundle` construit le bundle et le démarre (`/api/health` → 200) ; le job CI
   `postgres` applique les migrations depuis zéro et éprouve transactions, verrous et purges sur un
   vrai Postgres 18.
+- Chaque réponse de l'API porte un en-tête `x-request-id`. Le journal d'accès est une ligne JSON par
+  réponse (`method`, `path` sans chaîne de requête, `status`, `durationMs`, `requestId`) et une
+  erreur non gérée reprend le même `requestId` : `docker logs … | grep <identifiant>` relie un
+  signalement à sa cause. Le 504 du délai d'API est journalisé sans identifiant.
 - Les photos publiques portent `cdn-cache-control: max-age=3600` (plafond du cache CDN).
 - Pas de SSR : l'app est servie en CSR.

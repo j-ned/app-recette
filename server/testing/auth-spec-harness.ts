@@ -102,6 +102,7 @@ export function buildAuthApp(
     clock: systemClock,
     clientIp: forwardedClientIp,
     securityLog: new RecordingSecurityLog(),
+    ready: () => Promise.resolve(),
     auth,
   });
   return { app, auth, emails, origin: config.origin };

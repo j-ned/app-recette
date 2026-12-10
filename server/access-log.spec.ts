@@ -1,30 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { redactAccessLogLine } from './access-log.js';
+import { redactedPath } from './access-log.js';
 import { buildTestApp } from './testing/test-app.js';
 
-describe('redactAccessLogLine', () => {
-  it('retire la chaîne de requête d’une ligne d’entrée', () => {
-    expect(redactAccessLogLine('<-- GET /api/admin/accounts?q=ana%40famille.example')).toBe(
-      '<-- GET /api/admin/accounts',
-    );
+describe('redactedPath', () => {
+  it('retire la chaîne de requête', () => {
+    expect(redactedPath('/api/admin/accounts?q=ana%40famille.example')).toBe('/api/admin/accounts');
   });
 
-  it('garde le statut et la durée d’une ligne de sortie', () => {
-    expect(redactAccessLogLine('--> GET /api/auth/verify-email?token=jeton-secret 302 12ms')).toBe(
-      '--> GET /api/auth/verify-email 302 12ms',
+  it('retire le jeton d’un lien de vérification', () => {
+    expect(redactedPath('/api/auth/verify-email?token=jeton-secret')).toBe(
+      '/api/auth/verify-email',
     );
   });
 
   it('masque le jeton porté par le chemin du lien de réinitialisation', () => {
-    expect(
-      redactAccessLogLine('<-- GET /api/auth/reset-password/jeton-secret?callbackURL=%2F'),
-    ).toBe('<-- GET /api/auth/reset-password/[masqué]');
+    expect(redactedPath('/api/auth/reset-password/jeton-secret?callbackURL=%2F')).toBe(
+      '/api/auth/reset-password/[masqué]',
+    );
   });
 
-  it('laisse intacte une ligne sans rien de sensible', () => {
-    expect(redactAccessLogLine('--> POST /api/auth/reset-password 200 3ms')).toBe(
-      '--> POST /api/auth/reset-password 200 3ms',
-    );
+  it('laisse intact un chemin sans rien de sensible', () => {
+    expect(redactedPath('/api/auth/reset-password')).toBe('/api/auth/reset-password');
   });
 });
 

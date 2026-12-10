@@ -1330,6 +1330,9 @@ describe('migrations', () => {
        ORDER BY c.conname`,
     );
     expect(rows).toEqual([
+      expect.objectContaining({ conname: 'recipes_calories_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_category_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_difficulty_check', contype: 'c' }),
       {
         conname: 'recipes_group_author_membership_fk',
         contype: 'f',
@@ -1340,12 +1343,16 @@ describe('migrations', () => {
         foreign_columns: '{group_id,user_id}',
       },
       expect.objectContaining({ conname: 'recipes_group_visibility_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_lists_check', contype: 'c' }),
       expect.objectContaining({
         conname: 'recipes_owner_id_users_id_fk',
         contype: 'f',
         foreign_table: 'users',
       }),
       expect.objectContaining({ conname: 'recipes_restricted_owner_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_servings_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_times_check', contype: 'c' }),
+      expect.objectContaining({ conname: 'recipes_title_check', contype: 'c' }),
       expect.objectContaining({ conname: 'recipes_visibility_check', contype: 'c' }),
     ]);
   });

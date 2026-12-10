@@ -4,15 +4,20 @@ import { HttpMessagesGateway } from './infra/http-messages.gateway';
 import ConversationPage from './ui/conversation-page';
 import ConversationsPage from './ui/conversations-page';
 import NewConversationPage from './ui/new-conversation-page';
+import { pageTitle } from '../../core/routing/page-title';
 
 export const messagesRoutes: Routes = [
   {
     path: '',
     providers: [{ provide: MessagesGateway, useClass: HttpMessagesGateway }],
     children: [
-      { path: '', component: ConversationsPage },
-      { path: 'ecrire/:memberId', component: NewConversationPage },
-      { path: ':id', component: ConversationPage },
+      { path: '', title: pageTitle('Messages'), component: ConversationsPage },
+      {
+        path: 'ecrire/:memberId',
+        title: pageTitle('Nouveau message'),
+        component: NewConversationPage,
+      },
+      { path: ':id', title: pageTitle('Conversation'), component: ConversationPage },
     ],
   },
 ];

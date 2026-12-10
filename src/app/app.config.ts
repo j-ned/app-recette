@@ -5,8 +5,13 @@ import {
   provideBrowserGlobalErrorListeners,
 } from '@angular/core';
 import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
-import { provideRouter, withComponentInputBinding } from '@angular/router';
+import {
+  provideRouter,
+  withComponentInputBinding,
+  withNavigationErrorHandler,
+} from '@angular/router';
 import { routes } from './app.routes';
+import { reloadOnMissingChunk } from './core/routing/missing-chunk-reload';
 import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway';
 import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
 import { AuthGateway } from './features/auth/domain/auth.gateway';
@@ -35,7 +40,11 @@ import { HttpUnreadMessagesGateway } from './features/messages/infra/http-unread
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
-    provideRouter(routes, withComponentInputBinding()),
+    provideRouter(
+      routes,
+      withComponentInputBinding(),
+      withNavigationErrorHandler(reloadOnMissingChunk),
+    ),
     // FetchBackend refuse le suivi de progression d'un envoi : la barre de dépôt de photo l'exige.
     provideHttpClient(withInterceptors([sessionExpiredInterceptor]), withXhr()),
     { provide: RecipeGateway, useClass: HttpRecipeGateway },

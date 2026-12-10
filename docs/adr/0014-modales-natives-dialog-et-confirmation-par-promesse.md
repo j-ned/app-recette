@@ -71,6 +71,19 @@ Promise<boolean>` (root), consommée par `ConfirmDialog` posé une fois dans `ap
 - Retour arrière : revert du commit ; aucune donnée ni migration touchée. Revenir aux boîtes
   natives impose de retirer la règle `no-alert`.
 
+## Complément du 2026-12-10 — la fiche recette reste hors top layer
+
+La fiche recette n'est pas portée sur `<dialog>` : c'est un écran long, depuis lequel on vote,
+commente et met en favori, et le point 4 ferait passer tous ces toasts sous le `::backdrop`,
+invisibles et non annoncés tant que la fiche est ouverte. Elle garde son `div fixed z-50` et
+reçoit la directive `ModalSurface` (`[appModalSurface]`) : `role="dialog"`, `aria-modal`, nom par
+`aria-labelledby`, focus initial explicite, bouclage Tab/Maj+Tab, retour du focus à l'ouvreur.
+
+Limite acceptée : le fond n'est pas inerte pour le navigateur (un pointeur peut encore y
+défiler, un lecteur d'écran qui ignore `aria-modal` peut en sortir). `ModalSurface` est réservée
+aux écrans qui doivent laisser les toasts au premier plan ; toute autre modale reste sur
+`dialog[appModalDialog]`.
+
 ## Alternatives considered
 
 - **Modale maison en `div role="dialog"`** (focus trap + `inert` posé à la main sur les frères de

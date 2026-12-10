@@ -952,3 +952,64 @@ describe('RecipeDetailModalComponent — score « Recommandé » après un vote'
     expect(catalogue()).toEqual([{ ...GRATIN, rating: rated(80, 5) }, LASAGNES]);
   });
 });
+
+describe('RecipeDetailModalComponent — fiche modale au clavier et au lecteur d’écran', () => {
+  const TITLE = 'Gratin de la maison';
+  const focused = (): Element | null => document.activeElement;
+
+  it('s’annonce comme une boîte de dialogue modale nommée par la recette', async () => {
+    const { view } = await openDetailOf(false);
+
+    const fiche = view.getByRole('dialog', { name: TITLE });
+
+    expect(fiche.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('place le focus sur le titre de la recette à l’ouverture', async () => {
+    const { view } = await openDetailOf(false);
+
+    expect(focused()).toBe(view.getByRole('heading', { level: 2, name: TITLE }));
+  });
+
+  it('garde Tab et Maj+Tab dans la fiche, en bouclant d’un bout à l’autre', async () => {
+    const { view } = await openDetailOf(false);
+    const controls = within(view.getByRole('dialog', { name: TITLE }))
+      .getAllByRole('button')
+      .filter((button) => !button.hasAttribute('disabled'));
+    const first = controls.at(0);
+    const last = controls.at(-1);
+    assert(first && last && first !== last, 'au moins deux boutons attendus dans la fiche');
+
+    last.focus();
+    await userEvent.tab();
+    expect(focused()).toBe(first);
+
+    await userEvent.tab({ shift: true });
+    expect(focused()).toBe(last);
+  });
+
+  it('rend le focus à l’élément qui a ouvert la fiche quand elle se ferme', async () => {
+    const { view, fixture, httpMock } = await openDetailOf(false);
+    await userEvent.click(view.getByRole('button', { name: 'Fermer' }));
+    await fixture.whenStable();
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+
+    TestBed.inject(RecipeService).openRecipeDetail(aRecipe({ id: 'r-1', title: TITLE }));
+    (
+      await vi.waitFor(() => {
+        TestBed.tick();
+        return httpMock.expectOne(isVotesRead);
+      })
+    ).flush(aTally());
+    await answerComments(httpMock);
+    await fixture.whenStable();
+    expect(focused()).toBe(view.getByRole('heading', { level: 2, name: TITLE }));
+    await userEvent.click(view.getByRole('button', { name: 'Fermer' }));
+    await fixture.whenStable();
+
+    expect(focused()).toBe(opener);
+    opener.remove();
+  });
+});

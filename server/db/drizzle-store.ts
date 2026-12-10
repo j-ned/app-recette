@@ -73,7 +73,6 @@ const recipeReadColumns = {
   difficulty: recipes.difficulty,
   tags: recipes.tags,
   caloriesPerServing: recipes.caloriesPerServing,
-  isFavorite: recipes.isFavorite,
   ingredients: recipes.ingredients,
   steps: recipes.steps,
   createdAt: recipes.createdAt,

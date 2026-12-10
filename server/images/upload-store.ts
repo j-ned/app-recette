@@ -44,6 +44,9 @@ export interface UploadStore {
   countPending(ownerId: UserId, now: Date): Promise<number>;
   /** Supprime au plus `limit` envois en attente expirés ; rend le nombre supprimé. */
   purgeExpiredPending(now: Date, limit: number): Promise<number>;
+  /** L'envoi de ce membre, quel que soit son état ; `null` s'il n'en possède pas de tel. */
+  findOwned(ownerId: UserId, id: UploadId): Promise<StoredUpload | null>;
+  /** Tout l'inventaire du membre : réservé à l'effacement de compte. */
   listOwnedBy(ownerId: UserId): Promise<readonly StoredUpload[]>;
   remove(id: UploadId): Promise<void>;
 }
@@ -94,6 +97,11 @@ export function createInMemoryUploadStore(): UploadStore {
         .map((upload) => upload.id);
       without(new Set(expired));
       return Promise.resolve(expired.length);
+    },
+
+    findOwned(ownerId, id) {
+      const upload = byId.get(id);
+      return Promise.resolve(upload?.ownerId === ownerId ? { ...upload } : null);
     },
 
     listOwnedBy(ownerId) {

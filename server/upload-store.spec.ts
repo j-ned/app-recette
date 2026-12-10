@@ -177,6 +177,27 @@ describe.each(Object.entries(harnesses))('UploadStore — %s', (_name, makeHarne
     ]);
   });
 
+  describe('lecture d’un envoi du membre', () => {
+    it('rend l’envoi du membre par son identifiant, tel qu’enregistré', async () => {
+      const stored = await uploads.create(aNewUpload({ id: anUploadId(1), ownerId: ana }));
+      await uploads.create(aNewUpload({ id: anUploadId(2), ownerId: ana }));
+
+      expect(await uploads.findOwned(ana, anUploadId(1))).toEqual(stored);
+    });
+
+    it('ne rend pas l’envoi d’un autre membre', async () => {
+      await uploads.create(aNewUpload({ id: anUploadId(1), ownerId: bob }));
+
+      expect(await uploads.findOwned(ana, anUploadId(1))).toBeNull();
+    });
+
+    it('ne rend rien pour un identifiant inconnu', async () => {
+      await uploads.create(aNewUpload({ id: anUploadId(1), ownerId: ana }));
+
+      expect(await uploads.findOwned(ana, anUploadId(9))).toBeNull();
+    });
+  });
+
   it('supprime un envoi, sans erreur s’il n’existe plus', async () => {
     await uploads.create(aNewUpload({ id: anUploadId(1), ownerId: ana }));
     await uploads.create(aNewUpload({ id: anUploadId(2), ownerId: ana }));

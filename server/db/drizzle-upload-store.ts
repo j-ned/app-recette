@@ -53,6 +53,15 @@ export function createDrizzleUploadStore(db: AppDatabase): UploadStore {
       return purged.length;
     },
 
+    async findOwned(ownerId, id) {
+      const [row] = await db
+        .select()
+        .from(uploads)
+        .where(and(eq(uploads.id, id), eq(uploads.ownerId, ownerId)))
+        .limit(1);
+      return row ? toStoredUpload(row) : null;
+    },
+
     async listOwnedBy(ownerId) {
       const rows = await db.select().from(uploads).where(eq(uploads.ownerId, ownerId));
       return rows.map(toStoredUpload);

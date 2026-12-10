@@ -92,7 +92,7 @@ function storeWithFailingWrite() {
   };
 }
 
-type FailingInventoryRead = 'listOwnedBy' | 'remove';
+type FailingInventoryRead = 'findOwned' | 'remove';
 
 const INVENTORY_OUTAGE_MESSAGE = 'Panne simulée de l’inventaire, base db-secret.internal';
 
@@ -110,7 +110,9 @@ function inventoryWithFailure() {
     claim: (claim) => healthy.claim(claim),
     countPending: (ownerId, now) => healthy.countPending(ownerId, now),
     purgeExpiredPending: (now, limit) => healthy.purgeExpiredPending(now, limit),
-    listOwnedBy: (ownerId) => (failing === 'listOwnedBy' ? outage() : healthy.listOwnedBy(ownerId)),
+    findOwned: (ownerId, id) =>
+      failing === 'findOwned' ? outage() : healthy.findOwned(ownerId, id),
+    listOwnedBy: (ownerId) => healthy.listOwnedBy(ownerId),
     remove: (id) => (failing === 'remove' ? outage() : healthy.remove(id)),
   };
   return {
@@ -561,8 +563,8 @@ describe('Photo d’une recette remplacée ou supprimée', () => {
 
   describe('quand l’inventaire tombe en panne après l’écriture réussie', () => {
     it.each([
-      { ecriture: 'le remplacement', panne: 'listOwnedBy', objetRestant: true },
-      { ecriture: 'la suppression', panne: 'listOwnedBy', objetRestant: true },
+      { ecriture: 'le remplacement', panne: 'findOwned', objetRestant: true },
+      { ecriture: 'la suppression', panne: 'findOwned', objetRestant: true },
       { ecriture: 'le remplacement', panne: 'remove', objetRestant: false },
       { ecriture: 'la suppression', panne: 'remove', objetRestant: false },
     ] as const)(

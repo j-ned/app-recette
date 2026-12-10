@@ -89,7 +89,7 @@ export const recipes = pgTable(
   ],
 );
 
-export type RecipeRow = Omit<typeof recipes.$inferSelect, 'matchPercentage'>;
+export type RecipeRow = Omit<typeof recipes.$inferSelect, 'matchPercentage' | 'isFavorite'>;
 export type NewRecipeRow = typeof recipes.$inferInsert;
 
 /** Une ligne par clé (budget + IP) : la fenêtre courante et son compteur. */

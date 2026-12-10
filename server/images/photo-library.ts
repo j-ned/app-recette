@@ -148,7 +148,7 @@ export function createPhotoLibrary({
     id: UploadId,
   ): Promise<AttachResult> => {
     const now = new Date(clock.now());
-    const ticket = (await uploads.listOwnedBy(ownerId)).find((upload) => upload.id === id);
+    const ticket = await uploads.findOwned(ownerId, id);
     if (
       ticket?.purpose !== purpose ||
       ticket.status !== 'pending' ||
@@ -184,17 +184,17 @@ export function createPhotoLibrary({
   };
 
   const isInventoried = async (ownerId: UserId, id: UploadId) =>
-    (await uploads.listOwnedBy(ownerId)).some((upload) => upload.id === id);
+    (await uploads.findOwned(ownerId, id)) !== null;
 
   /** Ligne définitive du membre pour cette photo ; `undefined` s'il ne la possède pas. */
-  const ownedUpload = async (ownerId: UserId, photo: HostedPhoto) =>
-    (await uploads.listOwnedBy(ownerId)).find(
-      (upload) =>
-        upload.id === photo.id &&
-        upload.purpose === photo.purpose &&
-        upload.contentType === photo.contentType &&
-        upload.status === 'attached',
-    );
+  const ownedUpload = async (ownerId: UserId, photo: HostedPhoto) => {
+    const upload = await uploads.findOwned(ownerId, photo.id);
+    return upload?.purpose === photo.purpose &&
+      upload.contentType === photo.contentType &&
+      upload.status === 'attached'
+      ? upload
+      : undefined;
+  };
 
   const release = async ({ id, key }: AttachedPhoto) => {
     await storage.delete(key);

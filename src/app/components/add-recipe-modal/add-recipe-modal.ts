@@ -1,34 +1,51 @@
-import { Component, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import * as z from 'zod';
-import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
-import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
-import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
-import type { VisibleTo } from '../../core/models/recipe-visibility.model';
-import { ActivatedRoute, Router } from '@angular/router';
-import { RecipeService } from '../../core/services/recipe.service';
+import { Component, computed, inject, signal } from '@angular/core';
 import {
-  NewRecipeRequestSchema,
-  RecipeCategory,
-  RecipeDifficulty,
-} from '../../core/models/recipe.model';
+  type FieldState,
+  type ReadonlyFieldTree,
+  FormField,
+  FormRoot,
+  type ValidationError,
+  form,
+  validateTree,
+} from '@angular/forms/signals';
+import { ActivatedRoute, Router } from '@angular/router';
+import * as z from 'zod';
+import { RecipeService } from '../../core/services/recipe.service';
+import { focusFirstInvalidField } from '../../features/auth/ui/auth-form-rules';
+import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
+import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
+import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
+import {
+  type DraftTarget,
+  type StudioDraft,
+  draftFromImport,
+  draftIssues,
+  emptyStudioDraft,
+  parseDraft,
+} from './studio-draft';
 
-interface IngredientLine {
-  readonly id: number;
-  name: string;
-  amount: string;
-}
+const firstError = (field: FieldState<unknown>): string | null =>
+  field.errors()[0]?.message ?? null;
 
-interface StepLine {
-  readonly id: number;
-  title: string;
-  instruction: string;
-  tip: string;
+const shownError = (field: FieldState<unknown>): string | null =>
+  field.touched() ? firstError(field) : null;
+
+function fieldAt(tree: ReadonlyFieldTree<StudioDraft>, target: DraftTarget) {
+  switch (target.kind) {
+    case 'form':
+      return tree;
+    case 'field':
+      return tree[target.name];
+    case 'ingredient':
+      return tree.ingredients[target.line]?.[target.column] ?? tree.ingredients;
+    case 'step':
+      return tree.steps[target.line]?.[target.column] ?? tree.steps;
+  }
 }
 
 @Component({
   selector: 'app-add-recipe-modal',
-  imports: [FormsModule, ModalSurface, PhotoUploadField, VisibleToField],
+  imports: [FormRoot, FormField, ModalSurface, PhotoUploadField, VisibleToField],
   template: `
     <div
       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
@@ -93,14 +110,14 @@ interface StepLine {
               #importField
               id="add-recipe-importUrl"
               type="url"
-              [(ngModel)]="importUrl"
+              [formField]="importForm.url"
               placeholder="Ex: https://www.marmiton.org/recettes/recette_..."
               class="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-500 text-xs sm:text-sm focus:outline-none focus:border-red-500"
             />
             <button
               type="button"
               (click)="importFromUrl()"
-              [disabled]="isImporting() || !importUrl.trim()"
+              [disabled]="!canImport()"
               class="bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold px-4 py-2 rounded-lg text-xs sm:text-sm shadow-md transition-transform hover:scale-105 active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
               @if (isImporting()) {
@@ -128,13 +145,14 @@ interface StepLine {
         </div>
 
         <!-- Formulaire -->
-        <form (ngSubmit)="submitRecipe()" class="p-6 space-y-6">
-          @if (errorMessage()) {
+        <form [formRoot]="studio" class="p-6 space-y-6">
+          @if (refused() && studio().invalid()) {
             <div
+              role="alert"
               class="p-3 bg-red-950/80 border border-red-800 rounded-lg text-red-200 text-sm flex items-center gap-2"
             >
-              <span>⚠️</span>
-              <span>{{ errorMessage() }}</span>
+              <span aria-hidden="true">⚠️</span>
+              <span>Corrigez les champs signalés avant de publier.</span>
             </div>
           }
 
@@ -150,13 +168,17 @@ interface StepLine {
               </label>
               <input
                 type="text"
-                [(ngModel)]="title"
+                [formField]="studio.title"
+                [attr.aria-invalid]="errors().title !== null"
+                [attr.aria-describedby]="errors().title === null ? null : 'add-recipe-title-error'"
+                aria-required="true"
                 id="add-recipe-title"
-                name="title"
                 placeholder="Ex: Tarte aux poireaux et aux lardons"
                 class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
-                required
               />
+              @if (errors().title; as message) {
+                <p id="add-recipe-title-error" class="mt-1 text-xs text-red-300">{{ message }}</p>
+              }
             </div>
 
             <div>
@@ -167,14 +189,22 @@ interface StepLine {
                 Synopsis accrocheur (description) *
               </label>
               <textarea
-                [(ngModel)]="synopsis"
+                [formField]="studio.synopsis"
+                [attr.aria-invalid]="errors().synopsis !== null"
+                [attr.aria-describedby]="
+                  errors().synopsis === null ? null : 'add-recipe-synopsis-error'
+                "
+                aria-required="true"
                 id="add-recipe-synopsis"
-                name="synopsis"
                 rows="2"
                 placeholder="Racontez votre plat en quelques lignes savoureuses..."
                 class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
-                required
               ></textarea>
+              @if (errors().synopsis; as message) {
+                <p id="add-recipe-synopsis-error" class="mt-1 text-xs text-red-300">
+                  {{ message }}
+                </p>
+              }
             </div>
 
             <app-photo-upload-field
@@ -194,20 +224,28 @@ interface StepLine {
               </label>
               <input
                 type="url"
-                [(ngModel)]="imageUrl"
+                [formField]="studio.imageUrl"
+                [attr.aria-invalid]="errors().imageUrl !== null"
+                [attr.aria-describedby]="
+                  errors().imageUrl === null ? null : 'add-recipe-imageUrl-error'
+                "
+                aria-required="true"
                 id="add-recipe-imageUrl"
-                name="imageUrl"
                 placeholder="https://..."
                 class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500"
-                required
               />
+              @if (errors().imageUrl; as message) {
+                <p id="add-recipe-imageUrl-error" class="mt-1 text-xs text-red-300">
+                  {{ message }}
+                </p>
+              }
 
               <!-- Aperçu image si présente -->
-              @if (imageUrl && imageUrl !== uploadedPhotoUrl()) {
+              @if (previewUrl(); as preview) {
                 <div
                   class="mt-2 relative w-32 h-20 rounded-lg overflow-hidden border border-zinc-700 bg-zinc-950"
                 >
-                  <img [src]="imageUrl" alt="Aperçu" class="w-full h-full object-cover" />
+                  <img [src]="preview" alt="Aperçu" class="w-full h-full object-cover" />
                   <span
                     class="absolute bottom-1 right-1 bg-black/70 text-[9px] px-1 rounded text-zinc-300"
                     >Image</span
@@ -221,7 +259,7 @@ interface StepLine {
                 @for (preset of imagePresets; track preset.label) {
                   <button
                     type="button"
-                    (click)="imageUrl = preset.url"
+                    (click)="useImage(preset.url)"
                     class="text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 px-2 py-0.5 rounded cursor-pointer transition-colors"
                   >
                     {{ preset.label }}
@@ -245,9 +283,8 @@ interface StepLine {
                   >Catégorie *</label
                 >
                 <select
-                  [(ngModel)]="category"
+                  [formField]="studio.category"
                   id="add-recipe-category"
-                  name="category"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                 >
                   @for (cat of categories; track cat) {
@@ -263,9 +300,8 @@ interface StepLine {
                   >Difficulté *</label
                 >
                 <select
-                  [(ngModel)]="difficulty"
+                  [formField]="studio.difficulty"
                   id="add-recipe-difficulty"
-                  name="difficulty"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                 >
                   <option value="Facile">Facile</option>
@@ -282,12 +318,19 @@ interface StepLine {
                 >
                 <input
                   type="number"
-                  [(ngModel)]="prepTimeMinutes"
+                  [formField]="studio.prepTimeMinutes"
+                  [attr.aria-invalid]="errors().prepTimeMinutes !== null"
+                  [attr.aria-describedby]="
+                    errors().prepTimeMinutes === null ? null : 'add-recipe-prepTimeMinutes-error'
+                  "
                   id="add-recipe-prepTimeMinutes"
-                  name="prepTimeMinutes"
-                  min="0"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                 />
+                @if (errors().prepTimeMinutes; as message) {
+                  <p id="add-recipe-prepTimeMinutes-error" class="mt-1 text-xs text-red-300">
+                    {{ message }}
+                  </p>
+                }
               </div>
 
               <div>
@@ -298,12 +341,19 @@ interface StepLine {
                 >
                 <input
                   type="number"
-                  [(ngModel)]="cookTimeMinutes"
+                  [formField]="studio.cookTimeMinutes"
+                  [attr.aria-invalid]="errors().cookTimeMinutes !== null"
+                  [attr.aria-describedby]="
+                    errors().cookTimeMinutes === null ? null : 'add-recipe-cookTimeMinutes-error'
+                  "
                   id="add-recipe-cookTimeMinutes"
-                  name="cookTimeMinutes"
-                  min="0"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                 />
+                @if (errors().cookTimeMinutes; as message) {
+                  <p id="add-recipe-cookTimeMinutes-error" class="mt-1 text-xs text-red-300">
+                    {{ message }}
+                  </p>
+                }
               </div>
             </div>
 
@@ -316,12 +366,19 @@ interface StepLine {
                 >
                 <input
                   type="number"
-                  [(ngModel)]="servings"
+                  [formField]="studio.servings"
+                  [attr.aria-invalid]="errors().servings !== null"
+                  [attr.aria-describedby]="
+                    errors().servings === null ? null : 'add-recipe-servings-error'
+                  "
                   id="add-recipe-servings"
-                  name="servings"
-                  min="1"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-red-500 text-sm"
                 />
+                @if (errors().servings; as message) {
+                  <p id="add-recipe-servings-error" class="mt-1 text-xs text-red-300">
+                    {{ message }}
+                  </p>
+                }
               </div>
 
               <div>
@@ -332,12 +389,20 @@ interface StepLine {
                 >
                 <input
                   type="text"
-                  [(ngModel)]="tagsString"
+                  [formField]="studio.tagsString"
+                  [attr.aria-invalid]="errors().tagsString !== null"
+                  [attr.aria-describedby]="
+                    errors().tagsString === null ? null : 'add-recipe-tagsString-error'
+                  "
                   id="add-recipe-tagsString"
-                  name="tagsString"
                   placeholder="Ex: Épicé, Tarte, Familial"
                   class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-white placeholder-zinc-600 focus:outline-none focus:border-red-500 text-sm"
                 />
+                @if (errors().tagsString; as message) {
+                  <p id="add-recipe-tagsString-error" class="mt-1 text-xs text-red-300">
+                    {{ message }}
+                  </p>
+                }
               </div>
             </div>
           </div>
@@ -346,7 +411,7 @@ interface StepLine {
           <div class="space-y-3 pt-4 border-t border-zinc-800">
             <div class="flex items-center justify-between">
               <h3 class="text-sm font-bold text-red-500 uppercase tracking-widest">
-                3. Ingrédients ({{ ingredients.length }})
+                3. Ingrédients ({{ studio.ingredients.length }})
               </h3>
               <button
                 type="button"
@@ -357,24 +422,28 @@ interface StepLine {
               </button>
             </div>
 
+            @if (listErrors().ingredients; as message) {
+              <p class="text-xs text-red-300">{{ message }}</p>
+            }
+
             <div class="space-y-2">
-              @for (ing of ingredients; track ing.id; let i = $index) {
+              @for (ing of studio.ingredients; track ing; let i = $index) {
                 <div class="flex items-center gap-2">
                   <input
                     type="text"
-                    [(ngModel)]="ing.name"
-                    [name]="'ing_name_' + ing.id"
+                    [formField]="ing.name"
+                    aria-label="Nom de l’ingrédient"
                     placeholder="Nom (ex: Poireaux)"
                     class="flex-2 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-red-500"
                   />
                   <input
                     type="text"
-                    [(ngModel)]="ing.amount"
-                    [name]="'ing_amount_' + ing.id"
+                    [formField]="ing.amount"
+                    aria-label="Quantité"
                     placeholder="Quantité (ex: 3 pièces)"
                     class="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-red-500"
                   />
-                  @if (ingredients.length > 1) {
+                  @if (studio.ingredients.length > 1) {
                     <button
                       type="button"
                       (click)="removeIngredient(i)"
@@ -385,6 +454,9 @@ interface StepLine {
                     </button>
                   }
                 </div>
+                @if (lineError(ing.name(), ing.amount()); as message) {
+                  <p class="text-xs text-red-300">{{ message }}</p>
+                }
               }
             </div>
           </div>
@@ -393,7 +465,7 @@ interface StepLine {
           <div class="space-y-3 pt-4 border-t border-zinc-800">
             <div class="flex items-center justify-between">
               <h3 class="text-sm font-bold text-red-500 uppercase tracking-widest">
-                4. Les Étapes / Épisodes ({{ steps.length }})
+                4. Les Étapes / Épisodes ({{ studio.steps.length }})
               </h3>
               <button
                 type="button"
@@ -404,12 +476,16 @@ interface StepLine {
               </button>
             </div>
 
+            @if (listErrors().steps; as message) {
+              <p class="text-xs text-red-300">{{ message }}</p>
+            }
+
             <div class="space-y-4">
-              @for (step of steps; track step.id; let i = $index) {
+              @for (step of studio.steps; track step; let i = $index) {
                 <div class="p-3 bg-zinc-950/70 border border-zinc-800 rounded-xl space-y-2">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-zinc-400">Étape {{ i + 1 }}</span>
-                    @if (steps.length > 1) {
+                    @if (studio.steps.length > 1) {
                       <button
                         type="button"
                         (click)="removeStep(i)"
@@ -422,35 +498,40 @@ interface StepLine {
 
                   <input
                     type="text"
-                    [(ngModel)]="step.title"
-                    [name]="'step_title_' + step.id"
+                    [formField]="step.title"
+                    aria-label="Titre de l’étape"
                     placeholder="Titre de l'étape"
                     class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-red-500"
                   />
 
                   <textarea
-                    [(ngModel)]="step.instruction"
-                    [name]="'step_inst_' + step.id"
+                    [formField]="step.instruction"
+                    aria-label="Instructions"
                     rows="2"
                     placeholder="Instructions précises..."
                     class="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-white text-xs focus:outline-none focus:border-red-500"
-                    required
                   ></textarea>
 
                   <input
                     type="text"
-                    [(ngModel)]="step.tip"
-                    [name]="'step_tip_' + step.id"
+                    [formField]="step.tip"
+                    aria-label="Astuce du Chef"
                     placeholder="Astuce du Chef (optionnel)"
                     class="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg px-3 py-1 text-amber-300/90 text-xs focus:outline-none focus:border-amber-500 placeholder-zinc-600"
                   />
+                  @if (lineError(step.title(), step.instruction(), step.tip()); as message) {
+                    <p class="text-xs text-red-300">{{ message }}</p>
+                  }
                 </div>
               }
             </div>
           </div>
 
           <div class="pt-4 border-t border-zinc-800">
-            <app-visible-to-field [(value)]="visibleTo" [proposedGroupId]="proposedGroupId" />
+            <app-visible-to-field
+              [formField]="studio.visibleTo"
+              [proposedGroupId]="proposedGroupId"
+            />
           </div>
 
           <!-- Footer actions -->
@@ -464,10 +545,10 @@ interface StepLine {
             </button>
             <button
               type="submit"
-              [disabled]="isSubmitting()"
+              [disabled]="studio().submitting()"
               class="px-6 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-sm shadow-lg shadow-red-600/30 transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer"
             >
-              {{ isSubmitting() ? 'Enregistrement...' : 'Publier sur RecetteFlix' }}
+              {{ studio().submitting() ? 'Enregistrement...' : 'Publier sur RecetteFlix' }}
             </button>
           </div>
         </form>
@@ -487,37 +568,60 @@ export class AddRecipeModalComponent {
       : ['/'];
   protected readonly categories = this.recipeService.categories;
 
-  // URL import
-  protected importUrl = '';
-  protected readonly isImporting = signal<boolean>(false);
+  protected readonly isImporting = signal(false);
+  private readonly importDraft = signal({ url: '' });
+  protected readonly importForm = form(this.importDraft);
+  protected readonly canImport = computed(
+    () => !this.isImporting() && this.importDraft().url.trim().length > 0,
+  );
 
-  protected title = '';
-  protected synopsis = '';
-  protected imageUrl =
-    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
-  protected category: RecipeCategory = 'Tendances';
-  protected difficulty: RecipeDifficulty = 'Facile';
-  // `null` quand le champ number est vidé (NumberValueAccessor) : Zod le rejette à la soumission.
-  protected prepTimeMinutes: number | null = 15;
-  protected cookTimeMinutes: number | null = 20;
-  protected servings: number | null = 4;
-  protected tagsString = 'Maison, Gourmand';
+  private readonly draft = signal<StudioDraft>(emptyStudioDraft());
+  /** Une publication a été refusée : les erreurs de liste et le rappel s'affichent. */
+  protected readonly refused = signal(false);
+  protected readonly studio = form(
+    this.draft,
+    (path) => {
+      validateTree(path, ({ value, fieldTreeOf }) => {
+        const tree = fieldTreeOf(path);
+        return draftIssues(value()).map(({ target, message }) => ({
+          kind: 'recipe',
+          message,
+          fieldTree: fieldAt(tree, target),
+        }));
+      });
+    },
+    {
+      submission: {
+        action: () => this.publish(),
+        onInvalid: (tree) => {
+          this.refused.set(true);
+          focusFirstInvalidField(tree);
+        },
+      },
+    },
+  );
 
-  // Chaque ligne garde son identifiant : sans lui, supprimer une ligne du milieu recycle les champs des suivantes.
-  private nextLineId = 0;
-
-  protected ingredients: IngredientLine[] = [
-    this.ingredientLine('', ''),
-    this.ingredientLine('', ''),
-  ];
-
-  protected steps: StepLine[] = [this.stepLine('Préparation', '', '')];
-
-  protected readonly visibleTo = signal<VisibleTo>({ kind: 'public' });
+  protected readonly errors = computed(() => ({
+    title: shownError(this.studio.title()),
+    synopsis: shownError(this.studio.synopsis()),
+    imageUrl: shownError(this.studio.imageUrl()),
+    prepTimeMinutes: shownError(this.studio.prepTimeMinutes()),
+    cookTimeMinutes: shownError(this.studio.cookTimeMinutes()),
+    servings: shownError(this.studio.servings()),
+    tagsString: shownError(this.studio.tagsString()),
+  }));
+  protected readonly listErrors = computed(() => ({
+    ingredients: this.refused() ? firstError(this.studio.ingredients()) : null,
+    steps: this.refused() ? firstError(this.studio.steps()) : null,
+  }));
+  protected readonly lineError = (...fields: readonly FieldState<string>[]): string | null =>
+    fields.map(shownError).find((message) => message !== null) ?? null;
 
   protected readonly uploadedPhotoUrl = signal<string | null>(null);
-  protected readonly errorMessage = signal<string | null>(null);
-  protected readonly isSubmitting = signal<boolean>(false);
+  protected readonly previewUrl = computed(() => {
+    const { imageUrl } = this.draft();
+    return imageUrl && imageUrl !== this.uploadedPhotoUrl() ? imageUrl : null;
+  });
 
   protected readonly imagePresets = [
     {
@@ -542,127 +646,71 @@ export class AddRecipeModalComponent {
     },
   ];
 
+  protected useImage(url: string): void {
+    this.studio.imageUrl().value.set(url);
+  }
+
   protected usePhoto(publicUrl: string): void {
-    this.imageUrl = publicUrl;
+    this.useImage(publicUrl);
     this.uploadedPhotoUrl.set(publicUrl);
   }
 
   protected forgetPhoto(): void {
-    if (this.imageUrl === this.uploadedPhotoUrl()) this.imageUrl = '';
+    if (this.draft().imageUrl === this.uploadedPhotoUrl()) this.useImage('');
     this.uploadedPhotoUrl.set(null);
   }
 
   protected loadMarmitonSample(): void {
-    this.importUrl =
-      'https://www.marmiton.org/recettes/recette_tarte-aux-poireaux-et-aux-lardons_12850.aspx';
+    this.importDraft.set({
+      url: 'https://www.marmiton.org/recettes/recette_tarte-aux-poireaux-et-aux-lardons_12850.aspx',
+    });
     void this.importFromUrl();
   }
 
   protected async importFromUrl(): Promise<void> {
-    if (!this.importUrl.trim()) return;
+    const url = this.importDraft().url.trim();
+    if (!url) return;
 
     this.isImporting.set(true);
-    this.errorMessage.set(null);
-
-    const imported = await this.recipeService.importRecipeFromUrl(this.importUrl.trim());
+    const imported = await this.recipeService.importRecipeFromUrl(url);
     this.isImporting.set(false);
     if (imported === null) return;
 
-    this.title = imported.title;
-    this.synopsis = imported.synopsis;
-    this.category = imported.category;
-    this.imageUrl = imported.imageUrl;
-    this.prepTimeMinutes = imported.prepTimeMinutes;
-    this.cookTimeMinutes = imported.cookTimeMinutes;
-    this.servings = imported.servings;
-    this.difficulty = imported.difficulty;
-    this.tagsString = imported.tags.join(', ');
-
-    this.ingredients = imported.ingredients.map((i) => this.ingredientLine(i.name, i.amount));
-
-    this.steps = imported.steps.map((s) =>
-      this.stepLine(s.title || `Étape ${s.order}`, s.instruction, s.tip || ''),
-    );
-  }
-
-  private ingredientLine(name: string, amount: string): IngredientLine {
-    return { id: this.nextLineId++, name, amount };
-  }
-
-  private stepLine(title: string, instruction: string, tip: string): StepLine {
-    return { id: this.nextLineId++, title, instruction, tip };
+    this.refused.set(false);
+    this.studio().reset(draftFromImport(imported, this.draft().visibleTo));
   }
 
   protected addIngredient(): void {
-    this.ingredients.push(this.ingredientLine('', ''));
+    this.studio.ingredients().value.update((lines) => [...lines, { name: '', amount: '' }]);
   }
 
   protected removeIngredient(index: number): void {
-    if (this.ingredients.length > 1) {
-      this.ingredients.splice(index, 1);
-    }
+    this.studio
+      .ingredients()
+      .value.update((lines) => (lines.length > 1 ? lines.filter((_, at) => at !== index) : lines));
   }
 
   protected addStep(): void {
-    this.steps.push(this.stepLine(`Étape ${this.steps.length + 1}`, '', ''));
+    this.studio
+      .steps()
+      .value.update((lines) => [
+        ...lines,
+        { title: `Étape ${String(lines.length + 1)}`, instruction: '', tip: '' },
+      ]);
   }
 
   protected removeStep(index: number): void {
-    if (this.steps.length > 1) {
-      this.steps.splice(index, 1);
-    }
+    this.studio
+      .steps()
+      .value.update((lines) => (lines.length > 1 ? lines.filter((_, at) => at !== index) : lines));
   }
 
-  protected async submitRecipe(): Promise<void> {
-    this.errorMessage.set(null);
-
-    const validIngredients = this.ingredients
-      .map((i) => ({ name: i.name.trim(), amount: i.amount.trim() }))
-      .filter((i) => i.name.length > 0 && i.amount.length > 0);
-
-    const validSteps = this.steps
-      .map((s, index) => ({
-        order: index + 1,
-        title: s.title.trim() || `Étape ${index + 1}`,
-        instruction: s.instruction.trim(),
-        tip: s.tip.trim() || undefined,
-      }))
-      .filter((s) => s.instruction.length > 0);
-
-    const tags = this.tagsString
-      .split(',')
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0);
-
-    const inputData = {
-      title: this.title.trim(),
-      synopsis: this.synopsis.trim(),
-      category: this.category,
-      imageUrl: this.imageUrl.trim(),
-      prepTimeMinutes: this.prepTimeMinutes,
-      cookTimeMinutes: this.cookTimeMinutes,
-      servings: this.servings,
-      difficulty: this.difficulty,
-      tags,
-      ingredients: validIngredients,
-      steps: validSteps,
-      visibleTo: this.visibleTo(),
-    };
-
-    const parsed = NewRecipeRequestSchema.safeParse(inputData);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      this.errorMessage.set(
-        issue ? `${issue.path.join('.')}: ${issue.message}` : 'Formulaire invalide',
-      );
-      return;
-    }
-
-    this.isSubmitting.set(true);
-    const created = await this.recipeService.createRecipe(parsed.data);
-    this.isSubmitting.set(false);
-    if (created === null) return;
-    await this.close();
+  private async publish(): Promise<ValidationError | undefined> {
+    const parsed = parseDraft(this.draft());
+    if (!parsed.ok) return { kind: 'recipe', message: 'Formulaire invalide' };
+    const created = await this.recipeService.createRecipe(parsed.request);
+    if (created !== null) await this.close();
+    return undefined;
   }
 
   protected onBackdropClick(event: MouseEvent): void {

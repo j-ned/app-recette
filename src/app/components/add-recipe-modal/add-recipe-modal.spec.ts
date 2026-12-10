@@ -878,4 +878,92 @@ describe('Fenêtre d’ajout — lignes d’ingrédients et d’étapes', () => 
     expect(values('Instructions précises...')).toEqual(['Émincer', 'Enfourner']);
     expect(dialog.getAllByPlaceholderText('Instructions précises...')[1]).toBe(kept);
   });
+
+  describe('validation', () => {
+    const PUBLISH = 'Publier sur RecetteFlix';
+    const TITLE = 'Titre de la recette *';
+    const SYNOPSIS = 'Synopsis accrocheur (description) *';
+    const TITLE_TOO_SHORT = 'Le titre doit comporter au moins 2 caractères';
+
+    const describedBy = (field: HTMLElement): string =>
+      (field.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent.trim() ?? '')
+        .join(' ');
+
+    it('signale chaque champ fautif sous son champ, n’envoie rien et place le focus sur le premier', async () => {
+      const { app, dialog } = await openStudio();
+
+      await userEvent.click(dialog.getByRole('button', { name: PUBLISH }));
+      await app.settle();
+
+      const title = dialog.getByLabelText(TITLE);
+      const synopsis = dialog.getByLabelText(SYNOPSIS);
+      expect(title.getAttribute('aria-invalid')).toBe('true');
+      expect(describedBy(title)).toBe(TITLE_TOO_SHORT);
+      expect(describedBy(synopsis)).toBe('Le synopsis doit comporter au moins 5 caractères');
+      expect(dialog.getByText('Au moins un ingrédient requis')).toBeTruthy();
+      expect(dialog.getByText('Au moins une étape requise')).toBeTruthy();
+      expect(dialog.getByRole('alert').textContent).toContain(
+        'Corrigez les champs signalés avant de publier.',
+      );
+      expect(document.activeElement).toBe(title);
+      app.httpMock.expectNone(CREATE);
+    });
+
+    it('ne signale aucun champ avant la première tentative de publication', async () => {
+      const { dialog } = await openStudio();
+
+      expect(dialog.getByLabelText(TITLE).getAttribute('aria-invalid')).toBe('false');
+      expect(dialog.queryByText(TITLE_TOO_SHORT)).toBeNull();
+      expect(dialog.queryByRole('alert')).toBeNull();
+    });
+
+    it('retire l’erreur d’un champ dès qu’il est corrigé', async () => {
+      const { app, dialog } = await openStudio();
+      await userEvent.click(dialog.getByRole('button', { name: PUBLISH }));
+      await app.settle();
+
+      await userEvent.type(dialog.getByLabelText(TITLE), 'Tarte aux poireaux');
+      await app.settle();
+
+      expect(dialog.getByLabelText(TITLE).getAttribute('aria-invalid')).toBe('false');
+      expect(dialog.queryByText(TITLE_TOO_SHORT)).toBeNull();
+    });
+
+    it('signale une durée vidée sur son champ', async () => {
+      const { app, dialog } = await openStudio();
+      const prep = dialog.getByLabelText('Préparation (min)');
+      await userEvent.clear(prep);
+
+      await userEvent.click(dialog.getByRole('button', { name: PUBLISH }));
+      await app.settle();
+
+      expect(describedBy(prep)).toBe('Indiquez un nombre.');
+    });
+
+    it('publie la recette saisie une fois les champs corrigés', async () => {
+      const { app, dialog, fill } = await openStudio();
+      await userEvent.click(dialog.getByRole('button', { name: PUBLISH }));
+      await app.settle();
+      await userEvent.type(dialog.getByLabelText(TITLE), 'Tarte aux poireaux');
+      await userEvent.type(dialog.getByLabelText(SYNOPSIS), 'Un classique du dimanche.');
+      await fill('Nom (ex: Poireaux)', ['Poireaux']);
+      await fill('Quantité (ex: 3 pièces)', ['3']);
+      await fill('Instructions précises...', ['Émincer les poireaux.']);
+
+      await userEvent.click(dialog.getByRole('button', { name: PUBLISH }));
+      await app.settle();
+
+      const sent: unknown = app.httpMock.expectOne(CREATE).request.body;
+      expect(sent).toMatchObject({
+        title: 'Tarte aux poireaux',
+        synopsis: 'Un classique du dimanche.',
+        prepTimeMinutes: 15,
+        ingredients: [{ name: 'Poireaux', amount: '3' }],
+        steps: [{ order: 1, title: 'Préparation', instruction: 'Émincer les poireaux.' }],
+        visibleTo: { kind: 'public' },
+      });
+    });
+  });
 });

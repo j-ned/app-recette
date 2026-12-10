@@ -8,6 +8,7 @@ import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-dele
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
+import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { RatingBadge } from '../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../shared/ui/visibility-label';
@@ -26,6 +27,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
     RecipeFeedback,
     RecipeModeration,
     RecipeVisibilityPanel,
+    ModalSurface,
     SimilarRecipes,
     VisibilityBadge,
   ],
@@ -40,6 +42,9 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
       >
         <!-- Modal Card -->
         <div
+          appModalSurface
+          [initialFocus]="title"
+          [attr.aria-labelledby]="titleId"
           class="relative w-full max-w-4xl bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-2xl my-6 sm:my-10 text-white animate-scaleUp"
         >
           <!-- Bouton Fermer Netflix rond en haut à droite -->
@@ -73,6 +78,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                 {{ r.category }}
               </span>
               <h2
+                #title
                 [id]="titleId"
                 tabindex="-1"
                 class="text-2xl sm:text-4xl font-black text-white leading-tight drop-shadow-lg focus:outline-none"

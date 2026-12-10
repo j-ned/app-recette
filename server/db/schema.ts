@@ -80,6 +80,21 @@ export const recipes = pgTable(
       'recipes_restricted_owner_check',
       sql`${t.visibility} = 'public' OR ${t.ownerId} IS NOT NULL`,
     ),
+    // Mêmes listes que `RecipeCategorySchema` et `RecipeDifficultySchema` : en ajouter une valeur
+    // demande une migration, `recipe-constraints.spec.ts` le rappelle.
+    check(
+      'recipes_category_check',
+      sql`${t.category} IN ('Tendances', 'Express (<20m)', 'Classiques & Terroir', 'Saveurs du Monde', 'Desserts & Douceurs', 'Végétarien')`,
+    ),
+    check('recipes_difficulty_check', sql`${t.difficulty} IN ('Facile', 'Moyen', 'Difficile')`),
+    check('recipes_times_check', sql`${t.prepTimeMinutes} >= 0 AND ${t.cookTimeMinutes} >= 0`),
+    check('recipes_servings_check', sql`${t.servings} > 0`),
+    check('recipes_calories_check', sql`${t.caloriesPerServing} > 0`),
+    check('recipes_title_check', sql`char_length(${t.title}) <= 120`),
+    check(
+      'recipes_lists_check',
+      sql`jsonb_typeof(${t.tags}) = 'array' AND jsonb_typeof(${t.ingredients}) = 'array' AND jsonb_typeof(${t.steps}) = 'array'`,
+    ),
     // Sans cascade : retirer l'adhésion d'une autrice sans privatiser ses recettes échoue au lieu de fuiter.
     foreignKey({
       name: 'recipes_group_author_membership_fk',
@@ -100,7 +115,10 @@ export const rateLimits = pgTable(
     windowStart: bigint('window_start', { mode: 'number' }).notNull(),
     count: integer('count').notNull(),
   },
-  (t) => [index('rate_limits_window_start_idx').on(t.windowStart)],
+  (t) => [
+    index('rate_limits_window_start_idx').on(t.windowStart),
+    check('rate_limits_count_check', sql`${t.count} >= 1`),
+  ],
 );
 
 const timestamps = {

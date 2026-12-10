@@ -3,14 +3,17 @@ import CatalogPage from './features/recipes/ui/catalog-page';
 import { requireSession } from './features/auth/require-session.guard';
 import { requireAnonymous } from './features/auth/require-anonymous.guard';
 import { requireAdmin } from './features/auth/require-admin.guard';
+import { HOME_TITLE, pageTitle } from './core/routing/page-title';
 
 export const routes: Routes = [
   {
     path: '',
+    title: HOME_TITLE,
     component: CatalogPage,
     children: [
       {
         path: 'recettes/nouvelle',
+        title: pageTitle('Créer une recette'),
         canActivate: [requireSession],
         loadComponent: () =>
           import('./components/add-recipe-modal/add-recipe-modal').then(
@@ -21,48 +24,58 @@ export const routes: Routes = [
   },
   {
     path: 'connexion',
+    title: pageTitle('Connexion'),
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/sign-in-page'),
   },
   {
     path: 'connexion/second-facteur',
+    title: pageTitle('Vérification en deux étapes'),
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/second-factor-page'),
   },
   {
     path: 'inscription',
+    title: pageTitle('Inscription'),
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/sign-up-page'),
   },
   {
     path: 'mot-de-passe-oublie',
+    title: pageTitle('Mot de passe oublié'),
     canActivate: [requireAnonymous],
     loadComponent: () => import('./features/auth/ui/forgot-password-page'),
   },
   {
     path: 'reinitialiser-mot-de-passe',
+    title: pageTitle('Nouveau mot de passe'),
     loadComponent: () => import('./features/auth/ui/reset-password-page'),
   },
   {
     path: 'compte',
+    title: pageTitle('Mon compte'),
     canActivate: [requireSession],
     loadComponent: () => import('./features/account/ui/account-page'),
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'informations' },
       {
         path: 'informations',
+        title: pageTitle('Mes informations'),
         loadComponent: () => import('./features/account/ui/profile-info-page'),
       },
       {
         path: 'securite',
+        title: pageTitle('Sécurité du compte'),
         loadComponent: () => import('./features/account/ui/security-page'),
       },
       {
         path: 'recettes',
+        title: pageTitle('Mes recettes'),
         loadComponent: () => import('./features/account/ui/my-recipes-page'),
       },
       {
         path: 'favoris',
+        title: pageTitle('Mes favoris'),
         loadComponent: () => import('./features/account/ui/my-favorites-page'),
       },
     ],
@@ -84,6 +97,7 @@ export const routes: Routes = [
   },
   {
     path: 'invitation',
+    title: pageTitle('Invitation'),
     loadComponent: () => import('./features/groups/ui/invitation-page'),
   },
   { path: '**', redirectTo: '' },

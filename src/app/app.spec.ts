@@ -685,6 +685,32 @@ describe('App — un visiteur qui crée son carnet de famille', () => {
   });
 });
 
+describe('App — titre du document', () => {
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ['/', 'RecetteFlix | Les recettes de votre famille, au même endroit'],
+    ['/connexion', 'Connexion | RecetteFlix'],
+    ['/inscription', 'Inscription | RecetteFlix'],
+  ])('nomme le document à l’arrivée sur %s', async (url, title) => {
+    await startAppAt(url);
+
+    expect(document.title).toBe(title);
+  });
+
+  it('remet le titre de l’accueil en revenant d’une autre page', async () => {
+    const { router, settle } = await startAppAt('/connexion');
+
+    await router.navigateByUrl('/');
+    await settle();
+
+    expect(document.title).toBe('RecetteFlix | Les recettes de votre famille, au même endroit');
+  });
+});
+
 describe('App — écrans d’authentification pour un utilisateur connecté', () => {
   afterEach(() => {
     localStorage.clear();

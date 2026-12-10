@@ -3,7 +3,6 @@ import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
-import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import {
@@ -15,7 +14,7 @@ import {
 } from '../src/app/core/models/recipe.model.js';
 import type { VisibleTo } from '../src/app/core/models/recipe-visibility.model.js';
 import { MergeFavoritesSchema } from '../src/app/core/models/favorite.model.js';
-import { redactAccessLogLine } from './access-log.js';
+import { accessLog } from './access-log.js';
 import { accountRoutes } from './account/account-routes.js';
 import { adminRoutes } from './admin/admin-routes.js';
 import { authRoutes } from './auth/auth-routes.js';
@@ -48,6 +47,7 @@ import { ImportFailure } from './importer.js';
 import { invalidCursor } from './pagination/invalid-cursor.js';
 import { decodeCursor, encodeCursor } from './pagination/keyset-cursor.js';
 import { problem } from './problem.js';
+import { assignRequestId, requestIdOf } from './request-id.js';
 import {
   RATE_LIMIT_WINDOWS,
   rateLimit,
@@ -79,6 +79,8 @@ export interface AppDeps {
   readonly groups: GroupStore;
   readonly messages: MessageStore;
   readonly securityLog: SecurityLog;
+  /** Rejette quand la base ne répond pas. */
+  readonly ready: () => Promise<void>;
   /** Absent : R2 n'est pas configuré, l'envoi de photo est indisponible. */
   readonly photos?: PhotoLibrary | undefined;
 }
@@ -189,14 +191,8 @@ export function createApp(deps: AppDeps) {
   const corsForAllowedOrigins: MiddlewareHandler = (c, next) =>
     origins.includes(c.req.header('origin') ?? '') ? corsWithCredentials(c, next) : next();
 
-  // Résolu à chaque ligne : `logger()` figerait le `console.log` présent à la construction de l'app.
-  app.use(
-    '*',
-    logger((line) => {
-      // eslint-disable-next-line no-console -- guardrail-allow: même sortie que le `logger()` par défaut ; `info` est réservé au journal de sécurité JSON.
-      console.log(redactAccessLogLine(line));
-    }),
-  );
+  app.use('*', assignRequestId);
+  app.use('*', accessLog(deps.clock));
   app.use('*', secureHeaders());
   app.use('*', corsForAllowedOrigins);
   app.use('/api/*', csrf({ origin: origins }));
@@ -223,7 +219,22 @@ export function createApp(deps: AppDeps) {
   };
   app.use('/api/*', accountWriteLimit);
 
+  // Sonde de vie du conteneur : elle ne dépend de rien, sinon une base coupée le ferait redémarrer.
   app.get('/api/health', (c) => c.json({ status: 'ok' }));
+
+  // Sonde de disponibilité, pour la surveillance externe.
+  app.get('/api/health/ready', async (c) => {
+    try {
+      await deps.ready();
+    } catch (error) {
+      console.error('Base de données injoignable', {
+        requestId: requestIdOf(c),
+        error: loggable(error),
+      });
+      return problem(c, { title: 'Base de données injoignable', status: 503 });
+    }
+    return c.json({ status: 'ok' });
+  });
 
   // Sans session ni origine vérifiable : le débit par visiteur borne ce qu'un tiers écrit au journal.
   app.post(CSP_REPORT_PATH, limit('csp-report', CSP_REPORTS_PER_MINUTE), async (c) => {
@@ -473,6 +484,7 @@ export function createApp(deps: AppDeps) {
     console.error('Erreur non gérée', {
       method: c.req.method,
       path: c.req.path,
+      requestId: requestIdOf(c),
       error: loggable(error),
     });
     return problem(c, { title: 'Erreur interne', status: 500 });

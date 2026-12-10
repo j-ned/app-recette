@@ -138,6 +138,7 @@ describe('Journal des erreurs non gérées', () => {
           {
             method: 'POST',
             path: conversationMessagesPath(conversation),
+            requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
             error: {
               name: 'DrizzleQueryError',
               query: INSERT_MESSAGE_SQL,
@@ -164,6 +165,7 @@ describe('Journal des erreurs non gérées', () => {
           {
             method: 'POST',
             path: conversationMessagesPath(conversation),
+            requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
             error: {
               name: 'DrizzleQueryError',
               query: INSERT_MESSAGE_SQL,
@@ -249,6 +251,7 @@ describe('Journal des erreurs non gérées', () => {
               {
                 method: 'POST',
                 path: conversationMessagesPath(conversation),
+                requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
                 error: expected,
               },
             ],

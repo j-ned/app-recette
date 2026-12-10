@@ -43,8 +43,10 @@ const privatelyServed = {
   cdnCacheControl: null,
 };
 
+// L'identifiant de requête est tiré au hasard à chaque réponse : il ne distingue pas les deux cas.
+const PER_RESPONSE = new Set(['cache-control', 'x-request-id']);
 const headersBesidesCache = (res: Response) =>
-  [...res.headers.entries()].filter(([name]) => name !== 'cache-control');
+  [...res.headers.entries()].filter(([name]) => !PER_RESPONSE.has(name));
 
 const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer());
 

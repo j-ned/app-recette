@@ -271,6 +271,7 @@ describe('Journaux d’authentification — Postgres (Better Auth réel)', () =>
           {
             method: 'POST',
             path: '/api/auth/update-user',
+            requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
             error: {
               name: 'DrizzleQueryError',
               query: expect.stringMatching(
@@ -335,6 +336,7 @@ describe('Journaux d’authentification — Postgres (Better Auth réel)', () =>
           {
             method: 'POST',
             path: '/api/auth/delete-user',
+            requestId: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown,
             error: {
               name: 'DrizzleQueryError',
               query: 'delete from "favorites" where "favorites"."user_id" = $1',

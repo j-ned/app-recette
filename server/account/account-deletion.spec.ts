@@ -191,6 +191,7 @@ function assemble(
     clock: systemClock,
     clientIp: forwardedClientIp,
     securityLog,
+    ready: () => Promise.resolve(),
     auth,
     photos: ports.photos,
   });

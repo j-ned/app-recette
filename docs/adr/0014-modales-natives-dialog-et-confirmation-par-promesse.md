@@ -81,8 +81,9 @@ reçoit la directive `ModalSurface` (`[appModalSurface]`) : `role="dialog"`, `ar
 
 Limite acceptée : le fond n'est pas inerte pour le navigateur (un pointeur peut encore y
 défiler, un lecteur d'écran qui ignore `aria-modal` peut en sortir). `ModalSurface` est réservée
-aux écrans qui doivent laisser les toasts au premier plan ; toute autre modale reste sur
-`dialog[appModalDialog]`.
+aux trois écrans hérités en `div fixed z-50` : la fiche, le Studio (page routée qui envoie des
+photos) et le mode cuisine (plein écran qui héberge déjà le `<dialog>` de fin). Toute nouvelle
+modale reste sur `dialog[appModalDialog]`.
 
 ## Alternatives considered
 

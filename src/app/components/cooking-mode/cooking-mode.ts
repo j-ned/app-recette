@@ -10,14 +10,20 @@ import {
 } from '@angular/core';
 import { RecipeService } from '../../core/services/recipe.service';
 import { RecipeStep } from '../../core/models/recipe.model';
+import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { CookingCelebration } from '../../features/recipes/ui/cooking-celebration';
 
 @Component({
   selector: 'app-cooking-mode',
-  imports: [CookingCelebration],
+  imports: [CookingCelebration, ModalSurface],
   template: `
     @if (recipeService.cookingModeRecipe(); as r) {
       <div
+        appModalSurface
+        [initialFocus]="stepHeading"
+        aria-labelledby="cooking-mode-title"
+        tabindex="-1"
+        (keydown.escape)="quitOnEscape($event)"
         class="fixed inset-0 z-50 bg-black text-white flex flex-col justify-between p-4 sm:p-8 md:p-12 select-none animate-fadeIn"
       >
         <!-- Top bar : Titre et bouton Quitter -->
@@ -28,7 +34,10 @@ import { CookingCelebration } from '../../features/recipes/ui/cooking-celebratio
               MODE CUISINE EN DIRECT
             </span>
             <span class="text-zinc-400">•</span>
-            <h2 class="text-base sm:text-xl font-bold text-zinc-100 line-clamp-1">
+            <h2
+              id="cooking-mode-title"
+              class="text-base sm:text-xl font-bold text-zinc-100 line-clamp-1"
+            >
               {{ r.title }}
             </h2>
           </div>
@@ -199,6 +208,12 @@ export class CookingModeComponent {
   protected finish(): void {
     this.backToFirstStep();
     this.recipeService.exitCookingMode();
+  }
+
+  /** L'écran de fin est un <dialog> : son Échap passe par sa propre fermeture. */
+  protected quitOnEscape(event: Event): void {
+    if (event.target instanceof Element && event.target.closest('dialog') !== null) return;
+    this.finish();
   }
 
   protected restart(): void {

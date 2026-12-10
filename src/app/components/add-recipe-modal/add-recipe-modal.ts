@@ -1,15 +1,7 @@
-import {
-  Component,
-  DOCUMENT,
-  DestroyRef,
-  ElementRef,
-  afterNextRender,
-  inject,
-  signal,
-  viewChild,
-} from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import * as z from 'zod';
+import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { PhotoUploadField } from '../../features/uploads/ui/photo-upload-field';
 import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
 import type { VisibleTo } from '../../core/models/recipe-visibility.model';
@@ -36,7 +28,7 @@ interface StepLine {
 
 @Component({
   selector: 'app-add-recipe-modal',
-  imports: [FormsModule, PhotoUploadField, VisibleToField],
+  imports: [FormsModule, ModalSurface, PhotoUploadField, VisibleToField],
   template: `
     <div
       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
@@ -46,8 +38,8 @@ interface StepLine {
     >
       <div
         #dialog
-        role="dialog"
-        aria-modal="true"
+        appModalSurface
+        [initialFocus]="opensOnImport ? importField : dialog"
         aria-labelledby="add-recipe-heading"
         tabindex="-1"
         class="relative w-full max-w-3xl bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl my-6 text-white animate-scaleUp focus:outline-none"
@@ -486,27 +478,14 @@ interface StepLine {
 export class AddRecipeModalComponent {
   protected readonly recipeService = inject(RecipeService);
   private readonly router = inject(Router);
-  private readonly dialog = viewChild.required<ElementRef<HTMLElement>>('dialog');
-  private readonly importField = viewChild.required<ElementRef<HTMLInputElement>>('importField');
   private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
-  private readonly opensOnImport = this.query.get('import') === '1';
+  protected readonly opensOnImport = this.query.get('import') === '1';
   protected readonly proposedGroupId = z.uuid().safeParse(this.query.get('groupe')).data ?? null;
   private readonly exitCommands =
     this.query.get('depuis') === 'groupe' && this.proposedGroupId !== null
       ? ['/groupes', this.proposedGroupId]
       : ['/'];
-  private readonly opener = inject(DOCUMENT).activeElement;
   protected readonly categories = this.recipeService.categories;
-
-  constructor() {
-    afterNextRender(() => {
-      const target = this.opensOnImport ? this.importField() : this.dialog();
-      target.nativeElement.focus({ preventScroll: true });
-    });
-    inject(DestroyRef).onDestroy(() => {
-      if (this.opener instanceof HTMLElement && this.opener.isConnected) this.opener.focus();
-    });
-  }
 
   // URL import
   protected importUrl = '';

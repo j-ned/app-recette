@@ -240,7 +240,7 @@ describe('Une adresse par recette', () => {
 
     const fiche = app.fiche('Risotto aux cèpes');
     if (fiche === null) throw new Error('fiche du risotto absente');
-    await userEvent.click(within(fiche).getByRole('button', { name: /Dal de lentilles corail/ }));
+    await userEvent.click(within(fiche).getByRole('link', { name: /Dal de lentilles corail/ }));
     await app.settle();
 
     expect(app.router.url).toBe('/recettes/r-dal');

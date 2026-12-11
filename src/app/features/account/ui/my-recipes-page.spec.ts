@@ -124,10 +124,20 @@ describe('MyRecipesPage — /compte/recettes', () => {
     expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
   });
 
+  it('mène le titre de chaque recette à son adresse', async () => {
+    const { section } = await openMyRecipes();
+
+    expect(
+      section()
+        .getAllByRole('link', { name: /^(Soupe au pistou|Tarte aux pommes)$/ })
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/recettes/soupe', '/recettes/tarte']);
+  });
+
   it('ouvre le détail d’une recette depuis la liste', async () => {
     const { section, view } = await openMyRecipes();
 
-    await userEvent.click(section().getByRole('button', { name: 'Tarte aux pommes' }));
+    await userEvent.click(section().getByRole('link', { name: 'Tarte aux pommes' }));
 
     expect(view.getByRole('button', { name: 'Fermer' })).toBeTruthy();
     expect(
@@ -406,9 +416,9 @@ describe('MyRecipesPage — /compte/recettes', () => {
     expect(titles()).toEqual(['Soupe au pistou', 'Tarte aux pommes']);
     expect(
       cards.map((card) =>
-        within(card)
-          .getAllByRole('button')
-          .map((b) => b.textContent.replace(/\s+/g, ' ').trim()),
+        [...within(card).getAllByRole('link'), ...within(card).getAllByRole('button')].map((b) =>
+          b.textContent.replace(/\s+/g, ' ').trim(),
+        ),
       ),
     ).toEqual([
       ['Soupe au pistou', 'Supprimer Soupe au pistou'],
@@ -435,7 +445,7 @@ describe('MyRecipesPage — recette masquée par la modération', () => {
     const cards = section().getAllByRole('listitem');
 
     expect(cards.map((card) => hiddenBadgesIn(card).length)).toEqual([1, 0]);
-    expect(section().getByRole('button', { name: 'Soupe au pistou' })).toBeTruthy();
+    expect(section().getByRole('link', { name: 'Soupe au pistou' })).toBeTruthy();
     expect(section().getByRole('button', { name: 'Supprimer Soupe au pistou' })).toBeTruthy();
   });
 
@@ -530,7 +540,7 @@ describe('MyRecipesPage — visibilité de chaque recette', () => {
       [1, ['Groupe Famille Martin']],
       [0, ['Publique']],
     ]);
-    expect(section().getByRole('button', { name: 'Galette des rois' })).toBeTruthy();
+    expect(section().getByRole('link', { name: 'Galette des rois' })).toBeTruthy();
   });
 
   it('ne présente aucune violation WCAG 2.2 AA détectable par axe avec les trois visibilités', async () => {

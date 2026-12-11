@@ -6,6 +6,7 @@ import type { Recipe } from '../../../core/models/recipe.model';
 import { ConfirmationFacade } from '../../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { RecipeFicheLink } from '../../recipes/ui/recipe-fiche-link';
 import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { SessionStore } from '../../auth/session.store';
@@ -15,7 +16,7 @@ import { FocusOnArrival } from './focus-on-arrival';
 
 @Component({
   selector: 'app-my-recipes-page',
-  imports: [RouterLink, FocusOnArrival, HiddenNotice, VisibilityBadge],
+  imports: [RouterLink, FocusOnArrival, HiddenNotice, RecipeFicheLink, VisibilityBadge],
   template: `
     <section aria-labelledby="my-recipes-title" class="space-y-6">
       <h2
@@ -68,13 +69,13 @@ import { FocusOnArrival } from './focus-on-arrival';
                       <app-hidden-notice variant="badge" />
                     }
                     <h3 class="text-base font-semibold text-white">
-                      <button
-                        type="button"
-                        (click)="open(recipe)"
+                      <a
+                        [appRecipeFicheLink]="recipe.id"
+                        (openInPlace)="open(recipe)"
                         class="cursor-pointer text-left line-clamp-2 rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                       >
                         {{ recipe.title }}
-                      </button>
+                      </a>
                     </h3>
                     @if (visibilityLabel(recipe.visibility, { showPublic: true }); as label) {
                       <app-visibility-badge [label]="label" />

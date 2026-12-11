@@ -81,7 +81,7 @@ const withGroupRecipes = <T extends Awaited<ReturnType<typeof startAccountApp>>>
   const region = () => app.main().getByRole('region', { name: SECTION });
   const section = () => within(region());
   const items = () => section().queryAllByRole('listitem');
-  const openButtons = () => items().map((item) => within(item).getByRole('button'));
+  const openButtons = () => items().map((item) => within(item).getByRole('link'));
   const titles = () => openButtons().map(normalized);
   const cardTexts = () => items().map((item) => compact(item.textContent));
   const more = () => section().queryByRole('button', { name: MORE });
@@ -208,14 +208,18 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
       );
     });
 
-    it('nomme le bouton d’ouverture de chaque carte par le seul titre de la recette', async () => {
+    it('nomme le lien de chaque carte par le seul titre et le mène à l’adresse de la recette', async () => {
       const { section, openButtons } = await openGroupRecipes(
         serving([recipe('soupe', 'Soupe au pistou'), recipe('tarte', 'Tarte aux poireaux')]),
       );
 
       expect(openButtons()).toEqual([
-        section().getByRole('button', { name: 'Soupe au pistou' }),
-        section().getByRole('button', { name: 'Tarte aux poireaux' }),
+        section().getByRole('link', { name: 'Soupe au pistou' }),
+        section().getByRole('link', { name: 'Tarte aux poireaux' }),
+      ]);
+      expect(openButtons().map((link) => link.getAttribute('href'))).toEqual([
+        '/recettes/soupe',
+        '/recettes/tarte',
       ]);
     });
 
@@ -230,7 +234,7 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
       );
 
       expect(items().map((item) => hiddenBadgesIn(item).length)).toEqual([1, 0]);
-      expect(section().getByRole('button', { name: 'Soupe au pistou' })).toBeTruthy();
+      expect(section().getByRole('link', { name: 'Soupe au pistou' })).toBeTruthy();
     });
 
     it('annonce l’absence de recette partagée, sans liste ni « Afficher plus »', async () => {
@@ -249,7 +253,7 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
       });
       const app = await openGroupRecipes(serving([soupe, recipe('tarte', 'Tarte aux poireaux')]));
 
-      await userEvent.click(app.section().getByRole('button', { name: 'Soupe au pistou' }));
+      await userEvent.click(app.section().getByRole('link', { name: 'Soupe au pistou' }));
       await app.settle();
 
       expect(app.view.getByRole('button', { name: 'Fermer' })).toBeTruthy();
@@ -504,7 +508,13 @@ describe('GroupRecipes — recettes sur la page du groupe', () => {
     ])('propose d’ajouter une recette au groupe avec $state', async ({ reply }) => {
       const app = await openGroupRecipes(reply);
 
-      expect(app.section().getAllByRole('link').map(normalized)).toEqual([ADD_RECIPE]);
+      expect(
+        app
+          .section()
+          .getAllByRole('link')
+          .filter((link) => !link.closest('li'))
+          .map(normalized),
+      ).toEqual([ADD_RECIPE]);
       expect(addLink(app)?.getAttribute('href')).toBe(STUDIO_FOR_GROUP);
     });
 

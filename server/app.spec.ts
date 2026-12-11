@@ -170,6 +170,21 @@ describe('API recettes', () => {
     ).toBe(true);
   });
 
+  it.each([
+    { query: 'boeuf', title: 'Bœuf Bourguignon Traditionnel' },
+    { query: 'CREMEUSES', title: 'Pâtes Cacio e Pepe Crémeuses (15 min)' },
+    { query: 'venitien', title: 'Tiramisu Vénitien au Mascarpone & Espresso' },
+  ])(
+    'trouve « $title » en cherchant « $query », sans accents ni ligature',
+    async ({ query, title }) => {
+      const res = await buildApp().request(`/api/recipes?q=${encodeURIComponent(query)}`);
+
+      const found: unknown = await res.json();
+      assert(Array.isArray(found));
+      expect(found.map((r: { title?: unknown }) => r.title)).toContain(title);
+    },
+  );
+
   it('refuse 400 une catégorie inconnue', async () => {
     const res = await buildApp().request('/api/recipes?category=Inexistante');
 

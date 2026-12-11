@@ -97,6 +97,10 @@ login() {
     -H "CF-Connecting-IP: $1" -H 'X-Forwarded-For: 172.18.0.5' \
     -d '{"email":"inconnu@example.test","password":"mauvais-mot-de-passe"}'
 }
+# Les fenêtres de débit sont calées sur la minute d'horloge : une rafale à cheval sur deux minutes
+# verrait son compteur repartir de zéro. Trop près de la fin, elle attend la minute suivante.
+second=$((10#$(date +%S)))
+if [ "$second" -ge 45 ]; then sleep $((61 - second)); fi
 for _ in $(seq 1 10); do login 198.51.100.4 >/dev/null; done
 expect "11e essai du même visiteur" "$(login 198.51.100.4)" 429
 expect "premier essai d'un autre visiteur" "$(login 198.51.100.5)" 401

@@ -56,7 +56,7 @@ describe('Copier une recette de démonstration depuis le catalogue', () => {
     const [demoCard] = demoCards();
     if (demoCard === undefined) throw new Error('carte de la démonstration attendue');
 
-    await userEvent.click(within(demoCard).getByRole('button', { name: COPYABLE_DEMO.title }));
+    await userEvent.click(within(demoCard).getByRole('link', { name: COPYABLE_DEMO.title }));
     await app.settle();
     const panel = await vi.waitFor(() => {
       TestBed.tick();

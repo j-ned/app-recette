@@ -1,4 +1,5 @@
 import { Component, computed, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { CatalogFacade } from '../catalog.facade';
 import { totalMinutes } from '../domain/catalog-filter';
@@ -8,10 +9,11 @@ import { RatingBadge } from '../../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { NoMatchingRecipes } from './no-matching-recipes';
+import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
 
 @Component({
   selector: 'app-catalog-results',
-  imports: [HiddenNotice, NoMatchingRecipes, RatingBadge, VisibilityBadge],
+  imports: [HiddenNotice, NoMatchingRecipes, RatingBadge, RouterLink, VisibilityBadge],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
     <ng-content />
@@ -46,13 +48,10 @@ import { NoMatchingRecipes } from './no-matching-recipes';
     @if (catalog.results().length > 0) {
       <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
         @for (recipe of catalog.results(); track recipe.id) {
-          <div
-            role="button"
-            tabindex="0"
-            (click)="recipeService.openRecipeDetail(recipe)"
-            (keydown.enter)="recipeService.openRecipeDetail(recipe)"
-            (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(recipe)"
-            class="group relative rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-zinc-500 cursor-pointer transition-all duration-300 hover:scale-105 hover:z-20 hover:shadow-2xl hover:shadow-black"
+          <a
+            [routerLink]="['/recettes', recipe.id]"
+            [state]="fromCatalogue"
+            class="group relative block rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 hover:border-zinc-500 cursor-pointer transition-all duration-300 hover:scale-105 hover:z-20 hover:shadow-2xl hover:shadow-black"
           >
             <div class="relative aspect-16/10 w-full overflow-hidden bg-zinc-800">
               <img
@@ -90,7 +89,7 @@ import { NoMatchingRecipes } from './no-matching-recipes';
                 <span class="whitespace-nowrap">{{ totalMinutes(recipe) }} min</span>
               </div>
             </div>
-          </div>
+          </a>
         }
       </div>
     } @else {
@@ -110,4 +109,5 @@ export class CatalogResults {
   protected readonly countLabel = computed(() => foundLabel(this.catalog.results().length));
   protected readonly totalMinutes = totalMinutes;
   protected readonly visibilityLabel = visibilityLabel;
+  protected readonly fromCatalogue = FROM_CATALOGUE_STATE;
 }

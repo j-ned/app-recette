@@ -4,6 +4,7 @@ import { requireSession } from './features/auth/require-session.guard';
 import { requireAnonymous } from './features/auth/require-anonymous.guard';
 import { requireAdmin } from './features/auth/require-admin.guard';
 import { HOME_TITLE, pageTitle } from './core/routing/page-title';
+import { recipeRoute } from './features/recipes/ui/recipe-link';
 
 export const routes: Routes = [
   {
@@ -20,6 +21,7 @@ export const routes: Routes = [
             (m) => m.AddRecipeModalComponent,
           ),
       },
+      recipeRoute,
     ],
   },
   {

@@ -51,7 +51,7 @@ const openCatalogue = async (accountFavorites: readonly string[] | null) => {
       within(row).queryAllByRole('button', { name }),
     );
   const openHeroDetail = async () => {
-    await userEvent.click(within(hero()).getByRole('button', { name: 'Détails' }));
+    await userEvent.click(within(hero()).getByRole('link', { name: 'Détails' }));
     await app.settle();
     within(modal()).getByRole('heading', { level: 2, name: 'Soupe au pistou' });
   };

@@ -1,10 +1,11 @@
 import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { NavigationStart, Router, provideRouter } from '@angular/router';
+import { NavigationStart, Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import CatalogPage from './catalog-page';
+import { recipeRoute } from './recipe-link';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { INITIAL_RECIPES } from '../../../core/data/initial-recipes';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
@@ -1249,11 +1250,11 @@ describe('CatalogPage — score « Recommandé » dans les résultats', () => {
   it('fait entendre le score dans le nom de la carte, après son titre', async () => {
     const { view } = await openResults();
 
-    expect(view.queryAllByRole('button', { name: /Tarte tatin 80% Recommandé/ })).toEqual(
+    expect(view.queryAllByRole('link', { name: /Tarte tatin 80% Recommandé/ })).toEqual(
       cardsOf(view, 'Tarte tatin'),
     );
     expect(
-      view.queryAllByRole('button', {
+      view.queryAllByRole('link', {
         name: /Tajine aux abricots Nouveau, pas encore assez de votes/,
       }),
     ).toEqual(cardsOf(view, 'Tajine aux abricots'));
@@ -1363,7 +1364,8 @@ describe('CatalogPage — même score dans le carrousel et dans la fiche', () =>
       deferBlockBehavior: DeferBlockBehavior.Playthrough,
       imports: [CatalogPage, RecipeDetailModalComponent],
       providers: [
-        provideRouter([]),
+        // La carte mène à l'adresse de la fiche : la sortie du catalogue l'affiche.
+        provideRouter([recipeRoute], withComponentInputBinding()),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: RecipeGateway, useClass: HttpRecipeGateway },
@@ -1394,7 +1396,7 @@ describe('CatalogPage — même score dans le carrousel et dans la fiche', () =>
     const catalog = root.querySelector<HTMLElement>('app-catalog-page');
     const fiche = root.querySelector<HTMLElement>('app-recipe-detail-modal');
     if (catalog === null || fiche === null) throw new Error('Catalogue et fiche attendus');
-    const [cardTitle] = within(catalog).getAllByRole('button', {
+    const [cardTitle] = within(catalog).getAllByRole('link', {
       name: 'Tarte tatin',
     });
     if (cardTitle === undefined) throw new Error('Aucune carte « Tarte tatin »');

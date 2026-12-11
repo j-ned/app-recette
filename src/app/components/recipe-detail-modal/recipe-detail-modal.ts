@@ -1,10 +1,11 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { Recipe } from '../../core/models/recipe.model';
 import { Icon } from '../../shared/ui/icon/icon';
 import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
+import { scaleQuantity, scaleStepText } from '../../features/recipes/domain/servings-scale';
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { RecipeShareButton } from '../../features/recipes/ui/recipe-share-button';
@@ -204,6 +205,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                 >
                   <button
                     type="button"
+                    aria-label="Retirer un convive"
                     (click)="adjustServings(-1, r.servings)"
                     [disabled]="currentServings() <= 1"
                     class="w-8 h-8 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center font-bold text-lg"
@@ -215,6 +217,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                   </span>
                   <button
                     type="button"
+                    aria-label="Ajouter un convive"
                     (click)="adjustServings(1, r.servings)"
                     class="w-8 h-8 rounded bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center font-bold text-lg"
                   >
@@ -222,7 +225,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                   </button>
                 </div>
                 <p class="text-[11px] text-zinc-400">
-                  Les quantités d’ingrédients s’ajustent automatiquement pour
+                  Les quantités des ingrédients et des étapes s’ajustent automatiquement pour
                   {{ currentServings() }} personnes.
                 </p>
               </div>
@@ -284,7 +287,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
               </div>
 
               <div class="space-y-3">
-                @for (step of r.steps; track step.order) {
+                @for (step of scaledSteps(); track step.order) {
                   <div
                     class="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800/80 space-y-2 hover:border-zinc-700 transition-colors"
                   >
@@ -339,8 +342,11 @@ export class RecipeDetailModalComponent {
   protected readonly visibilityActions = visibilityActions;
   protected readonly checkedIngredients = signal<Set<string>>(new Set());
 
-  // Servings multiplier
-  private readonly userServings = signal<number | null>(null);
+  // Chaque recette ouverte repart de son propre nombre de convives.
+  private readonly userServings = linkedSignal<string | undefined, number | null>({
+    source: () => this.recipeService.selectedRecipe()?.id,
+    computation: () => null,
+  });
 
   protected readonly currentServings = computed<number>(() => {
     const r = this.recipeService.selectedRecipe();
@@ -348,22 +354,25 @@ export class RecipeDetailModalComponent {
     return this.userServings() ?? r.servings;
   });
 
-  protected readonly scaledIngredients = computed(() => {
+  private readonly servingsRatio = computed(() => {
     const r = this.recipeService.selectedRecipe();
-    if (!r) return [];
-    const baseServings = r.servings || 1;
-    const current = this.currentServings();
-    const ratio = current / baseServings;
+    return r ? this.currentServings() / (r.servings || 1) : 1;
+  });
 
-    return r.ingredients.map((ing) => {
-      // Ajuste les chiffres dans les quantités (ex: "300 g" -> "600 g")
-      const scaledAmount = ing.amount.replace(/(\d+(?:[.,]\d+)?)/g, (match) => {
-        const num = parseFloat(match.replace(',', '.'));
-        const scaled = Math.round(num * ratio * 10) / 10;
-        return String(scaled).replace('.', ',');
-      });
-      return { ...ing, amount: scaledAmount };
-    });
+  protected readonly scaledIngredients = computed(() => {
+    const ratio = this.servingsRatio();
+    return (this.recipeService.selectedRecipe()?.ingredients ?? []).map((ing) => ({
+      ...ing,
+      amount: scaleQuantity(ing.amount, ratio),
+    }));
+  });
+
+  protected readonly scaledSteps = computed(() => {
+    const ratio = this.servingsRatio();
+    return (this.recipeService.selectedRecipe()?.steps ?? []).map((step) => ({
+      ...step,
+      instruction: scaleStepText(step.instruction, ratio),
+    }));
   });
 
   protected adjustServings(delta: number, base: number): void {

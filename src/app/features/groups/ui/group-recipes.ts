@@ -9,12 +9,13 @@ import {
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
+import { RecipeFicheLink } from '../../recipes/ui/recipe-fiche-link';
 import { GroupRecipesFacade } from '../group-recipes.facade';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
 
 @Component({
   selector: 'app-group-recipes',
-  imports: [HiddenNotice, RouterLink],
+  imports: [HiddenNotice, RecipeFicheLink, RouterLink],
   host: {
     role: 'region',
     'aria-labelledby': 'group-recipes-title',
@@ -59,14 +60,14 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
                 class="size-16 shrink-0 rounded-md object-cover"
               />
               <div class="flex min-w-0 flex-col gap-1">
-                <button
+                <a
                   #open
-                  type="button"
-                  (click)="recipes.open(card.id)"
+                  [appRecipeFicheLink]="card.id"
+                  (openInPlace)="recipes.open(card.id)"
                   class="cursor-pointer text-left font-semibold break-words text-white after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-white"
                 >
                   {{ card.title }}
-                </button>
+                </a>
                 <p class="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
                   <span>{{ card.category }}</span>
                   <span>{{ card.minutesLabel }}</span>
@@ -112,7 +113,7 @@ export class GroupRecipes {
   protected readonly recipes = new GroupRecipesFacade(this.groupId, this.revision);
   protected readonly secondaryClass = SECONDARY_BUTTON_CLASS;
 
-  private readonly openButtons = viewChildren<ElementRef<HTMLButtonElement>>('open');
+  private readonly openButtons = viewChildren<ElementRef<HTMLAnchorElement>>('open');
   private readonly injector = inject(Injector);
 
   protected async more(): Promise<void> {

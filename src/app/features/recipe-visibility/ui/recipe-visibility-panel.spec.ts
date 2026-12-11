@@ -419,7 +419,7 @@ describe('RecipeVisibilityPanel — « Mes recettes » après un changement de
       { request: MY_RECIPES, reply: servedPage([carnet, tarte]) },
     ]);
     const section = () => within(app.main().getByRole('region', { name: 'Mes recettes' }));
-    await userEvent.click(section().getByRole('button', { name: 'Carnet de mamie' }));
+    await userEvent.click(section().getByRole('link', { name: 'Carnet de mamie' }));
     await app.settle();
     const panel = await vi.waitFor(() => {
       TestBed.tick();

@@ -480,11 +480,15 @@ describe('RecipeDetailModalComponent — titres similaires', () => {
   it('affiche jusqu’à trois titres de la même catégorie, sans la recette ouverte, dans l’ordre du catalogue', async () => {
     const { view } = await openDetailOf(false, [], [otherCategory, ...sameCategory]);
 
+    const cards = similarSection(view).getAllByRole('link');
     expect(
-      similarSection(view)
-        .getAllByRole('button')
-        .map((card) => within(card).getByRole('heading', { level: 5 }).textContent.trim()),
+      cards.map((card) => within(card).getByRole('heading', { level: 5 }).textContent.trim()),
     ).toEqual(['Lasagnes', 'Quiche lorraine', 'Hachis parmentier']);
+    expect(cards.map((card) => card.getAttribute('href'))).toEqual([
+      '/recettes/t-0',
+      '/recettes/t-1',
+      '/recettes/t-2',
+    ]);
   });
 
   it('n’affiche pas « Titres Similaires » sans autre recette de la même catégorie', async () => {
@@ -507,16 +511,9 @@ describe('RecipeDetailModalComponent — titres similaires', () => {
         await userEvent.keyboard('{Enter}');
       },
     ],
-    [
-      'Espace',
-      async (card: HTMLElement) => {
-        card.focus();
-        await userEvent.keyboard(' ');
-      },
-    ],
   ] as const)('ouvre la fiche d’un titre similaire par %s', async (_way, activate) => {
     const { view } = await openDetailOf(false, [], sameCategory);
-    const [first] = similarSection(view).getAllByRole('button');
+    const [first] = similarSection(view).getAllByRole('link');
     assert(first, 'un titre similaire attendu');
 
     await activate(first);
@@ -527,6 +524,30 @@ describe('RecipeDetailModalComponent — titres similaires', () => {
         view.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent.trim()),
       ).toEqual(['Lasagnes']);
     });
+  });
+  it('laisse le navigateur ouvrir un titre similaire dans un nouvel onglet sur Ctrl+clic', async () => {
+    const { view } = await openDetailOf(false, [], sameCategory);
+    const [first] = similarSection(view).getAllByRole('link');
+    assert(first, 'un titre similaire attendu');
+    const leftToBrowser: boolean[] = [];
+    const recordThenStayHere = (event: Event) => {
+      leftToBrowser.push(!event.defaultPrevented);
+      event.preventDefault();
+    };
+    document.addEventListener('click', recordThenStayHere);
+    const user = userEvent.setup();
+
+    try {
+      await user.keyboard('{Control>}');
+      await user.click(first);
+      await user.keyboard('{/Control}');
+      TestBed.tick();
+    } finally {
+      document.removeEventListener('click', recordThenStayHere);
+    }
+
+    expect(leftToBrowser).toEqual([true]);
+    expect(TestBed.inject(RecipeService).selectedRecipe()?.title).toBe('Gratin de la maison');
   });
 });
 
@@ -682,7 +703,7 @@ describe('RecipeDetailModalComponent — score « Recommandé » des titres simi
   const similarCards = (view: Awaited<ReturnType<typeof openDetailOf>>['view']) => {
     const heading = view.getByRole('heading', { level: 3, name: 'Titres Similaires' });
     assert(heading.parentElement, 'section des titres similaires attendue');
-    return within(heading.parentElement).getAllByRole('button');
+    return within(heading.parentElement).getAllByRole('link');
   };
 
   afterEach(() => {
@@ -718,7 +739,7 @@ describe('RecipeDetailModalComponent — score « Recommandé » des titres simi
       /Quiche lorraine Nouveau, pas encore assez de votes/,
       /Hachis parmentier 0% Recommandé/,
     ];
-    expect(names.map((name) => view.queryAllByRole('button', { name }))).toEqual(
+    expect(names.map((name) => view.queryAllByRole('link', { name }))).toEqual(
       similarCards(view).map((card) => [card]),
     );
   });
@@ -932,7 +953,7 @@ describe('RecipeDetailModalComponent — score « Recommandé » après un vote'
     await press(LIKE);
     const pendingWrite = await nextWrite(castVote('r-1'));
 
-    await userEvent.click(view.getByRole('button', { name: /Lasagnes/ }));
+    await userEvent.click(view.getByRole('link', { name: /Lasagnes/ }));
     (
       await vi.waitFor(() => {
         TestBed.tick();

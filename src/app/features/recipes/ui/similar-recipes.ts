@@ -2,10 +2,11 @@ import { Component, computed, inject, input } from '@angular/core';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { RatingBadge } from '../../../shared/ui/rating-badge';
+import { RecipeFicheLink } from './recipe-fiche-link';
 
 @Component({
   selector: 'app-similar-recipes',
-  imports: [RatingBadge],
+  imports: [RatingBadge, RecipeFicheLink],
   host: {
     class: 'space-y-4 pt-4 border-t border-zinc-800',
     '[class.block]': 'similarRecipes().length > 0',
@@ -16,13 +17,10 @@ import { RatingBadge } from '../../../shared/ui/rating-badge';
       <h3 class="text-lg font-bold text-white">Titres Similaires</h3>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
         @for (sim of similarRecipes(); track sim.id) {
-          <div
-            role="button"
-            tabindex="0"
-            (click)="recipeService.openRecipeDetail(sim)"
-            (keydown.enter)="recipeService.openRecipeDetail(sim)"
-            (keydown.space)="$event.preventDefault(); recipeService.openRecipeDetail(sim)"
-            class="group relative rounded-lg overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer transition-all hover:scale-105"
+          <a
+            [appRecipeFicheLink]="sim.id"
+            (openInPlace)="recipeService.openRecipeDetail(sim)"
+            class="group relative block rounded-lg overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer transition-all hover:scale-105"
           >
             <div class="aspect-16/10 w-full overflow-hidden">
               <img [src]="sim.imageUrl" [alt]="sim.title" class="w-full h-full object-cover" />
@@ -40,7 +38,7 @@ import { RatingBadge } from '../../../shared/ui/rating-badge';
                 >
               </div>
             </div>
-          </div>
+          </a>
         }
       </div>
     }

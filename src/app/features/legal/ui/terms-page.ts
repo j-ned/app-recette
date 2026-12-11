@@ -1,6 +1,6 @@
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { CONTACT_EMAIL, PRIVACY_PATH } from '../legal-links';
+import { CONTACT_EMAIL, LEGAL_NOTICE_PATH, PRIVACY_PATH } from '../legal-links';
 import { LegalPageLayout } from './legal-page-layout';
 
 @Component({
@@ -17,7 +17,7 @@ import { LegalPageLayout } from './legal-page-layout';
           RecetteFlix permet de publier, d’importer, de noter et de partager des recettes de
           cuisine, seul, en public ou dans des groupes privés, et d’échanger des messages entre
           membres. Le service est gratuit, sans publicité, et édité à titre personnel par un
-          particulier.
+          particulier, présenté dans les <a [routerLink]="legalNoticePath">mentions légales</a>.
         </p>
         <p>
           Consulter les recettes publiques ne demande pas de compte. Publier, voter, commenter,
@@ -111,4 +111,5 @@ import { LegalPageLayout } from './legal-page-layout';
 export default class TermsPage {
   protected readonly contactEmail = CONTACT_EMAIL;
   protected readonly privacyPath = PRIVACY_PATH;
+  protected readonly legalNoticePath = LEGAL_NOTICE_PATH;
 }

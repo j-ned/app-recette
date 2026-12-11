@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { SessionStore } from '../../features/auth/session.store';
-import { PRIVACY_PATH, TERMS_PATH } from '../../features/legal/legal-links';
+import { LEGAL_NOTICE_PATH, PRIVACY_PATH, TERMS_PATH } from '../../features/legal/legal-links';
 
 @Component({
   selector: 'app-site-footer',
@@ -61,6 +61,9 @@ import { PRIVACY_PATH, TERMS_PATH } from '../../features/legal/legal-links';
               <li>
                 <a [routerLink]="privacyPath" [class]="linkClass">Politique de confidentialité</a>
               </li>
+              <li>
+                <a [routerLink]="legalNoticePath" [class]="linkClass">Mentions légales</a>
+              </li>
             </ul>
           </div>
         </nav>
@@ -79,4 +82,5 @@ export class SiteFooter {
   protected readonly year = new Date().getFullYear();
   protected readonly termsPath = TERMS_PATH;
   protected readonly privacyPath = PRIVACY_PATH;
+  protected readonly legalNoticePath = LEGAL_NOTICE_PATH;
 }

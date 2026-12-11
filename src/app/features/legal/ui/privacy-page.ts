@@ -1,6 +1,6 @@
 import { Component } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { CONTACT_EMAIL } from '../legal-links';
+import { CONTACT_EMAIL, LEGAL_NOTICE_PATH, PUBLISHER_NAME } from '../legal-links';
 import { LegalPageLayout } from './legal-page-layout';
 
 @Component({
@@ -11,8 +11,9 @@ import { LegalPageLayout } from './legal-page-layout';
       <section class="space-y-3">
         <h2>Qui traite vos données</h2>
         <p>
-          RecetteFlix est un service gratuit, sans publicité, édité à titre personnel par un
-          particulier, responsable du traitement des données décrites ici. Contact :
+          RecetteFlix est un service gratuit, sans publicité, édité à titre personnel par
+          {{ publisherName }}, responsable du traitement des données décrites ici (voir les
+          <a [routerLink]="legalNoticePath">mentions légales</a>). Contact :
           <a [href]="'mailto:' + contactEmail">{{ contactEmail }}</a>.
         </p>
       </section>
@@ -107,4 +108,6 @@ import { LegalPageLayout } from './legal-page-layout';
 })
 export default class PrivacyPage {
   protected readonly contactEmail = CONTACT_EMAIL;
+  protected readonly publisherName = PUBLISHER_NAME;
+  protected readonly legalNoticePath = LEGAL_NOTICE_PATH;
 }

@@ -112,5 +112,10 @@ export const routes: Routes = [
     title: pageTitle('Politique de confidentialité'),
     loadComponent: () => import('./features/legal/ui/privacy-page'),
   },
+  {
+    path: 'mentions-legales',
+    title: pageTitle('Mentions légales'),
+    loadComponent: () => import('./features/legal/ui/legal-notice-page'),
+  },
   { path: '**', redirectTo: '' },
 ];

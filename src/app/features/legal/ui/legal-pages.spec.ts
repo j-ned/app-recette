@@ -8,6 +8,7 @@ describe('Pages légales', () => {
   it.each([
     ['/cgu', 'Conditions générales d’utilisation'],
     ['/confidentialite', 'Politique de confidentialité'],
+    ['/mentions-legales', 'Mentions légales'],
   ])('%s s’ouvre sans compte, titrée « %s »', async (url, heading) => {
     const { navigation, view, router } = await openAuthPage(url);
 
@@ -17,13 +18,16 @@ describe('Pages légales', () => {
     expect(TestBed.inject(Title).getTitle()).toBe(`${heading} | RecetteFlix`);
   });
 
-  it.each(['/cgu', '/confidentialite'])('%s donne l’adresse de contact', async (url) => {
-    const { view } = await openAuthPage(url);
+  it.each(['/cgu', '/confidentialite', '/mentions-legales'])(
+    '%s donne l’adresse de contact',
+    async (url) => {
+      const { view } = await openAuthPage(url);
 
-    expect(
-      view.getAllByRole('link', { name: CONTACT }).map((link) => link.getAttribute('href')),
-    ).toContain(`mailto:${CONTACT}`);
-  });
+      expect(
+        view.getAllByRole('link', { name: CONTACT }).map((link) => link.getAttribute('href')),
+      ).toContain(`mailto:${CONTACT}`);
+    },
+  );
 
   it('la politique de confidentialité cite chaque sous-traitant, la durée des messages et la suppression du compte', async () => {
     const { view } = await openAuthPage('/confidentialite');
@@ -34,6 +38,39 @@ describe('Pages légales', () => {
     ).toEqual([]);
     expect(view.getByRole('link', { name: 'Sécurité du compte' }).getAttribute('href')).toBe(
       '/compte/securite',
+    );
+  });
+
+  it('les mentions légales nomment l’éditeur, le directeur de la publication et l’hébergement', async () => {
+    await openAuthPage('/mentions-legales');
+
+    const text = document.body.textContent;
+    expect(
+      [
+        /Éditeur\s*Julien Nédellec/,
+        /Directeur de la publication\s*Julien Nédellec/,
+        /Hébergement/,
+        /Cloudflare/,
+      ].filter((fact) => !fact.test(text)),
+    ).toEqual([]);
+  });
+
+  it('les mentions légales renvoient aux CGU et à la politique de confidentialité', async () => {
+    const { view } = await openAuthPage('/mentions-legales');
+
+    expect(
+      [
+        view.getByRole('link', { name: 'conditions générales d’utilisation' }),
+        view.getByRole('link', { name: 'politique de confidentialité' }),
+      ].map((link) => link.getAttribute('href')),
+    ).toEqual(['/cgu', '/confidentialite']);
+  });
+
+  it.each(['/cgu', '/confidentialite'])('%s renvoie aux mentions légales', async (url) => {
+    const { view } = await openAuthPage(url);
+
+    expect(view.getByRole('link', { name: 'mentions légales' }).getAttribute('href')).toBe(
+      '/mentions-legales',
     );
   });
 });

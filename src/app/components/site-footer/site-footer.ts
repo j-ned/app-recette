@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { SessionStore } from '../../features/auth/session.store';
+import { PRIVACY_PATH, TERMS_PATH } from '../../features/legal/legal-links';
 
 @Component({
   selector: 'app-site-footer',
@@ -48,6 +49,20 @@ import { SessionStore } from '../../features/auth/session.store';
               </div>
             }
           }
+
+          <div class="space-y-3">
+            <h2 class="text-zinc-300 font-semibold uppercase tracking-wider">Informations</h2>
+            <ul class="space-y-2">
+              <li>
+                <a [routerLink]="termsPath" [class]="linkClass"
+                  >Conditions générales d’utilisation</a
+                >
+              </li>
+              <li>
+                <a [routerLink]="privacyPath" [class]="linkClass">Politique de confidentialité</a>
+              </li>
+            </ul>
+          </div>
         </nav>
 
         <p class="pt-4 border-t border-zinc-900">
@@ -62,4 +77,6 @@ export class SiteFooter {
   protected readonly linkClass =
     'rounded-sm transition-colors hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500';
   protected readonly year = new Date().getFullYear();
+  protected readonly termsPath = TERMS_PATH;
+  protected readonly privacyPath = PRIVACY_PATH;
 }

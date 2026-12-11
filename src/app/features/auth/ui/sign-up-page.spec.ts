@@ -16,6 +16,11 @@ const NAME = 'Ana Lefèvre';
 const EMAIL = 'ana@example.com';
 const PASSWORD = 'pates-au-pistou-du-dimanche';
 
+const CONSENT =
+  'J’accepte les conditions générales d’utilisation et la politique de confidentialité';
+const CONSENT_REQUIRED =
+  'Acceptez les conditions et la politique de confidentialité pour créer votre compte.';
+
 const CHECK_INBOX =
   'Si cette adresse peut être utilisée, un lien pour activer votre compte vient d’y être envoyé.';
 
@@ -24,6 +29,7 @@ interface SignUpInput {
   readonly email: string;
   readonly password: string;
   readonly confirmation: string;
+  readonly accepted: boolean;
 }
 
 const aSignUpInput = (overrides: Partial<SignUpInput> = {}): SignUpInput => ({
@@ -31,6 +37,7 @@ const aSignUpInput = (overrides: Partial<SignUpInput> = {}): SignUpInput => ({
   email: EMAIL,
   password: PASSWORD,
   confirmation: PASSWORD,
+  accepted: true,
   ...overrides,
 });
 
@@ -48,6 +55,7 @@ const openSignUp = async (url = '/inscription') => {
     for (const [label, value] of fields) {
       if (value !== '') await userEvent.type(view.getByLabelText(label), value);
     }
+    if (input.accepted) await userEvent.click(view.getByRole('checkbox', { name: CONSENT }));
   };
   const send = () => userEvent.click(view.getByRole('button', { name: 'Créer mon compte' }));
   const submit = async (input: SignUpInput = aSignUpInput()): Promise<void> => {
@@ -326,6 +334,47 @@ describe('SignUpPage — /inscription', () => {
 
     await vi.waitFor(() => {
       expect(pathOf(router.url)).toBe('/connexion');
+    });
+  });
+
+  describe('accord aux conditions', () => {
+    it('présente une case décochée qui mène aux CGU et à la politique de confidentialité', async () => {
+      const { view } = await openSignUp();
+
+      const consent = view.getByRole('checkbox', { name: CONSENT });
+      expect((consent as HTMLInputElement).checked).toBe(false);
+      expect(
+        [
+          view.getByRole('link', { name: 'Lire les conditions générales d’utilisation' }),
+          view.getByRole('link', { name: 'Lire la politique de confidentialité' }),
+        ].map((link) => link.getAttribute('href')),
+      ).toEqual(['/cgu', '/confidentialite']);
+    });
+
+    it('refuse l’inscription sans accord, sans appeler le serveur, et le dit sur la case', async () => {
+      const { submit, view, httpMock, settle } = await openSignUp();
+
+      await submit(aSignUpInput({ accepted: false }));
+      await settle();
+
+      const consent = view.getByRole('checkbox', { name: CONSENT });
+      expect(httpMock.match(SIGN_UP)).toHaveLength(0);
+      expect(consent.getAttribute('aria-invalid')).toBe('true');
+      expect(describedBy(consent)).toBe(CONSENT_REQUIRED);
+      expect(document.activeElement).toBe(consent);
+    });
+
+    it('n’envoie pas l’accord au serveur une fois la case cochée', async () => {
+      const { submit, httpMock } = await openSignUp();
+
+      await submit();
+
+      expect(Object.keys(httpMock.expectOne(SIGN_UP).request.body as object).sort()).toEqual([
+        'callbackURL',
+        'email',
+        'name',
+        'password',
+      ]);
     });
   });
 });

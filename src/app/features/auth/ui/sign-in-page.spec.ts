@@ -55,6 +55,22 @@ describe('SignInPage — /connexion', () => {
     expect(document.activeElement).toBe(title);
   });
 
+  it('prévient qu’un compte créé par Google ou par lien de connexion accepte les conditions', async () => {
+    const { view } = await openSignIn('/connexion');
+
+    expect(
+      view.getByText(
+        /^En créant votre compte avec Google ou par lien de connexion, vous acceptez les conditions générales d’utilisation et la politique de confidentialité\.$/,
+      ),
+    ).toBeTruthy();
+    expect(
+      [
+        view.getByRole('link', { name: 'Lire les conditions générales d’utilisation' }),
+        view.getByRole('link', { name: 'Lire la politique de confidentialité' }),
+      ].map((link) => link.getAttribute('href')),
+    ).toEqual(['/cgu', '/confidentialite']);
+  });
+
   it('associe un libellé à chaque champ du formulaire', async () => {
     const { view } = await openSignIn('/connexion');
 

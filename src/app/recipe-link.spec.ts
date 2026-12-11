@@ -31,7 +31,12 @@ import { HttpCommentsGateway } from './features/recipe-feedback/infra/http-comme
 import { answerSession, refuse } from './features/auth/testing/auth-page.harness';
 import { aSessionBody } from './features/auth/testing/session-body.builder';
 import { answerAccountFavorites } from './features/favorites/testing/favorites-http';
-import { aRecipe } from './features/recipes/testing/recipe.builder';
+import {
+  FAMILLE_MARTIN,
+  aGroupRecipe,
+  aPrivateRecipe,
+  aRecipe,
+} from './features/recipes/testing/recipe.builder';
 import {
   aCommentPage,
   aTally,
@@ -276,5 +281,122 @@ describe('Une adresse par recette', () => {
 
     expect(app.router.url).toBe('/');
     expect(app.notices()).toEqual([{ kind: 'error', text: 'Recette introuvable.' }]);
+  });
+});
+
+describe('Partager une recette depuis sa fiche', () => {
+  const SHARE = 'Partager la recette';
+  const TATIN_GROUPE = aGroupRecipe(FAMILLE_MARTIN, { id: 'r-tatin', title: 'Tarte tatin' });
+  const SECRETE = aPrivateRecipe({ id: 'r-secrete', title: 'Sauce secrète' });
+  const linkOf = (id: string) => new URL(`/recettes/${id}`, document.baseURI).href;
+
+  const openFiche = async (recipe: Recipe) => {
+    const app = await boot({ catalogue: [RISOTTO, DAL, TATIN_GROUPE, SECRETE] });
+    await app.go(`/recettes/${recipe.id}`);
+    const fiche = app.fiche(recipe.title);
+    if (fiche === null) throw new Error(`fiche « ${recipe.title} » absente`);
+    const share = async () => {
+      await userEvent.click(within(fiche).getByRole('button', { name: SHARE }));
+      await app.settle();
+    };
+    return { ...app, fiche: within(fiche), share };
+  };
+
+  const withNativeShare = (share: (data: ShareData) => Promise<void>) => {
+    const spy = vi.fn(share);
+    Object.defineProperty(navigator, 'share', { value: spy, configurable: true });
+    return spy;
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, 'share');
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+
+  it('ne propose pas de partager une recette privée', async () => {
+    const app = await openFiche(SECRETE);
+
+    expect(app.fiche.queryByRole('button', { name: SHARE })).toBeNull();
+  });
+
+  it('sans partage natif, copie l’adresse de la recette et le confirme', async () => {
+    userEvent.setup();
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(linkOf('r-risotto'));
+    expect(app.notices()).toEqual([{ kind: 'success', text: 'Lien de la recette copié.' }]);
+  });
+
+  it('prévient que seuls les membres du groupe ouvriront le lien d’une recette de groupe', async () => {
+    userEvent.setup();
+    const app = await openFiche(TATIN_GROUPE);
+
+    await app.share();
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(linkOf('r-tatin'));
+    expect(app.notices()).toEqual([
+      {
+        kind: 'success',
+        text: 'Lien copié : seuls les membres de « Famille Martin » pourront l’ouvrir.',
+      },
+    ]);
+  });
+
+  it('ouvre le partage natif avec le titre et l’adresse, sans copier ni afficher de message', async () => {
+    userEvent.setup();
+    const nativeShare = withNativeShare(() => Promise.resolve());
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    expect(nativeShare).toHaveBeenCalledWith({
+      title: 'Risotto aux cèpes',
+      url: linkOf('r-risotto'),
+    });
+    await expect(navigator.clipboard.readText()).resolves.toBe('');
+    expect(app.notices()).toEqual([]);
+  });
+
+  it('n’affiche rien quand la personne annule le partage natif', async () => {
+    userEvent.setup();
+    withNativeShare(() => Promise.reject(new DOMException('Annulé', 'AbortError')));
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    await expect(navigator.clipboard.readText()).resolves.toBe('');
+    expect(app.notices()).toEqual([]);
+  });
+
+  it('copie le lien quand le partage natif échoue autrement que par une annulation', async () => {
+    userEvent.setup();
+    withNativeShare(() => Promise.reject(new DOMException('Refusé', 'NotAllowedError')));
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    await expect(navigator.clipboard.readText()).resolves.toBe(linkOf('r-risotto'));
+    expect(app.notices()).toEqual([{ kind: 'success', text: 'Lien de la recette copié.' }]);
+  });
+
+  it('donne le lien à copier à la main quand le presse-papiers refuse l’écriture', async () => {
+    userEvent.setup();
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(
+      new DOMException('Écriture refusée', 'NotAllowedError'),
+    );
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    expect(app.notices()).toEqual([
+      {
+        kind: 'warning',
+        text: `Copie impossible. Lien de la recette : ${linkOf('r-risotto')}`,
+      },
+    ]);
   });
 });

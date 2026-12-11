@@ -7,6 +7,7 @@ import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
+import { RecipeShareButton } from '../../features/recipes/ui/recipe-share-button';
 import { HiddenNotice } from '../../shared/ui/hidden-notice';
 import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { RatingBadge } from '../../shared/ui/rating-badge';
@@ -26,6 +27,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
     RatingBadge,
     RecipeFeedback,
     RecipeModeration,
+    RecipeShareButton,
     RecipeVisibilityPanel,
     ModalSurface,
     SimilarRecipes,
@@ -113,6 +115,8 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                     <app-icon name="plus" class="w-5 h-5 text-white" />
                   }
                 </button>
+
+                <app-recipe-share-button [recipe]="r" />
 
                 <!-- Bouton Imprimer / Fiche Cuisine -->
                 <button

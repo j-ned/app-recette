@@ -275,10 +275,10 @@ describe('migrations', () => {
         id: 'deployee',
         title: 'Recette en production',
         servings: 4,
-        is_favorite: true,
         owner_id: null,
       }),
     ]);
+    expect(recipes.rows[0]).not.toHaveProperty('is_favorite');
     expect(users.rows).toEqual([{ id: 'user-ana', email: 'ana@famille.example' }]);
   });
 
@@ -308,7 +308,7 @@ describe('migrations', () => {
     expect(await publicIndexes(client)).toContain('favorites_recipe_id_idx');
   });
 
-  it('gardent la colonne de favori global et ses valeurs sur le schéma déployé (0000 → 0003)', async () => {
+  it('retirent la colonne de favori global du schéma déployé (0000 → 0003), recettes intactes', async () => {
     client = await pgliteAt('0003_recipes_owner');
     await client.exec(`
       INSERT INTO users (id, name, email) VALUES ('user-ana', 'Ana', 'ana@famille.example');
@@ -323,13 +323,16 @@ describe('migrations', () => {
 
     await migrate(drizzle({ client, schema }), { migrationsFolder: MIGRATIONS });
 
-    const recipes = await client.query(
-      `SELECT id, title, is_favorite, owner_id FROM recipes ORDER BY id`,
-    );
+    const recipes = await client.query(`SELECT id, title, owner_id FROM recipes ORDER BY id`);
     expect(recipes.rows).toEqual([
-      { id: 'favorite', title: 'Recette favorite', is_favorite: true, owner_id: null },
-      { id: 'ordinaire', title: 'Recette d’Ana', is_favorite: false, owner_id: 'user-ana' },
+      { id: 'favorite', title: 'Recette favorite', owner_id: null },
+      { id: 'ordinaire', title: 'Recette d’Ana', owner_id: 'user-ana' },
     ]);
+    const kept = await client.query(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_name = 'recipes' AND column_name IN ('is_favorite', 'match_percentage')`,
+    );
+    expect(kept.rows).toEqual([{ column_name: 'match_percentage' }]);
     expect(await publicTables(client)).toContain('favorites');
     expect((await client.query(`SELECT * FROM favorites`)).rows).toEqual([]);
   });

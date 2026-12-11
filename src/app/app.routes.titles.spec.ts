@@ -21,8 +21,11 @@ describe('Routes — titre de page', () => {
     ['des groupes', groupsRoutes],
     ['des messages', messagesRoutes],
   ])('donne un titre à chaque page des routes %s', (_name, tree) => {
+    // Un titre calculé (ResolveFn, ex. la fiche d'une recette) est vérifié par le test de sa page.
     const untitled = titles(tree)
-      .filter(({ title }) => typeof title !== 'string' || title.trim() === '')
+      .filter(({ title }) =>
+        typeof title === 'function' ? false : typeof title !== 'string' || title.trim() === '',
+      )
       .map(({ path }) => path);
 
     expect(untitled).toEqual([]);

@@ -1,0 +1,280 @@
+import { ApplicationRef } from '@angular/core';
+import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
+import { Location } from '@angular/common';
+import { provideLocationMocks } from '@angular/common/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Title } from '@angular/platform-browser';
+import { NavigationEnd, Router, provideRouter, withComponentInputBinding } from '@angular/router';
+import { filter, firstValueFrom } from 'rxjs';
+import { within } from '@testing-library/angular';
+import userEvent from '@testing-library/user-event';
+import { vi } from 'vitest';
+import { App } from './app';
+import { routes } from './app.routes';
+import { HOME_TITLE } from './core/routing/page-title';
+import type { Recipe } from './core/models/recipe.model';
+import { NotificationStore } from './core/notifications/notification-store';
+import { shownNotices } from './core/notifications/testing/shown-notices';
+import { RecipeGateway } from './features/recipes/domain/gateways/recipe.gateway';
+import { HttpRecipeGateway } from './features/recipes/infra/http-recipe.gateway';
+import { AuthGateway } from './features/auth/domain/auth.gateway';
+import { HttpAuthGateway } from './features/auth/infra/http-auth.gateway';
+import { FavoritesGateway } from './features/favorites/domain/favorites.gateway';
+import { HttpFavoritesGateway } from './features/favorites/infra/http-favorites.gateway';
+import { UnreadMessagesGateway } from './features/messages/domain/unread-messages.gateway';
+import { HttpUnreadMessagesGateway } from './features/messages/infra/http-unread-messages.gateway';
+import { VotesGateway } from './features/recipe-feedback/domain/votes.gateway';
+import { HttpVotesGateway } from './features/recipe-feedback/infra/http-votes.gateway';
+import { CommentsGateway } from './features/recipe-feedback/domain/comments.gateway';
+import { HttpCommentsGateway } from './features/recipe-feedback/infra/http-comments.gateway';
+import { answerSession, refuse } from './features/auth/testing/auth-page.harness';
+import { aSessionBody } from './features/auth/testing/session-body.builder';
+import { answerAccountFavorites } from './features/favorites/testing/favorites-http';
+import { aRecipe } from './features/recipes/testing/recipe.builder';
+import {
+  aCommentPage,
+  aTally,
+  isCommentsRead,
+  isVotesRead,
+} from './features/recipe-feedback/testing/feedback-http';
+
+const LIST = { method: 'GET', url: '/api/recipes' };
+const readOne = (id: string) => ({ method: 'GET', url: `/api/recipes/${id}` });
+
+const RISOTTO = aRecipe({ id: 'r-risotto', title: 'Risotto aux cèpes', category: 'Végétarien' });
+const DAL = aRecipe({ id: 'r-dal', title: 'Dal de lentilles corail', category: 'Végétarien' });
+const PARTAGEE = aRecipe({ id: 'r-partagee', title: 'Tatin de mamie', category: 'Tendances' });
+
+const NOT_FOUND = refuse(404, { type: 'about:blank', title: 'Introuvable', status: 404 });
+
+const boot = async ({
+  catalogue = [RISOTTO, DAL],
+  session = null,
+}: { catalogue?: readonly Recipe[]; session?: object | null } = {}) => {
+  TestBed.configureTestingModule({
+    deferBlockBehavior: DeferBlockBehavior.Playthrough,
+    providers: [
+      provideRouter(routes, withComponentInputBinding()),
+      provideLocationMocks(),
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      { provide: RecipeGateway, useClass: HttpRecipeGateway },
+      { provide: AuthGateway, useClass: HttpAuthGateway },
+      { provide: FavoritesGateway, useClass: HttpFavoritesGateway },
+      { provide: UnreadMessagesGateway, useClass: HttpUnreadMessagesGateway },
+      { provide: VotesGateway, useClass: HttpVotesGateway },
+      { provide: CommentsGateway, useClass: HttpCommentsGateway },
+    ],
+  });
+  const fixture = TestBed.createComponent(App);
+  const httpMock = TestBed.inject(HttpTestingController);
+  const router = TestBed.inject(Router);
+  const location = TestBed.inject(Location);
+  await answerSession(httpMock, session);
+  TestBed.tick();
+  httpMock.expectOne(LIST).flush(catalogue);
+  await answerAccountFavorites(httpMock, []);
+  await fixture.whenStable();
+
+  const root = fixture.nativeElement as HTMLElement;
+  const view = within(root);
+  // La fiche ouverte lit ses votes et ses commentaires : sans réponse, l'application reste instable.
+  const answerFicheReads = async () => {
+    TestBed.tick();
+    await Promise.resolve();
+    for (const req of httpMock.match(isVotesRead)) req.flush(aTally());
+    for (const req of httpMock.match(isCommentsRead)) req.flush(aCommentPage());
+  };
+  // Son @defer peut lancer ces lectures après coup (module pas encore chargé) : on répond jusqu'au calme.
+  const appRef = TestBed.inject(ApplicationRef);
+  const settle = async () => {
+    await vi.waitFor(async () => {
+      await answerFicheReads();
+      expect(await firstValueFrom(appRef.isStable)).toBe(true);
+    });
+    await fixture.whenStable();
+  };
+  const go = async (url: string) => {
+    await router.navigateByUrl(url);
+    await settle();
+  };
+  // Comme au démarrage de l'application : le routeur se met à écouter l'historique.
+  router.initialNavigation();
+  await settle();
+
+  // Le routeur traite un retour d'historique dans une tâche différée : on attend la fin de la navigation.
+  const navigated = () =>
+    firstValueFrom(router.events.pipe(filter((event) => event instanceof NavigationEnd)));
+  const travel = async (move: () => unknown) => {
+    const landed = navigated();
+    await move();
+    await landed;
+    await settle();
+  };
+  const fiche = (title: string) => view.queryByRole('dialog', { name: title });
+  const title = () => TestBed.inject(Title).getTitle();
+  const notices = () => shownNotices(TestBed.inject(NotificationStore));
+  return { fixture, httpMock, router, location, view, settle, go, travel, fiche, title, notices };
+};
+
+describe('Une adresse par recette', () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('ouvre la fiche d’une recette absente du catalogue chargé en la lisant au serveur', async () => {
+    const app = await boot({ catalogue: [RISOTTO] });
+
+    const arrival = app.router.navigateByUrl('/recettes/r-partagee');
+    const read = await vi.waitFor(() => app.httpMock.expectOne(readOne('r-partagee')));
+    read.flush(PARTAGEE);
+    await arrival;
+    await app.settle();
+
+    expect(app.router.url).toBe('/recettes/r-partagee');
+    expect(app.fiche('Tatin de mamie')).not.toBeNull();
+    expect(app.title()).toBe('Tatin de mamie | RecetteFlix');
+  });
+
+  it('ouvre la fiche d’une recette du catalogue sans la relire au serveur', async () => {
+    const app = await boot();
+
+    await app.go('/recettes/r-risotto');
+
+    app.httpMock.expectNone(readOne('r-risotto'));
+    expect(app.fiche('Risotto aux cèpes')).not.toBeNull();
+    expect(app.title()).toBe('Risotto aux cèpes | RecetteFlix');
+  });
+
+  it('présente chaque recette du catalogue comme un lien vers son adresse', async () => {
+    const app = await boot();
+
+    const links = app.view.getAllByRole('link', { name: 'Risotto aux cèpes' });
+
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link.getAttribute('href')).toBe('/recettes/r-risotto');
+  });
+
+  it('présente les résultats de recherche comme des liens vers leur adresse', async () => {
+    const app = await boot();
+
+    await app.go('/?vegetarien=1');
+
+    const link = app.view.getByRole('link', { name: /Risotto aux cèpes/ });
+    expect(link.getAttribute('href')).toBe('/recettes/r-risotto');
+  });
+
+  it('le bouton « Détails » de la bannière mène à l’adresse de sa recette', async () => {
+    const app = await boot({ catalogue: [RISOTTO], session: aSessionBody() });
+
+    const details = app.view.getByRole('link', { name: 'Détails' });
+
+    expect(details.getAttribute('href')).toBe('/recettes/r-risotto');
+  });
+
+  it('suivre le lien d’une carte ouvre la fiche à son adresse', async () => {
+    const app = await boot();
+
+    const [link] = app.view.getAllByRole('link', { name: 'Risotto aux cèpes' });
+    if (link === undefined) throw new Error('aucun lien vers le risotto');
+    await userEvent.click(link);
+    await app.settle();
+
+    expect(app.router.url).toBe('/recettes/r-risotto');
+    expect(app.fiche('Risotto aux cèpes')).not.toBeNull();
+  });
+
+  it('fermer une fiche ouverte depuis une carte revient à l’accueil par l’historique', async () => {
+    const app = await boot();
+    const [link] = app.view.getAllByRole('link', { name: 'Risotto aux cèpes' });
+    if (link === undefined) throw new Error('aucun lien vers le risotto');
+    await userEvent.click(link);
+    await app.settle();
+
+    await app.travel(() => userEvent.click(app.view.getByRole('button', { name: 'Fermer' })));
+
+    expect(app.router.url).toBe('/');
+    expect(app.fiche('Risotto aux cèpes')).toBeNull();
+    expect(app.title()).toBe(HOME_TITLE);
+    await app.travel(() => {
+      app.location.forward();
+    });
+    expect(app.router.url).toBe('/recettes/r-risotto');
+  });
+
+  it('fermer une fiche ouverte par son adresse ramène à l’accueil', async () => {
+    const app = await boot();
+    await app.go('/recettes/r-risotto');
+
+    await userEvent.click(app.view.getByRole('button', { name: 'Fermer' }));
+    await app.settle();
+
+    expect(app.router.url).toBe('/');
+    expect(app.fiche('Risotto aux cèpes')).toBeNull();
+    expect(app.title()).toBe(HOME_TITLE);
+  });
+
+  it('« Précédent » du navigateur ferme la fiche', async () => {
+    const app = await boot();
+    await app.go('/recettes/r-risotto');
+    const opened = app.fiche('Risotto aux cèpes');
+
+    await app.travel(() => {
+      app.location.back();
+    });
+
+    expect(opened).not.toBeNull();
+    expect(app.router.url).toBe('/');
+    expect(app.fiche('Risotto aux cèpes')).toBeNull();
+  });
+
+  it('ouvrir une recette similaire remplace l’adresse sans empiler l’historique', async () => {
+    const app = await boot();
+    await app.go('/recettes/r-risotto');
+
+    const fiche = app.fiche('Risotto aux cèpes');
+    if (fiche === null) throw new Error('fiche du risotto absente');
+    await userEvent.click(within(fiche).getByRole('button', { name: /Dal de lentilles corail/ }));
+    await app.settle();
+
+    expect(app.router.url).toBe('/recettes/r-dal');
+    expect(app.fiche('Dal de lentilles corail')).not.toBeNull();
+    expect(app.title()).toBe('Dal de lentilles corail | RecetteFlix');
+    await app.travel(() => {
+      app.location.back();
+    });
+    expect(app.router.url).toBe('/');
+    expect(app.fiche('Dal de lentilles corail')).toBeNull();
+  });
+
+  it('une recette introuvable ramène à l’accueil et invite le visiteur à se connecter', async () => {
+    const app = await boot();
+
+    const arrival = app.router.navigateByUrl('/recettes/r-inconnue');
+    NOT_FOUND(await vi.waitFor(() => app.httpMock.expectOne(readOne('r-inconnue'))));
+    await arrival;
+    await app.settle();
+
+    expect(app.router.url).toBe('/');
+    expect(app.view.queryByRole('dialog')).toBeNull();
+    expect(app.notices()).toEqual([
+      {
+        kind: 'error',
+        text: 'Recette introuvable. Si on vous l’a partagée, connectez-vous pour la voir.',
+      },
+    ]);
+  });
+
+  it('une recette introuvable ramène à l’accueil sans inviter une personne connectée', async () => {
+    const app = await boot({ session: aSessionBody() });
+
+    const arrival = app.router.navigateByUrl('/recettes/r-inconnue');
+    NOT_FOUND(await vi.waitFor(() => app.httpMock.expectOne(readOne('r-inconnue'))));
+    await arrival;
+    await app.settle();
+
+    expect(app.router.url).toBe('/');
+    expect(app.notices()).toEqual([{ kind: 'error', text: 'Recette introuvable.' }]);
+  });
+});

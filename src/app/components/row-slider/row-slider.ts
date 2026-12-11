@@ -1,4 +1,5 @@
 import { Component, ElementRef, inject, input, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
@@ -7,10 +8,11 @@ import { Icon } from '../../shared/ui/icon/icon';
 import { RatingBadge } from '../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../shared/ui/visibility-label';
+import { FROM_CATALOGUE_STATE } from '../../features/recipes/domain/recipe-link-state';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle, HiddenNotice, Icon, RatingBadge, VisibilityBadge],
+  imports: [FavoriteToggle, HiddenNotice, Icon, RatingBadge, RouterLink, VisibilityBadge],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -117,13 +119,13 @@ import { visibilityLabel } from '../../shared/ui/visibility-label';
                     <h3
                       class="text-sm font-bold text-white group-hover/card:text-red-400 transition-colors"
                     >
-                      <button
-                        type="button"
-                        (click)="recipeService.openRecipeDetail(recipe)"
-                        class="w-full text-left line-clamp-1 cursor-pointer after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-white"
+                      <a
+                        [routerLink]="['/recettes', recipe.id]"
+                        [state]="fromCatalogue"
+                        class="block w-full text-left line-clamp-1 cursor-pointer after:absolute after:inset-0 after:rounded-md focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-white"
                       >
                         {{ recipe.title }}
-                      </button>
+                      </a>
                     </h3>
                     <p class="text-xs text-zinc-400 line-clamp-1 mt-0.5">
                       {{ recipe.synopsis }}
@@ -182,6 +184,7 @@ export class RowSliderComponent {
 
   protected readonly recipeService = inject(RecipeService);
   protected readonly visibilityLabel = visibilityLabel;
+  protected readonly fromCatalogue = FROM_CATALOGUE_STATE;
   private readonly carouselRef = viewChild<ElementRef<HTMLDivElement>>('carousel');
 
   protected scrollLeft(): void {

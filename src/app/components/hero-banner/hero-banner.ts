@@ -1,13 +1,15 @@
 import { Component, inject, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Recipe } from '../../core/models/recipe.model';
 import { RecipeService } from '../../core/services/recipe.service';
 import { FavoriteToggle } from '../../features/favorites/ui/favorite-toggle';
 import { Icon } from '../../shared/ui/icon/icon';
 import { RatingBadge } from '../../shared/ui/rating-badge';
+import { FROM_CATALOGUE_STATE } from '../../features/recipes/domain/recipe-link-state';
 
 @Component({
   selector: 'app-hero-banner',
-  imports: [FavoriteToggle, Icon, RatingBadge],
+  imports: [FavoriteToggle, Icon, RatingBadge, RouterLink],
   template: `
     @if (recipe(); as r) {
       <div
@@ -89,14 +91,14 @@ import { RatingBadge } from '../../shared/ui/rating-badge';
               </button>
 
               <!-- Bouton Plus d'infos -->
-              <button
-                type="button"
-                (click)="recipeService.openRecipeDetail(r)"
+              <a
+                [routerLink]="['/recettes', r.id]"
+                [state]="fromCatalogue"
                 class="flex items-center gap-2 bg-zinc-600/70 hover:bg-zinc-600/90 text-white font-semibold px-5 py-3 rounded-md backdrop-blur-sm transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
               >
                 <app-icon name="info" class="w-6 h-6" />
                 <span class="text-base">Détails</span>
-              </button>
+              </a>
 
               <!-- Bouton Ma Liste (Favori) -->
               <button
@@ -121,4 +123,5 @@ import { RatingBadge } from '../../shared/ui/rating-badge';
 export class HeroBannerComponent {
   readonly recipe = input<Recipe | null>(null);
   protected readonly recipeService = inject(RecipeService);
+  protected readonly fromCatalogue = FROM_CATALOGUE_STATE;
 }

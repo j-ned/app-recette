@@ -68,15 +68,16 @@ describe('SiteFooter', () => {
   it.each([
     ['un visiteur', null],
     ['un membre connecté', aSessionBody()],
-  ])('mène %s aux CGU et à la politique de confidentialité', async (_who, session) => {
+  ])('mène %s aux CGU, à la confidentialité et aux mentions légales', async (_who, session) => {
     const { footer } = await renderFooter(session);
 
     expect(
       [
         footer.getByRole('link', { name: 'Conditions générales d’utilisation' }),
         footer.getByRole('link', { name: 'Politique de confidentialité' }),
+        footer.getByRole('link', { name: 'Mentions légales' }),
       ].map(hrefOf),
-    ).toEqual(['/cgu', '/confidentialite']);
+    ).toEqual(['/cgu', '/confidentialite', '/mentions-legales']);
   });
 
   it('ne cite plus la technique interne (base de données, API)', async () => {

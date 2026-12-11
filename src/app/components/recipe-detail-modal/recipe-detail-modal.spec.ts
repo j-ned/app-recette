@@ -1013,3 +1013,60 @@ describe('RecipeDetailModalComponent — fiche modale au clavier et au lecteur d
     opener.remove();
   });
 });
+
+describe('RecipeDetailModalComponent — ajuster les convives', () => {
+  const lentilCurry = aRecipe({
+    id: 'r-curry',
+    title: 'Curry de lentilles',
+    servings: 4,
+    ingredients: [{ name: 'Eau', amount: '60 cl' }],
+    steps: [{ order: 1, instruction: "Ajouter 60 cl d'eau et cuire 15 min à 200 °C." }],
+  });
+  const stepTexts = (view: Awaited<ReturnType<typeof openFicheOf>>['view']) =>
+    view.getAllByText(/cuire 15 min/).map((step) => step.textContent.trim());
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('ajuste la quantité citée dans une étape, sans toucher à la durée ni à la température', async () => {
+    const { view, fixture } = await openFicheOf(lentilCurry);
+
+    for (let added = 0; added < 4; added += 1) {
+      await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+    }
+    await fixture.whenStable();
+
+    expect(view.getByText('8 personnes')).toBeTruthy();
+    expect(stepTexts(view)).toEqual(["Ajouter 120 cl d'eau et cuire 15 min à 200 °C."]);
+    expect(view.getByText('120 cl')).toBeTruthy();
+  });
+
+  it('réduit la quantité citée dans une étape quand on retire des convives', async () => {
+    const { view, fixture } = await openFicheOf(lentilCurry);
+
+    await userEvent.click(view.getByRole('button', { name: 'Retirer un convive' }));
+    await userEvent.click(view.getByRole('button', { name: 'Retirer un convive' }));
+    await fixture.whenStable();
+
+    expect(stepTexts(view)).toEqual(["Ajouter 30 cl d'eau et cuire 15 min à 200 °C."]);
+  });
+
+  it('repart du nombre de convives de la recette ouverte ensuite', async () => {
+    const forTwo = aRecipe({ id: 'r-deux', title: 'Velouté pour deux', servings: 2 });
+    const { view, fixture, httpMock } = await openFicheOf(lentilCurry, { otherRecipes: [forTwo] });
+    await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+
+    TestBed.inject(RecipeService).openRecipeDetail(forTwo);
+    const votesRead = await vi.waitFor(() => {
+      TestBed.tick();
+      return httpMock.expectOne(isVotesRead);
+    });
+    votesRead.flush(aTally());
+    await answerComments(httpMock);
+    await fixture.whenStable();
+
+    expect(view.getByRole('heading', { level: 2, name: 'Velouté pour deux' })).toBeTruthy();
+    expect(view.getByText('2 personnes')).toBeTruthy();
+  });
+});

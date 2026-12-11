@@ -221,6 +221,59 @@ describe('CatalogPage — recherche sans résultat', () => {
   });
 });
 
+describe('CatalogPage — « Ma Liste » vide', () => {
+  const EMPTY_LIST = 'Votre liste est vide';
+  const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
+  const showMyList = async (fixture: Awaited<ReturnType<typeof openCatalog>>['fixture']) => {
+    TestBed.inject(RecipeService).setActiveCategory('Ma Liste');
+    await fixture.whenStable();
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('explique comment remplir la liste quand aucune recette n’y a été ajoutée', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+
+    await showMyList(fixture);
+
+    const emptyState = view.getByRole('heading', { level: 2, name: EMPTY_LIST }).parentElement;
+    assert(emptyState, 'état vide sans conteneur');
+    expect(emptyState.textContent.replace(/\s+/g, ' ')).toContain(
+      'Ajoutez une recette avec le bouton « Ma liste » d’une carte ou de sa fiche',
+    );
+    expect(view.queryAllByRole('heading', { name: NO_MATCH })).toEqual([]);
+    expect(view.queryAllByRole('link', { name: '+ Enregistrer cette recette' })).toEqual([]);
+  });
+
+  it('ramène à toutes les recettes depuis « Parcourir les recettes »', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+    await showMyList(fixture);
+
+    await userEvent.click(view.getByRole('button', { name: 'Parcourir les recettes' }));
+    await fixture.whenStable();
+
+    expect(TestBed.inject(RecipeService).activeCategory()).toBe('Tous');
+    expect(view.queryAllByRole('heading', { name: EMPTY_LIST })).toEqual([]);
+  });
+
+  it('garde « Aucune recette ne correspond » quand une recherche masque les favoris', async () => {
+    localStorage.setItem(LOCAL_FAVORITES_KEY, JSON.stringify(['r-1']));
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+
+    await showMyList(fixture);
+
+    expect(view.getByRole('heading', { level: 2, name: NO_MATCH })).toBeTruthy();
+    expect(view.queryAllByRole('heading', { name: EMPTY_LIST })).toEqual([]);
+  });
+});
+
 describe('CatalogPage — boutons « Ma liste »', () => {
   const BANNER = 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1600';
   const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];

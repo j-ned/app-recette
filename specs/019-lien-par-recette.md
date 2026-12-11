@@ -33,9 +33,21 @@ L'API sait déjà lire une recette seule, visibilité comprise : `GET /api/recip
    partagée (une recette de groupe ne se distingue pas d'une recette absente, par conception).
 7. `/recettes/nouvelle` reste la fenêtre de création.
 
+Tranche 2 — « Partager » (demandée le 2026-12-11) :
+
+8. La fiche d'une recette publique ou de groupe propose un bouton « Partager la recette » ; une
+   recette privée (visible de son auteur seul) n'en a pas.
+9. Navigateur avec partage natif (`navigator.share`, surtout mobile) : la feuille de partage
+   s'ouvre avec le titre et l'adresse absolue `…/recettes/<id>` ; annuler n'affiche rien.
+10. Sans partage natif, ou s'il échoue autrement que par une annulation : l'adresse est copiée et
+    un message le confirme : « Lien de la recette copié. » ; pour une recette de groupe :
+    « Lien copié : seuls les membres de « <groupe> » pourront l'ouvrir. »
+11. Copie impossible (presse-papiers absent ou refusé) : un avertissement donne le lien à copier à
+    la main : « Copie impossible. Lien de la recette : <adresse> ». Le lien est construit depuis
+    l'identifiant, pas depuis la barre d'adresse : la fiche peut être ouverte hors catalogue.
+
 ### Hors périmètre (tranches suivantes, à proposer)
 
-- Bouton « Partager / Copier le lien » dans la fiche.
 - Adresse pour les fiches ouvertes hors catalogue (groupes, messages, mon compte, modération) :
   elles gardent l'ouverture sans adresse.
 - SEO par recette (balises `og:*`, rendu serveur) : l'app n'a pas de SSR.
@@ -77,6 +89,16 @@ children: [{ path: '', title: recipeTitle, component: RecipeLink }] }`.
 ### Tranches
 
 1. Route, résolveur, synchro modale ↔ adresse, cartes en liens (critères 1 à 7).
+2. Bouton « Partager » de la fiche (critères 8 à 11) :
+   - `copyText` quitte `features/groups/infra/clipboard.ts` pour `core/browser/clipboard.ts`
+     (deux features l'utilisent désormais) ;
+   - `core/browser/share-link.ts` : `shareLink({ title, url })` rend une issue
+     `'shared' | 'cancelled' | 'copied' | 'failed'` (partage natif d'abord, `AbortError` =
+     annulé, autre échec ou absence = copie) ;
+   - `features/recipes/domain/recipe-share.ts` (pur) : visibilité → bouton proposé ou non,
+     issue → message ;
+   - fiche : bouton icône `share-network` (sprite Phosphor) à côté d'« Imprimer », adresse
+     construite par le routeur (`createUrlTree`) et rendue absolue sur `document.baseURI`.
 
 ## Verify
 
@@ -96,3 +118,16 @@ children: [{ path: '', title: recipeTitle, component: RecipeLink }] }`.
   adresse inconnue → `/` + message.
 - Non vérifié : clic molette réel, mode cuisine lancé depuis une fiche à adresse (ferme la fiche,
   donc revient à `/`), parcours connecté avec une recette de groupe partagée.
+
+### Tranche 2 — « Partager » (2026-12-11)
+
+- 7 tests ajoutés à `src/app/recipe-link.spec.ts` (application complète) : 6 vus rouges avant le
+  code ; le 7e (« pas de bouton sur une recette privée ») passait à vide avant le bouton, il est
+  rendu significatif par mutation (`isShareable` → `true` le fait échouer). Mutation de
+  l'annulation (`AbortError`) : le test « annule » échoue. Code restauré, 19/19 verts.
+- `pnpm check:quick` : exit 0 (3 274 tests front, sprite d'icônes à jour).
+- Navigateur (front local, API de prod en lecture) : bouton « Partager la recette » présent ;
+  sans partage natif et presse-papiers refusé par le navigateur intégré, l'avertissement donne
+  le lien complet, affiché au-dessus de la fiche.
+- Non vérifié en vrai : feuille de partage native (mobile), copie réussie dans un navigateur qui
+  accorde le presse-papiers (couverte par les tests seulement).

@@ -83,6 +83,10 @@
     "phosphor": "magnifying-glass",
     "weight": "bold"
   },
+  "share-network": {
+    "phosphor": "share-network",
+    "weight": "bold"
+  },
   "shield-check": {
     "phosphor": "shield-check",
     "weight": "bold"

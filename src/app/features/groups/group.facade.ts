@@ -27,7 +27,7 @@ import {
   leftNotice,
   memberRemovedNotice,
 } from './group-notices';
-import { copyText } from './infra/clipboard';
+import { copyText } from '../../core/browser/clipboard';
 
 type OwnerDetail = Extract<GroupDetail, { viewerRole: 'owner' }>;
 

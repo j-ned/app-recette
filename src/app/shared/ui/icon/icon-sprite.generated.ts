@@ -21,6 +21,7 @@ export type IconName =
   | 'plus'
   | 'printer'
   | 'search'
+  | 'share-network'
   | 'shield-check'
   | 'shield-check-fill'
   | 'sign-out'
@@ -39,4 +40,4 @@ export type IconName =
   | 'warning-fill'
   | 'warning-octagon-fill'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.42980f7033a4.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.a0c6b436fcf6.svg';

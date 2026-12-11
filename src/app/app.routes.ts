@@ -102,5 +102,15 @@ export const routes: Routes = [
     title: pageTitle('Invitation'),
     loadComponent: () => import('./features/groups/ui/invitation-page'),
   },
+  {
+    path: 'cgu',
+    title: pageTitle('Conditions générales d’utilisation'),
+    loadComponent: () => import('./features/legal/ui/terms-page'),
+  },
+  {
+    path: 'confidentialite',
+    title: pageTitle('Politique de confidentialité'),
+    loadComponent: () => import('./features/legal/ui/privacy-page'),
+  },
   { path: '**', redirectTo: '' },
 ];

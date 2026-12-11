@@ -14,6 +14,7 @@ import { signedInNotice } from '../domain/signed-in-notice';
 import { BrowserLocation } from '../infra/browser-location';
 import { SessionStore } from '../session.store';
 import { AuthCard } from './auth-card';
+import { LegalConsentLinks } from '../../legal/ui/legal-consent-links';
 import { AuthField } from './auth-field';
 import { emailAddress, focusFirstInvalidField } from './auth-form-rules';
 
@@ -26,7 +27,7 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
 
 @Component({
   selector: 'app-sign-in-page',
-  imports: [FormRoot, RouterLink, AuthCard, AuthField],
+  imports: [FormRoot, RouterLink, AuthCard, AuthField, LegalConsentLinks],
   template: `
     <app-auth-card heading="Connexion">
       @if (passwordChanged) {
@@ -107,6 +108,13 @@ const PasswordChangedStateSchema = z.object({ passwordChanged: z.literal(true) }
       >
         Continuer avec Google
       </button>
+      <div class="space-y-2 text-sm text-zinc-300">
+        <p>
+          En créant votre compte avec Google ou par lien de connexion, vous acceptez les conditions
+          générales d’utilisation et la politique de confidentialité.
+        </p>
+        <app-legal-consent-links />
+      </div>
 
       <p class="text-sm">
         <a

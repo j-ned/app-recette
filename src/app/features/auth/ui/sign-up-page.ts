@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { FormRoot, form, required } from '@angular/forms/signals';
+import { FormField, FormRoot, form, required, validate } from '@angular/forms/signals';
 import { firstValueFrom, map } from 'rxjs';
 import { AppError, toAppError } from '../../../core/http/http-problem';
 import { AuthGateway } from '../domain/auth.gateway';
@@ -9,12 +9,13 @@ import { authErrorMessage } from '../domain/auth-error-message';
 import { returnUrlQuery, safeReturnUrl } from '../domain/return-url';
 import { withSignInMarker, withoutSignInMarker } from '../domain/sign-in-marker';
 import { AuthCard } from './auth-card';
+import { LegalConsentLinks } from '../../legal/ui/legal-consent-links';
 import { AuthField } from './auth-field';
 import { emailAddress, focusFirstInvalidField, newPassword } from './auth-form-rules';
 
 @Component({
   selector: 'app-sign-up-page',
-  imports: [FormRoot, RouterLink, AuthCard, AuthField],
+  imports: [FormField, FormRoot, RouterLink, AuthCard, AuthField, LegalConsentLinks],
   template: `
     <app-auth-card [heading]="sent() ? 'Vérifiez votre boîte mail' : 'Créer un compte'">
       @if (sent()) {
@@ -61,6 +62,25 @@ import { emailAddress, focusFirstInvalidField, newPassword } from './auth-form-r
             type="password"
             autocomplete="new-password"
           />
+          <div class="space-y-2">
+            <div class="flex items-start gap-3">
+              <input
+                id="sign-up-consent"
+                type="checkbox"
+                [formField]="signUpForm.accepted"
+                [attr.aria-invalid]="consentError() !== null"
+                [attr.aria-describedby]="consentError() === null ? null : 'sign-up-consent-error'"
+                class="mt-1 size-4 shrink-0 accent-red-600 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              />
+              <label for="sign-up-consent" class="text-sm text-zinc-200 cursor-pointer">
+                J’accepte les conditions générales d’utilisation et la politique de confidentialité
+              </label>
+            </div>
+            @if (consentError(); as message) {
+              <p id="sign-up-consent-error" class="text-sm text-red-300">{{ message }}</p>
+            }
+            <app-legal-consent-links class="pl-7" />
+          </div>
           <button
             type="submit"
             [attr.aria-busy]="signUpForm().submitting()"
@@ -101,16 +121,36 @@ export default class SignUpPage {
     return error === null ? null : authErrorMessage(error, 'sign-up');
   });
 
-  private readonly account = signal({ name: '', email: '', password: '', confirmation: '' });
+  private readonly account = signal({
+    name: '',
+    email: '',
+    password: '',
+    confirmation: '',
+    accepted: false,
+  });
   protected readonly signUpForm = form(
     this.account,
     (path) => {
       required(path.name, { message: 'Saisissez votre nom.' });
       emailAddress(path.email);
       newPassword(path.password, path.confirmation);
+      validate(path.accepted, ({ value }) =>
+        value()
+          ? undefined
+          : {
+              kind: 'consent',
+              message:
+                'Acceptez les conditions et la politique de confidentialité pour créer votre compte.',
+            },
+      );
     },
     { submission: { action: () => this.signUp(), onInvalid: focusFirstInvalidField } },
   );
+
+  protected readonly consentError = computed(() => {
+    const state = this.signUpForm.accepted();
+    return state.touched() ? (state.errors()[0]?.message ?? null) : null;
+  });
 
   private async signUp(): Promise<void> {
     this.failure.set(null);

@@ -152,6 +152,29 @@ describe('matchesSearch', () => {
   ])('trouve la recette par $field : $kept', ({ query, kept }) => {
     expect(matchesSearch(query)(recipe)).toBe(kept);
   });
+
+  const accented = aRecipe({
+    title: 'Crêpes à la Crème',
+    synopsis: 'Des flocons d’avoine pour le goûter.',
+    category: 'Desserts & Douceurs',
+    tags: ['Végétarien'],
+    ingredients: [{ name: 'Œufs frais', amount: '3' }],
+  });
+
+  it.each([
+    { field: 'le titre, requête sans accents', query: 'creme' },
+    { field: 'le titre, requête en capitales accentuées', query: 'CRÊPES' },
+    { field: 'le synopsis, apostrophe droite contre typographique', query: "d'avoine" },
+    { field: 'la catégorie, sans accents', query: 'douceurs' },
+    { field: 'un tag, sans accents', query: 'vegetarien' },
+    { field: 'un ingrédient, ligature tapée en deux lettres', query: 'oeufs' },
+  ])('trouve la recette accentuée par $field', ({ query }) => {
+    expect(matchesSearch(query)(accented)).toBe(true);
+  });
+
+  it('ne trouve pas une recette accentuée par un mot absent', () => {
+    expect(matchesSearch('chocolat')(accented)).toBe(false);
+  });
 });
 
 describe('isVegetarian', () => {

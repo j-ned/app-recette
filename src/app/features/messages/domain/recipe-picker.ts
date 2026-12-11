@@ -1,5 +1,5 @@
 import type { Recipe } from '../../../core/models/recipe.model';
-import { fold } from '../../recipes/domain/catalog-filter';
+import { fold } from '../../../core/text/fold';
 
 export type PickableRecipe = Readonly<{ id: string; title: string }>;
 

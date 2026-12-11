@@ -1,5 +1,6 @@
 import type { ProfileId } from '../../../core/models/profile.model';
 import type { Recipe, RecipeDifficulty } from '../../../core/models/recipe.model';
+import { fold } from '../../../core/text/fold';
 
 export const TIME_LIMITS = [15, 30, 45, 60] as const;
 export type TimeLimit = (typeof TIME_LIMITS)[number];
@@ -38,9 +39,6 @@ export const PROFILE_FILTERS = {
 const keepAll = (): boolean => true;
 
 const VEGETARIAN_TAGS: ReadonlySet<string> = new Set(['vegetarien', 'vegan', 'vegetalien']);
-
-export const fold = (text: string): string =>
-  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 export const isVegetarian = ({ category, tags }: Pick<Recipe, 'category' | 'tags'>): boolean =>
   category === 'Végétarien' || tags.some((tag) => VEGETARIAN_TAGS.has(fold(tag)));
@@ -86,9 +84,9 @@ export const matchesSearch = (
 ): ((
   recipe: Pick<Recipe, 'title' | 'synopsis' | 'category' | 'tags' | 'ingredients'>,
 ) => boolean) => {
-  const needle = query.trim().toLowerCase();
+  const needle = fold(query.trim());
   if (needle === '') return keepAll;
-  const found = (text: string): boolean => text.toLowerCase().includes(needle);
+  const found = (text: string): boolean => fold(text).includes(needle);
   return (recipe) =>
     found(recipe.title) ||
     found(recipe.synopsis) ||

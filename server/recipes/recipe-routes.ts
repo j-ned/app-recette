@@ -25,6 +25,7 @@ import { recipeQuotaReached, recipeQuotaRefused } from './recipe-quota.js';
 import { removeRecipe } from './recipe-removal.js';
 import { recipeView, recipeViews, type VoteCounter } from './recipe-view.js';
 import { writeAsAuthor } from './write-as-author.js';
+import { fold } from '../../src/app/core/text/fold.js';
 
 interface RecipeRoutesDeps {
   readonly auth: AuthService;
@@ -47,7 +48,7 @@ const CATALOGUE_PAGE_MAX = 100;
 const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
 
 const ListQuerySchema = z.object({
-  q: z.string().trim().toLowerCase().max(100).optional(),
+  q: z.string().trim().max(100).transform(fold).optional(),
   category: RecipeCategorySchema.optional(),
   cursor: z.string().min(1).max(200).optional(),
   limit: z.coerce.number().int().min(1).max(CATALOGUE_PAGE_MAX).default(CATALOGUE_PAGE_MAX),
@@ -62,10 +63,10 @@ function matchesQuery(
   if (category && recipe.category !== category) return false;
   if (!q) return true;
   return (
-    recipe.title.toLowerCase().includes(q) ||
-    recipe.synopsis.toLowerCase().includes(q) ||
-    recipe.ingredients.some((i) => i.name.toLowerCase().includes(q)) ||
-    recipe.tags.some((t) => t.toLowerCase().includes(q))
+    fold(recipe.title).includes(q) ||
+    fold(recipe.synopsis).includes(q) ||
+    recipe.ingredients.some((i) => fold(i.name).includes(q)) ||
+    recipe.tags.some((t) => fold(t).includes(q))
   );
 }
 

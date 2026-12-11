@@ -9,11 +9,19 @@ import { RatingBadge } from '../../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { NoMatchingRecipes } from './no-matching-recipes';
+import { EmptyFavorites } from './empty-favorites';
 import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
 
 @Component({
   selector: 'app-catalog-results',
-  imports: [HiddenNotice, NoMatchingRecipes, RatingBadge, RouterLink, VisibilityBadge],
+  imports: [
+    EmptyFavorites,
+    HiddenNotice,
+    NoMatchingRecipes,
+    RatingBadge,
+    RouterLink,
+    VisibilityBadge,
+  ],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
     <ng-content />
@@ -92,6 +100,8 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
           </a>
         }
       </div>
+    } @else if (nothingSaved()) {
+      <app-empty-favorites (browse)="recipeService.setActiveCategory('Tous')" />
     } @else {
       <app-no-matching-recipes
         [canResetFilters]="catalog.activeCriteriaCount() > 0"
@@ -105,6 +115,13 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
 export class CatalogResults {
   protected readonly recipeService = inject(RecipeService);
   protected readonly catalog = inject(CatalogFacade);
+
+  // Liste vide faute d'ajout, et non parce qu'une recherche, un critère ou le profil la filtre.
+  protected readonly nothingSaved = computed(
+    () =>
+      this.recipeService.activeCategory() === 'Ma Liste' &&
+      this.recipeService.favoriteRecipes().length === 0,
+  );
 
   protected readonly countLabel = computed(() => foundLabel(this.catalog.results().length));
   protected readonly totalMinutes = totalMinutes;

@@ -59,7 +59,8 @@ export class RecipeService {
   private readonly searchSignal = signal<string>('');
   private readonly activeCategorySignal = signal<string>('Tous');
   private readonly selectedRecipeSignal = signal<Recipe | null>(null);
-  private readonly cookingModeRecipeSignal = signal<Recipe | null>(null);
+  // Recette et convives en un seul signal : le lecteur ne peut pas les voir désynchronisés.
+  private readonly cookingSession = signal<{ recipe: Recipe; servings: number } | null>(null);
 
   // Readonly exposures
   readonly recipes = computed<Recipe[]>(() =>
@@ -86,7 +87,10 @@ export class RecipeService {
   readonly searchQuery = this.searchSignal.asReadonly();
   readonly activeCategory = this.activeCategorySignal.asReadonly();
   readonly selectedRecipe = this.selectedRecipeSignal.asReadonly();
-  readonly cookingModeRecipe = this.cookingModeRecipeSignal.asReadonly();
+  readonly cookingModeRecipe = computed<Recipe | null>(() => this.cookingSession()?.recipe ?? null);
+  readonly cookingModeServings = computed<number | null>(
+    () => this.cookingSession()?.servings ?? null,
+  );
 
   // Categories list
   readonly categories: readonly RecipeCategory[] = [
@@ -124,14 +128,14 @@ export class RecipeService {
     this.selectedRecipeSignal.set(null);
   }
 
-  startCookingMode(recipe: Recipe): void {
+  startCookingMode(recipe: Recipe, servings = recipe.servings): void {
     this.selectedRecipeSignal.set(null);
-    this.cookingModeRecipeSignal.set(recipe);
+    this.cookingSession.set({ recipe, servings });
     this.sound.playTudum();
   }
 
   exitCookingMode(): void {
-    this.cookingModeRecipeSignal.set(null);
+    this.cookingSession.set(null);
   }
 
   createRecipe(request: NewRecipeRequest): Promise<Recipe | null> {

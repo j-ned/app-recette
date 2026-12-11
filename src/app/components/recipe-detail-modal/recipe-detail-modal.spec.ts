@@ -1052,6 +1052,18 @@ describe('RecipeDetailModalComponent — ajuster les convives', () => {
     expect(stepTexts(view)).toEqual(["Ajouter 30 cl d'eau et cuire 15 min à 200 °C."]);
   });
 
+  it('lance le mode cuisine pour le nombre de convives choisi', async () => {
+    const { view } = await openFicheOf(lentilCurry);
+    await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+    await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+
+    await userEvent.click(view.getByRole('button', { name: 'Cuisiner en direct' }));
+
+    const recipes = TestBed.inject(RecipeService);
+    expect(recipes.cookingModeRecipe()?.id).toBe('r-curry');
+    expect(recipes.cookingModeServings()).toBe(6);
+  });
+
   it('repart du nombre de convives de la recette ouverte ensuite', async () => {
     const forTwo = aRecipe({ id: 'r-deux', title: 'Velouté pour deux', servings: 2 });
     const { view, fixture, httpMock } = await openFicheOf(lentilCurry, { otherRecipes: [forTwo] });

@@ -12,6 +12,7 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { RecipeStep } from '../../core/models/recipe.model';
 import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { CookingCelebration } from '../../features/recipes/ui/cooking-celebration';
+import { scaleStepText } from '../../features/recipes/domain/servings-scale';
 
 @Component({
   selector: 'app-cooking-mode',
@@ -66,6 +67,7 @@ import { CookingCelebration } from '../../features/recipes/ui/cooking-celebratio
               >
                 {{ currentStep()?.title || 'Étape ' + (currentStepIndex() + 1) }}
               </h3>
+              <p class="text-sm text-zinc-300">Pour {{ servings() }} personnes</p>
             </div>
 
             <!-- Minuteur intégré -->
@@ -98,7 +100,7 @@ import { CookingCelebration } from '../../features/recipes/ui/cooking-celebratio
           <!-- Instruction principale géante -->
           <div class="p-6 sm:p-10 rounded-2xl bg-zinc-950 border border-zinc-800/80 shadow-2xl">
             <p class="text-lg sm:text-2xl md:text-3xl font-medium leading-relaxed text-zinc-100">
-              {{ currentStep()?.instruction }}
+              {{ currentInstruction() }}
             </p>
 
             @if (currentStep()?.tip) {
@@ -176,6 +178,14 @@ export class CookingModeComponent {
     const r = this.recipeService.cookingModeRecipe();
     if (!r) return undefined;
     return r.steps[this.currentStepIndex()];
+  });
+
+  protected readonly servings = computed(() => this.recipeService.cookingModeServings() ?? 0);
+
+  protected readonly currentInstruction = computed(() => {
+    const step = this.currentStep();
+    const base = Math.max(1, this.recipeService.cookingModeRecipe()?.servings ?? 1);
+    return step ? scaleStepText(step.instruction, this.servings() / base) : '';
   });
 
   protected readonly progressPercentage = computed<number>(() => {

@@ -47,7 +47,6 @@ export const recipes = pgTable(
       .notNull()
       .default(sql`'[]'::jsonb`),
     caloriesPerServing: integer('calories_per_serving'),
-    isFavorite: boolean('is_favorite').notNull().default(false),
     ingredients: jsonb('ingredients')
       .$type<RecipeIngredient[]>()
       .notNull()
@@ -104,7 +103,7 @@ export const recipes = pgTable(
   ],
 );
 
-export type RecipeRow = Omit<typeof recipes.$inferSelect, 'matchPercentage' | 'isFavorite'>;
+export type RecipeRow = Omit<typeof recipes.$inferSelect, 'matchPercentage'>;
 export type NewRecipeRow = typeof recipes.$inferInsert;
 
 /** Une ligne par clé (budget + IP) : la fenêtre courante et son compteur. */

@@ -113,8 +113,10 @@ version, désigner l'image par son digest dans Environment
 (`APP_IMAGE=ghcr.io/j-ned/recetteflix-app@sha256:<digest>`).
 
 Le service `migrate` applique les migrations puis s'arrête ; `app` ne démarre qu'après son succès.
-Toutes sont additives (expand → contract) : l'ancienne image tolère le nouveau schéma pendant le
-remplacement.
+Elles suivent expand → contract : l'ancienne image tolère le nouveau schéma pendant le
+remplacement. Seule exception, `0016` retire la colonne `recipes.is_favorite` en même temps que le
+code cesse de la citer : entre la migration et le démarrage de la nouvelle image, la création d'une
+recette échoue ; les lectures ne sont pas touchées.
 
 ### Rôles Postgres séparés
 

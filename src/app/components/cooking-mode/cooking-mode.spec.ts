@@ -361,3 +361,32 @@ describe('CookingModeComponent — lecteur modal au clavier et au lecteur d’é
     expect(cookingTitle()).toBeNull();
   });
 });
+
+describe('CookingModeComponent — convives', () => {
+  const curry = aRecipe({
+    id: 'r-curry',
+    title: 'Curry de lentilles',
+    servings: 4,
+    steps: [{ order: 1, title: 'Mouiller', instruction: "Ajouter 60 cl d'eau, cuire 15 min." }],
+  });
+
+  it('ajuste l’étape et annonce le nombre de convives choisi dans la fiche', async () => {
+    const { view, fixture, recipes } = await openCookingMode();
+
+    recipes.startCookingMode(curry, 8);
+    await fixture.whenStable();
+
+    expect(view.getByText("Ajouter 120 cl d'eau, cuire 15 min.")).toBeTruthy();
+    expect(view.getByText('Pour 8 personnes')).toBeTruthy();
+  });
+
+  it('garde les quantités et les convives de la recette quand on ne les a pas changés', async () => {
+    const { view, fixture, recipes } = await openCookingMode();
+
+    recipes.startCookingMode(curry);
+    await fixture.whenStable();
+
+    expect(view.getByText("Ajouter 60 cl d'eau, cuire 15 min.")).toBeTruthy();
+    expect(view.getByText('Pour 4 personnes')).toBeTruthy();
+  });
+});

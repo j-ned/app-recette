@@ -96,7 +96,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                 <!-- Bouton Cuisiner -->
                 <button
                   type="button"
-                  (click)="recipeService.startCookingMode(r)"
+                  (click)="recipeService.startCookingMode(r, currentServings())"
                   class="flex items-center gap-2 bg-white hover:bg-zinc-200 text-black font-bold px-5 py-2.5 rounded-md shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
                 >
                   <app-icon name="play-fill" class="w-5 h-5" />

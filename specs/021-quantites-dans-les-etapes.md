@@ -28,9 +28,14 @@ séparément : « 1/2 » × 1,5 donne « 1,5/3 ».
 6. Les boutons « - » et « + » ont un nom accessible (« Retirer un convive », « Ajouter un
    convive ») et la note sous le compteur annonce que les étapes s'ajustent aussi.
 
+7. « Cuisiner en direct » depuis la fiche ouvre le mode cuisine pour le nombre de convives
+   choisi : il l'affiche (« Pour 8 personnes ») et ajuste les étapes selon la règle du
+   critère 1.
+8. Lancé hors de la fiche (bannière, rangées), le mode cuisine utilise le nombre de convives de
+   la recette.
+
 ### Hors périmètre
 
-- Mode cuisine : il reçoit la recette sans le nombre de convives choisi (tranche suivante).
 - Quantités sans unité dans les étapes (« 2 œufs », « 4 ramequins ») : ambiguës (« 2 min » n'en
   est pas une), laissées telles quelles.
 - Conversion d'unités (« 1000 g » → « 1 kg »).
@@ -56,6 +61,10 @@ séparément : « 1/2 » × 1,5 donne « 1,5/3 ».
 ### Tranches
 
 1. Domaine + fiche (critères 1 à 6).
+2. Mode cuisine (critères 7 et 8) : `RecipeService` garde une séance `{ recipe, servings }` en
+   un seul signal (recette et convives ne peuvent pas se désynchroniser) ;
+   `startCookingMode(recipe, servings = recipe.servings)` ; `cookingModeRecipe` et
+   `cookingModeServings` en dérivent. Le lecteur applique `scaleStepText` à l'étape courante.
 
 ## Verify
 
@@ -76,3 +85,14 @@ séparément : « 1/2 » × 1,5 donne « 1,5/3 ».
   « 1/0 » aurait affiché « Infinity » ; 3 tests rouges ajoutés, corrigés par une fin de mot
   Unicode et une valeur finie exigée.
 - `pnpm check:quick` : exit 0 après ces corrections.
+
+### Tranche 2 (2026-12-11)
+
+- RED vus : 2 tests du lecteur (« 120 cl » et « Pour 8 personnes » absents ; « Pour 4
+  personnes » absent) et 1 test de la fiche (convives transmis `null` au lieu de 6), une fois
+  la signature et `cookingModeServings` posées à vide pour compiler.
+- Les 17 tests existants du lecteur restent verts : `cookingModeRecipe` garde son contrat.
+- `pnpm check:quick` : exit 0 (3 311 tests front, 2 698 tests serveur hors Postgres, build).
+- Navigateur (Dal de lentilles corail, API de prod en lecture) : fiche 4 → 8 personnes,
+  « Cuisiner en direct » → « Pour 8 personnes », épisode 3 « 120 cl d'eau », « 15 min »
+  inchangé.

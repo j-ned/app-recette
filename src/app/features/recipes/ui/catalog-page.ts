@@ -84,7 +84,7 @@ import { VisitorHero } from './visitor-hero';
           />
 
           <app-row-slider
-            title="Top 10 des recettes aujourd'hui"
+            [title]="'Top ' + catalog.top10().length + ' des recettes'"
             [recipes]="catalog.top10()"
             [isTop10]="true"
           />

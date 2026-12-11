@@ -267,9 +267,9 @@ describe('CatalogPage — boutons « Ma liste »', () => {
     await userEvent.click(firstCard);
     await fixture.whenStable();
 
-    expect(before).toEqual(['false', 'false']);
-    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true']);
-    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
+    expect(before).toEqual(['false']);
+    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true']);
+    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false']);
     expect(view.getByRole('heading', { level: 2, name: MY_LIST })).toBeTruthy();
     expect(storedFavoriteIds()).toEqual(['tatin']);
     httpMock.verify();
@@ -284,8 +284,8 @@ describe('CatalogPage — boutons « Ma liste »', () => {
     await userEvent.click(lastCurryButton);
     await fixture.whenStable();
 
-    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false', 'false']);
-    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true', 'true']);
+    expect(rowCardStates(view, 'Curry de légumes')).toEqual(['false']);
+    expect(rowCardStates(view, 'Tarte Tatin')).toEqual(['true', 'true']);
     expect(storedFavoriteIds()).toEqual(['tatin']);
     httpMock.verify();
   });
@@ -304,11 +304,11 @@ describe('CatalogPage — boutons « Ma liste »', () => {
       { status: 500, statusText: 'Erreur' },
     );
 
-    expect(curryShown).toEqual(['true', 'true', 'true']);
-    expect(tatinWhilePending).toEqual(['true', 'true', 'true', 'true']);
+    expect(curryShown).toEqual(['true', 'true']);
+    expect(tatinWhilePending).toEqual(['true', 'true', 'true']);
     await vi.waitFor(() => {
       TestBed.tick();
-      expect(pressedStates(view, 'Tarte Tatin')).toEqual(['false', 'false', 'false']);
+      expect(pressedStates(view, 'Tarte Tatin')).toEqual(['false', 'false']);
     });
     expect(shownNotices(TestBed.inject(NotificationStore))).toEqual([
       {
@@ -550,7 +550,8 @@ describe('CatalogPage — sortie du chargement', () => {
 describe('CatalogPage — profil actif', () => {
   const ROW_TITLES = [
     'Tendances actuelles sur RecetteFlix',
-    "Top 10 des recettes aujourd'hui",
+    'Top 4 des recettes',
+    'Top 1 des recettes',
     'Prêt en 20 minutes (Express)',
     'Ma Liste (Vos Recettes Favorites)',
     'Les Classiques & Terroir Réconfortant',
@@ -596,15 +597,8 @@ describe('CatalogPage — profil actif', () => {
       rows: [
         ['Tendances actuelles sur RecetteFlix', ['Smash burger']],
         [
-          "Top 10 des recettes aujourd'hui",
-          [
-            'Curry vert',
-            'Mousse au chocolat',
-            'Cacio e pepe',
-            'Bœuf bourguignon',
-            'Smash burger',
-            'Tarte Tatin',
-          ],
+          'Top 4 des recettes',
+          ['Curry vert', 'Mousse au chocolat', 'Cacio e pepe', 'Bœuf bourguignon'],
         ],
         ['Prêt en 20 minutes (Express)', ['Cacio e pepe', 'Mousse au chocolat']],
         [
@@ -618,7 +612,7 @@ describe('CatalogPage — profil actif', () => {
     });
   });
 
-  it('ne montre que des desserts dans la bannière, le Top 10 et les carrousels pour « Atelier Sucré »', async () => {
+  it('ne montre que des desserts dans la bannière, le Top et les carrousels pour « Atelier Sucré »', async () => {
     storeActiveProfile('patissier');
 
     const { view } = await openCatalog(
@@ -630,7 +624,7 @@ describe('CatalogPage — profil actif', () => {
     expect(shownCatalogue(view)).toEqual({
       hero: ['Tarte Tatin'],
       rows: [
-        ["Top 10 des recettes aujourd'hui", ['Mousse au chocolat', 'Tarte Tatin']],
+        ['Top 1 des recettes', ['Mousse au chocolat']],
         ['Prêt en 20 minutes (Express)', ['Mousse au chocolat']],
         ['Ma Liste (Vos Recettes Favorites)', ['Mousse au chocolat']],
         ['Desserts, Pâtisseries & Douceurs', ['Tarte Tatin', 'Mousse au chocolat']],
@@ -1329,7 +1323,7 @@ describe('CatalogPage — score « Recommandé » dans la bannière et les carro
       badges: [{ shown: 'Nouveau', spoken: 'Nouveau, pas encore assez de votes', readable: true }],
       percentages: [],
     };
-    expect(cardsOf(view, 'Tajine aux abricots').map(scoreIn)).toEqual([fresh, fresh]);
+    expect(cardsOf(view, 'Tajine aux abricots').map(scoreIn)).toEqual([fresh]);
   });
 
   it('ne présente aucune violation axe avec une bannière et des cartes notées et nouvelles', async () => {
@@ -1346,7 +1340,6 @@ describe('CatalogPage — score « Recommandé » dans la bannière et les carro
       '80% Recommandé',
       'Nouveau, pas encore assez de votes',
       '80% Recommandé',
-      'Nouveau, pas encore assez de votes',
     ]);
     expect(
       results.violations.map(
@@ -1429,7 +1422,7 @@ describe('CatalogPage — accueil du visiteur', () => {
     'Vos recettes restent les vôtres : compte supprimable à tout moment.',
   ];
   const CATALOGUE_TARGET = 'Recettes du catalogue';
-  const TOP_10_ROW = /^Top 10 des recettes aujourd'hui/;
+  const TOP_ROW = /^Top \d+ des recettes/;
   const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
   const spacedText = (element: Element) => element.textContent.replace(/\s+/g, ' ').trim();
@@ -1476,15 +1469,23 @@ describe('CatalogPage — accueil du visiteur', () => {
   });
 
   it('montre au visiteur les rangées du catalogue sous l’accueil', async () => {
-    const { view } = await openCatalog(flushList(SERVED));
+    const { view } = await openCatalog(
+      flushList([aRatedRecipe(90, 8, { id: 'r-1', title: SERVED_TITLE })]),
+    );
 
     const hero = view.getByRole('region', { name: HERO_TITLE });
-    const topRow = view.getByRole('heading', { level: 2, name: TOP_10_ROW });
+    const topRow = view.getByRole('heading', { level: 2, name: TOP_ROW });
 
     expect(precedes(hero, topRow)).toBe(true);
     expect(
       view.getAllByRole('heading', { level: 3, name: new RegExp(`^${SERVED_TITLE}`) }).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('n’affiche aucun Top tant qu’aucune recette du catalogue n’est notée', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    expect(view.queryAllByRole('heading', { level: 2, name: TOP_ROW })).toEqual([]);
   });
 
   it('montre à l’utilisateur connecté la bannière de recette, sans l’accueil du visiteur', async () => {

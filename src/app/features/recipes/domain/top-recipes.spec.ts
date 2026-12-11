@@ -56,53 +56,48 @@ describe('topRecipes', () => {
       expected: ['c', 'b', 'a'],
     },
     {
-      rule: 'une recette notée, même à 0 %, avant une « Nouveau » plus récente',
+      rule: 'une recette notée, même à 0 %, sans la « Nouveau » plus récente',
       recipes: [
         aRecipe({ id: 'nouvelle', createdAt: NEWEST }),
         aRatedRecipe(0, 5, { id: 'mal-notee', createdAt: OLDEST }),
       ],
-      expected: ['mal-notee', 'nouvelle'],
+      expected: ['mal-notee'],
     },
     {
-      rule: 'les « Nouveau » de la plus récente à la plus ancienne',
+      rule: 'aucune recette quand aucune n’est notée',
       recipes: [
         aRecipe({ id: 'b', createdAt: MIDDLE }),
         aRecipe({ id: 'c', createdAt: OLDEST }),
         aRecipe({ id: 'a', createdAt: NEWEST }),
       ],
-      expected: ['a', 'b', 'c'],
-    },
-    {
-      rule: 'les « Nouveau » de même date par identifiant décroissant',
-      recipes: [aRecipe({ id: 'b' }), aRecipe({ id: 'a' }), aRecipe({ id: 'c' })],
-      expected: ['c', 'b', 'a'],
+      expected: [],
     },
     {
       rule: 'l’instant réel de création, quel que soit le fuseau écrit',
       recipes: [
-        aRecipe({ id: 'huit-heures-utc', createdAt: '2026-11-07T10:00:00+02:00' }),
-        aRecipe({ id: 'neuf-heures-utc', createdAt: '2026-11-07T09:00:00.000Z' }),
+        aRatedRecipe(80, 5, { id: 'huit-heures-utc', createdAt: '2026-11-07T10:00:00+02:00' }),
+        aRatedRecipe(80, 5, { id: 'neuf-heures-utc', createdAt: '2026-11-07T09:00:00.000Z' }),
       ],
       expected: ['neuf-heures-utc', 'huit-heures-utc'],
     },
     {
-      rule: 'les « Nouveau » à date illisible en dernier, entre elles par identifiant décroissant',
+      rule: 'à score égal, les dates illisibles en dernier, entre elles par identifiant décroissant',
       recipes: [
-        aRecipe({ id: 'y', createdAt: UNREADABLE }),
-        aRecipe({ id: 'b', createdAt: OLDEST }),
-        aRecipe({ id: 'z', createdAt: UNREADABLE }),
-        aRecipe({ id: 'a', createdAt: NEWEST }),
+        aRatedRecipe(80, 5, { id: 'y', createdAt: UNREADABLE }),
+        aRatedRecipe(80, 5, { id: 'b', createdAt: OLDEST }),
+        aRatedRecipe(80, 5, { id: 'z', createdAt: UNREADABLE }),
+        aRatedRecipe(80, 5, { id: 'a', createdAt: NEWEST }),
       ],
       expected: ['a', 'b', 'z', 'y'],
     },
     {
-      rule: 'une recette notée à date illisible après ses égales datées, avant les « Nouveau »',
+      rule: 'une recette notée à date illisible après ses égales datées, sans les « Nouveau »',
       recipes: [
         aRecipe({ id: 'nouvelle', createdAt: NEWEST }),
         aRatedRecipe(80, 5, { id: 'z', createdAt: UNREADABLE }),
         aRatedRecipe(80, 5, { id: 'a', createdAt: OLDEST }),
       ],
-      expected: ['a', 'z', 'nouvelle'],
+      expected: ['a', 'z'],
     },
   ])('classe $rule', ({ recipes, expected }) => {
     expect(idsOf(topRecipes(recipes, 10))).toEqual(expected);
@@ -125,17 +120,17 @@ describe('topRecipes', () => {
         order: 'illisible au milieu',
         recipes: [sixth, third, fifth, seventh, second, first, fourth],
       },
-    ])('rend le même classement depuis un catalogue $order', ({ recipes }) => {
-      expect(idsOf(topRecipes(recipes, 10))).toEqual([
-        'premiere',
-        'deuxieme',
-        'troisieme-b',
-        'quatrieme-a',
-        'cinquieme',
-        'sixieme',
-        'septieme',
-      ]);
-    });
+    ])(
+      'rend le même classement, sans les « Nouveau », depuis un catalogue $order',
+      ({ recipes }) => {
+        expect(idsOf(topRecipes(recipes, 10))).toEqual([
+          'premiere',
+          'deuxieme',
+          'troisieme-b',
+          'quatrieme-a',
+        ]);
+      },
+    );
   });
 
   it('ne garde que les premières du classement, pas les premières du catalogue', () => {
@@ -154,7 +149,7 @@ describe('topRecipes', () => {
     const top = topRecipes(recipes, 10);
 
     expect({ top: idsOf(top), catalogue: idsOf(recipes) }).toEqual({
-      top: ['notee', 'nouvelle'],
+      top: ['notee'],
       catalogue: ['nouvelle', 'notee'],
     });
   });

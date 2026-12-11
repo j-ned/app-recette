@@ -1,9 +1,9 @@
 import type { Recipe } from '../../../core/models/recipe.model';
+import type { RecipeRating } from '../../../core/models/recipe-rating.model';
 
-const BELOW_ANY_SCORE = { percent: -1, votes: 0 } as const;
+type RatedRecipe = Recipe & { readonly rating: Extract<RecipeRating, { kind: 'rated' }> };
 
-const scoreOf = ({ rating }: Recipe): Readonly<{ percent: number; votes: number }> =>
-  rating.kind === 'rated' ? rating : BELOW_ANY_SCORE;
+const isRated = (recipe: Recipe): recipe is RatedRecipe => recipe.rating.kind === 'rated';
 
 const creationInstant = ({ createdAt }: Recipe): number => {
   const instant = Date.parse(createdAt);
@@ -15,11 +15,12 @@ const descending = <T extends number | string>(a: T, b: T): number => {
   return a < b ? 1 : -1;
 };
 
-const byTopRank = (a: Recipe, b: Recipe): number =>
-  descending(scoreOf(a).percent, scoreOf(b).percent) ||
-  descending(scoreOf(a).votes, scoreOf(b).votes) ||
+const byTopRank = (a: RatedRecipe, b: RatedRecipe): number =>
+  descending(a.rating.percent, b.rating.percent) ||
+  descending(a.rating.votes, b.rating.votes) ||
   descending(creationInstant(a), creationInstant(b)) ||
   descending(a.id, b.id);
 
+/** Les recettes notées seules : une « Nouveau » n'a pas de score à classer. */
 export const topRecipes = (recipes: readonly Recipe[], size: number): readonly Recipe[] =>
-  [...recipes].sort(byTopRank).slice(0, size);
+  recipes.filter(isRated).sort(byTopRank).slice(0, size);

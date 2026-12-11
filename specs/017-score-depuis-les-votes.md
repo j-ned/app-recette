@@ -35,6 +35,7 @@ affiché sur le site et dans les publicités est un risque de pratique commercia
   « Nouveau » le remplace.
 - **Top 10** : d'abord les recettes qui ont un score, triées par score décroissant puis par nombre
   de votes décroissant ; ensuite les recettes « Nouveau », de la plus récente à la plus ancienne.
+  _Remplacé le 2026-12-11 par la spec 022 : les « Nouveau » n'entrent plus au Top._
 - **Ancien champ** : expand → contract.
   - Cette spec arrête toute lecture et toute écriture de `matchPercentage` et de
     `match_percentage` côté applicatif.

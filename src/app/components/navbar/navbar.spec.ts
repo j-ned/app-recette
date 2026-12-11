@@ -5,6 +5,7 @@ import { Router, provideRouter } from '@angular/router';
 import { render, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import { NavbarComponent } from './navbar';
+import { RecipeService } from '../../core/services/recipe.service';
 import { AuthGateway } from '../../features/auth/domain/auth.gateway';
 import { HttpAuthGateway } from '../../features/auth/infra/http-auth.gateway';
 import { RecipeGateway } from '../../features/recipes/domain/gateways/recipe.gateway';
@@ -273,6 +274,37 @@ describe('NavbarComponent — ajout de recette sous la largeur sm', () => {
 
     const link = view.getByRole('link', { name: 'Créer Recette' });
     expect(link.getAttribute('href')).toBe('/recettes/nouvelle');
+  });
+
+  it('garde la navigation « Principale » et tous ses onglets sur petit écran', async () => {
+    const { view, answerSession } = await renderNavbar();
+
+    await answerSession(null);
+
+    const navigation = view.getByRole('navigation', { name: 'Principale' });
+    expect(
+      within(navigation)
+        .getAllByRole('button')
+        .map((tab) => tab.textContent.trim()),
+    ).toEqual([
+      'Accueil',
+      'Tendances',
+      'Express (<20m)',
+      'Terroir',
+      'Monde',
+      'Desserts',
+      'Ma Liste',
+    ]);
+  });
+
+  it('ouvre « Ma Liste » depuis son onglet sur petit écran', async () => {
+    const { view, fixture, answerSession } = await renderNavbar();
+    await answerSession(null);
+
+    await userEvent.click(view.getByRole('button', { name: 'Ma Liste' }));
+    await fixture.whenStable();
+
+    expect(TestBed.inject(RecipeService).activeCategory()).toBe('Ma Liste');
   });
 });
 

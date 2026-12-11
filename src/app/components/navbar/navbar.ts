@@ -23,15 +23,16 @@ import { Icon } from '../../shared/ui/icon/icon';
   imports: [RouterLink, Icon, Avatar, CatalogFilters, MessagesLink],
   template: `
     <header
-      class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex items-center justify-between"
+      class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex flex-wrap md:flex-nowrap items-center justify-between"
       [class]="
         isScrolled()
           ? 'bg-zinc-950/95 backdrop-blur-md shadow-2xl'
           : 'bg-gradient-to-b from-black/90 via-black/50 to-transparent'
       "
     >
-      <!-- Logo et Liens -->
-      <div class="flex min-w-0 items-center gap-6">
+      <!-- Logo et Liens. Sous md, ce bloc s'efface (contents) : la navigation passe sur une
+           seconde ligne sans changer l'ordre du DOM, donc l'ordre du focus. -->
+      <div class="max-md:contents flex min-w-0 items-center gap-6">
         <button
           type="button"
           (click)="selectCategory('Tous')"
@@ -54,7 +55,7 @@ import { Icon } from '../../shared/ui/icon/icon';
         <!-- Navigation Menu -->
         <nav
           aria-label="Principale"
-          class="hidden md:flex min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-4 text-sm font-medium"
+          class="flex max-md:order-last max-md:basis-full max-md:pt-2 min-w-0 overflow-x-auto [scrollbar-width:thin] items-center gap-4 text-sm font-medium"
         >
           @for (tab of navTabs; track tab.name) {
             <button

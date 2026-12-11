@@ -94,9 +94,9 @@ describe('CatalogFacade', () => {
     ).toBe(true);
   });
 
-  it('classe le Top 10 par score puis par date et le borne à dix recettes', async () => {
-    const rated = Array.from({ length: 6 }, (_, index) =>
-      aRatedRecipe(50 + index * 10, 5, { id: `notee-${String(50 + index * 10)}` }),
+  it('classe le Top par score, le borne à dix recettes et n’y met aucune « Nouveau »', async () => {
+    const rated = Array.from({ length: 11 }, (_, index) =>
+      aRatedRecipe(50 + index * 5, 5, { id: `notee-${String(50 + index * 5)}` }),
     );
     const fresh = Array.from({ length: 6 }, (_, index) =>
       aRecipe({
@@ -109,15 +109,15 @@ describe('CatalogFacade', () => {
 
     expect(idsOf(facade.top10())).toEqual([
       'notee-100',
+      'notee-95',
       'notee-90',
+      'notee-85',
       'notee-80',
+      'notee-75',
       'notee-70',
+      'notee-65',
       'notee-60',
-      'notee-50',
-      'nouvelle-6',
-      'nouvelle-5',
-      'nouvelle-4',
-      'nouvelle-3',
+      'notee-55',
     ]);
   });
 });
@@ -273,12 +273,12 @@ describe('CatalogFacade — le profil filtre tout le catalogue', () => {
   it.each([
     {
       profile: DEFAULT_PROFILES[0],
-      top10: ['curry', 'mousse', 'cacio', 'boeuf', 'burger', 'tatin'],
+      top10: ['curry', 'mousse', 'cacio', 'boeuf'],
     },
-    { profile: DEFAULT_PROFILES[1], top10: ['mousse', 'tatin'] },
+    { profile: DEFAULT_PROFILES[1], top10: ['mousse'] },
     { profile: DEFAULT_PROFILES[2], top10: ['mousse', 'cacio'] },
     { profile: DEFAULT_PROFILES[3], top10: ['curry', 'cacio'] },
-  ])('classe le Top 10 de « $profile.name » : $top10', async ({ profile, top10 }) => {
+  ])('classe le Top de « $profile.name » : $top10', async ({ profile, top10 }) => {
     const { facade } = await startAs(profile.id);
 
     expect(idsOf(facade.top10())).toEqual(top10);

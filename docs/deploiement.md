@@ -100,6 +100,11 @@ provenance signée ; `deploy` promeut ce digest en `latest`, déclenche Dokploy 
 sonde `DEPLOY_HEALTH_URL`. Sans les secrets Dokploy, les images sont publiées et le **Deploy** reste
 manuel.
 
+Seul le run dont le commit est encore la tête de `main` promeut `latest` et déploie
+(`.github/scripts/main-head.sh`). Un run relancé après une fusion plus récente publie ses images
+`sha-…` mais saute la promotion et le déploiement, avec une notice : la fusion la plus récente
+contient déjà tout. Pour redéployer après un échec, relancer le run de la tête de `main`.
+
 Les digests publiés figurent dans le résumé du run (job « Publication · provenance »). Contrôler
 qu'une image sort bien de ce dépôt, depuis n'importe quel poste :
 

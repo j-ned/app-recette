@@ -1,8 +1,6 @@
 import { Directive, computed, inject, input, output } from '@angular/core';
 import { Router } from '@angular/router';
-
-const opensElsewhere = (event: MouseEvent): boolean =>
-  event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+import { opensElsewhere } from '../../../shared/ui/opens-elsewhere';
 
 /**
  * Lien vers l'adresse d'une recette qui, sur un clic simple, ouvre sa fiche sur place : la page

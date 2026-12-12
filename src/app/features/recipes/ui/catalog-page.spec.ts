@@ -210,8 +210,23 @@ describe('CatalogPage — catalogue indisponible', () => {
 });
 
 describe('CatalogPage — recherche sans résultat', () => {
-  it('propose d’enregistrer une recette par un lien vers la fenêtre d’ajout', async () => {
+  it('ne propose pas d’enregistrer une recette à un visiteur', async () => {
     const { view, fixture } = await openCatalog(flushList(SERVED));
+
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+    await fixture.whenStable();
+
+    expect(
+      view.getByRole('heading', {
+        level: 2,
+        name: 'Aucune recette ne correspond à votre recherche',
+      }),
+    ).toBeTruthy();
+    expect(view.queryAllByRole('link', { name: '+ Enregistrer cette recette' })).toEqual([]);
+  });
+
+  it('propose d’enregistrer une recette par un lien vers la fenêtre d’ajout', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED), aSessionBody());
 
     TestBed.inject(RecipeService).setSearchQuery('introuvable');
     await fixture.whenStable();
@@ -714,7 +729,7 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
   const REMOVE_PATISSIER = 'Retirer le filtre du profil Atelier Sucré';
   const ANY_REMOVE = /^Retirer le filtre du profil/;
   const WITHOUT_DESSERTS = [BURGER, CACIO, BOEUF];
-  const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
+  const NO_MATCH_FILTERS = 'Aucune recette ne correspond à ces filtres';
   const WCAG_22_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
   const precedes = (first: Element, second: Element): boolean =>
@@ -782,11 +797,9 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
         .map((element) => element.tagName),
     ).toEqual(['P']);
     expect(announced(view)).toEqual(['0 recette trouvée']);
-    expect(view.getByRole('heading', { level: 2, name: NO_MATCH })).toBeTruthy();
+    expect(view.getByRole('heading', { level: 2, name: NO_MATCH_FILTERS })).toBeTruthy();
     expect(view.getAllByRole('button', { name: REMOVE_PATISSIER })).toHaveLength(2);
-    expect(
-      view.getByRole('link', { name: '+ Enregistrer cette recette' }).getAttribute('href'),
-    ).toBe('/recettes/nouvelle');
+    expect(view.queryAllByRole('link', { name: '+ Enregistrer cette recette' })).toEqual([]);
   });
 
   it('remet « Chef de Famille » et rend l’accueil depuis le bouton de l’état vide', async () => {
@@ -868,6 +881,7 @@ describe('CatalogPage — pastille du profil, état vide et annonce', () => {
 
 describe('CatalogPage — critères de l’adresse', () => {
   const NO_MATCH = 'Aucune recette ne correspond à votre recherche';
+  const ANY_NO_MATCH = /^Aucune recette ne correspond/;
   const RESET = 'Réinitialiser les filtres';
 
   const openCatalogAt = async (
@@ -887,7 +901,7 @@ describe('CatalogPage — critères de l’adresse', () => {
   const announced = (view: CatalogView) =>
     view.queryAllByRole('status').map((region) => region.textContent.trim());
   const emptyStateButtons = (view: CatalogView) => {
-    const container = view.getByRole('heading', { level: 2, name: NO_MATCH }).parentElement;
+    const container = view.getByRole('heading', { level: 2, name: ANY_NO_MATCH }).parentElement;
     if (container === null) throw new Error('État vide sans conteneur');
     return within(container)
       .queryAllByRole('button')
@@ -940,6 +954,25 @@ describe('CatalogPage — critères de l’adresse', () => {
 
     expect(level1Titles(view)).toEqual(['Toutes les recettes']);
     expect(emptyStateButtons(view)).toEqual([RESET]);
+  });
+
+  it('dit que ce sont les filtres qui ne trouvent rien quand aucune recherche n’est tapée', async () => {
+    const { view } = await openCatalogAt('/?temps=15&difficulte=difficile');
+
+    expect(
+      view.getByRole('heading', { level: 2, name: 'Aucune recette ne correspond à ces filtres' }),
+    ).toBeTruthy();
+    expect(view.queryAllByRole('heading', { name: NO_MATCH })).toEqual([]);
+    expect(view.getByText('Retirez un filtre pour élargir la sélection.')).toBeTruthy();
+  });
+
+  it('parle de la recherche quand une recherche et un filtre ne trouvent rien', async () => {
+    const { view, fixture } = await openCatalogAt('/?difficulte=difficile');
+
+    TestBed.inject(RecipeService).setSearchQuery('introuvable');
+    await fixture.whenStable();
+
+    expect(view.getByRole('heading', { level: 2, name: NO_MATCH })).toBeTruthy();
   });
 
   it('ne propose pas « Réinitialiser les filtres » dans l’état vide d’une recherche seule', async () => {

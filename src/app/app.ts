@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, ElementRef, viewChild } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { NavbarComponent } from './components/navbar/navbar';
 import { RecipeDetailModalComponent } from './components/recipe-detail-modal/recipe-detail-modal';
@@ -20,4 +20,12 @@ import { SiteFooter } from './components/site-footer/site-footer';
   ],
   templateUrl: './app.html',
 })
-export class App {}
+export class App {
+  private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
+
+  /** `<base href="/">` ferait naviguer `#contenu` vers `/#contenu` : le focus est posé à la main. */
+  protected skipToContent(event: Event): void {
+    event.preventDefault();
+    this.content().nativeElement.focus();
+  }
+}

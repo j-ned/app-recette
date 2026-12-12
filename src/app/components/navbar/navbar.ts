@@ -17,6 +17,7 @@ import { CatalogFilters } from '../../features/recipes/ui/catalog-filters';
 import { MessagesLink } from '../../features/messages/ui/messages-link';
 import { Avatar } from '../../shared/ui/avatar';
 import { Icon } from '../../shared/ui/icon/icon';
+import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
 
 @Component({
   selector: 'app-navbar',
@@ -33,9 +34,9 @@ import { Icon } from '../../shared/ui/icon/icon';
       <!-- Logo et Liens. Sous md, ce bloc s'efface (contents) : la navigation passe sur une
            seconde ligne sans changer l'ordre du DOM, donc l'ordre du focus. -->
       <div class="max-md:contents flex min-w-0 items-center gap-6">
-        <button
-          type="button"
-          (click)="selectCategory('Tous')"
+        <a
+          href="/"
+          (click)="goHome($event)"
           class="flex shrink-0 items-center gap-2 group text-left cursor-pointer transition-transform duration-300 hover:scale-105"
         >
           <img
@@ -50,7 +51,7 @@ import { Icon } from '../../shared/ui/icon/icon';
           >
             RECETTE<span class="text-white font-extrabold">FLIX</span>
           </span>
-        </button>
+        </a>
 
         <!-- Navigation Menu -->
         <nav
@@ -301,6 +302,13 @@ export class NavbarComponent {
   protected selectProfile(profile: KnownProfile): void {
     this.profileService.selectProfile(profile);
     this.isProfileMenuOpen.set(false);
+  }
+
+  /** Clic simple : l'accueil du catalogue, critères de l'adresse gardés ; sinon, un vrai lien. */
+  protected goHome(event: MouseEvent): void {
+    if (opensElsewhere(event)) return;
+    event.preventDefault();
+    this.selectCategory('Tous');
   }
 
   protected selectCategory(category: string): void {

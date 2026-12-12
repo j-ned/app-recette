@@ -214,7 +214,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                     aria-label="Retirer un convive"
                     (click)="adjustServings(-1, r.servings)"
                     [disabled]="currentServings() <= 1"
-                    class="w-8 h-8 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center font-bold text-lg"
+                    class="w-11 h-11 rounded bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center font-bold text-lg"
                   >
                     -
                   </button>
@@ -225,7 +225,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                     type="button"
                     aria-label="Ajouter un convive"
                     (click)="adjustServings(1, r.servings)"
-                    class="w-8 h-8 rounded bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center font-bold text-lg"
+                    class="w-11 h-11 rounded bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center font-bold text-lg"
                   >
                     +
                   </button>
@@ -242,9 +242,9 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
 
             <!-- Ingrédients & Liste de courses -->
             <div class="space-y-4">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                 <h3 class="text-lg font-bold text-white flex items-center gap-2">
-                  <span>🛒</span> Ingrédients & Liste de courses
+                  <span aria-hidden="true">🛒</span> Ingrédients & Liste de courses
                 </h3>
                 <span class="text-xs text-zinc-400">
                   Cochez les ingrédients que vous avez déjà

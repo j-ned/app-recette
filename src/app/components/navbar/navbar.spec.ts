@@ -234,7 +234,7 @@ describe('NavbarComponent — logo', () => {
 
     await answerSession(null);
 
-    const logo = view.getByRole('button', { name: /RECETTEFLIX/i });
+    const logo = view.getByRole('link', { name: /RECETTEFLIX/i });
     const images = Array.from(logo.querySelectorAll('img'), (img) => ({
       src: img.getAttribute('src'),
       alt: img.getAttribute('alt'),
@@ -247,7 +247,32 @@ describe('NavbarComponent — logo', () => {
 
     await answerSession(null);
 
-    expect(view.getByRole('button', { name: 'RECETTEFLIX' })).toBeInstanceOf(HTMLButtonElement);
+    expect(view.getByRole('link', { name: 'RECETTEFLIX' })).toBeInstanceOf(HTMLAnchorElement);
+  });
+
+  it('mène à l’accueil par une vraie adresse, que Ctrl+clic ouvre dans un onglet', async () => {
+    const { view, answerSession } = await renderNavbar();
+    await answerSession(null);
+    const logo = view.getByRole('link', { name: 'RECETTEFLIX' });
+    const defaultPrevented: boolean[] = [];
+    const record = (event: Event) => {
+      defaultPrevented.push(event.defaultPrevented);
+      event.preventDefault();
+    };
+    document.addEventListener('click', record);
+
+    const user = userEvent.setup();
+
+    try {
+      await user.keyboard('{Control>}');
+      await user.click(logo);
+      await user.keyboard('{/Control}');
+    } finally {
+      document.removeEventListener('click', record);
+    }
+
+    expect(logo.getAttribute('href')).toBe('/');
+    expect(defaultPrevented).toEqual([false]);
   });
 });
 
@@ -344,7 +369,7 @@ describe('NavbarComponent — navigation depuis une autre page que le catalogue'
   it('ramène au catalogue quand le logo est cliqué depuis /compte', async () => {
     const { view, router, fixture } = await fromAccount();
 
-    await userEvent.click(view.getByRole('button', { name: /RECETTEFLIX/i }));
+    await userEvent.click(view.getByRole('link', { name: /RECETTEFLIX/i }));
     await fixture.whenStable();
 
     expect(router.url).toBe('/');
@@ -385,12 +410,12 @@ describe('NavbarComponent — panneau « Filtres »', () => {
   });
 
   it.each([
-    ['l’onglet « Tendances »', 'Tendances'],
-    ['le logo', /RECETTEFLIX/i],
-  ])('garde les critères de l’adresse quand %s est cliqué', async (_case, name) => {
+    ['l’onglet « Tendances »', 'button', 'Tendances'],
+    ['le logo', 'link', /RECETTEFLIX/i],
+  ] as const)('garde les critères de l’adresse quand %s est cliqué', async (_case, role, name) => {
     const { view, router, fixture } = await arriveOn('/?temps=30&vegetarien=1');
 
-    await userEvent.click(view.getByRole('button', { name }));
+    await userEvent.click(view.getByRole(role, { name }));
     await fixture.whenStable();
 
     expect(router.url).toBe('/?temps=30&vegetarien=1');

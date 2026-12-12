@@ -170,6 +170,24 @@ describe('App — shell routé', () => {
     },
   );
 
+  it.each(SCREENS)(
+    'met « Aller au contenu » au premier Tab et y place le focus sans changer d’adresse sur %s',
+    async (url: string) => {
+      const { router, view } = await startAppAt(url);
+      const before = router.url;
+      // Repart du haut du document, comme à l'arrivée sur la page.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+
+      await userEvent.tab();
+      const skip = view.getByRole('link', { name: 'Aller au contenu' });
+      expect(document.activeElement).toBe(skip);
+      await userEvent.keyboard('{Enter}');
+
+      expect(document.activeElement).toBe(view.getByRole('main'));
+      expect(router.url).toBe(before);
+    },
+  );
+
   it('affiche le catalogue dans la région principale sur /', async () => {
     const { view } = await startAppAt('/', aSessionBody());
 

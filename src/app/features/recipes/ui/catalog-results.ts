@@ -2,6 +2,7 @@ import { Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { CatalogFacade } from '../catalog.facade';
+import { SessionStore } from '../../auth/session.store';
 import { totalMinutes } from '../domain/catalog-filter';
 import { foundLabel } from '../domain/catalog-view';
 import { HiddenNotice } from '../../../shared/ui/hidden-notice';
@@ -104,6 +105,8 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
       <app-empty-favorites (browse)="recipeService.setActiveCategory('Tous')" />
     } @else {
       <app-no-matching-recipes
+        [searching]="recipeService.searchQuery() !== ''"
+        [canCreate]="session.isAuthenticated()"
         [canResetFilters]="catalog.activeCriteriaCount() > 0"
         [profileName]="catalog.profileFilter()?.name ?? null"
         (resetFilters)="catalog.resetFilters()"
@@ -115,6 +118,7 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
 export class CatalogResults {
   protected readonly recipeService = inject(RecipeService);
   protected readonly catalog = inject(CatalogFacade);
+  protected readonly session = inject(SessionStore);
 
   // Liste vide faute d'ajout, et non parce qu'une recherche, un critère ou le profil la filtre.
   protected readonly nothingSaved = computed(

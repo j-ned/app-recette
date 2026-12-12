@@ -1,11 +1,20 @@
 <div
   class="min-h-screen bg-[#141414] text-white flex flex-col font-sans selection:bg-red-600 selection:text-white"
 >
+  <!-- Premier arrêt du clavier : saute la barre de navigation. -->
+  <a
+    href="#contenu"
+    (click)="skipToContent($event)"
+    class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:bg-white focus:text-black focus:font-bold focus:px-4 focus:py-2 focus:rounded-lg"
+  >
+    Aller au contenu
+  </a>
+
   <!-- Navbar Netflix -->
   <app-navbar />
 
   <!-- Main Content -->
-  <main class="flex-1">
+  <main #content id="contenu" tabindex="-1" class="flex-1 focus:outline-none">
     <router-outlet />
   </main>
 

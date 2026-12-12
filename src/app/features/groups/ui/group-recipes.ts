@@ -12,10 +12,11 @@ import { HiddenNotice } from '../../../shared/ui/hidden-notice';
 import { RecipeFicheLink } from '../../recipes/ui/recipe-fiche-link';
 import { GroupRecipesFacade } from '../group-recipes.facade';
 import { SECONDARY_BUTTON_CLASS } from './secondary-button';
+import { PhotoSrcsetPipe, ResizedPhotoPipe } from '../../../shared/images/photo-variants';
 
 @Component({
   selector: 'app-group-recipes',
-  imports: [HiddenNotice, RecipeFicheLink, RouterLink],
+  imports: [HiddenNotice, RecipeFicheLink, RouterLink, ResizedPhotoPipe, PhotoSrcsetPipe],
   host: {
     role: 'region',
     'aria-labelledby': 'group-recipes-title',
@@ -54,7 +55,9 @@ import { SECONDARY_BUTTON_CLASS } from './secondary-button';
               class="relative flex items-center gap-3 rounded-xl border border-white/10 bg-zinc-900/60 p-3"
             >
               <img
-                [src]="card.imageUrl"
+                [src]="card.imageUrl | resizedPhoto"
+                [attr.srcset]="card.imageUrl | photoSrcset"
+                sizes="64px"
                 alt=""
                 loading="lazy"
                 class="size-16 shrink-0 rounded-md object-cover"

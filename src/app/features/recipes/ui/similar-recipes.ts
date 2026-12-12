@@ -3,10 +3,11 @@ import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { RatingBadge } from '../../../shared/ui/rating-badge';
 import { RecipeFicheLink } from './recipe-fiche-link';
+import { PhotoSrcsetPipe, ResizedPhotoPipe } from '../../../shared/images/photo-variants';
 
 @Component({
   selector: 'app-similar-recipes',
-  imports: [RatingBadge, RecipeFicheLink],
+  imports: [RatingBadge, RecipeFicheLink, ResizedPhotoPipe, PhotoSrcsetPipe],
   host: {
     class: 'space-y-4 pt-4 border-t border-zinc-800',
     '[class.block]': 'similarRecipes().length > 0',
@@ -23,7 +24,13 @@ import { RecipeFicheLink } from './recipe-fiche-link';
             class="group relative block rounded-lg overflow-hidden bg-zinc-950 border border-zinc-800 hover:border-zinc-600 cursor-pointer transition-all hover:scale-105"
           >
             <div class="aspect-16/10 w-full overflow-hidden">
-              <img [src]="sim.imageUrl" [alt]="sim.title" class="w-full h-full object-cover" />
+              <img
+                [src]="sim.imageUrl | resizedPhoto"
+                [attr.srcset]="sim.imageUrl | photoSrcset"
+                sizes="(min-width: 640px) 280px, 45vw"
+                [alt]="sim.title"
+                class="w-full h-full object-cover"
+              />
             </div>
             <div class="p-2 space-y-1">
               <h5 class="text-xs font-bold text-white line-clamp-1 group-hover:text-red-400">

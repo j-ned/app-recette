@@ -1759,3 +1759,66 @@ describe('CatalogPage — accueil du visiteur', () => {
     });
   });
 });
+
+describe('CatalogPage — photos des cartes à leur taille', () => {
+  const UNSPLASH = 'https://images.unsplash.com/photo-1641848421637-713a3eb9c6cc';
+  const SENT = 'https://recetteflix.nedellec-julien.fr/photos/recipes/a.webp';
+  const SERVED = [
+    aRecipe({ id: 'u', title: 'Tarte Tatin', imageUrl: `${UNSPLASH}?w=1600&q=80` }),
+    aRecipe({ id: 's', title: 'Flan maison', imageUrl: SENT }),
+  ];
+  const photosOf = (view: CatalogView, title: string) =>
+    view.getAllByRole('img', { name: title }).map((img) => ({
+      src: img.getAttribute('src'),
+      srcset: img.getAttribute('srcset'),
+      sizes: img.getAttribute('sizes'),
+    }));
+  const carousel = (view: CatalogView) => {
+    const row = view
+      .getByRole('heading', { level: 2, name: /^Tendances actuelles/ })
+      .closest('section');
+    if (row === null) throw new Error('Rangée « Tendances » sans section');
+    return within(row);
+  };
+  const resizedCard = (sizes: string) => ({
+    src: `${UNSPLASH}?w=640&q=75&auto=format`,
+    srcset: [320, 480, 640, 960]
+      .map((width) => `${UNSPLASH}?w=${String(width)}&q=75&auto=format ${String(width)}w`)
+      .join(', '),
+    sizes,
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('demande à Unsplash la photo à la taille de chaque carte de carrousel', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    expect(photosOf(carousel(view), 'Tarte Tatin')).toEqual([
+      resizedCard('(min-width: 768px) 256px, (min-width: 640px) 224px, 192px'),
+    ]);
+  });
+
+  it('garde telle quelle la photo envoyée sur le site d’une carte de carrousel', async () => {
+    const { view } = await openCatalog(flushList(SERVED));
+
+    // Sans srcset, le navigateur ignore sizes : seule la photo compte.
+    expect(
+      photosOf(carousel(view), 'Flan maison').map(({ src, srcset }) => ({ src, srcset })),
+    ).toEqual([{ src: SENT, srcset: null }]);
+  });
+
+  it('demande à Unsplash la photo à la taille d’une carte de la grille de résultats', async () => {
+    const { view, fixture } = await openCatalog(flushList(SERVED));
+
+    TestBed.inject(RecipeService).setSearchQuery('tarte');
+    await fixture.whenStable();
+
+    expect(photosOf(view, 'Tarte Tatin')).toEqual([
+      resizedCard(
+        '(min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw',
+      ),
+    ]);
+  });
+});

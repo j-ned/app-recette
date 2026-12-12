@@ -13,10 +13,19 @@ import { SessionStore } from '../../auth/session.store';
 import { recipeDeletionRequest } from '../../recipes/domain/recipe-deletion';
 import { AccountGateway } from '../domain/account.gateway';
 import { FocusOnArrival } from './focus-on-arrival';
+import { PhotoSrcsetPipe, ResizedPhotoPipe } from '../../../shared/images/photo-variants';
 
 @Component({
   selector: 'app-my-recipes-page',
-  imports: [RouterLink, FocusOnArrival, HiddenNotice, RecipeFicheLink, VisibilityBadge],
+  imports: [
+    RouterLink,
+    FocusOnArrival,
+    HiddenNotice,
+    RecipeFicheLink,
+    VisibilityBadge,
+    ResizedPhotoPipe,
+    PhotoSrcsetPipe,
+  ],
   template: `
     <section aria-labelledby="my-recipes-title" class="space-y-6">
       <h2
@@ -57,7 +66,9 @@ import { FocusOnArrival } from './focus-on-arrival';
                 class="flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/60"
               >
                 <img
-                  [src]="recipe.imageUrl"
+                  [src]="recipe.imageUrl | resizedPhoto"
+                  [attr.srcset]="recipe.imageUrl | photoSrcset"
+                  sizes="(min-width: 1280px) 33vw, (min-width: 640px) 50vw, 100vw"
                   alt=""
                   [loading]="i < 3 ? 'eager' : 'lazy'"
                   decoding="async"

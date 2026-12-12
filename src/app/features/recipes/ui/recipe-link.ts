@@ -5,24 +5,16 @@ import { firstValueFrom } from 'rxjs';
 import type { Recipe } from '../../../core/models/recipe.model';
 import { RecipeService } from '../../../core/services/recipe.service';
 import { NotificationStore } from '../../../core/notifications/notification-store';
-import type { NoticeMessage } from '../../../core/notifications/notice';
 import { failureNotice } from '../../../core/http/failure-message';
 import { toAppError } from '../../../core/http/http-problem';
 import { pageTitle } from '../../../core/routing/page-title';
-import { SessionStore } from '../../auth/session.store';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
-import { OPENED_FROM_CATALOGUE } from '../domain/recipe-link-state';
+import { OPENED_FROM_CATALOGUE, UNREACHED_RECIPE_PATH } from '../domain/recipe-link-state';
 
-// Le serveur répond 404 aussi pour une recette de groupe invisible : on ne peut pas les distinguer.
-const unreachedNotice = (cause: unknown, signedIn: boolean): NoticeMessage => {
+// Le serveur répond 404 aussi pour une recette de groupe invisible : la page dédiée l'explique.
+const isUnreached = (cause: unknown): boolean => {
   const { kind } = toAppError(cause);
-  if (kind !== 'not-found' && kind !== 'invalid') return failureNotice(cause);
-  return {
-    kind: 'error',
-    text: signedIn
-      ? 'Recette introuvable.'
-      : 'Recette introuvable. Si on vous l’a partagée, connectez-vous pour la voir.',
-  };
+  return kind === 'not-found' || kind === 'invalid';
 };
 
 export const recipeResolver: ResolveFn<Recipe> = async (route) => {
@@ -34,12 +26,16 @@ export const recipeResolver: ResolveFn<Recipe> = async (route) => {
 
   const gateway = inject(RecipeGateway);
   const notifications = inject(NotificationStore);
-  const session = inject(SessionStore);
   const router = inject(Router);
   try {
     return await firstValueFrom(gateway.getById(id));
   } catch (cause: unknown) {
-    notifications.notify(unreachedNotice(cause, session.state().status === 'authenticated'));
+    if (isUnreached(cause)) {
+      return new RedirectCommand(
+        router.createUrlTree([UNREACHED_RECIPE_PATH], { queryParams: { recette: id } }),
+      );
+    }
+    notifications.notify(failureNotice(cause));
     return new RedirectCommand(router.parseUrl('/'));
   }
 };

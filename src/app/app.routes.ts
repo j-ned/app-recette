@@ -103,6 +103,11 @@ export const routes: Routes = [
     loadComponent: () => import('./features/groups/ui/invitation-page'),
   },
   {
+    path: 'recette-introuvable',
+    title: pageTitle('Recette introuvable'),
+    loadComponent: () => import('./features/recipes/ui/unreached-recipe-page'),
+  },
+  {
     path: 'cgu',
     title: pageTitle('Conditions générales d’utilisation'),
     loadComponent: () => import('./features/legal/ui/terms-page'),

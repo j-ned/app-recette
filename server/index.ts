@@ -34,6 +34,7 @@ const api = composeApp({
 const site = withStaticSite(api, {
   root: STATIC_ROOT,
   connectSources: env.r2 ? [env.r2.endpoint] : [],
+  publicOrigin: env.betterAuthUrl,
 });
 
 const server = serve({ fetch: site.fetch, port: env.port }, (info) => {

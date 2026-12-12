@@ -1,4 +1,8 @@
-import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model.js';
+import {
+  type CreateRecipeInput,
+  type Recipe,
+  RecipeSchema,
+} from '../../src/app/core/models/recipe.model.js';
 import { UserIdSchema } from '../auth/auth-service.js';
 import type { GroupId } from '../groups/group-store.js';
 import { type StoredRecipe, StoredRecipeSchema } from '../store.js';
@@ -49,3 +53,17 @@ export const aGroupRecipe = (
 
 export const aPrivateRecipe = (overrides: Partial<StoredRecipe> = {}): StoredRecipe =>
   aStoredRecipe({ ownerId: defaultAuthor, audience: { kind: 'private' }, ...overrides });
+
+/** Recette telle que l'API la sert à un lecteur anonyme : publique, sans droit d'écriture. */
+export const aRecipeView = (overrides: Partial<Recipe> = {}): Recipe =>
+  RecipeSchema.parse({
+    ...defaults,
+    id: 'recette-servie',
+    createdAt: '2026-11-07T10:00:00.000Z',
+    canEdit: false,
+    canCopy: false,
+    hiddenAt: null,
+    visibility: { kind: 'public' },
+    rating: { kind: 'new' },
+    ...overrides,
+  });

@@ -253,34 +253,66 @@ describe('Une adresse par recette', () => {
     expect(app.fiche('Dal de lentilles corail')).toBeNull();
   });
 
-  it('une recette introuvable ramène à l’accueil et invite le visiteur à se connecter', async () => {
+  const UNREACHED = '/recette-introuvable?recette=r-inconnue';
+  const arriveAt = async (app: Awaited<ReturnType<typeof boot>>, answer: typeof NOT_FOUND) => {
+    const arrival = app.router.navigateByUrl('/recettes/r-inconnue');
+    answer(await vi.waitFor(() => app.httpMock.expectOne(readOne('r-inconnue'))));
+    await arrival;
+    await app.settle();
+  };
+  const content = (app: Awaited<ReturnType<typeof boot>>) => within(app.view.getByRole('main'));
+
+  it('une recette introuvable mène le visiteur à une page qui propose de se connecter', async () => {
     const app = await boot();
 
-    const arrival = app.router.navigateByUrl('/recettes/r-inconnue');
-    NOT_FOUND(await vi.waitFor(() => app.httpMock.expectOne(readOne('r-inconnue'))));
-    await arrival;
-    await app.settle();
+    await arriveAt(app, NOT_FOUND);
 
-    expect(app.router.url).toBe('/');
+    expect(app.router.url).toBe(UNREACHED);
+    expect(app.title()).toBe('Recette introuvable | RecetteFlix');
+    expect(
+      content(app).getByRole('heading', { level: 1, name: 'Recette introuvable' }),
+    ).toBeTruthy();
+    expect(content(app).getByRole('link', { name: 'Se connecter' }).getAttribute('href')).toBe(
+      '/connexion?returnUrl=%2Frecettes%2Fr-inconnue',
+    );
+    expect(
+      content(app).getByRole('link', { name: 'Voir toutes les recettes' }).getAttribute('href'),
+    ).toBe('/');
     expect(app.view.queryByRole('dialog')).toBeNull();
-    expect(app.notices()).toEqual([
-      {
-        kind: 'error',
-        text: 'Recette introuvable. Si on vous l’a partagée, connectez-vous pour la voir.',
-      },
-    ]);
+    expect(app.notices()).toEqual([]);
   });
 
-  it('une recette introuvable ramène à l’accueil sans inviter une personne connectée', async () => {
+  it('une recette introuvable ne propose pas de se connecter à une personne connectée', async () => {
     const app = await boot({ session: aSessionBody() });
 
-    const arrival = app.router.navigateByUrl('/recettes/r-inconnue');
-    NOT_FOUND(await vi.waitFor(() => app.httpMock.expectOne(readOne('r-inconnue'))));
-    await arrival;
-    await app.settle();
+    await arriveAt(app, NOT_FOUND);
+
+    expect(app.router.url).toBe(UNREACHED);
+    expect(
+      content(app).getByRole('heading', { level: 1, name: 'Recette introuvable' }),
+    ).toBeTruthy();
+    expect(content(app).queryAllByRole('link', { name: 'Se connecter' })).toEqual([]);
+    expect(content(app).getByRole('link', { name: 'Voir toutes les recettes' })).toBeTruthy();
+    expect(app.notices()).toEqual([]);
+  });
+
+  it('une panne du serveur ramène toujours à l’accueil avec un message d’erreur', async () => {
+    const app = await boot();
+
+    await arriveAt(app, refuse(500, { type: 'about:blank', title: 'Erreur interne', status: 500 }));
 
     expect(app.router.url).toBe('/');
-    expect(app.notices()).toEqual([{ kind: 'error', text: 'Recette introuvable.' }]);
+    expect(app.notices().map(({ kind }) => kind)).toEqual(['error']);
+  });
+
+  it('sans recette dans l’adresse, la page propose la connexion sans retour', async () => {
+    const app = await boot();
+
+    await app.go('/recette-introuvable');
+
+    expect(content(app).getByRole('link', { name: 'Se connecter' }).getAttribute('href')).toBe(
+      '/connexion',
+    );
   });
 });
 

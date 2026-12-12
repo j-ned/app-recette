@@ -478,4 +478,57 @@ describe('NavbarComponent — noms et états annoncés', () => {
     expect(menu.getAttribute('aria-expanded')).toBe('true');
     expect(view.getByText('Qui cuisine ce soir ?')).toBeTruthy();
   });
+
+  const openProfileMenu = async () => {
+    const harness = await opened();
+    const menu = harness.view.getByRole('button', { name: 'Profil de cuisine : Chef de Famille' });
+    await userEvent.click(menu);
+    await harness.fixture.whenStable();
+    return { ...harness, menu };
+  };
+
+  it('ferme le menu des profils avec Échap et rend le focus à son bouton', async () => {
+    const { view, fixture, menu } = await openProfileMenu();
+
+    await userEvent.keyboard('{Escape}');
+    await fixture.whenStable();
+
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(view.queryByText('Qui cuisine ce soir ?')).toBeNull();
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it('ferme le menu des profils par un clic ailleurs dans la page', async () => {
+    const { view, fixture, menu } = await openProfileMenu();
+
+    await userEvent.click(document.body);
+    await fixture.whenStable();
+
+    expect(menu.getAttribute('aria-expanded')).toBe('false');
+    expect(view.queryByText('Qui cuisine ce soir ?')).toBeNull();
+  });
+
+  it('garde le menu des profils ouvert pour un clic dans le menu', async () => {
+    const { view, fixture, menu } = await openProfileMenu();
+
+    await userEvent.click(view.getByText('Qui cuisine ce soir ?'));
+    await fixture.whenStable();
+
+    expect(menu.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('annonce le profil actif comme enfoncé, et lui seul', async () => {
+    const { view, menu } = await openProfileMenu();
+
+    const menuGroup = within(view.getByRole('group', { name: 'Qui cuisine ce soir ?' }));
+    const nameOf = (button: HTMLElement) => button.textContent.replace(/\s+/g, ' ').trim();
+
+    expect(menuGroup.getAllByRole('button', { pressed: true }).map(nameOf)).toEqual([
+      expect.stringContaining('Chef de Famille'),
+    ]);
+    expect(menuGroup.getAllByRole('button', { pressed: false })).toHaveLength(3);
+    expect(menu.getAttribute('aria-controls')).toBe(
+      view.getByRole('group', { name: 'Qui cuisine ce soir ?' }).id,
+    );
+  });
 });

@@ -22,6 +22,10 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
 @Component({
   selector: 'app-navbar',
   imports: [RouterLink, Icon, Avatar, CatalogFilters, MessagesLink],
+  host: {
+    '(document:keydown.escape)': 'closeProfileMenu()',
+    '(document:click)': 'closeProfileMenuFrom($event)',
+  },
   template: `
     <header
       class="fixed top-0 left-0 right-0 z-40 transition-colors duration-500 px-3 sm:px-4 md:px-12 py-3 md:py-4 flex flex-wrap md:flex-nowrap items-center justify-between"
@@ -173,10 +177,12 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
         }
 
         <!-- Profil Netflix avec Dropdown interactif -->
-        <div class="relative group">
+        <div #profileMenu class="relative group">
           <button
+            #profileButton
             type="button"
             (click)="toggleProfileMenu()"
+            aria-controls="menu-profils"
             [attr.aria-label]="'Profil de cuisine : ' + profileService.activeProfile().name"
             [attr.aria-expanded]="isProfileMenuOpen()"
             class="flex items-center gap-2 cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-white focus-visible:outline-offset-2"
@@ -197,10 +203,16 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
           <!-- Menu déroulant profil -->
           @if (isProfileMenuOpen()) {
             <div
+              id="menu-profils"
+              role="group"
+              aria-labelledby="menu-profils-titre"
               class="absolute right-0 mt-3 w-56 bg-zinc-950/95 border border-zinc-800 rounded-xl shadow-2xl py-2 px-1 z-50 animate-fadeIn backdrop-blur-md"
             >
               <div class="px-3 py-2 border-b border-zinc-800/80">
-                <p class="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                <p
+                  id="menu-profils-titre"
+                  class="text-[11px] font-bold text-zinc-400 uppercase tracking-wider"
+                >
                   Qui cuisine ce soir ?
                 </p>
               </div>
@@ -210,6 +222,7 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
                   <button
                     type="button"
                     (click)="selectProfile(p)"
+                    [attr.aria-pressed]="profileService.activeProfile().id === p.id"
                     class="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors cursor-pointer"
                     [class]="
                       profileService.activeProfile().id === p.id
@@ -218,6 +231,7 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
                     "
                   >
                     <div
+                      aria-hidden="true"
                       class="w-7 h-7 rounded bg-gradient-to-tr flex items-center justify-center text-xs shadow-sm"
                       [class]="p.avatarBg"
                     >
@@ -228,7 +242,7 @@ import { opensElsewhere } from '../../shared/ui/opens-elsewhere';
                       <p class="text-[10px] text-zinc-400 truncate">{{ p.role }}</p>
                     </div>
                     @if (profileService.activeProfile().id === p.id) {
-                      <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
+                      <span aria-hidden="true" class="w-1.5 h-1.5 rounded-full bg-red-500"></span>
                     }
                   </button>
                 }
@@ -250,6 +264,9 @@ export class NavbarComponent {
   private readonly injector = inject(Injector);
   private readonly router = inject(Router);
   private readonly signInLink = viewChild<ElementRef<HTMLAnchorElement>>('signInLink');
+  private readonly profileMenu = viewChild.required<ElementRef<HTMLElement>>('profileMenu');
+  private readonly profileButton =
+    viewChild.required<ElementRef<HTMLButtonElement>>('profileButton');
 
   protected readonly navTabs = [
     { name: 'Accueil', filter: 'Tous' },
@@ -297,6 +314,21 @@ export class NavbarComponent {
 
   protected toggleProfileMenu(): void {
     this.isProfileMenuOpen.update((open) => !open);
+  }
+
+  protected closeProfileMenu(): void {
+    if (!this.isProfileMenuOpen()) return;
+    this.isProfileMenuOpen.set(false);
+    this.profileButton().nativeElement.focus();
+  }
+
+  /** Un clic hors du bouton et du menu ferme le menu, sans déplacer le focus déjà parti ailleurs. */
+  protected closeProfileMenuFrom(event: MouseEvent): void {
+    if (!this.isProfileMenuOpen()) return;
+    if (event.target instanceof Node && this.profileMenu().nativeElement.contains(event.target)) {
+      return;
+    }
+    this.isProfileMenuOpen.set(false);
   }
 
   protected selectProfile(profile: KnownProfile): void {

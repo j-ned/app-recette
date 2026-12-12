@@ -9,10 +9,20 @@ import { RatingBadge } from '../../shared/ui/rating-badge';
 import { VisibilityBadge } from '../../shared/ui/visibility-badge';
 import { visibilityLabel } from '../../shared/ui/visibility-label';
 import { FROM_CATALOGUE_STATE } from '../../features/recipes/domain/recipe-link-state';
+import { PhotoSrcsetPipe, ResizedPhotoPipe } from '../../shared/images/photo-variants';
 
 @Component({
   selector: 'app-row-slider',
-  imports: [FavoriteToggle, HiddenNotice, Icon, RatingBadge, RouterLink, VisibilityBadge],
+  imports: [
+    FavoriteToggle,
+    HiddenNotice,
+    Icon,
+    RatingBadge,
+    RouterLink,
+    VisibilityBadge,
+    ResizedPhotoPipe,
+    PhotoSrcsetPipe,
+  ],
   template: `
     @if (recipes().length > 0) {
       <section class="space-y-2 py-4 relative group/row select-none">
@@ -60,7 +70,9 @@ import { FROM_CATALOGUE_STATE } from '../../features/recipes/domain/recipe-link-
                 <!-- Image de la recette -->
                 <div class="relative w-full aspect-16/10 overflow-hidden bg-zinc-800">
                   <img
-                    [src]="recipe.imageUrl"
+                    [src]="recipe.imageUrl | resizedPhoto"
+                    [attr.srcset]="recipe.imageUrl | photoSrcset"
+                    [attr.sizes]="isTop10() ? topCardSizes : cardSizes"
                     [alt]="recipe.title"
                     loading="lazy"
                     class="w-full h-full object-cover transition-transform duration-500 group-hover/card:scale-110"
@@ -178,6 +190,8 @@ import { FROM_CATALOGUE_STATE } from '../../features/recipes/domain/recipe-link-
   `,
 })
 export class RowSliderComponent {
+  protected readonly cardSizes = '(min-width: 768px) 256px, (min-width: 640px) 224px, 192px';
+  protected readonly topCardSizes = '(min-width: 768px) 288px, (min-width: 640px) 256px, 224px';
   readonly title = input.required<string>();
   readonly recipes = input.required<readonly Recipe[]>();
   readonly isTop10 = input<boolean>(false);

@@ -12,6 +12,7 @@ import { visibilityLabel } from '../../../shared/ui/visibility-label';
 import { NoMatchingRecipes } from './no-matching-recipes';
 import { EmptyFavorites } from './empty-favorites';
 import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
+import { PhotoSrcsetPipe, ResizedPhotoPipe } from '../../../shared/images/photo-variants';
 
 @Component({
   selector: 'app-catalog-results',
@@ -22,6 +23,8 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
     RatingBadge,
     RouterLink,
     VisibilityBadge,
+    ResizedPhotoPipe,
+    PhotoSrcsetPipe,
   ],
   host: { class: 'block pt-24 px-4 md:px-12 max-w-7xl mx-auto space-y-6 pb-20' },
   template: `
@@ -64,7 +67,9 @@ import { FROM_CATALOGUE_STATE } from '../domain/recipe-link-state';
           >
             <div class="relative aspect-16/10 w-full overflow-hidden bg-zinc-800">
               <img
-                [src]="recipe.imageUrl"
+                [src]="recipe.imageUrl | resizedPhoto"
+                [attr.srcset]="recipe.imageUrl | photoSrcset"
+                sizes="(min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw"
                 [alt]="recipe.title"
                 loading="lazy"
                 class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"

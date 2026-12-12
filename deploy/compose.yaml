@@ -40,6 +40,13 @@ services:
         condition: service_completed_successfully
     # Sans les migrations de la commande par défaut de l'image : elles sont au service `migrate`.
     command: ['node', 'dist/server/index.mjs']
+    # Compose supprime l'ancien conteneur avant de démarrer celui-ci, et Traefik n'y envoie du trafic
+    # qu'après un contrôle de santé réussi : un contrôle toutes les 2 s au démarrage, au lieu des
+    # 30 s de l'image, raccourcit d'autant le 404 de chaque déploiement. Sans `test`, Docker garde
+    # la commande et l'intervalle de l'image (Dockerfile).
+    healthcheck:
+      start_period: 20s
+      start_interval: 2s
     environment:
       NODE_ENV: production
       PORT: 3000

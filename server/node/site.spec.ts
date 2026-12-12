@@ -33,7 +33,11 @@ beforeAll(() => {
   writeFileSync(join(root, 'styles-GO2PSSBV.css'), 'body{}');
   writeFileSync(join(root, 'icons', 'sprite.0f54427efb82.svg'), '<svg/>');
   writeFileSync(join(root, 'favicon.ico'), 'ico');
-  site = withStaticSite(api, { root, connectSources: [R2_UPLOAD_HOST] });
+  site = withStaticSite(api, {
+    root,
+    connectSources: [R2_UPLOAD_HOST],
+    publicOrigin: 'https://recetteflix.example',
+  });
 });
 
 afterAll(() => {
@@ -62,9 +66,11 @@ describe('site — API et photos', () => {
   });
 
   it('ne sert jamais l’application sous /api', async () => {
-    const res = await withStaticSite(new Hono(), { root, connectSources: [] }).request(
-      '/api/inconnue',
-    );
+    const res = await withStaticSite(new Hono(), {
+      root,
+      connectSources: [],
+      publicOrigin: 'https://recetteflix.example',
+    }).request('/api/inconnue');
 
     expect(res.status).toBe(404);
     expect(await res.text()).not.toContain('RecetteFlix');
@@ -80,7 +86,11 @@ describe('site — délai des requêtes d’API', () => {
   it('répond 504 à une requête d’API qui dépasse le délai', async () => {
     vi.useFakeTimers();
     const stuck = new Hono().get('/api/lente', () => new Promise<Response>(() => undefined));
-    const pending = withStaticSite(stuck, { root, connectSources: [] }).request('/api/lente');
+    const pending = withStaticSite(stuck, {
+      root,
+      connectSources: [],
+      publicOrigin: 'https://recetteflix.example',
+    }).request('/api/lente');
 
     await vi.advanceTimersByTimeAsync(API_REQUEST_TIMEOUT_MS);
 
@@ -91,7 +101,11 @@ describe('site — délai des requêtes d’API', () => {
     vi.useFakeTimers();
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const stuck = new Hono().post('/api/lente', () => new Promise<Response>(() => undefined));
-    const pending = withStaticSite(stuck, { root, connectSources: [] }).request('/api/lente', {
+    const pending = withStaticSite(stuck, {
+      root,
+      connectSources: [],
+      publicOrigin: 'https://recetteflix.example',
+    }).request('/api/lente', {
       method: 'POST',
     });
 

@@ -27,4 +27,11 @@ unhardened="$(docker compose --env-file "$ENV_FILE" -f "$DEPLOY/compose.yaml" co
     )
   | .key' | paste -sd' ')"
 test -z "$unhardened" || { echo "services non durcis : $unhardened" >&2; exit 1; }
+
+# Traefik ne route vers `app` qu'une fois son contrôle de santé réussi, et Compose a déjà supprimé
+# l'ancien conteneur : sans contrôle rapproché au démarrage, le site répond 404 jusqu'au premier
+# contrôle (30 s, cadence de l'image). Le contrôle lui-même reste celui de l'image.
+app_health="$(docker compose --env-file "$ENV_FILE" -f "$DEPLOY/compose.yaml" config --format json | jq -c '.services.app.healthcheck // {}')"
+jq -e '(.test == null) and ((.start_interval // "") | test("^[1-5]s$"))' <<<"$app_health" >/dev/null \
+  || { echo "contrôle de santé de app au démarrage absent ou trop lent : $app_health" >&2; exit 1; }
 echo "compose.yaml valide et durci, services : $services"

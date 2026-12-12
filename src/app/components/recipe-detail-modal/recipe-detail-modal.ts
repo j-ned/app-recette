@@ -5,7 +5,11 @@ import { Recipe } from '../../core/models/recipe.model';
 import { Icon } from '../../shared/ui/icon/icon';
 import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { recipeDeletionRequest } from '../../features/recipes/domain/recipe-deletion';
-import { scaleQuantity, scaleStepText } from '../../features/recipes/domain/servings-scale';
+import {
+  scaleQuantity,
+  scaleStepText,
+  servingsLabel,
+} from '../../features/recipes/domain/servings-scale';
 import { RecipeFeedback } from '../../features/recipe-feedback/ui/recipe-feedback';
 import { SimilarRecipes } from '../../features/recipes/ui/similar-recipes';
 import { RecipeShareButton } from '../../features/recipes/ui/recipe-share-button';
@@ -37,7 +41,9 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
   template: `
     @if (recipeService.selectedRecipe(); as r) {
       <!-- Backdrop sombre Netflix -->
+      <!-- Le lecteur de cuisine passe devant : la fiche reste montée pour y revenir intacte. -->
       <div
+        [hidden]="recipeService.cookingModeRecipe() !== null"
         class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
         tabindex="-1"
         (click)="onBackdropClick($event)"
@@ -213,7 +219,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                     -
                   </button>
                   <span class="text-base font-bold text-white">
-                    {{ currentServings() }} personnes
+                    {{ servingsLabel(currentServings()) }}
                   </span>
                   <button
                     type="button"
@@ -226,7 +232,7 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
                 </div>
                 <p class="text-[11px] text-zinc-400">
                   Les quantités des ingrédients et des étapes s’ajustent automatiquement pour
-                  {{ currentServings() }} personnes.
+                  {{ servingsLabel(currentServings()) }}.
                 </p>
               </div>
             </div>
@@ -338,6 +344,7 @@ export class RecipeDetailModalComponent {
   private readonly confirmations = inject(ConfirmationFacade);
   protected readonly isAdmin = inject(SessionStore).isAdmin;
   protected readonly titleId = 'recipe-detail-title';
+  protected readonly servingsLabel = servingsLabel;
   protected readonly visibilityLabel = visibilityLabel;
   protected readonly visibilityActions = visibilityActions;
   protected readonly checkedIngredients = signal<Set<string>>(new Set());

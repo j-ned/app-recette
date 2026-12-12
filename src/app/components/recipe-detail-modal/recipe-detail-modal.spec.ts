@@ -3,10 +3,11 @@ import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { render, within } from '@testing-library/angular';
+import { render, screen, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { RecipeDetailModalComponent } from './recipe-detail-modal';
+import { CookingModeComponent } from '../cooking-mode/cooking-mode';
 import type { Recipe } from '../../core/models/recipe.model';
 import { ConfirmDialog } from '../../shared/ui/dialog/confirm-dialog';
 import { ToastStack } from '../../shared/ui/toasts/toast-stack';
@@ -58,7 +59,8 @@ import {
 } from '../../features/recipe-feedback/testing/feedback-http';
 
 // Les modales de la fiche, de la confirmation et des notifications sont sœurs, comme dans le shell.
-const SHELL_MODALS = '<app-recipe-detail-modal /><app-confirm-dialog /><app-toast-stack />';
+const SHELL_MODALS =
+  '<app-recipe-detail-modal /><app-cooking-mode /><app-confirm-dialog /><app-toast-stack />';
 
 const openDetailOf = async (
   canEdit: boolean,
@@ -94,7 +96,7 @@ const openFicheOf = async (
 ) => {
   const { fixture } = await render(SHELL_MODALS, {
     deferBlockBehavior: DeferBlockBehavior.Playthrough,
-    imports: [RecipeDetailModalComponent, ConfirmDialog, ToastStack],
+    imports: [RecipeDetailModalComponent, CookingModeComponent, ConfirmDialog, ToastStack],
     providers: [
       provideRouter([]),
       provideHttpClient(),
@@ -1084,6 +1086,52 @@ describe('RecipeDetailModalComponent — ajuster les convives', () => {
     expect(recipes.cookingModeRecipe()?.id).toBe('r-curry');
     expect(recipes.cookingModeServings()).toBe(6);
   });
+
+  it('accorde « personne » au singulier pour un seul convive', async () => {
+    const forTwo = aRecipe({ id: 'r-deux', title: 'Velouté pour deux', servings: 2 });
+    const { view, fixture } = await openFicheOf(forTwo);
+
+    await userEvent.click(view.getByRole('button', { name: 'Retirer un convive' }));
+    await fixture.whenStable();
+
+    expect(view.getByText('1 personne')).toBeTruthy();
+    expect(view.getByText(/s’ajustent automatiquement pour 1 personne\./)).toBeTruthy();
+  });
+
+  it('masque la fiche pendant la cuisson sans quitter la recette', async () => {
+    const { view, fixture } = await openFicheOf(lentilCurry);
+
+    await userEvent.click(view.getByRole('button', { name: 'Cuisiner en direct' }));
+    await fixture.whenStable();
+
+    expect(TestBed.inject(RecipeService).selectedRecipe()?.id).toBe('r-curry');
+    expect(view.getByRole('dialog', { name: 'Curry de lentilles' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Cuisiner en direct' })).toBeNull();
+  });
+
+  it.each([
+    [
+      '« Quitter le lecteur »',
+      () => userEvent.click(screen.getByRole('button', { name: '✕ Quitter le lecteur' })),
+    ],
+    ['Échap', () => userEvent.keyboard('{Escape}')],
+  ])(
+    'rend la fiche avec ses convives et le focus sur « Cuisiner en direct » en quittant par %s',
+    async (_way, leave) => {
+      const { view, fixture } = await openFicheOf(lentilCurry);
+      await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+      await userEvent.click(view.getByRole('button', { name: 'Ajouter un convive' }));
+      await userEvent.click(view.getByRole('button', { name: 'Cuisiner en direct' }));
+      await fixture.whenStable();
+
+      await leave();
+      await fixture.whenStable();
+
+      expect(TestBed.inject(RecipeService).cookingModeRecipe()).toBeNull();
+      expect(view.getByText('6 personnes')).toBeTruthy();
+      expect(document.activeElement).toBe(view.getByRole('button', { name: 'Cuisiner en direct' }));
+    },
+  );
 
   it('repart du nombre de convives de la recette ouverte ensuite', async () => {
     const forTwo = aRecipe({ id: 'r-deux', title: 'Velouté pour deux', servings: 2 });

@@ -128,8 +128,8 @@ export class RecipeService {
     this.selectedRecipeSignal.set(null);
   }
 
+  /** La fiche ouverte reste derrière le lecteur : la quitter y ramène, convives compris. */
   startCookingMode(recipe: Recipe, servings = recipe.servings): void {
-    this.selectedRecipeSignal.set(null);
     this.cookingSession.set({ recipe, servings });
     this.sound.playTudum();
   }

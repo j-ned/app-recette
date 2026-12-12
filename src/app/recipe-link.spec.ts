@@ -331,7 +331,12 @@ describe('Partager une recette depuis sa fiche', () => {
       await userEvent.click(within(fiche).getByRole('button', { name: SHARE }));
       await app.settle();
     };
-    return { ...app, fiche: within(fiche), share };
+    const menu = () => within(fiche).getByRole('group', { name: `Partager « ${recipe.title} »` });
+    const copy = async () => {
+      await userEvent.click(within(menu()).getByRole('button', { name: 'Copier le lien' }));
+      await app.settle();
+    };
+    return { ...app, fiche: within(fiche), share, menu, copy };
   };
 
   const withNativeShare = (share: (data: ShareData) => Promise<void>) => {
@@ -353,12 +358,55 @@ describe('Partager une recette depuis sa fiche', () => {
     expect(app.fiche.queryByRole('button', { name: SHARE })).toBeNull();
   });
 
-  it('sans partage natif, copie l’adresse de la recette et le confirme', async () => {
+  it('sans partage natif, ouvre un menu avec WhatsApp, Facebook, Pinterest, l’e-mail et la copie', async () => {
     userEvent.setup();
     const app = await openFiche(RISOTTO);
 
     await app.share();
 
+    const menu = within(app.menu());
+    expect(menu.getAllByRole('link').map((link) => link.textContent.trim())).toEqual([
+      'WhatsApp',
+      'Facebook',
+      'Pinterest',
+      'E-mail',
+    ]);
+    expect(menu.getByRole('link', { name: 'WhatsApp' }).getAttribute('href')).toBe(
+      `https://wa.me/?text=${encodeURIComponent(`Risotto aux cèpes ${linkOf('r-risotto')}`)}`,
+    );
+    expect(menu.getByRole('link', { name: 'Facebook' }).getAttribute('target')).toBe('_blank');
+    expect(menu.getByRole('link', { name: 'Facebook' }).getAttribute('rel')).toBe(
+      'noopener noreferrer',
+    );
+    expect(menu.getByRole('button', { name: 'Copier le lien' })).toBeTruthy();
+    expect(app.fiche.getByRole('button', { name: SHARE }).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    await expect(navigator.clipboard.readText()).resolves.toBe('');
+    expect(app.notices()).toEqual([]);
+  });
+
+  it('ne propose ni Facebook ni Pinterest pour une recette de groupe', async () => {
+    userEvent.setup();
+    const app = await openFiche(TATIN_GROUPE);
+
+    await app.share();
+
+    expect(
+      within(app.menu())
+        .getAllByRole('link')
+        .map((link) => link.textContent.trim()),
+    ).toEqual(['WhatsApp', 'E-mail']);
+  });
+
+  it('« Copier le lien » copie l’adresse de la recette, le confirme et ferme le menu', async () => {
+    userEvent.setup();
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+    await app.copy();
+
+    expect(app.fiche.queryByRole('group', { name: 'Partager « Risotto aux cèpes »' })).toBeNull();
     await expect(navigator.clipboard.readText()).resolves.toBe(linkOf('r-risotto'));
     expect(app.notices()).toEqual([{ kind: 'success', text: 'Lien de la recette copié.' }]);
   });
@@ -368,6 +416,7 @@ describe('Partager une recette depuis sa fiche', () => {
     const app = await openFiche(TATIN_GROUPE);
 
     await app.share();
+    await app.copy();
 
     await expect(navigator.clipboard.readText()).resolves.toBe(linkOf('r-tatin'));
     expect(app.notices()).toEqual([
@@ -423,6 +472,7 @@ describe('Partager une recette depuis sa fiche', () => {
     const app = await openFiche(RISOTTO);
 
     await app.share();
+    await app.copy();
 
     expect(app.notices()).toEqual([
       {
@@ -430,5 +480,40 @@ describe('Partager une recette depuis sa fiche', () => {
         text: `Copie impossible. Lien de la recette : ${linkOf('r-risotto')}`,
       },
     ]);
+  });
+
+  it('Échap ferme le menu de partage et rend le focus au bouton', async () => {
+    const user = userEvent.setup();
+    const app = await openFiche(RISOTTO);
+    await app.share();
+
+    await user.keyboard('{Escape}');
+    await app.settle();
+
+    expect(app.fiche.queryByRole('group', { name: 'Partager « Risotto aux cèpes »' })).toBeNull();
+    const button = app.fiche.getByRole('button', { name: SHARE });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('un clic à côté ferme le menu de partage', async () => {
+    const user = userEvent.setup();
+    const app = await openFiche(RISOTTO);
+    await app.share();
+
+    await user.click(document.body);
+    await app.settle();
+
+    expect(app.fiche.queryByRole('group', { name: 'Partager « Risotto aux cèpes »' })).toBeNull();
+  });
+
+  it('avec le partage natif, n’ouvre pas de menu', async () => {
+    userEvent.setup();
+    withNativeShare(() => Promise.resolve());
+    const app = await openFiche(RISOTTO);
+
+    await app.share();
+
+    expect(app.fiche.queryByRole('group', { name: 'Partager « Risotto aux cèpes »' })).toBeNull();
   });
 });

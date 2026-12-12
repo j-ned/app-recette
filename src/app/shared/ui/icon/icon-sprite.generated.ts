@@ -10,6 +10,8 @@ export type IconName =
   | 'check-circle-fill'
   | 'check-fill'
   | 'device-mobile'
+  | 'envelope-simple'
+  | 'facebook-logo'
   | 'heart'
   | 'heart-fill'
   | 'info'
@@ -17,6 +19,7 @@ export type IconName =
   | 'link'
   | 'lock'
   | 'monitor'
+  | 'pinterest-logo'
   | 'play-fill'
   | 'plus'
   | 'printer'
@@ -39,5 +42,6 @@ export type IconName =
   | 'users-three-fill'
   | 'warning-fill'
   | 'warning-octagon-fill'
+  | 'whatsapp-logo'
   | 'x';
-export const ICON_SPRITE_URL = '/icons/sprite.a0c6b436fcf6.svg';
+export const ICON_SPRITE_URL = '/icons/sprite.63507316a9f2.svg';

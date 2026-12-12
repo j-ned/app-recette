@@ -67,9 +67,8 @@ import { visibilityActions } from '../../features/recipe-visibility/domain/visib
           </button>
 
           <!-- Grand Header Image / Bannière -->
-          <div
-            class="relative w-full aspect-16/9 sm:aspect-21/9 max-h-[460px] overflow-hidden bg-zinc-950"
-          >
+          <!-- Sans overflow-hidden : le menu de partage déborde sous l’en-tête, la carte rogne déjà l’image. -->
+          <div class="relative w-full aspect-16/9 sm:aspect-21/9 max-h-[460px] bg-zinc-950">
             <img
               [src]="r.bannerUrl || r.imageUrl"
               [alt]="r.title"

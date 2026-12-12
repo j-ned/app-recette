@@ -12,9 +12,11 @@ export type ShareOutcome = 'shared' | 'cancelled' | 'copied' | 'failed';
  * Partage natif d'abord (surtout mobile), sinon copie de l'adresse. Un partage refusé autrement
  * que par la personne (permission, données) se rabat sur la copie.
  */
+/** `navigator.share` manque sur la plupart des navigateurs de bureau malgré le typage du DOM. */
+export const canShareNatively = (): boolean => typeof navigator.share === 'function';
+
 export async function shareLink(link: SharedLink): Promise<ShareOutcome> {
-  // `navigator.share` manque sur la plupart des navigateurs de bureau malgré le typage du DOM.
-  if (typeof navigator.share === 'function') {
+  if (canShareNatively()) {
     try {
       await navigator.share({ title: link.title, url: link.url });
       return 'shared';

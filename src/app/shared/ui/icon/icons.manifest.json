@@ -39,6 +39,14 @@
     "phosphor": "device-mobile",
     "weight": "bold"
   },
+  "envelope-simple": {
+    "phosphor": "envelope-simple",
+    "weight": "bold"
+  },
+  "facebook-logo": {
+    "phosphor": "facebook-logo",
+    "weight": "bold"
+  },
   "heart": {
     "phosphor": "heart",
     "weight": "bold"
@@ -65,6 +73,10 @@
   },
   "monitor": {
     "phosphor": "monitor",
+    "weight": "bold"
+  },
+  "pinterest-logo": {
+    "phosphor": "pinterest-logo",
     "weight": "bold"
   },
   "play-fill": {
@@ -154,6 +166,10 @@
   "warning-octagon-fill": {
     "phosphor": "warning-octagon",
     "weight": "fill"
+  },
+  "whatsapp-logo": {
+    "phosphor": "whatsapp-logo",
+    "weight": "bold"
   },
   "x": {
     "phosphor": "x",

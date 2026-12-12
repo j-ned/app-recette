@@ -26,3 +26,49 @@ export function shareNotice(
       return { kind: 'warning', text: `Copie impossible. Lien de la recette : ${url}` };
   }
 }
+
+export type ShareTargetId = 'whatsapp' | 'facebook' | 'pinterest' | 'email';
+
+export interface ShareTarget {
+  readonly id: ShareTargetId;
+  readonly label: string;
+  readonly href: string;
+}
+
+const enc = encodeURIComponent;
+
+/**
+ * Liens de partage simples, sans script tiers. Une recette de groupe ne s'ouvre que pour ses membres
+ * et n'a pas d'aperçu : elle ne se publie pas sur Facebook ni Pinterest, elle s'envoie.
+ */
+export function shareTargets(
+  { title, imageUrl, visibility }: Recipe,
+  url: string,
+): readonly ShareTarget[] {
+  const message = `${title} ${url}`;
+  const whatsapp: ShareTarget = {
+    id: 'whatsapp',
+    label: 'WhatsApp',
+    href: `https://wa.me/?text=${enc(message)}`,
+  };
+  const email: ShareTarget = {
+    id: 'email',
+    label: 'E-mail',
+    href: `mailto:?subject=${enc(title)}&body=${enc(message)}`,
+  };
+  if (visibility.kind !== 'public') return [whatsapp, email];
+  return [
+    whatsapp,
+    {
+      id: 'facebook',
+      label: 'Facebook',
+      href: `https://www.facebook.com/sharer/sharer.php?u=${enc(url)}`,
+    },
+    {
+      id: 'pinterest',
+      label: 'Pinterest',
+      href: `https://www.pinterest.com/pin/create/button/?url=${enc(url)}&media=${enc(imageUrl)}&description=${enc(title)}`,
+    },
+    email,
+  ];
+}

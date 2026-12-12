@@ -1,4 +1,4 @@
-import { scaleQuantity, scaleStepText } from './servings-scale';
+import { scaleQuantity, scaleStepText, servingsLabel } from './servings-scale';
 
 describe('scaleQuantity — quantité d’un ingrédient', () => {
   it.each([
@@ -53,4 +53,14 @@ describe('scaleStepText — texte d’une étape', () => {
       expect(scaleStepText(text, 1)).toBe(text);
     },
   );
+});
+
+describe('servingsLabel — nombre de convives annoncé', () => {
+  it.each([
+    { count: 1, label: '1 personne' },
+    { count: 2, label: '2 personnes' },
+    { count: 12, label: '12 personnes' },
+  ])('annonce $count convive(s) : « $label »', ({ count, label }) => {
+    expect(servingsLabel(count)).toBe(label);
+  });
 });

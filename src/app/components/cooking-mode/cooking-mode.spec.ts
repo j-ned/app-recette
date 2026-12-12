@@ -119,6 +119,7 @@ const openCookingMode = async () => {
     finishLastStep,
     reopen,
     quitPlayer,
+    nextStep,
   };
 };
 
@@ -320,6 +321,43 @@ describe('CookingModeComponent — « Quitter le lecteur »', () => {
   });
 });
 
+describe('CookingModeComponent — chrono entre les étapes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('garde le chrono en marche en passant à l’étape suivante', async () => {
+    const { fixture, view, nextStep } = await openCookingMode();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await userEvent.click(view.getByRole('button', { name: 'Start' }));
+    await vi.advanceTimersByTimeAsync(3000);
+
+    await nextStep();
+    await vi.advanceTimersByTimeAsync(2000);
+    await fixture.whenStable();
+
+    expect(view.getByText('00:05')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Pause' })).toBeTruthy();
+  });
+
+  it('garde le temps d’un chrono en pause en revenant à l’étape précédente', async () => {
+    const { fixture, view, nextStep } = await openCookingMode();
+    await nextStep();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await userEvent.click(view.getByRole('button', { name: 'Start' }));
+    await vi.advanceTimersByTimeAsync(4000);
+    await userEvent.click(view.getByRole('button', { name: 'Pause' }));
+
+    await userEvent.click(view.getByRole('button', { name: '← Étape précédente' }));
+    await vi.advanceTimersByTimeAsync(3000);
+    await fixture.whenStable();
+
+    expect(view.getByText('00:04')).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Start' })).toBeTruthy();
+  });
+});
+
 describe('CookingModeComponent — lecteur modal au clavier et au lecteur d’écran', () => {
   it('s’annonce comme une boîte de dialogue modale nommée par la recette', async () => {
     const { view } = await openCookingMode();
@@ -388,5 +426,14 @@ describe('CookingModeComponent — convives', () => {
 
     expect(view.getByText("Ajouter 60 cl d'eau, cuire 15 min.")).toBeTruthy();
     expect(view.getByText('Pour 4 personnes')).toBeTruthy();
+  });
+
+  it('accorde « personne » au singulier pour un seul convive', async () => {
+    const { view, fixture, recipes } = await openCookingMode();
+
+    recipes.startCookingMode(curry, 1);
+    await fixture.whenStable();
+
+    expect(view.getByText('Pour 1 personne')).toBeTruthy();
   });
 });

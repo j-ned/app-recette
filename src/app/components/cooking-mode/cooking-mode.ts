@@ -12,7 +12,7 @@ import { RecipeService } from '../../core/services/recipe.service';
 import { RecipeStep } from '../../core/models/recipe.model';
 import { ModalSurface } from '../../shared/ui/dialog/modal-surface';
 import { CookingCelebration } from '../../features/recipes/ui/cooking-celebration';
-import { scaleStepText } from '../../features/recipes/domain/servings-scale';
+import { scaleStepText, servingsLabel } from '../../features/recipes/domain/servings-scale';
 
 @Component({
   selector: 'app-cooking-mode',
@@ -67,7 +67,7 @@ import { scaleStepText } from '../../features/recipes/domain/servings-scale';
               >
                 {{ currentStep()?.title || 'Étape ' + (currentStepIndex() + 1) }}
               </h3>
-              <p class="text-sm text-zinc-300">Pour {{ servings() }} personnes</p>
+              <p class="text-sm text-zinc-300">Pour {{ servingsLabel(servings()) }}</p>
             </div>
 
             <!-- Minuteur intégré -->
@@ -164,6 +164,7 @@ import { scaleStepText } from '../../features/recipes/domain/servings-scale';
 })
 export class CookingModeComponent {
   protected readonly recipeService = inject(RecipeService);
+  protected readonly servingsLabel = servingsLabel;
   protected readonly currentStepIndex = signal<number>(0);
   protected readonly finished = signal(false);
   private readonly stepHeading = viewChild<ElementRef<HTMLElement>>('stepHeading');
@@ -199,14 +200,12 @@ export class CookingModeComponent {
     if (!r) return;
     if (this.currentStepIndex() < r.steps.length - 1) {
       this.currentStepIndex.update((i) => i + 1);
-      this.resetTimer();
     }
   }
 
   protected previousStep(): void {
     if (this.currentStepIndex() > 0) {
       this.currentStepIndex.update((i) => i - 1);
-      this.resetTimer();
     }
   }
 

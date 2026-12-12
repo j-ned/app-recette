@@ -31,3 +31,7 @@ export const scaleQuantity = (amount: string, ratio: number): string =>
  */
 export const scaleStepText = (text: string, ratio: number): string =>
   text.replace(MEASURED_NUMBER, scaleWith(ratio));
+
+/** Nombre de convives annoncé à l'écran. */
+export const servingsLabel = (count: number): string =>
+  `${count} ${count === 1 ? 'personne' : 'personnes'}`;

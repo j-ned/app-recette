@@ -2,7 +2,7 @@
 
 # Sauvegarde de la base : mêmes outils clients que le serveur (postgres:18), curl pour l'envoi signé
 # vers le bucket, gpg pour le chiffrement. Contexte de build : ce dossier.
-FROM postgres:18-alpine
+FROM postgres:19-alpine
 
 # `gosu` sert au point d'entrée de l'image postgres pour quitter root : ici le conteneur démarre
 # déjà sans privilège et ne l'appelle jamais. Retiré, il n'est plus un binaire à tenir à jour.

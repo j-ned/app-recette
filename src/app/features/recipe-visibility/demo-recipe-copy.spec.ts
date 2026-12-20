@@ -30,7 +30,7 @@ const COPIED = { kind: 'success', text: `Recette copiée dans ${quoted('Famille 
 
 const cardOf = (heading: HTMLElement): HTMLElement => {
   let card = heading.parentElement;
-  while (card !== null && card.querySelector('img') === null) card = card.parentElement;
+  while (card?.querySelector('img') === null) card = card.parentElement;
   if (card === null) throw new Error(`Aucune carte autour de « ${heading.textContent} »`);
   return card;
 };

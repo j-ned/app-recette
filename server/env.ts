@@ -208,7 +208,7 @@ export function parseEnv(raw: Record<string, string | undefined>): ServerEnv {
 /** Point d'accès S3 : une origine nue (`https://hôte[:port]`), la clé d'objet étant ajoutée par l'adaptateur. */
 function isOrigin(url: string): boolean {
   const parsed = URL.parse(url);
-  return parsed !== null && url === parsed.origin;
+  return url === parsed?.origin;
 }
 
 /** Base des photos : une origine, ou un chemin de l'app (`…/photos`), concaténée telle quelle. */

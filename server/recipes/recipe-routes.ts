@@ -13,7 +13,8 @@ import { loadViewer, requireUser } from '../auth/session.js';
 import { GroupIdSchema } from '../groups/group-store.js';
 import type { PhotoLibrary } from '../images/photo-library.js';
 import { photoRefused, withPhotoReleasedOnFailure } from '../images/photo-usage.js';
-import { ImportFailure } from '../importer.js';
+import { ImportAlreadyRunningError, ImportFailure, ImportSaturatedError } from '../errors.js';
+import { oneImportPerAccount } from '../import/one-import-per-account.js';
 import { listScopeOf, readScopeOf } from '../moderation/read-scope.js';
 import { invalidCursor } from '../pagination/invalid-cursor.js';
 import { decodeCursor, encodeCursor } from '../pagination/keyset-cursor.js';
@@ -36,6 +37,24 @@ interface RecipeRoutesDeps {
   readonly photos?: PhotoLibrary | undefined;
   readonly importLimit: MiddlewareHandler;
   readonly writeLimit: MiddlewareHandler;
+}
+
+/** Réponse à un import refusé ; toute autre erreur est relancée. */
+function importRefused(c: Context, error: unknown): Response {
+  if (error instanceof ImportAlreadyRunningError) {
+    return problem(c, {
+      title: 'Un import est déjà en cours',
+      status: 429,
+      code: 'IMPORT_ALREADY_RUNNING',
+    });
+  }
+  if (error instanceof ImportSaturatedError) {
+    return problem(c, { title: 'Trop d’imports en cours', status: 503, code: 'IMPORT_SATURATED' });
+  }
+  if (error instanceof ImportFailure) {
+    return problem(c, { title: 'Import impossible', status: 422, detail: error.message });
+  }
+  throw error;
 }
 
 const ImportUrlSchema = z.object({
@@ -98,6 +117,7 @@ export function recipeRoutes({
 }: RecipeRoutesDeps) {
   const signedIn = requireUser(auth);
   const withViewer = loadViewer(auth);
+  const importFor = oneImportPerAccount(importRecipe);
 
   return new Hono()
     .post(
@@ -107,12 +127,9 @@ export function recipeRoutes({
       validate('json', ImportUrlSchema),
       async (c) => {
         try {
-          return c.json(await importRecipe(c.req.valid('json').url));
+          return c.json(await importFor(c.var.viewer.id, c.req.valid('json').url));
         } catch (error) {
-          if (error instanceof ImportFailure) {
-            return problem(c, { title: 'Import impossible', status: 422, detail: error.message });
-          }
-          throw error;
+          return importRefused(c, error);
         }
       },
     )

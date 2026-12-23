@@ -3,7 +3,10 @@ import { z } from 'zod';
 import type { AppDeps } from './app.js';
 import { INITIAL_RECIPES } from '../src/app/core/data/initial-recipes.js';
 import { createInMemoryStore } from './store.js';
+import { ImportSaturatedError } from './errors.js';
 import { ImportFailure } from './importer.js';
+import type { CreateRecipeInput } from '../src/app/core/models/recipe.model.js';
+import { deferred } from './testing/deferred.js';
 import { aCreateRecipeInput } from './testing/recipe-builder.js';
 import { publicScope } from './testing/read-scopes.js';
 import { aTestUser, browserRequest, openSession, type TestSession } from './testing/session.js';
@@ -137,6 +140,48 @@ describe('API recettes', () => {
 
     expect(res.status).toBe(422);
     expect(await res.json()).toMatchObject({ detail: 'Impossible d’accéder au site (404)' });
+  });
+
+  it('répond 503, et non un refus de la page, quand le serveur a trop d’imports en cours', async () => {
+    const { session } = await buildSignedInApp({
+      importRecipe: () => Promise.reject(new ImportSaturatedError()),
+    });
+
+    const res = await session.request(
+      '/api/recipes/import-url',
+      jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: 'IMPORT_SATURATED' });
+  });
+
+  it('refuse 429 un second import du même compte tant que le premier n’est pas fini', async () => {
+    const page = deferred<CreateRecipeInput>();
+    const importRecipe = vi
+      .fn<(url: string) => Promise<CreateRecipeInput>>()
+      .mockReturnValueOnce(page.promise)
+      .mockResolvedValue(aCreateRecipeInput());
+    const { session } = await buildSignedInApp({ importRecipe });
+    const importPage = () =>
+      session.request(
+        '/api/recipes/import-url',
+        jsonRequest('POST', { url: 'https://www.marmiton.org/x' }),
+      );
+
+    const first = importPage();
+    await vi.waitFor(() => {
+      expect(importRecipe).toHaveBeenCalledOnce();
+    });
+    const second = await importPage();
+    page.resolve(aCreateRecipeInput());
+    const finished = await first;
+    const third = await importPage();
+
+    expect(second.status).toBe(429);
+    expect(await second.json()).toMatchObject({ code: 'IMPORT_ALREADY_RUNNING' });
+    expect(finished.status).toBe(200);
+    expect(third.status).toBe(200);
   });
 
   it('refuse 400 un import dont l’URL n’est pas en http(s)', async () => {

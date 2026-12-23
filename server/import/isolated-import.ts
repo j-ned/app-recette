@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import type { CreateRecipeInput } from '../../src/app/core/models/recipe.model.js';
-import { ImportFailure } from '../errors.js';
+import { ImportFailure, ImportSaturatedError } from '../errors.js';
 import { ImportReplySchema, type ImportRequest } from './import-protocol.js';
 
 export interface IsolatedImportOptions {
@@ -112,9 +112,7 @@ export function isolatedImporter(
   let running = 0;
 
   return async (url) => {
-    if (running >= maxConcurrent) {
-      throw new ImportFailure('Trop d’imports en cours, réessayez dans un instant');
-    }
+    if (running >= maxConcurrent) throw new ImportSaturatedError();
     running++;
     try {
       return replyToRecipe(await runWorker(url, settings));

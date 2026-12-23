@@ -36,7 +36,7 @@ export function toAppError(err: unknown): AppError {
         ...codeOf(err.error),
       };
     default:
-      return { kind: 'server' };
+      return { kind: 'server', ...codeOf(err.error) };
   }
 }
 

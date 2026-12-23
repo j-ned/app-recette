@@ -2,7 +2,8 @@
 # Garanties de l'image de production, jugées sur un vrai démarrage devant un Postgres 18 jetable :
 # refus de démarrer sans configuration, migrations appliquées au démarrage et rejouables, deep link
 # servi par la coquille, 404 des fichiers absents, en-têtes de sécurité et de cache, limitation de
-# débit par l'adresse du visiteur derrière le tunnel Cloudflare, utilisateur non root.
+# débit par l'adresse du visiteur derrière le tunnel Cloudflare, import par URL dans son processus à
+# part, utilisateur non root.
 #   .github/scripts/verify-image.sh <image>
 set -euo pipefail
 image=${1:?image attendue}
@@ -48,9 +49,11 @@ if timeout 60 docker run --rm --network "$id" -e NODE_ENV=production -e "DATABAS
 fi
 
 start() {
+  # Resend détourné vers le conteneur lui-même : l'inscription de contrôle n'envoie rien dehors.
   # Mêmes restrictions que `deploy/compose.yaml` : l'image doit servir sans capacité ni privilège.
   docker run -d --name "$app" --network "$id" --read-only --tmpfs /tmp -p 127.0.0.1::3000 \
     --cap-drop ALL --security-opt no-new-privileges:true --memory 1g --pids-limit 256 \
+    --add-host api.resend.com:127.0.0.1 \
     "${ENV[@]}" "$image" >/dev/null
   base="http://127.0.0.1:$(docker port "$app" 3000/tcp | head -1 | sed 's/.*://')"
   for _ in $(seq 1 60); do curl -fsS -o /dev/null "$base/api/health" 2>/dev/null && return 0; sleep 1; done
@@ -104,6 +107,25 @@ if [ "$second" -ge 45 ]; then sleep $((61 - second)); fi
 for _ in $(seq 1 10); do login 198.51.100.4 >/dev/null; done
 expect "11e essai du même visiteur" "$(login 198.51.100.4)" 429
 expect "premier essai d'un autre visiteur" "$(login 198.51.100.5)" 401
+
+# L'import par URL, de la route au processus à part, avec les permissions que lui donne le serveur :
+# le refus d'une adresse interne prouve que le processus démarre, lit sa demande, résout un nom et
+# applique le garde. Un processus privé de réseau répondrait autre chose (« Impossible de joindre »).
+api_post() {
+  curl -s -X POST "$base$1" -H 'Content-Type: application/json' -H "Origin: $origin" \
+    -H 'CF-Connecting-IP: 198.51.100.6' "${@:3}" -d "$2"
+}
+account='"email":"import@example.test","password":"verify-import-passphrase"'
+api_post /api/auth/sign-up/email "{\"name\":\"Import\",$account}" -o /dev/null
+docker exec "$db" psql -U postgres -d recetteflix -qc "update users set email_verified = true where email = 'import@example.test'"
+# `|| true` : sans cookie, grep échoue et l'échec doit être celui, lisible, de la ligne suivante.
+session=$(api_post /api/auth/sign-in/email "{$account}" -o /dev/null -D - | tr -d '\r' | grep -ioP '^set-cookie: \K__Secure-rf\.session_token=[^;]+' || true)
+test -n "$session" || fail "connexion du compte de contrôle refusée"
+imported=$(api_post /api/recipes/import-url '{"url":"http://localhost/recette"}' -H "Cookie: $session" -w ' %{http_code}')
+case "$imported" in
+  *'Adresse de destination non autorisée'*' 422') ;;
+  *) fail "import par URL : « $imported »" ;;
+esac
 
 test "$(docker exec "$app" id -u)" != 0 || fail "le conteneur tourne en root"
 

@@ -18,11 +18,26 @@ describe('isPublicAddress', () => {
     'fe80::1',
     '::ffff:127.0.0.1',
     '::ffff:169.254.169.254',
+    '192.88.99.1',
+    // Formes IPv6 qui transportent une adresse IPv4 interne (compatible, 6to4, NAT64 local, Teredo).
+    '::127.0.0.1',
+    '::10.0.0.1',
+    '2002:a00:1::',
+    '64:ff9b::a00:1',
+    '64:ff9b:1::a00:1',
+    '2001:0:1::1',
+    // Plages IPv6 hors de l'espace public alloué.
+    'fec0::1',
+    '100::1',
+    '2001:db8::1',
+    '3fff::1',
+    '4000::1',
+    'ff02::1',
   ])('refuse l’adresse non publique %s', (ip) => {
     expect(isPublicAddress(ip)).toBe(false);
   });
 
-  it.each(['93.184.216.34', '151.101.1.69', '2606:4700::6810:84e5'])(
+  it.each(['93.184.216.34', '151.101.1.69', '2606:4700::6810:84e5', '2001:4860:4860::8888'])(
     'accepte l’adresse publique %s',
     (ip) => {
       expect(isPublicAddress(ip)).toBe(true);

@@ -43,6 +43,13 @@ describe('Brouillon du Studio', () => {
     });
   });
 
+  it('ne compte pas pour une saisie ce qui vient tel quel du dernier import', () => {
+    const imported = draftFromImport(aCreateRecipeInput(), { kind: 'public' });
+
+    expect(hasEntry(imported, imported)).toBe(false);
+    expect(hasEntry({ ...imported, title: 'Ma version' }, imported)).toBe(true);
+  });
+
   it('ouvre des lignes vides à remplir quand l’import n’a ni ingrédients ni étapes', () => {
     const draft = draftFromImport(aCreateRecipeInput({ ingredients: [], steps: [] }), {
       kind: 'public',

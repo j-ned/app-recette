@@ -6,6 +6,7 @@ import {
   RecipeStep,
 } from '../src/app/core/models/recipe.model.js';
 import { ImportFailure } from './errors.js';
+import { decodeHtmlEntities } from './html-entities.js';
 import { fetchPublicHtml } from './safe-fetch.js';
 
 export { ImportFailure } from './errors.js';
@@ -81,8 +82,8 @@ const SPOON = String.raw`(?:à|a) ?(?:soupe|café|thé|s\.?|c\.?)`;
 const UNIT = [
   'kg|mg|g|kilos?|grammes?',
   'ml|cl|dl|l|litres?|(?:milli|centi|déci)litres?',
-  String.raw`(?:cuill[eè]res?|c\.?) ?${SPOON}`,
-  'pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?|tasses?',
+  String.raw`(?:cuill[eè]res?|cuill?\.?|c\.?) ?${SPOON}`,
+  'pièces?|pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?|tasses?',
 ].join('|');
 
 /**
@@ -91,7 +92,7 @@ const UNIT = [
  */
 const INGREDIENT_LINE = new RegExp(
   String.raw`^((?:${NUMBER})(?: ?(?:-|à) ?(?:${NUMBER}))?(?: ?(?:${UNIT})(?![\p{L}\d'’])(?: \(\d[^)]*\))?)?)` +
-    String.raw` ?(?:de la |de l['’]|d['’]|de |du |des )?(.+)$`,
+    String.raw` ?(?:de la |de l['’] ?|d['’] ?|de |du |des )?(.+)$`,
   'iu',
 );
 
@@ -264,12 +265,16 @@ function isRecipeNode(node: unknown): boolean {
   return type === 'Recipe' || (Array.isArray(type) && type.includes('Recipe'));
 }
 
+/** Des sites laissent des entités HTML dans leurs données : tout texte lu est décodé. */
+const decoded = (_key: string, value: unknown): unknown =>
+  typeof value === 'string' ? decodeHtmlEntities(value) : value;
+
 /** Premier nœud `Recipe` de la page ; un bloc JSON-LD illisible est sauté, le suivant est lu. */
 function findRecipeNode(html: string): unknown {
   for (const block of jsonLdBlocks(html)) {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(block);
+      parsed = JSON.parse(block, decoded);
     } catch {
       continue;
     }

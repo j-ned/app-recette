@@ -582,6 +582,7 @@ export class AddRecipeModalComponent implements KeepsEntry {
 
   private readonly draft = signal<StudioDraft>(emptyStudioDraft());
   private published = false;
+  private lastImport: StudioDraft | undefined;
   /** Une publication a été refusée : les erreurs de liste et le rappel s'affichent. */
   protected readonly refused = signal(false);
   protected readonly studio = form(
@@ -675,7 +676,7 @@ export class AddRecipeModalComponent implements KeepsEntry {
 
   protected async importFromUrl(): Promise<void> {
     const url = this.importDraft().url.trim();
-    if (!url) return;
+    if (!url || !(await this.mayReplaceEntry())) return;
 
     this.isImporting.set(true);
     const imported = await this.recipeService.importRecipeFromUrl(url);
@@ -683,7 +684,17 @@ export class AddRecipeModalComponent implements KeepsEntry {
     if (imported === null) return;
 
     this.refused.set(false);
-    this.studio().reset(draftFromImport(imported, this.draft().visibleTo));
+    this.lastImport = draftFromImport(imported, this.draft().visibleTo);
+    this.studio().reset(this.lastImport);
+  }
+
+  private mayReplaceEntry(): boolean | Promise<boolean> {
+    if (!hasEntry(this.draft(), this.lastImport)) return true;
+    return this.confirmations.ask({
+      title: 'Remplacer votre saisie ?',
+      message: 'La recette importée remplacera ce que vous avez déjà saisi.',
+      confirmLabel: 'Remplacer',
+    });
   }
 
   protected addIngredient(): void {

@@ -2,6 +2,7 @@ import { Location, PlatformNavigation } from '@angular/common';
 import type { HttpRequest } from '@angular/common/http';
 import type { EnvironmentProviders, Provider } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -846,6 +847,92 @@ describe('Fenêtre d’ajout — lignes d’ingrédients et d’étapes', () => 
 
     await userEvent.tab({ shift: true });
     expect(document.activeElement).toBe(last);
+  });
+
+  describe('sortie avec une saisie en cours', () => {
+    const TITLE = 'Titre de la recette *';
+    const pressEscape = async (): Promise<void> => {
+      await userEvent.keyboard('{Escape}');
+    };
+    const leavings: readonly (readonly [string, (studio: HTMLElement) => Promise<void>])[] = [
+      [
+        'le bouton « Annuler »',
+        (studio) => userEvent.click(within(studio).getByRole('button', { name: 'Annuler' })),
+      ],
+      [
+        'un clic à côté de la fenêtre',
+        async (studio) => {
+          if (!studio.parentElement) throw new Error('Fond de la fenêtre absent');
+          await userEvent.click(studio.parentElement);
+        },
+      ],
+      ['la touche Échap', pressEscape],
+      [
+        'une navigation vers une autre page',
+        () => {
+          void TestBed.inject(Router).navigateByUrl('/compte');
+          return Promise.resolve();
+        },
+      ],
+    ];
+    const typeThenLeave = async (leave: (studio: HTMLElement) => Promise<void>) => {
+      const { app, dialog } = await openStudio();
+      await userEvent.type(dialog.getByLabelText(TITLE), 'Gratin de Mamie');
+      await leave(app.view.getByRole('dialog', { name: STUDIO }));
+      // La navigation attend la réponse : l'application n'est pas stable, on guette la question.
+      const confirmation = await vi.waitFor(() => {
+        TestBed.tick();
+        return app.view.getByRole('alertdialog', { name: 'Quitter sans publier ?' });
+      });
+      return { app, dialog, confirmation: within(confirmation) };
+    };
+
+    it.each(leavings)('demande confirmation avant de la perdre par %s', async (_way, leave) => {
+      const { app, dialog, confirmation } = await typeThenLeave(leave);
+
+      await userEvent.click(confirmation.getByRole('button', { name: 'Annuler' }));
+      await app.settle();
+
+      expect(app.router.url).toBe('/recettes/nouvelle');
+      expect(dialog.getByLabelText<HTMLInputElement>(TITLE).value).toBe('Gratin de Mamie');
+    });
+
+    it('garde l’historique intact quand on refuse de partir après un retour du navigateur', async () => {
+      const app = await openAccountApp('/', aSessionBody());
+      // Fait au démarrage réel de l'application, pas par le harnais : écoute du bouton retour.
+      app.router.setUpLocationChangeListener();
+      await app.router.navigateByUrl('/recettes/nouvelle');
+      await app.settle();
+      const dialog = within(app.view.getByRole('dialog', { name: STUDIO }));
+      await userEvent.type(dialog.getByLabelText(TITLE), 'Gratin de Mamie');
+      const history = TestBed.inject(PlatformNavigation);
+      const visited = () => history.entries().map(({ url }) => new URL(url ?? '').pathname);
+      const before = visited();
+
+      TestBed.inject(Location).back();
+      const confirmation = await vi.waitFor(() => {
+        TestBed.tick();
+        return app.view.getByRole('alertdialog', { name: 'Quitter sans publier ?' });
+      });
+      await userEvent.click(within(confirmation).getByRole('button', { name: 'Annuler' }));
+      await app.settle();
+
+      await vi.waitFor(() => {
+        expect(history.currentEntry?.index).toBe(before.length - 1);
+      });
+      expect(visited()).toEqual(before);
+      expect(dialog.getByLabelText<HTMLInputElement>(TITLE).value).toBe('Gratin de Mamie');
+    });
+
+    it('ferme la fenêtre une fois la perte confirmée', async () => {
+      const { app, confirmation } = await typeThenLeave(pressEscape);
+
+      await userEvent.click(confirmation.getByRole('button', { name: 'Quitter' }));
+      await vi.waitFor(() => {
+        TestBed.tick();
+        expect(app.router.url).toBe('/');
+      });
+    });
   });
 
   it('garde la saisie des autres lignes quand on supprime un ingrédient du milieu', async () => {

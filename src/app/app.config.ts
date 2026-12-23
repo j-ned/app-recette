@@ -9,6 +9,7 @@ import {
   provideRouter,
   withComponentInputBinding,
   withNavigationErrorHandler,
+  withRouterConfig,
 } from '@angular/router';
 import { routes } from './app.routes';
 import { reloadOnMissingChunk } from './core/routing/missing-chunk-reload';
@@ -44,6 +45,8 @@ export const appConfig: ApplicationConfig = {
       routes,
       withComponentInputBinding(),
       withNavigationErrorHandler(reloadOnMissingChunk),
+      // Refuser de quitter une page après un « retour » laisse l'historique du navigateur intact.
+      withRouterConfig({ canceledNavigationResolution: 'computed' }),
     ),
     // FetchBackend refuse le suivi de progression d'un envoi : la barre de dépôt de photo l'exige.
     provideHttpClient(withInterceptors([sessionExpiredInterceptor]), withXhr()),

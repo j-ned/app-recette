@@ -88,7 +88,26 @@ export function emptyStudioDraft(): StudioDraft {
   };
 }
 
+/**
+ * La personne a saisi ou importé quelque chose qu'elle perdrait en quittant. La cible du partage n'en
+ * est pas : l'adresse de la page peut la proposer d'elle-même.
+ */
+export function hasEntry(draft: StudioDraft): boolean {
+  const blank: StudioDraft = { ...emptyStudioDraft(), visibleTo: draft.visibleTo };
+  return DRAFT_FIELDS.some(
+    (field) => JSON.stringify(draft[field]) !== JSON.stringify(blank[field]),
+  );
+}
+
+/** Ce que le site n'a pas fourni reste à remplir, sur les lignes d'un formulaire vierge. */
 export function draftFromImport(imported: CreateRecipeInput, visibleTo: VisibleTo): StudioDraft {
+  const blank = emptyStudioDraft();
+  const ingredients = imported.ingredients.map(({ name, amount }) => ({ name, amount }));
+  const steps = imported.steps.map((step) => ({
+    title: step.title || `Étape ${String(step.order)}`,
+    instruction: step.instruction,
+    tip: step.tip ?? '',
+  }));
   return {
     title: imported.title,
     synopsis: imported.synopsis,
@@ -99,12 +118,8 @@ export function draftFromImport(imported: CreateRecipeInput, visibleTo: VisibleT
     cookTimeMinutes: imported.cookTimeMinutes,
     servings: imported.servings,
     tagsString: imported.tags.join(', '),
-    ingredients: imported.ingredients.map(({ name, amount }) => ({ name, amount })),
-    steps: imported.steps.map((step) => ({
-      title: step.title || `Étape ${String(step.order)}`,
-      instruction: step.instruction,
-      tip: step.tip ?? '',
-    })),
+    ingredients: ingredients.length > 0 ? ingredients : blank.ingredients,
+    steps: steps.length > 0 ? steps : blank.steps,
     visibleTo,
   };
 }

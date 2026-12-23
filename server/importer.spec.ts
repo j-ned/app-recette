@@ -63,6 +63,12 @@ describe('Recipe Importer Utils', () => {
     ['100-150 g de riz', '100-150 g', 'Riz'],
     ['105 g (3/4 tasse) de noisettes', '105 g (3/4 tasse)', 'Noisettes'],
     ['7,5 ml (1 1/2 c. à thé) de cannelle', '7,5 ml (1,5 c. à thé)', 'Cannelle'],
+    // « (s) » s'accorde avec la quantité.
+    ['5 pincée(s) Sel', '5 pincées', 'Sel'],
+    ['1 Branche(s) de céleri', '1 Branche', 'Céleri'],
+    ['3 Blanc(s) de poireau(x)', '3', 'Blancs de poireaux'],
+    ['1 Citron(s)', '1', 'Citron'],
+    ['400 g Champignon(s) de paris', '400 g', 'Champignons de paris'],
     ['Sel', '1', 'Sel'],
   ])('découpe « %s » en « %s » et « %s »', (line, amount, name) => {
     expect(parseIngredientLine(line)).toEqual({ amount, name });
@@ -249,7 +255,6 @@ describe('parseRecipeHtml selon la façon dont le site range sa recette', () => 
 });
 
 describe('parseRecipeHtml face à un JSON-LD mal typé', () => {
-  const DEFAULT_INGREDIENT = { name: 'Ingrédients selon la recette originale', amount: '1' };
   const pageWith = (fields: Record<string, unknown>) =>
     `<script type="application/ld+json">${JSON.stringify({
       '@type': 'Recipe',
@@ -292,10 +297,12 @@ describe('parseRecipeHtml face à un JSON-LD mal typé', () => {
     ]);
   });
 
-  it('garde l’ingrédient par défaut quand la liste d’ingrédients est un texte seul', () => {
-    expect(parseRecipeHtml(pageWith({ recipeIngredient: '3 poireaux' })).ingredients).toEqual([
-      DEFAULT_INGREDIENT,
-    ]);
+  it('n’invente ni ingrédient ni étape quand le site n’en fournit pas', () => {
+    expect(parseRecipeHtml(pageWith({}))).toMatchObject({ ingredients: [], steps: [] });
+  });
+
+  it('tient pour absente une liste d’ingrédients qui est un texte seul', () => {
+    expect(parseRecipeHtml(pageWith({ recipeIngredient: '3 poireaux' })).ingredients).toEqual([]);
   });
 
   it.each([

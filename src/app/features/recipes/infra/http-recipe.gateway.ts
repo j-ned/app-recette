@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
 import { RecipeGateway } from '../domain/gateways/recipe.gateway';
 import { CreateRecipeInput, NewRecipeRequest, Recipe } from '../domain/models/recipe.model';
-import { CreateRecipeSchema, RecipeSchema } from '../../../core/models/recipe.model';
+import { ImportedRecipeSchema, RecipeSchema } from '../../../core/models/recipe.model';
 
 interface CataloguePage {
   readonly recipes: Recipe[];
@@ -57,6 +57,6 @@ export class HttpRecipeGateway implements RecipeGateway {
   importFromUrl(url: string): Observable<CreateRecipeInput> {
     return this.http
       .post<unknown>('/api/recipes/import-url', { url })
-      .pipe(map((body) => CreateRecipeSchema.parse(body)));
+      .pipe(map((body) => ImportedRecipeSchema.parse(body)));
   }
 }

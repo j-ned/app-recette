@@ -123,6 +123,12 @@ export const CreateRecipeSchema = RecipeContentSchema.omit({
   createdAt: true,
 });
 
+/** Recette lue sur un site : ce qu'il ne fournit pas reste vide, à compléter avant de publier. */
+export const ImportedRecipeSchema = CreateRecipeSchema.extend({
+  ingredients: z.array(RecipeIngredientSchema),
+  steps: z.array(RecipeStepSchema),
+});
+
 /** Corps de création, borné : sans cible, la recette est publique. */
 export const NewRecipeRequestSchema = written.content.omit({ id: true, createdAt: true }).extend({
   visibleTo: VisibleToSchema.default({ kind: 'public' }),

@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { keepEntry } from './components/add-recipe-modal/keep-entry.guard';
 import CatalogPage from './features/recipes/ui/catalog-page';
 import { requireSession } from './features/auth/require-session.guard';
 import { requireAnonymous } from './features/auth/require-anonymous.guard';
@@ -16,6 +17,7 @@ export const routes: Routes = [
         path: 'recettes/nouvelle',
         title: pageTitle('Créer une recette'),
         canActivate: [requireSession],
+        canDeactivate: [keepEntry],
         loadComponent: () =>
           import('./components/add-recipe-modal/add-recipe-modal').then(
             (m) => m.AddRecipeModalComponent,

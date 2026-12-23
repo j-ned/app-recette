@@ -74,6 +74,13 @@ describe('Recipe Importer Utils', () => {
     ['2 cuillères à soupe de miel', '2 cuillères à soupe', 'Miel'],
     ['2 pièce(s) Échalote', '2 pièces', 'Échalote'],
     ["1 c. à soupe d' extrait de vanille", '1 c. à soupe', 'Extrait de vanille'],
+    // Chef Simon écrit kilos et grammes d'affilée.
+    ['1 k 250 de butternut, poids épluché', '1,25 kg', 'Butternut, poids épluché'],
+    ['1 kg 500 g de farine', '1,5 kg', 'Farine'],
+    ['2 kg 050 de pommes', '2,05 kg', 'Pommes'],
+    ['1 k de farine', '1 k', 'Farine'],
+    ['1 kiwi', '1', 'Kiwi'],
+    ['1 kg 2500 lentilles', '1 kg', '2500 lentilles'],
     ['Sel', '1', 'Sel'],
   ])('découpe « %s » en « %s » et « %s »', (line, amount, name) => {
     expect(parseIngredientLine(line)).toEqual({ amount, name });
@@ -321,6 +328,23 @@ describe('parseRecipeHtml face à un JSON-LD mal typé', () => {
       ],
       steps: [{ instruction: 'Cuire à 180°C.' }],
     });
+  });
+
+  it.each([
+    ['Sm&oslash;rrebr&oslash;d &aring; la danoise', 'Smørrebrød å la danoise'],
+    ['4 &rarr; 6 parts &star; &check;', '4 → 6 parts ☆ ✓'],
+    ['&frac13; de p&#226;te &#x1F967;', '⅓ de pâte 🥧'],
+    ['Cuire.&#10;Servir', 'Cuire.\nServir'],
+    // Codes de Windows-1252, que les navigateurs lisent ainsi.
+    ['P&#226;te d&#146;amande', 'Pâte d’amande'],
+  ])('décode aussi les entités rares de « %s »', (written, read) => {
+    expect(parseRecipeHtml(pageWith({ name: written })).title).toBe(read);
+  });
+
+  it('ne touche pas aux paramètres d’une adresse d’image', () => {
+    const image = 'https://images.example.org/a.jpg?w=1&copy=2&not=3';
+
+    expect(parseRecipeHtml(pageWith({ image })).imageUrl).toBe(image);
   });
 
   it.each(['&inconnue;', '&#0;', '&#xD800;', '&#9999999;', 'Sel & poivre', '&amp;lt;'])(

@@ -73,6 +73,9 @@ describe('fetchPublicHtml', () => {
       } else if (req.url === '/enorme') {
         res.writeHead(200, { 'content-type': 'text/html' });
         res.end('x'.repeat(3 * 1024 * 1024));
+      } else if (/^\/refus-\d+$/.test(req.url ?? '')) {
+        res.writeHead(Number(req.url?.slice('/refus-'.length)));
+        res.end();
       } else if (req.url === '/lent') {
         res.writeHead(200, { 'content-type': 'text/html' });
         // Ne termine jamais : seul le timeout peut conclure.
@@ -154,6 +157,15 @@ describe('fetchPublicHtml', () => {
       fetchPublicHtml(`${base}/lent`, { ...loopbackOnly, timeoutMs: 200 }),
     ).rejects.toThrow(/temps/);
   });
+
+  it.each([401, 402, 403, 451])(
+    'explique que le site refuse l’import (statut %i)',
+    async (status) => {
+      await expect(
+        fetchPublicHtml(`${base}/refus-${String(status)}`, loopbackOnly),
+      ).rejects.toThrow('Ce site n’autorise pas l’import automatique');
+    },
+  );
 
   it('signale un statut HTTP en erreur', async () => {
     await expect(fetchPublicHtml(`${base}/absente`, loopbackOnly)).rejects.toThrow(/404/);

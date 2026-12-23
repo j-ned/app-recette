@@ -67,6 +67,8 @@ export interface FetchHtmlOptions {
 const MAX_REDIRECTS = 3;
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 8_000;
+/** Statuts d'un site qui écarte les robots ou réserve ses pages : réessayer n'y changerait rien. */
+const ACCESS_REFUSED = new Set([401, 402, 403, 451]);
 const STANDARD_PORTS = new Set(['', '80', '443']);
 
 function assertSafeUrl(raw: string | URL, opts: Required<FetchHtmlOptions>): URL {
@@ -184,7 +186,11 @@ export async function fetchPublicHtml(
       }
       if (!response.ok) {
         await response.body?.cancel();
-        throw new ImportFailure(`Impossible d’accéder au site (${response.status})`);
+        throw new ImportFailure(
+          ACCESS_REFUSED.has(response.status)
+            ? 'Ce site n’autorise pas l’import automatique. Recopiez la recette dans le formulaire.'
+            : `Impossible d’accéder au site (${response.status})`,
+        );
       }
       return await readBounded(response);
     }

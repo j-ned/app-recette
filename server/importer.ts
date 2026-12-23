@@ -6,6 +6,7 @@ import {
   RecipeIngredient,
   RecipeStep,
 } from '../src/app/core/models/recipe.model.js';
+import { ImportFailure } from './errors.js';
 import { fetchPublicHtml } from './safe-fetch.js';
 
 export { ImportFailure } from './errors.js';
@@ -44,12 +45,13 @@ const JsonLdRecipeSchema = z.object({
 
 type JsonLdRecipe = z.infer<typeof JsonLdRecipeSchema>;
 
+const ISO_DURATION = /P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/;
+
 /**
  * Convertit une durée ISO 8601 (ex: PT25M, PT1H30M) en minutes
  */
 export function parseIsoDurationToMinutes(duration?: string): number {
-  if (!duration || typeof duration !== 'string') return 0;
-  const match = /P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(duration);
+  const match = ISO_DURATION.exec(duration ?? '');
   if (!match) return 0;
   const days = parseInt(match[1] || '0', 10);
   const hours = parseInt(match[2] || '0', 10);
@@ -57,34 +59,75 @@ export function parseIsoDurationToMinutes(duration?: string): number {
   return days * 24 * 60 + hours * 60 + minutes;
 }
 
+const DEFAULT_PREP_MINUTES = 20;
+const DEFAULT_COOK_MINUTES = 25;
+
+/**
+ * Une durée nulle est une réponse (une mayonnaise ne cuit pas), sauf si l'autre l'est aussi : le
+ * site a alors laissé les deux vides.
+ */
+function timesFrom({ prepTime, cookTime }: JsonLdRecipe): { prep: number; cook: number } {
+  const prep = parseIsoDurationToMinutes(prepTime);
+  const cook = parseIsoDurationToMinutes(cookTime);
+  const states = (duration: string | undefined) => ISO_DURATION.test(duration ?? '');
+  const known = prep + cook > 0;
+  return {
+    prep: known && states(prepTime) ? prep : DEFAULT_PREP_MINUTES,
+    cook: known && states(cookTime) ? cook : DEFAULT_COOK_MINUTES,
+  };
+}
+
+const NUMBER = String.raw`\d+ \d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?`;
+const SPOON = String.raw`(?:à|a) ?(?:soupe|café|thé|s\.?|c\.?)`;
+const UNIT = [
+  'kg|mg|g|kilos?|grammes?',
+  'ml|cl|dl|l|litres?|(?:milli|centi|déci)litres?',
+  String.raw`(?:cuill[eè]res?|c\.?) ?${SPOON}`,
+  'pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?|tasses?',
+].join('|');
+
+/**
+ * Quantité, unité, équivalence entre parenthèses, puis le nom. L'unité doit finir le mot : les
+ * « gousses » ne sont pas des grammes, ni les « lardons » des litres.
+ */
+const INGREDIENT_LINE = new RegExp(
+  String.raw`^((?:${NUMBER})(?: ?(?:-|à) ?(?:${NUMBER}))?(?: ?(?:${UNIT})(?![\p{L}\d'’])(?: \(\d[^)]*\))?)?)` +
+    String.raw` ?(?:de la |de l['’]|d['’]|de |du |des )?(.+)$`,
+  'iu',
+);
+
+/** « ½ » s'écrit « 1/2 », détaché du nombre entier qui le précède. */
+const spellFractions = (line: string): string =>
+  line.replace(
+    /(\d ?)?([¼-¾⅐-⅞])/gu,
+    (_match, whole: string | undefined, fraction: string) =>
+      (whole ? `${whole.trim()} ` : '') + fraction.normalize('NFKD').replace('\u2044', '/'),
+  );
+
+/** « 1 1/2 » s'écrit « 1,5 » : un seul nombre, que la mise à l'échelle des portions sait multiplier. */
+const joinMixedNumbers = (amount: string): string =>
+  amount.replace(
+    /(?<!\d)(\d+) (\d+)\/(\d+)/g,
+    (written, whole: string, numerator: string, denominator: string) => {
+      const value = Number(whole) + Number(numerator) / Number(denominator);
+      return Number.isFinite(value)
+        ? String(Math.round(value * 100) / 100).replace('.', ',')
+        : written;
+    },
+  );
+
+const capitalized = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+
 /**
  * Découpe une ligne d'ingrédient en quantité + nom
  * Ex: "250 g de farine" -> { amount: "250 g", name: "Farine" }
  */
 export function parseIngredientLine(line: string): { amount: string; name: string } {
-  const clean = line.replace(/\s+/g, ' ').trim();
-
-  // Motif quantité + unité + ingrédient
-  // Ex: "250 g de farine", "2 cuillères à soupe d'huile", "1 pincée de sel", "4 œufs"
-  const match =
-    /^(\d+(?:[.,]\d+)?(?:\s*-\s*\d+)?\s*(?:g|kg|ml|cl|l|c\.?\s*à\s*s\.?|c\.?\s*à\s*c\.?|cuillères?\s+à\s+(?:soupe|café)|pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?)?)\s*(?:d['’]|de\s+|du\s+|des\s+)?(.+)$/i.exec(
-      clean,
-    );
-
-  if (match?.[1] && match[2]) {
-    const rawName = match[2].trim();
-    const capitalized = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-    return {
-      amount: match[1].trim(),
-      name: capitalized,
-    };
-  }
-
-  // Fallback si pas de motif détecté : quantité 1
-  return {
-    amount: '1',
-    name: clean.charAt(0).toUpperCase() + clean.slice(1),
-  };
+  const clean = spellFractions(line.replace(/\s+/g, ' ').trim());
+  const [, amount, name] = INGREDIENT_LINE.exec(clean) ?? [];
+  if (amount && name) return { amount: joinMixedNumbers(amount), name: capitalized(name) };
+  // Sans quantité lisible : 1
+  return { amount: '1', name: capitalized(clean) };
 }
 
 /** Règles lues dans l'ordre : la première dont un mot figure dans le titre ou les mots-clés gagne. */
@@ -175,30 +218,43 @@ export async function importRecipeFromUrl(
 
 const MAX_IMPORTED_TITLE_LENGTH = 300;
 
+const JSON_LD_TYPE = /\stype\s*=\s*["']?application\/ld\+json/i;
+
 /**
- * Contenus des blocs JSON-LD, en un seul passage : une balise jamais refermée arrête la recherche
- * au lieu de la relancer depuis chaque balise ouvrante (quadratique sur une page hostile).
+ * Contenus des blocs JSON-LD, quels que soient les autres attributs de la balise, en un seul
+ * passage : une balise jamais refermée arrête la recherche au lieu de la relancer depuis chaque
+ * balise ouvrante (quadratique sur une page hostile).
  */
 function* jsonLdBlocks(html: string): Generator<string> {
-  const opening = /<script\s+type=["']application\/ld\+json["']>/gi;
+  const opening = /<script\b/gi;
   const closing = /<\/script>/gi;
   while (opening.exec(html) !== null) {
-    closing.lastIndex = opening.lastIndex;
+    const tagEnd = html.indexOf('>', opening.lastIndex);
+    if (tagEnd === -1) return;
+    const attributes = html.slice(opening.lastIndex, tagEnd);
+    opening.lastIndex = tagEnd + 1;
+    if (!JSON_LD_TYPE.test(attributes)) continue;
+    closing.lastIndex = tagEnd + 1;
     const end = closing.exec(html);
     if (end === null) return;
-    yield html.slice(opening.lastIndex, end.index);
+    yield html.slice(tagEnd + 1, end.index);
     opening.lastIndex = closing.lastIndex;
   }
 }
 
-/** Un bloc porte un nœud, une liste de nœuds, ou un `@graph` qui les regroupe. */
+/** Nœuds d'un bloc : lui-même, ceux d'une liste ou d'un `@graph`, et le sujet d'une page. */
 function jsonLdNodes(parsed: unknown): unknown[] {
-  if (Array.isArray(parsed)) return parsed;
-  if (typeof parsed === 'object' && parsed !== null && '@graph' in parsed) {
-    const graph = parsed['@graph'];
-    if (Array.isArray(graph)) return graph;
+  const nodes: unknown[] = [parsed];
+  // La liste s'allonge pendant son parcours : chaque nœud trouvé est ouvert à son tour.
+  for (const node of nodes) {
+    if (Array.isArray(node)) {
+      for (const item of node) nodes.push(item);
+    } else if (typeof node === 'object' && node !== null) {
+      if ('@graph' in node) nodes.push(node['@graph']);
+      if ('mainEntity' in node) nodes.push(node.mainEntity);
+    }
   }
-  return [parsed];
+  return nodes;
 }
 
 function isRecipeNode(node: unknown): boolean {
@@ -260,8 +316,16 @@ function instructionOf(entry: unknown): { text: string; title?: string } {
   return rawName && rawText && rawName !== rawText ? { text, title: rawName.trim() } : { text };
 }
 
+/** Une section (`HowToSection`), ou une étape sans texte propre, vaut les étapes qu'elle contient. */
+function stepEntries(entry: unknown): unknown[] {
+  if (typeof entry !== 'object' || entry === null || 'text' in entry) return [entry];
+  if (!('itemListElement' in entry) || !Array.isArray(entry.itemListElement)) return [entry];
+  return entry.itemListElement.flatMap(stepEntries);
+}
+
 function stepsFrom(instructions: readonly unknown[]): RecipeStep[] {
   const steps = instructions
+    .flatMap(stepEntries)
     .map(instructionOf)
     .filter(({ text }) => text.length > 0)
     .map(({ text, title }, index) => ({
@@ -290,8 +354,7 @@ function tagsFrom(keywords: JsonLdRecipe['keywords']): string[] {
 
 function recipeFromJsonLd(node: JsonLdRecipe): CreateRecipeInput {
   const title = cleanTitle(node.name);
-  const prepTimeMinutes = parseIsoDurationToMinutes(node.prepTime) || 20;
-  const cookTimeMinutes = parseIsoDurationToMinutes(node.cookTime) || 25;
+  const { prep: prepTimeMinutes, cook: cookTimeMinutes } = timesFrom(node);
   const totalTime = prepTimeMinutes + cookTimeMinutes;
   const tags = tagsFrom(node.keywords);
   const difficulty: RecipeDifficulty = totalTime > 60 ? 'Moyen' : 'Facile';
@@ -312,30 +375,9 @@ function recipeFromJsonLd(node: JsonLdRecipe): CreateRecipeInput {
   };
 }
 
-const openGraph = (html: string, property: string): string | undefined =>
-  new RegExp(`<meta\\s+property=["']og:${property}["']\\s+content=["'](.*?)["']`, 'i')
-    .exec(html)?.[1]
-    ?.trim();
-
-/** Repli sans Schema.org : titre, description et image OpenGraph. */
-function recipeFromOpenGraph(html: string): CreateRecipeInput {
-  return {
-    title: openGraph(html, 'title') ?? 'Recette importée',
-    synopsis: openGraph(html, 'description') ?? 'Recette ajoutée depuis le web.',
-    category: 'Tendances',
-    imageUrl: openGraph(html, 'image') ?? DEFAULT_IMAGE,
-    prepTimeMinutes: 20,
-    cookTimeMinutes: 30,
-    servings: 4,
-    difficulty: 'Facile',
-    tags: ['Importé', 'Web'],
-    ingredients: [DEFAULT_INGREDIENT],
-    steps: [{ order: 1, title: 'Préparation', instruction: 'Consultez la recette source.' }],
-  };
-}
-
-/** Extraction pure : Schema.org JSON-LD d'abord, OpenGraph en repli. */
+/** Extraction pure de la recette Schema.org (JSON-LD) ; une page qui n'en porte pas est refusée. */
 export function parseRecipeHtml(html: string): CreateRecipeInput {
   const node = JsonLdRecipeSchema.safeParse(findRecipeNode(html));
-  return node.success ? recipeFromJsonLd(node.data) : recipeFromOpenGraph(html);
+  if (!node.success) throw new ImportFailure('Aucune recette trouvée sur cette page');
+  return recipeFromJsonLd(node.data);
 }

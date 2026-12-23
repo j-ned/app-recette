@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { UnsafeUrlError } from './errors.js';
+import { ImportFailure, UnsafeUrlError } from './errors.js';
 import {
   importRecipeFromUrl,
   inferCategory,
@@ -33,6 +33,39 @@ describe('Recipe Importer Utils', () => {
     const res4 = parseIngredientLine('3 poireaux');
     expect(res4.amount).toBe('3');
     expect(res4.name).toBe('Poireaux');
+  });
+
+  it.each([
+    // Un mot qui commence comme une unité n'en est pas une.
+    ["2 gousses d'ail", '2 gousses', 'Ail'],
+    ['2 grosses carottes', '2', 'Grosses carottes'],
+    ['2 clous de girofle', '2', 'Clous de girofle'],
+    ['1 laitue', '1', 'Laitue'],
+    ['3 lardons', '3', 'Lardons'],
+    ['1 grand verre de lait', '1', 'Grand verre de lait'],
+    // Unités, abrégées ou en toutes lettres.
+    ["3 litres d'eau", '3 litres', 'Eau'],
+    ['200 grammes de farine', '200 grammes', 'Farine'],
+    ['15g parmesan', '15g', 'Parmesan'],
+    ['1 l de lait', '1 l', 'Lait'],
+    ['1 c à s farine', '1 c à s', 'Farine'],
+    ["1 c. à s. d'huile végétale", '1 c. à s.', 'Huile végétale'],
+    ['1 c. à soupe de miel', '1 c. à soupe', 'Miel'],
+    ['1 kg de la meilleure farine', '1 kg', 'Meilleure farine'],
+    // Fractions, écrites comme la mise à l'échelle des portions sait les lire.
+    ['1/2 citron', '1/2', 'Citron'],
+    ['½ c. à c. de cannelle', '1/2 c. à c.', 'Cannelle'],
+    ['1 1/2 tasse de lait', '1,5 tasse', 'Lait'],
+    ['1½ tasse de lait', '1,5 tasse', 'Lait'],
+    ['1/0 citron', '1/0', 'Citron'],
+    // Intervalles et équivalences entre parenthèses.
+    ['2 à 3 carottes', '2 à 3', 'Carottes'],
+    ['100-150 g de riz', '100-150 g', 'Riz'],
+    ['105 g (3/4 tasse) de noisettes', '105 g (3/4 tasse)', 'Noisettes'],
+    ['7,5 ml (1 1/2 c. à thé) de cannelle', '7,5 ml (1,5 c. à thé)', 'Cannelle'],
+    ['Sel', '1', 'Sel'],
+  ])('découpe « %s » en « %s » et « %s »', (line, amount, name) => {
+    expect(parseIngredientLine(line)).toEqual({ amount, name });
   });
 
   it('devrait inférer la bonne catégorie RecetteFlix', () => {
@@ -102,7 +135,27 @@ describe('parseRecipeHtml face à une page hostile', () => {
   it('ne se fige pas sur des balises ld+json jamais refermées', () => {
     const page = '<script type="application/ld+json">'.repeat(25_000);
 
-    expect(elapsedMs(() => parseRecipeHtml(page))).toBeLessThan(500);
+    expect(
+      elapsedMs(() => {
+        expect(() => parseRecipeHtml(page)).toThrow(ImportFailure);
+      }),
+    ).toBeLessThan(500);
+  });
+
+  it('ne se fige pas sur des balises script jamais terminées', () => {
+    const page = '<script type="application/ld+json" '.repeat(50_000);
+
+    expect(
+      elapsedMs(() => {
+        expect(() => parseRecipeHtml(page)).toThrow(ImportFailure);
+      }),
+    ).toBeLessThan(500);
+  });
+
+  it('ne se fige pas sur une quantité faite de centaines de milliers de chiffres', () => {
+    const line = `${'1'.repeat(300_000)} g de sel`;
+
+    expect(elapsedMs(() => parseIngredientLine(line))).toBeLessThan(500);
   });
 
   it('borne le titre importé à 300 caractères', () => {
@@ -122,6 +175,76 @@ describe('parseRecipeHtml face à une page hostile', () => {
     const page = `<script type="application/ld+json">{pas du json</script>${pageNamed('Gratin')}`;
 
     expect(parseRecipeHtml(page).title).toBe('Gratin');
+  });
+});
+
+describe('parseRecipeHtml selon la façon dont le site range sa recette', () => {
+  const recipeNode = { '@type': 'Recipe', name: 'Gratin', recipeIngredient: ['3 poireaux'] };
+  const script = (data: unknown, attributes = 'type="application/ld+json"') =>
+    `<script ${attributes}>${JSON.stringify(data)}</script>`;
+
+  it.each([
+    ['un attribut avant le type', script(recipeNode, 'data-x="y" type="application/ld+json"')],
+    ['un attribut après le type', script(recipeNode, 'type="application/ld+json" id="recette"')],
+    ['un type sans guillemets', script(recipeNode, 'type=application/ld+json')],
+    ['un @graph', script({ '@graph': [{ '@type': 'WebSite' }, recipeNode] })],
+    [
+      'un @graph à côté de la recette',
+      script({ ...recipeNode, '@graph': [{ '@type': 'WebSite' }] }),
+    ],
+    ['une page dont elle est le sujet', script({ '@type': 'WebPage', mainEntity: recipeNode })],
+  ])('lit la recette rangée avec %s', (_shape, page) => {
+    expect(parseRecipeHtml(page)).toMatchObject({
+      title: 'Gratin',
+      ingredients: [{ amount: '3', name: 'Poireaux' }],
+    });
+  });
+
+  it.each([
+    ['sans donnée structurée', '<meta property="og:title" content="Quiche — Wikipédia">'],
+    ['qui décrit autre chose', script({ '@type': 'Article', name: 'Histoire de la quiche' })],
+  ])('refuse une page %s au lieu d’inventer une recette', (_shape, page) => {
+    expect(() => parseRecipeHtml(page)).toThrow(
+      new ImportFailure('Aucune recette trouvée sur cette page'),
+    );
+  });
+
+  it('lit dans l’ordre les étapes rangées par sections', () => {
+    const { steps } = parseRecipeHtml(
+      script({
+        ...recipeNode,
+        recipeInstructions: [
+          {
+            '@type': 'HowToSection',
+            name: 'Pâte',
+            itemListElement: [
+              { '@type': 'HowToStep', text: 'Mélanger.' },
+              { '@type': 'HowToStep', text: 'Pétrir.' },
+            ],
+          },
+          { '@type': 'HowToSection', name: 'Cuisson', itemListElement: [{ text: 'Cuire.' }] },
+        ],
+      }),
+    );
+
+    expect(steps.map(({ order, instruction }) => [order, instruction])).toEqual([
+      [1, 'Mélanger.'],
+      [2, 'Pétrir.'],
+      [3, 'Cuire.'],
+    ]);
+  });
+
+  it.each([
+    ['une recette sans cuisson', { prepTime: 'PT10M', cookTime: 'PT0S' }, 10, 0],
+    ['une recette sans préparation', { prepTime: 'PT0M', cookTime: 'PT45M' }, 0, 45],
+    ['deux durées nulles, donc non renseignées', { prepTime: 'PT0M', cookTime: 'PT0M' }, 20, 25],
+    ['des durées absentes', {}, 20, 25],
+    ['des durées illisibles', { prepTime: '10 minutes', cookTime: '' }, 20, 25],
+  ])('lit les durées de %s', (_case, times, prepTimeMinutes, cookTimeMinutes) => {
+    expect(parseRecipeHtml(script({ ...recipeNode, ...times }))).toMatchObject({
+      prepTimeMinutes,
+      cookTimeMinutes,
+    });
   });
 });
 

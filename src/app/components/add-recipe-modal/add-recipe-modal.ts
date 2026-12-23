@@ -49,6 +49,7 @@ function fieldAt(tree: ReadonlyFieldTree<StudioDraft>, target: DraftTarget) {
 @Component({
   selector: 'app-add-recipe-modal',
   imports: [FormRoot, FormField, ModalSurface, PhotoUploadField, VisibleToField],
+  host: { '(window:beforeunload)': 'warnBeforeUnload($event)' },
   template: `
     <div
       class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 pb-32 sm:p-4 sm:pb-32 md:p-6 md:pb-32 animate-fadeIn"
@@ -725,8 +726,17 @@ export class AddRecipeModalComponent implements KeepsEntry {
     void this.close();
   }
 
+  private wouldLoseEntry(): boolean {
+    return !this.published && hasEntry(this.draft());
+  }
+
+  /** Fermeture ou rechargement de l'onglet : seul le navigateur peut poser la question. */
+  protected warnBeforeUnload(event: Event): void {
+    if (this.wouldLoseEntry()) event.preventDefault();
+  }
+
   canLeave(): boolean | Promise<boolean> {
-    if (this.published || !hasEntry(this.draft())) return true;
+    if (!this.wouldLoseEntry()) return true;
     return this.confirmations.ask({
       title: 'Quitter sans publier ?',
       message: 'La recette en cours de saisie sera perdue.',

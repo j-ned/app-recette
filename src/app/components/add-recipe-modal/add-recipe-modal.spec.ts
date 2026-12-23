@@ -897,6 +897,36 @@ describe('Fenêtre d’ajout — lignes d’ingrédients et d’étapes', () => 
       expect(dialog.getByLabelText<HTMLInputElement>(TITLE).value).toBe('Gratin de Mamie');
     });
 
+    describe('à la fermeture ou au rechargement de l’onglet', () => {
+      // Annulé, l'événement fait poser sa propre question au navigateur.
+      const browserAsks = (): boolean =>
+        !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+      it('ne retient pas un formulaire vierge', async () => {
+        await openStudio();
+
+        expect(browserAsks()).toBe(false);
+      });
+
+      it('fait demander confirmation par le navigateur quand une saisie serait perdue', async () => {
+        const { dialog } = await openStudio();
+        await userEvent.type(dialog.getByLabelText(TITLE), 'Gratin de Mamie');
+
+        expect(browserAsks()).toBe(true);
+      });
+
+      it('ne retient plus rien une fois le Studio quitté', async () => {
+        const { app, confirmation } = await typeThenLeave(pressEscape);
+        await userEvent.click(confirmation.getByRole('button', { name: 'Quitter' }));
+        await vi.waitFor(() => {
+          TestBed.tick();
+          expect(app.router.url).toBe('/');
+        });
+
+        expect(browserAsks()).toBe(false);
+      });
+    });
+
     it('garde l’historique intact quand on refuse de partir après un retour du navigateur', async () => {
       const app = await openAccountApp('/', aSessionBody());
       // Fait au démarrage réel de l'application, pas par le harnais : écoute du bouton retour.

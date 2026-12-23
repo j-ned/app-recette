@@ -246,9 +246,12 @@ chiffrés par clé publique restent lisibles avec la clé privée.
 - L'import d'une recette par URL tourne dans un processus à part du conteneur `app`
   (`dist/server/import-worker.mjs`, lancé par `server/import/isolated-import.ts`) : aucune variable
   d'environnement (ni base, ni secrets), lecture limitée à `dist/server`, ni écriture ni lancement
-  de processus, 128 Mo de tas, tué au bout de 12 s, quatre imports simultanés au plus. Il partage
+  de processus, 128 Mo de tas, tué au bout de 12 s, quatre imports simultanés au plus
+  (503 au-delà), un seul par compte (429). Il partage
   le réseau du conteneur : le garde anti-SSRF reste la seule barrière vers les adresses internes.
-  Le serveur refuse de démarrer en production sans ce fichier.
+  Le serveur refuse de démarrer en production sans ce fichier ; `verify-image.sh` éprouve l'import
+  dans l'image avant sa publication. À partir de Node 25, `--permission` coupe aussi le réseau : le
+  passage à Node 26 demande d'ajouter `--allow-net` au lancement du processus.
 
 - `server/node/site.ts` porte les règles du site (en-têtes de sécurité, CSP appliquée avec l'hôte
   S3 de R2 déduit de la configuration, cache, fallback SPA, 404 des fichiers absents) ; testé par

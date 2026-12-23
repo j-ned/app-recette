@@ -5,8 +5,8 @@ import { ImportFailure, UnsafeUrlError } from './errors.js';
 
 export { UnsafeUrlError } from './errors.js';
 
-/** Plages non routables publiquement : loopback, privé, lien-local (métadonnées cloud), CGNAT… */
-const NON_PUBLIC = new BlockList();
+/** Plages IPv4 non routables publiquement : loopback, privé, lien-local (métadonnées cloud), CGNAT… */
+const NON_PUBLIC_IPV4 = new BlockList();
 for (const [net, prefix] of [
   ['0.0.0.0', 8],
   ['10.0.0.0', 8],
@@ -16,6 +16,7 @@ for (const [net, prefix] of [
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
   ['192.0.2.0', 24],
+  ['192.88.99.0', 24],
   ['192.168.0.0', 16],
   ['198.18.0.0', 15],
   ['198.51.100.0', 24],
@@ -23,25 +24,36 @@ for (const [net, prefix] of [
   ['224.0.0.0', 4],
   ['240.0.0.0', 4],
 ] as const) {
-  NON_PUBLIC.addSubnet(net, prefix, 'ipv4');
+  NON_PUBLIC_IPV4.addSubnet(net, prefix, 'ipv4');
 }
+
+/**
+ * Seul espace IPv6 public alloué. Tout le reste est refusé sans être énuméré : loopback, privé,
+ * lien-local, et les formes qui transportent une adresse IPv4 (compatible, mappée, NAT64).
+ */
+const GLOBAL_IPV6 = new BlockList();
+GLOBAL_IPV6.addSubnet('2000::', 3, 'ipv6');
+
+/** Exceptions dans cet espace : protocoles IETF (dont Teredo), documentation, 6to4. */
+const NON_PUBLIC_IPV6 = new BlockList();
 for (const [net, prefix] of [
-  ['::', 128],
-  ['::1', 128],
-  ['64:ff9b::', 96],
-  ['100::', 64],
+  ['2001::', 23],
   ['2001:db8::', 32],
-  ['fc00::', 7],
-  ['fe80::', 10],
-  ['ff00::', 8],
+  ['2002::', 16],
+  ['3fff::', 20],
 ] as const) {
-  NON_PUBLIC.addSubnet(net, prefix, 'ipv6');
+  NON_PUBLIC_IPV6.addSubnet(net, prefix, 'ipv6');
 }
 
 export function isPublicAddress(ip: string): boolean {
-  const family = isIP(ip);
-  if (family === 0) return false;
-  return !NON_PUBLIC.check(ip, family === 6 ? 'ipv6' : 'ipv4');
+  switch (isIP(ip)) {
+    case 4:
+      return !NON_PUBLIC_IPV4.check(ip, 'ipv4');
+    case 6:
+      return GLOBAL_IPV6.check(ip, 'ipv6') && !NON_PUBLIC_IPV6.check(ip, 'ipv6');
+    default:
+      return false;
+  }
 }
 
 export interface FetchHtmlOptions {

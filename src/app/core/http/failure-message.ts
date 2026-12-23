@@ -13,10 +13,13 @@ export function failureNotice(cause: unknown): NoticeMessage {
     case 'forbidden':
       return failure('Cette action ne vous est pas autorisée.');
     case 'rate-limited':
-      return warning(
-        error.retryAfterSeconds === null
-          ? 'Trop de requêtes. Réessayez dans quelques instants.'
-          : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`,
+      return (
+        codedRefusal(error.code) ??
+        warning(
+          error.retryAfterSeconds === null
+            ? 'Trop de requêtes. Réessayez dans quelques instants.'
+            : `Trop de requêtes. Réessayez dans ${secondsLabel(error.retryAfterSeconds)}.`,
+        )
       );
     case 'invalid':
       return (
@@ -31,7 +34,9 @@ export function failureNotice(cause: unknown): NoticeMessage {
     case 'network':
       return failure('Connexion au serveur impossible. Vérifiez votre réseau.');
     case 'server':
-      return failure('Le service est indisponible. Réessayez plus tard.');
+      return (
+        codedRefusal(error.code) ?? failure('Le service est indisponible. Réessayez plus tard.')
+      );
   }
 }
 
@@ -48,6 +53,8 @@ const CODED_REFUSALS: ReadonlyMap<string, NoticeMessage> = new Map([
   ],
   ['UPLOAD_NOT_FOUND', warning('La photo envoyée n’est plus disponible. Envoyez-la à nouveau.')],
   ['UPLOAD_INCOMPLETE', warning('La photo n’a pas fini d’arriver. Réessayez dans un instant.')],
+  ['IMPORT_ALREADY_RUNNING', warning('Un import est déjà en cours. Attendez qu’il se termine.')],
+  ['IMPORT_SATURATED', warning('Trop d’imports en cours. Réessayez dans un instant.')],
   ['GROUP_UNAVAILABLE', failure('Ce groupe n’est plus disponible.')],
 ]);
 

@@ -104,6 +104,19 @@ const CASES: readonly Case[] = [
     notice: { kind: 'error', text: 'La demande a été refusée par le serveur.' },
   },
   {
+    label: 'un import lancé alors qu’un autre du même compte est en cours (IMPORT_ALREADY_RUNNING)',
+    cause: httpError(429, problem(429, { code: 'IMPORT_ALREADY_RUNNING' })),
+    notice: {
+      kind: 'warning',
+      text: 'Un import est déjà en cours. Attendez qu’il se termine.',
+    },
+  },
+  {
+    label: 'un serveur qui a trop d’imports en cours (IMPORT_SATURATED)',
+    cause: httpError(503, problem(503, { code: 'IMPORT_SATURATED' })),
+    notice: { kind: 'warning', text: 'Trop d’imports en cours. Réessayez dans un instant.' },
+  },
+  {
     label: 'une recette introuvable (404)',
     cause: httpError(404, problem(404)),
     notice: { kind: 'error', text: 'La recette demandée est introuvable.' },

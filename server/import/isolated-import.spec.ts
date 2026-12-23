@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ImportFailure } from '../errors.js';
+import { ImportFailure, ImportSaturatedError } from '../errors.js';
 import { isolatedImporter } from './isolated-import.js';
 
 const workerPath = fileURLToPath(
@@ -99,9 +99,7 @@ describe("import isolé dans un processus à part (page hostile, serveur de l'ap
     const importRecipe = isolatedImporter({ workerPath, timeoutMs: 300, maxConcurrent: 1 });
 
     const slow = importRecipe('essai:attente');
-    await expect(importRecipe('essai:recette')).rejects.toThrow(
-      new ImportFailure('Trop d’imports en cours, réessayez dans un instant'),
-    );
+    await expect(importRecipe('essai:recette')).rejects.toBeInstanceOf(ImportSaturatedError);
     await expect(slow).rejects.toBeInstanceOf(ImportFailure);
 
     await expect(importRecipe('essai:recette')).resolves.toMatchObject({

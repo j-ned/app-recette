@@ -16,4 +16,4 @@ export type AppError =
   | { readonly kind: 'not-found'; readonly code?: string }
   | { readonly kind: 'conflict'; readonly code?: string }
   | { readonly kind: 'network' }
-  | { readonly kind: 'server' };
+  | { readonly kind: 'server'; readonly code?: string };

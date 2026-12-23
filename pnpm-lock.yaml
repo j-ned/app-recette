@@ -148,6 +148,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@electric-sql/pglite@0.6.3)(@neondatabase/serverless@1.2.0)(@types/pg@8.23.1)(kysely@0.29.8)(pg@8.23.1)
+      entities:
+        specifier: 9.0.0
+        version: 9.0.0
       hono:
         specifier: ^5.0.5
         version: 5.0.5

@@ -80,7 +80,7 @@ function timesFrom({ prepTime, cookTime }: JsonLdRecipe): { prep: number; cook: 
 const NUMBER = String.raw`\d+ \d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?`;
 const SPOON = String.raw`(?:à|a) ?(?:soupe|café|thé|s\.?|c\.?)`;
 const UNIT = [
-  'kg|mg|g|kilos?|grammes?',
+  'kg|mg|g|k|kilos?|grammes?',
   'ml|cl|dl|l|litres?|(?:milli|centi|déci)litres?',
   String.raw`(?:cuill[eè]res?|cuill?\.?|c\.?) ?${SPOON}`,
   'pièces?|pincées?|sachets?|pots?|branches?|gousses?|tranches?|feuilles?|boîtes?|tasses?',
@@ -116,6 +116,14 @@ const joinMixedNumbers = (amount: string): string =>
     },
   );
 
+/** « 1 k 250 » ou « 1 kg 250 g » s'écrit « 1,25 kg » : un seul nombre, à l'échelle des portions. */
+const joinKilosAndGrams = (line: string): string =>
+  line.replace(
+    /^(\d{1,3}) ?(?:kg|k|kilos?) ?(\d{3})(?: ?(?:grammes?|g))?(?![\p{L}\d])/iu,
+    (_written, kilos: string, grams: string) =>
+      `${String(Number(kilos) + Number(grams) / 1000).replace('.', ',')} kg`,
+  );
+
 /** « 2 carotte(s) » s'accorde avec sa quantité : « 2 carottes », « 1 carotte ». */
 const settlePlurals = (line: string): string => {
   const plural = Number.parseFloat(line.replace(',', '.')) >= 2;
@@ -129,7 +137,7 @@ const capitalized = (name: string): string => name.charAt(0).toUpperCase() + nam
  * Ex: "250 g de farine" -> { amount: "250 g", name: "Farine" }
  */
 export function parseIngredientLine(line: string): { amount: string; name: string } {
-  const clean = settlePlurals(spellFractions(line.replace(/\s+/g, ' ').trim()));
+  const clean = settlePlurals(joinKilosAndGrams(spellFractions(line.replace(/\s+/g, ' ').trim())));
   const [, amount, name] = INGREDIENT_LINE.exec(clean) ?? [];
   if (amount && name) return { amount: joinMixedNumbers(amount), name: capitalized(name) };
   // Sans quantité lisible : 1

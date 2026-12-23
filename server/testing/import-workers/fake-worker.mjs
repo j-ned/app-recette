@@ -26,6 +26,9 @@ switch (behaviour) {
   case 'recette':
     reply({ outcome: 'imported', recipe: recipe('Tarte aux pommes') });
     break;
+  case 'incomplete':
+    reply({ outcome: 'imported', recipe: { ...recipe('Bûche'), ingredients: [], steps: [] } });
+    break;
   case 'refus':
     reply({ outcome: 'refused', message: 'Adresse de destination non autorisée' });
     break;

@@ -3,7 +3,6 @@ import {
   CreateRecipeInput,
   RecipeCategory,
   RecipeDifficulty,
-  RecipeIngredient,
   RecipeStep,
 } from '../src/app/core/models/recipe.model.js';
 import { ImportFailure } from './errors.js';
@@ -116,6 +115,12 @@ const joinMixedNumbers = (amount: string): string =>
     },
   );
 
+/** « 2 carotte(s) » s'accorde avec sa quantité : « 2 carottes », « 1 carotte ». */
+const settlePlurals = (line: string): string => {
+  const plural = Number.parseFloat(line.replace(',', '.')) >= 2;
+  return line.replace(/\((s|x)\)/gi, plural ? '$1' : '');
+};
+
 const capitalized = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
 
 /**
@@ -123,7 +128,7 @@ const capitalized = (name: string): string => name.charAt(0).toUpperCase() + nam
  * Ex: "250 g de farine" -> { amount: "250 g", name: "Farine" }
  */
 export function parseIngredientLine(line: string): { amount: string; name: string } {
-  const clean = spellFractions(line.replace(/\s+/g, ' ').trim());
+  const clean = settlePlurals(spellFractions(line.replace(/\s+/g, ' ').trim()));
   const [, amount, name] = INGREDIENT_LINE.exec(clean) ?? [];
   if (amount && name) return { amount: joinMixedNumbers(amount), name: capitalized(name) };
   // Sans quantité lisible : 1
@@ -187,10 +192,6 @@ export function inferCategory(
 
 const DEFAULT_IMAGE =
   'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1200&q=80';
-const DEFAULT_INGREDIENT: RecipeIngredient = {
-  name: 'Ingrédients selon la recette originale',
-  amount: '1',
-};
 const DEFAULT_SERVINGS = 4;
 
 const isVideo = (url: string): boolean =>
@@ -301,11 +302,6 @@ function servingsFrom(recipeYield: JsonLdRecipe['recipeYield']): number {
   return count ? parseInt(count[0], 10) : DEFAULT_SERVINGS;
 }
 
-function ingredientsFrom(lines: readonly string[]): RecipeIngredient[] {
-  const ingredients = lines.map((line) => parseIngredientLine(line));
-  return ingredients.length > 0 ? ingredients : [DEFAULT_INGREDIENT];
-}
-
 /** Texte et titre d'une instruction : un texte seul, ou un `HowToStep` (`text`, `name`). */
 function instructionOf(entry: unknown): { text: string; title?: string } {
   if (typeof entry === 'string') return { text: entry.trim() };
@@ -324,7 +320,7 @@ function stepEntries(entry: unknown): unknown[] {
 }
 
 function stepsFrom(instructions: readonly unknown[]): RecipeStep[] {
-  const steps = instructions
+  return instructions
     .flatMap(stepEntries)
     .map(instructionOf)
     .filter(({ text }) => text.length > 0)
@@ -333,14 +329,6 @@ function stepsFrom(instructions: readonly unknown[]): RecipeStep[] {
       title: title || `Étape ${index + 1}`,
       instruction: text,
     }));
-  if (steps.length > 0) return steps;
-  return [
-    {
-      order: 1,
-      title: 'Préparation',
-      instruction: 'Suivez la préparation selon vos préférences et enfournez au moment voulu.',
-    },
-  ];
 }
 
 function tagsFrom(keywords: JsonLdRecipe['keywords']): string[] {
@@ -370,7 +358,7 @@ function recipeFromJsonLd(node: JsonLdRecipe): CreateRecipeInput {
     servings: servingsFrom(node.recipeYield),
     difficulty,
     tags,
-    ingredients: ingredientsFrom(node.recipeIngredient),
+    ingredients: node.recipeIngredient.map(parseIngredientLine),
     steps: stepsFrom(node.recipeInstructions),
   };
 }

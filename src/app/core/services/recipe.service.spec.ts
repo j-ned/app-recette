@@ -251,6 +251,35 @@ describe('RecipeService', () => {
       },
     );
 
+    it.each([
+      [0, 3, 'sans ingrédients'],
+      [2, 0, 'sans étapes'],
+      [0, 0, 'sans ingrédients ni étapes'],
+    ])(
+      'prévient quand le site ne fournit pas tout (%i ingrédient(s), %i étape(s))',
+      async (ingredients: number, steps: number, missing: string) => {
+        const { httpMock, service, notifications } = await startService();
+
+        const imported = service.importRecipeFromUrl(MARMITON_POIREAUX);
+        await Promise.resolve();
+        httpMock.expectOne(IMPORT).flush(
+          aCreateRecipeInput({
+            title: 'Bûche',
+            ingredients: ingredientsOf(ingredients),
+            steps: stepsOf(steps),
+          }),
+        );
+        await imported;
+
+        expect(shownNotices(notifications)).toEqual([
+          {
+            kind: 'warning',
+            text: `Recette « Bûche » importée ${missing} : le site ne les fournit pas. Complétez-la avant de l’enregistrer.`,
+          },
+        ]);
+      },
+    );
+
     it.each(WRITE_FAILURES)(
       'n’invente aucune recette et annonce le refus ($label)',
       async ({ reply, kind, message }: WriteFailure) => {

@@ -4,6 +4,7 @@ import {
   draftFromImport,
   draftIssues,
   emptyStudioDraft,
+  hasEntry,
   recipeRequestOf,
 } from './studio-draft';
 import { FAMILLE_MARTIN, aCreateRecipeInput } from '../../features/recipes/testing/recipe.builder';
@@ -21,6 +22,36 @@ const aFilledDraft = (overrides: Partial<StudioDraft> = {}): StudioDraft => ({
 });
 
 describe('Brouillon du Studio', () => {
+  describe('saisie à ne pas perdre', () => {
+    it('n’en voit aucune dans un formulaire vierge, même destiné à un groupe', () => {
+      expect(hasEntry(emptyStudioDraft())).toBe(false);
+      expect(
+        hasEntry({
+          ...emptyStudioDraft(),
+          visibleTo: { kind: 'group', groupId: FAMILLE_MARTIN.id },
+        }),
+      ).toBe(false);
+    });
+
+    it.each<[string, Partial<StudioDraft>]>([
+      ['un titre', { title: 'Gratin' }],
+      ['une durée vidée', { cookTimeMinutes: null }],
+      ['un ingrédient', { ingredients: [{ name: 'Sel', amount: '' }] }],
+      ['une étape', { steps: [{ title: 'Préparation', instruction: 'Cuire.', tip: '' }] }],
+    ])('en voit une dès %s', (_entry, change) => {
+      expect(hasEntry({ ...emptyStudioDraft(), ...change })).toBe(true);
+    });
+  });
+
+  it('ouvre des lignes vides à remplir quand l’import n’a ni ingrédients ni étapes', () => {
+    const draft = draftFromImport(aCreateRecipeInput({ ingredients: [], steps: [] }), {
+      kind: 'public',
+    });
+
+    expect(draft.ingredients).toEqual(emptyStudioDraft().ingredients);
+    expect(draft.steps).toEqual(emptyStudioDraft().steps);
+  });
+
   describe('recette envoyée', () => {
     it('est acceptée telle quelle par le contrat de création', () => {
       const request = recipeRequestOf(aFilledDraft());

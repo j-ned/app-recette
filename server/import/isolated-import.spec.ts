@@ -36,6 +36,16 @@ describe("import isolé dans un processus à part (page hostile, serveur de l'ap
     expect(recipe.ingredients).toEqual([{ name: 'Farine', amount: '250 g' }]);
   });
 
+  it('accepte une recette dont le site ne donne ni ingrédients ni étapes', async () => {
+    const importRecipe = isolatedImporter({ workerPath });
+
+    await expect(importRecipe('essai:incomplete')).resolves.toMatchObject({
+      title: 'Bûche',
+      ingredients: [],
+      steps: [],
+    });
+  });
+
   it("relaie le refus du processus en ImportFailure, avec son message pour l'utilisateur", async () => {
     const importRecipe = isolatedImporter({ workerPath });
 

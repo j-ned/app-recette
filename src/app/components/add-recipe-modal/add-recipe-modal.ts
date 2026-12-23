@@ -10,6 +10,7 @@ import {
 } from '@angular/forms/signals';
 import { ActivatedRoute, Router } from '@angular/router';
 import * as z from 'zod';
+import { ConfirmationFacade } from '../../core/dialogs/confirmation.facade';
 import { RecipeService } from '../../core/services/recipe.service';
 import { focusFirstInvalidField } from '../../features/auth/ui/auth-form-rules';
 import { VisibleToField } from '../../features/recipe-visibility/ui/visible-to-field';
@@ -21,8 +22,10 @@ import {
   draftFromImport,
   draftIssues,
   emptyStudioDraft,
+  hasEntry,
   parseDraft,
 } from './studio-draft';
+import type { KeepsEntry } from './keep-entry.guard';
 
 const firstError = (field: FieldState<unknown>): string | null =>
   field.errors()[0]?.message ?? null;
@@ -48,7 +51,7 @@ function fieldAt(tree: ReadonlyFieldTree<StudioDraft>, target: DraftTarget) {
   imports: [FormRoot, FormField, ModalSurface, PhotoUploadField, VisibleToField],
   template: `
     <div
-      class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 sm:p-4 md:p-6 animate-fadeIn"
+      class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex justify-center items-start overflow-y-auto p-2 pb-32 sm:p-4 sm:pb-32 md:p-6 md:pb-32 animate-fadeIn"
       tabindex="-1"
       (click)="onBackdropClick($event)"
       (keydown.escape)="close()"
@@ -556,8 +559,9 @@ function fieldAt(tree: ReadonlyFieldTree<StudioDraft>, target: DraftTarget) {
     </div>
   `,
 })
-export class AddRecipeModalComponent {
+export class AddRecipeModalComponent implements KeepsEntry {
   protected readonly recipeService = inject(RecipeService);
+  private readonly confirmations = inject(ConfirmationFacade);
   private readonly router = inject(Router);
   private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
   protected readonly opensOnImport = this.query.get('import') === '1';
@@ -576,6 +580,7 @@ export class AddRecipeModalComponent {
   );
 
   private readonly draft = signal<StudioDraft>(emptyStudioDraft());
+  private published = false;
   /** Une publication a été refusée : les erreurs de liste et le rappel s'affichent. */
   protected readonly refused = signal(false);
   protected readonly studio = form(
@@ -709,13 +714,24 @@ export class AddRecipeModalComponent {
     const parsed = parseDraft(this.draft());
     if (!parsed.ok) return { kind: 'recipe', message: 'Formulaire invalide' };
     const created = await this.recipeService.createRecipe(parsed.request);
-    if (created !== null) await this.close();
+    if (created === null) return undefined;
+    this.published = true;
+    await this.close();
     return undefined;
   }
 
   protected onBackdropClick(event: MouseEvent): void {
     if (event.target !== event.currentTarget) return;
     void this.close();
+  }
+
+  canLeave(): boolean | Promise<boolean> {
+    if (this.published || !hasEntry(this.draft())) return true;
+    return this.confirmations.ask({
+      title: 'Quitter sans publier ?',
+      message: 'La recette en cours de saisie sera perdue.',
+      confirmLabel: 'Quitter',
+    });
   }
 
   protected async close(): Promise<void> {

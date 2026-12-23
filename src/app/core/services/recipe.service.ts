@@ -35,10 +35,22 @@ const createdNotice = ({ title, visibility }: Recipe): NoticeMessage => ({
 
 const DELETED_NOTICE: NoticeMessage = { kind: 'success', text: 'Recette supprimée.' };
 
-const importedNotice = ({ title, ingredients, steps }: CreateRecipeInput): NoticeMessage => ({
-  kind: 'success',
-  text: `Recette « ${title} » importée : ${counted(ingredients.length, 'ingrédient')}, ${counted(steps.length, 'étape')}. Vérifiez-la puis enregistrez-la.`,
-});
+function importedNotice({ title, ingredients, steps }: CreateRecipeInput): NoticeMessage {
+  const missing = [
+    ...(ingredients.length === 0 ? ['ingrédients'] : []),
+    ...(steps.length === 0 ? ['étapes'] : []),
+  ];
+  if (missing.length > 0) {
+    return {
+      kind: 'warning',
+      text: `Recette « ${title} » importée sans ${missing.join(' ni ')} : le site ne les fournit pas. Complétez-la avant de l’enregistrer.`,
+    };
+  }
+  return {
+    kind: 'success',
+    text: `Recette « ${title} » importée : ${counted(ingredients.length, 'ingrédient')}, ${counted(steps.length, 'étape')}. Vérifiez-la puis enregistrez-la.`,
+  };
+}
 
 @Injectable({
   providedIn: 'root',

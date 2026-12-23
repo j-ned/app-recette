@@ -69,6 +69,11 @@ describe('Recipe Importer Utils', () => {
     ['3 Blanc(s) de poireau(x)', '3', 'Blancs de poireaux'],
     ['1 Citron(s)', '1', 'Citron'],
     ['400 g Champignon(s) de paris', '400 g', 'Champignons de paris'],
+    ['1 cuil. à café de sel', '1 cuil. à café', 'Sel'],
+    ['2 cuill. à soupe d’huile', '2 cuill. à soupe', 'Huile'],
+    ['2 cuillères à soupe de miel', '2 cuillères à soupe', 'Miel'],
+    ['2 pièce(s) Échalote', '2 pièces', 'Échalote'],
+    ["1 c. à soupe d' extrait de vanille", '1 c. à soupe', 'Extrait de vanille'],
     ['Sel', '1', 'Sel'],
   ])('découpe « %s » en « %s » et « %s »', (line, amount, name) => {
     expect(parseIngredientLine(line)).toEqual({ amount, name });
@@ -296,6 +301,36 @@ describe('parseRecipeHtml face à un JSON-LD mal typé', () => {
       { amount: '250 g', name: 'Farine' },
     ]);
   });
+
+  it('décode les entités HTML que le site laisse dans ses données', () => {
+    const recipe = parseRecipeHtml(
+      pageWith({
+        name: 'Cr&ecirc;pes d&rsquo;Herv&eacute; &amp; C&#233;line',
+        description: 'Un b&#x153;uf &laquo;&nbsp;maison&nbsp;&raquo;&hellip;',
+        recipeIngredient: ['&frac12; citron', '2 &OElig;ufs'],
+        recipeInstructions: [{ '@type': 'HowToStep', text: 'Cuire &agrave; 180&deg;C.' }],
+      }),
+    );
+
+    expect(recipe).toMatchObject({
+      title: 'Crêpes d’Hervé & Céline',
+      synopsis: 'Un bœuf «\u00a0maison\u00a0»…',
+      ingredients: [
+        { amount: '1/2', name: 'Citron' },
+        { amount: '2', name: 'Œufs' },
+      ],
+      steps: [{ instruction: 'Cuire à 180°C.' }],
+    });
+  });
+
+  it.each(['&inconnue;', '&#0;', '&#xD800;', '&#9999999;', 'Sel & poivre', '&amp;lt;'])(
+    'ne devine pas « %s »',
+    (written) => {
+      const kept = written === '&amp;lt;' ? '&lt;' : written;
+
+      expect(parseRecipeHtml(pageWith({ name: written })).title).toBe(kept);
+    },
+  );
 
   it('n’invente ni ingrédient ni étape quand le site n’en fournit pas', () => {
     expect(parseRecipeHtml(pageWith({}))).toMatchObject({ ingredients: [], steps: [] });

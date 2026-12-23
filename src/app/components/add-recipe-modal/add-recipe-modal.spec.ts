@@ -147,6 +147,54 @@ describe('Fenêtre d’ajout — photo envoyée', () => {
     );
   });
 
+  describe('import par-dessus une saisie', () => {
+    const TITLE = 'Titre de la recette *';
+    const QUESTION = { name: 'Remplacer votre saisie ?' };
+    const importOver = async () => {
+      const studio = await openStudio();
+      const title = studio.dialog.getByLabelText<HTMLInputElement>(TITLE);
+      await userEvent.type(title, 'Gratin de Mamie');
+      await userEvent.click(studio.dialog.getByRole('button', { name: MARMITON_SAMPLE }));
+      await studio.settle();
+      const question = within(await studio.view.findByRole('alertdialog', QUESTION));
+      return { studio, title, question };
+    };
+
+    it('garde la saisie et n’importe rien quand on refuse', async () => {
+      const { studio, title, question } = await importOver();
+
+      await userEvent.click(question.getByRole('button', { name: 'Annuler' }));
+      await studio.settle();
+
+      studio.httpMock.expectNone(IMPORT);
+      expect(title.value).toBe('Gratin de Mamie');
+    });
+
+    it('remplace la saisie une fois confirmé', async () => {
+      const { studio, title, question } = await importOver();
+
+      await userEvent.click(question.getByRole('button', { name: 'Remplacer' }));
+      await studio.answer({
+        request: IMPORT,
+        reply: (req) => {
+          req.flush(aCreateRecipeInput({ title: 'Tarte aux poireaux de Mamie' }));
+        },
+      });
+      await studio.settle();
+
+      expect(title.value).toBe('Tarte aux poireaux de Mamie');
+    });
+
+    it('enchaîne deux imports sans question tant que rien n’a été retouché', async () => {
+      const studio = await openStudio();
+
+      await studio.importSample();
+      await studio.importSample();
+
+      expect(studio.view.queryByRole('alertdialog', QUESTION)).toBeNull();
+    });
+  });
+
   it('publie la recette avec l’adresse définitive de la photo envoyée', async () => {
     const studio = await openStudio();
     await studio.importSample();

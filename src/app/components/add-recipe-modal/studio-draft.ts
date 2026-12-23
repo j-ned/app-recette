@@ -89,13 +89,14 @@ export function emptyStudioDraft(): StudioDraft {
 }
 
 /**
- * La personne a saisi ou importé quelque chose qu'elle perdrait en quittant. La cible du partage n'en
- * est pas : l'adresse de la page peut la proposer d'elle-même.
+ * Le brouillon porte quelque chose de plus que son point de départ : le formulaire vierge ou, si on
+ * le donne, le dernier import. La cible du partage ne compte pas : l'adresse de la page peut la
+ * proposer d'elle-même.
  */
-export function hasEntry(draft: StudioDraft): boolean {
-  const blank: StudioDraft = { ...emptyStudioDraft(), visibleTo: draft.visibleTo };
+export function hasEntry(draft: StudioDraft, start = emptyStudioDraft()): boolean {
   return DRAFT_FIELDS.some(
-    (field) => JSON.stringify(draft[field]) !== JSON.stringify(blank[field]),
+    (field) =>
+      field !== 'visibleTo' && JSON.stringify(draft[field]) !== JSON.stringify(start[field]),
   );
 }
 
